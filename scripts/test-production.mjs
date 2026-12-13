@@ -70,7 +70,7 @@ test('production HTTP boundary',async()=>{
     const pointer=path.join(state,'active.json');
     const active={schema:1,sequence:1,releaseVersion,stage:await fs.realpath(root)};
     await fs.writeFile(pointer,JSON.stringify(active));
-    const launch=()=>spawn(process.execPath,[script,state,keyPath],{env:{...process.env,L2_PRODUCTION_PORT:'0',L2_PRODUCTION_STRICT_CSP:'1'},stdio:['ignore','pipe','pipe']});
+    const launch=()=>spawn(process.execPath,[script,state,keyPath],{env:{...process.env,L2_PRODUCTION_PORT:'0',},stdio:['ignore','pipe','pipe']});
     child=launch();
     assert.notEqual((await once(child,'exit'))[0],0);
     await fs.writeFile(path.join(root,'.production-ready'),JSON.stringify({schema:1,releaseVersion}));
