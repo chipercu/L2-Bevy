@@ -297,7 +297,9 @@ test('publisher retains previous distinct release across A B B C',async()=>{
   try {
     for(const dir of ['scripts','assets/world','web/pkg']) await fs.mkdir(path.join(root,dir),{recursive:true});
     await fs.copyFile(new URL('./publish-assets.mjs',import.meta.url),path.join(root,'scripts/publish-assets.mjs'));
-    await fs.writeFile(path.join(root,'web/pkg/l2_bevy.js'),'fixture js');
+    await fs.mkdir(path.join(root,'web/pkg/snippets/example'),{recursive:true});
+    await fs.writeFile(path.join(root,'web/pkg/snippets/example/inline0.js'),'export const fixture=1;');
+    await fs.writeFile(path.join(root,'web/pkg/l2_bevy.js'),"import './snippets/example/inline0.js';");
     await fs.writeFile(path.join(root,'web/pkg/l2_bevy_bg.wasm'),'fixture wasm');
     const source=path.join(root,'assets/world/test.bin');
     const output=path.join(root,'assets/distribution');
@@ -311,6 +313,7 @@ test('publisher retains previous distinct release across A B B C',async()=>{
     }
     const a=await publish('A'),b=await publish('B'),repeat=await publish('B'),c=await publish('C');
     assert.equal(a.previous,undefined);
+    assert.equal(a.files[2].name,'snippets/example/inline0.js');
     assert.equal(b.previous.releaseVersion,a.releaseVersion);
     assert.deepEqual(repeat,b);
     assert.equal(c.previous.releaseVersion,b.releaseVersion);
