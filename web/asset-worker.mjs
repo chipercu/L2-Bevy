@@ -8,6 +8,10 @@ self.onmessage = async ({data}) => {
     if (operation === 'read') {
       const bytes = await cache.read(path);
       self.postMessage({id, bytes}, [bytes]);
+    } else if (operation === 'plan') {
+      self.postMessage({id,status:cache.installationPlan()});
+    } else if (operation === 'install') {
+      self.postMessage({id,status:await cache.installOne(path)});
     } else if (operation === 'status') {
       self.postMessage({id, status:{version:cache.snapshot.version, assets:cache.snapshot.index.size, opfs:!!cache.directory, ...cache.stats,scheduler:cache.scheduler.status()}});
     } else throw Error('Unknown operation');
