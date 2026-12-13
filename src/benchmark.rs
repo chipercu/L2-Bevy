@@ -173,7 +173,7 @@ pub fn update(
     if !interrupted {
         *status = "BENCHMARK COMPLETE | 100% | Download benchmark-latest.json".into();
         let kind = if current.near { "seam" } else { "overview" };
-        info!("L2_BENCHMARK_COMPLETE|{kind}|{}", report.replace('\n', "|"));
+        super::editor::publish(kind, report);
     }
     for (_, mat) in materials.iter_mut() {
         mat.params.debug = current.debug;
