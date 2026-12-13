@@ -21,3 +21,6 @@ L2H1 v2 only; reject unknown flags and trailing bytes, cap encoded region at 64 
 ## M1.2.5 — материал reference terrain
 
 В рамках ADR 023–025 для двух тестовых регионов используем массивы KTX2 RGBA8 с Zstandard. Diffuse проходит sRGB-декодирование на GPU, маски содержат линейные коэффициенты. Оба профиля сохраняют все слои. Полоса стыка интерполирует два материала только между исходными граничными рядами. Нормализация M1.2.4 остаётся базовой формулой до сверки с Salvation. Переключатель O включает экспериментальное послойное наложение. Выбор формата для стриминга мира остаётся задачей последующих этапов.
+
+## ADR 031 — UE to Bevy orientation (M1.2.6)
+Canonical UE XYZ remains unchanged. Local Bevy meters use (X,Z,Y) relative to origin, determinant -1. Legacy ground.rs preserves UE axes and camera.rs uses LH view with a test that +UE.X appears left when looking along +UE.Y. Reverse triangle winding and update inverse mapping, UV, seam and cameras together. Visual acceptance pending. EdgeTurn differs between legacy ground.rs and current reference; investigate separately, no diagonal changes in this patch.
