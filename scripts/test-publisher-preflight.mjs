@@ -40,5 +40,21 @@ test('production preflight rejects invalid engine without changing existing dist
   await fs.mkdir(path.join(pkg,'snippets'));
   await fs.writeFile(path.join(pkg,'snippets','debug.js.map'),'{}');
   await reject(/Unexpected production engine file/);
+  await fs.rm(path.join(pkg,'snippets','debug.js.map'));
+  if(process.platform!=='win32'){
+   const external=path.join(base,'external.js');
+   await fs.writeFile(external,'export {};');
+   const linked=path.join(pkg,'snippets','linked.js');
+   await fs.symlink(external,linked);
+   await reject(/Unexpected symlink/);
+   await fs.rm(linked);
+   await fs.rm(path.join(pkg,'snippets'),{recursive:true});
+   await fs.symlink(base,path.join(pkg,'snippets'),'dir');
+   await reject(/Invalid snippets directory/);
+   await fs.rm(path.join(pkg,'snippets'));
+   await fs.rm(js);
+   await fs.symlink(external,js);
+   await reject(/Unexpected production engine link/);
+  }
  }finally{await fs.rm(base,{recursive:true,force:true});}
 });
