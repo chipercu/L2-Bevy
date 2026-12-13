@@ -34,3 +34,6 @@ M1.3 follow-up: owner screenshot shows isolated seam during distance culling. Se
 
 ## Editor Core / Performance — 2026-12-13
 Owner runtime benchmark export verified in eb2f4a0, root benchmark-latest.json schema 2. Overview 1920x919, ordered=true, culling=true, AF4: flat 59.8 FPS P95 17.92 ms; all 60 FPS P95 18.41 ms; active 60 FPS P95 18.07 ms. Seam result null. Prior normalized blend run is not directly comparable. Keep replacing root benchmark-latest.json. Full editor input acceptance and mobile testing remain unverified. Next M1.3: actual chunk residency and scheduling rather than visibility only.
+
+## Приёмка владельцем — 2026-12-13
+Владелец сообщил: «прошелся по чек листу , все работает». Текущие desktop-функции M1.3 и эксперимент GPU height прошли пользовательскую проверку по его сообщению. Точная проверенная ревизия, подробные логи и численные результаты не предоставлены. Мобильная приёмка, независимый HTTP-стриминг, универсальная топология стыков и полноценный GPU CDLOD остаются открытыми.
