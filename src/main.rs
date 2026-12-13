@@ -55,7 +55,7 @@ struct TerrainState {
     distance_culling: bool,
 }
 #[derive(Component)]
-struct Region;
+struct Region(usize);
 const PATCH_CELLS: usize = 64;
 #[derive(Component)]
 struct PatchBounds {
@@ -75,7 +75,7 @@ impl PatchBounds {
     }
 }
 #[derive(Resource)]
-struct PatchMaterials(Vec<Handle<TerrainMaterial>>);
+struct PatchMaterials(Vec<Handle<TerrainMaterial>>, Handle<TerrainMaterial>);
 #[derive(Component)]
 struct Hud;
 #[derive(Component)]
@@ -109,6 +109,7 @@ fn main() {
                 benchmark::update,
                 controls.run_if(benchmark::idle),
                 patch_visibility,
+                seam_visibility,
                 hud,
                 borders,
             )
@@ -205,19 +206,11 @@ fn setup(
         (0..fields.len())
             .map(|i| materials.add(terrain_material::make(&server, i)))
             .collect(),
+        materials.add(terrain_material::make(&server, 2)),
     );
     spawn_patches(&mut commands, &mut meshes, &fields, parts, &patch_materials);
+    spawn_seams(&mut commands, &mut meshes, seam_data.as_ref(), &patch_materials);
     commands.insert_resource(patch_materials);
-    let seam_mesh = seam_data
-        .as_ref()
-        .map(|m| render_mesh(m.clone()))
-        .unwrap_or_else(empty_mesh);
-    commands.spawn((
-        Seam,
-        Mesh3d(meshes.add(seam_mesh)),
-        MeshMaterial3d(materials.add(terrain_material::make(&server, 2))),
-        Transform::default(),
-    ));
     commands.insert_resource(TerrainState {
         fields,
         options,
@@ -272,8 +265,7 @@ fn spawn_patches(
         for p in patches {
             let bounds = PatchBounds::from_mesh(&p.mesh);
             commands.spawn((
-                Region,
-                bounds,
+                Region(i),                bounds,
                 Mesh3d(meshes.add(render_mesh(p.mesh))),
                 MeshMaterial3d(materials.0[i].clone()),
                 Transform::default(),
@@ -284,7 +276,7 @@ fn spawn_patches(
 fn patch_visibility(
     state: Res<TerrainState>,
     cameras: Query<&Transform, With<Camera3d>>,
-    mut patches: Query<(&PatchBounds, &mut Visibility)>,
+    mut patches: Query<(&PatchBounds, &mut Visibility), With<Region>>,
 ) {
     let Some(camera) = cameras.iter().next() else {
         return;
@@ -305,13 +297,39 @@ fn patch_visibility(
         }
     }
 }
-fn empty_mesh() -> Mesh {
-    render_mesh(reference::ReferenceMesh {
-        positions: vec![],
-        normals: vec![],
-        uv: vec![],
-        indices: vec![],
-    })
+// The current viewer has two axis-aligned regions adjoining along Z.
+fn spawn_seams(commands: &mut Commands, meshes: &mut Assets<Mesh>, data: Option<&reference::ReferenceMesh>, materials: &PatchMaterials) {
+    let Some(data) = data else { return; };
+    let mut groups = std::collections::BTreeMap::new();
+    for tri in data.indices.chunks_exact(3) {
+        let x = tri.iter().map(|&i| data.positions[i as usize][0]).fold(f32::INFINITY, f32::min);
+        let key = ((x + 163.84 + 0.001) / 81.92).floor() as i32;
+        let part = groups.entry(key).or_insert_with(|| reference::ReferenceMesh { positions: vec![], normals: vec![], uv: vec![], indices: vec![] });
+        for &i in tri {
+            let i = i as usize;
+            part.indices.push(part.positions.len() as u32);
+            part.positions.push(data.positions[i]);
+            part.normals.push(data.normals[i]);
+            part.uv.push(data.uv[i]);
+        }
+    }
+    for (_, part) in groups {
+        let bounds = PatchBounds::from_mesh(&part);
+        commands.spawn((Seam, bounds, Mesh3d(meshes.add(render_mesh(part))), MeshMaterial3d(materials.1.clone()), Transform::default()));
+    }
+}
+fn seam_visibility(state: Res<TerrainState>, regions: Query<(&Region, &PatchBounds, &Visibility), Without<Seam>>, mut seams: Query<(&PatchBounds, &mut Visibility), (With<Seam>, Without<Region>)>) {
+    for (bounds, mut visibility) in &mut seams {
+        let mut adjacent = [false; 2];
+        for (region, patch, vis) in &regions {
+            if *vis != Visibility::Hidden && patch.min.x < bounds.max.x && patch.max.x > bounds.min.x
+                && patch.min.y <= bounds.max.y + 0.01 && patch.max.y >= bounds.min.y - 0.01 {
+                adjacent[region.0] = true;
+            }
+        }
+        let next = if !state.distance_culling || adjacent.iter().all(|&v| v) { Visibility::Inherited } else { Visibility::Hidden };
+        if *visibility != next { *visibility = next; }
+    }
 }
 fn controls(
     keys: Res<ButtonInput<KeyCode>>,
@@ -322,7 +340,7 @@ fn controls(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
     mut cameras: Query<&mut Transform, With<Camera3d>>,
-    mut seams: Query<(&Mesh3d, &MeshMaterial3d<TerrainMaterial>, &mut Visibility), With<Seam>>,
+    seams: Query<Entity, With<Seam>>,
 ) {
     if keys.just_pressed(KeyCode::KeyO) {
         state.ordered = !state.ordered;
@@ -365,26 +383,12 @@ fn controls(
             parts,
             &patch_materials,
         );
-        for (m, _, mut vis) in &mut seams {
-            *vis = if state.seam_data.is_some() {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            };
-            if let Some(mut old) = meshes.get_mut(&m.0) {
-                *old = state
-                    .seam_data
-                    .as_ref()
-                    .map(|m| render_mesh(m.clone()))
-                    .unwrap_or_else(empty_mesh);
-            }
-        }
+        for entity in &seams { commands.entity(entity).despawn(); }
+        spawn_seams(&mut commands, &mut meshes, state.seam_data.as_ref(), &patch_materials);
     }
     if keys.just_pressed(KeyCode::F3) {
-        for (_, m, _) in &mut seams {
-            if let Some(mut mat) = materials.get_mut(&m.0) {
-                mat.params.debug.x = if state.colors { 1. } else { 0. };
-            }
+        if let Some(mut mat) = materials.get_mut(&patch_materials.1) {
+            mat.params.debug.x = if state.colors { 1. } else { 0. };
         }
     }
     if keys.just_pressed(KeyCode::F9) {
@@ -393,10 +397,8 @@ fn controls(
                 mat.params.debug.y = (mat.params.debug.y + 1.) % 10.;
             }
         }
-        for (_, m, _) in &mut seams {
-            if let Some(mut mat) = materials.get_mut(&m.0) {
-                mat.params.debug.y = (mat.params.debug.y + 1.) % 10.;
-            }
+        if let Some(mut mat) = materials.get_mut(&patch_materials.1) {
+            mat.params.debug.y = (mat.params.debug.y + 1.) % 10.;
         }
     }
     if keys.just_pressed(KeyCode::F10) {
