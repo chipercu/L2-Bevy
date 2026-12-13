@@ -1,4 +1,4 @@
-//! Run from repository root: cargo run --locked --example prepare_chunks
+//! Run via scripts/prepare-chunks.ps1 (standalone Rust compiler, no Bevy).
 use l2_bevy::terrain::{
     chunk::{CELLS, Window}, chunk_asset, format::Heightfield,
     reference::{self, GeometryOptions, REFERENCE_ORIGIN}, seam, surface,
@@ -10,6 +10,8 @@ fn invalid() -> io::Error {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let started = std::time::Instant::now();
+    println!("Preparing reference terrain...");
     let regions = ["17_22", "17_23"];
     let fields = regions.iter().map(|region| {
         let bytes = fs::read(format!("assets/world/regions/{region}/height.bin"))?;
@@ -28,6 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut records = Vec::new();
     for (i, field) in fields.iter().enumerate() {
         let region = regions[i];
+        println!("Preparing region {region}...");
         fs::create_dir_all(output.join(region))?;
         for tile in Window::catalog(field, options) {
             let mesh = tile.mesh(field, &parts[i].normals, options);
@@ -47,6 +50,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         records.join(",\n")
     );
     fs::write(output.join("manifest.json"), manifest)?;
-    println!("Prepared {} chunks in {}", records.len(), output.display());
+    println!("Prepared {} chunks in {} ({:.2} s)", records.len(), output.display(), started.elapsed().as_secs_f64());
     Ok(())
 }
