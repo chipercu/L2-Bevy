@@ -81,7 +81,29 @@ mod composition_tests{
  let q=a.then(&b).unwrap().point(p).unwrap();
  let expected=b.point(a.point(p).unwrap()).unwrap();
  for i in 0..3{assert!((q[i]-expected[i]).abs()<1e-10);}
- assert_eq!(q,[2.,12.,6.]);
+ for (actual,want) in q.into_iter().zip([2.,12.,6.]){assert!((actual-want).abs()<1e-10);}
  assert!(b.determinant()<0.);
+ }
+}
+
+impl Affine {
+ /// Explicit convention: location + linear * (point - pivot).
+ /// Caller must establish the legacy scale, rotation and shear composition.
+ pub fn around_pivot(linear:[[f64;3];3],pivot:Vertex,location:Vertex)->Option<Self>{
+ let mut a=Self{linear,translation:[0.;3]};
+ let offset=a.point(pivot)?;
+ a.translation=std::array::from_fn(|i|location[i]-offset[i]);
+ if !a.translation.iter().all(|x|x.is_finite()) || !a.determinant().is_finite() || a.determinant()==0.0{return None;}
+ Some(a)
+ }
+}
+#[cfg(test)]
+mod pivot_tests{
+ use super::*;
+ #[test]
+ fn pivot_maps_to_location(){
+ let a=Affine::around_pivot([[2.,0.,0.],[0.,3.,0.],[0.,0.,4.]],[1.,2.,3.],[10.,20.,30.]).unwrap();
+ assert_eq!(a.point([1.,2.,3.]),Some([10.,20.,30.]));
+ assert_eq!(a.point([2.,3.,4.]),Some([12.,23.,34.]));
  }
 }
