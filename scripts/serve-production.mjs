@@ -67,6 +67,11 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
     res.writeHead(200,{'Content-Type':types['.json'],'Content-Length':bytes.length,'Cache-Control':'no-store'});
     return res.end(req.method==='HEAD'?undefined:bytes);
   }
+  if(selected.bootstrapBytes.has(name)){
+    const bytes=selected.bootstrapBytes.get(name);
+    res.writeHead(200,{'Content-Type':types[path.extname(name)]||'application/octet-stream','Content-Length':bytes.length,'Cache-Control':'no-store'});
+    return res.end(req.method==='HEAD'?undefined:bytes);
+  }
   const {root}=selected;
   try{
     const file=await fs.realpath(path.join(root,name));

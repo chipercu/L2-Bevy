@@ -101,6 +101,9 @@ test('production HTTP boundary',async()=>{
     assert.equal(response.headers.get('x-content-type-options'),'nosniff');
     assert.match(response.headers.get('content-security-policy'),/object-src 'none'/);
     assert.match(response.headers.get('content-security-policy-report-only'),/wasm-unsafe-eval/);
+    await fs.writeFile(path.join(root,'index.html'),'corrupt after startup');
+    assert.equal(await (await fetch(base)).text(),'production');
+    await fs.writeFile(path.join(root,'index.html'),'production');
     await fs.writeFile(descriptor,'corrupt after startup');
     const pinned=await fetch(base+'/assets/distribution/release.signed.json');
     assert.deepEqual(await pinned.json(),envelope);

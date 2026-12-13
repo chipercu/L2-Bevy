@@ -25,6 +25,7 @@ if(release.schema!==2) throw Error('Expected schema 2');
 const snapshot=await validateManifest(release.manifest);
 await validateRelease(release,snapshot.version);
 const verifiedPaths=new Set();
+const bootstrapBytes=new Map();
 async function verifyFile(name,record){
   if(productionPath('/'+name)!==name) throw Error('Forbidden production file: '+name);
   if(verifiedPaths.has(name)) return;
@@ -39,9 +40,14 @@ async function verifyFile(name,record){
   if(bytes!==record.bytes||hash.digest('hex')!==record.sha256) throw Error('Invalid production file: '+name);
   verifiedPaths.add(name);
 }
-for(const record of validateBootstrapRecords(release.bootstrap)) await verifyFile(record.name,record);
+for(const record of validateBootstrapRecords(release.bootstrap)){
+  await verifyFile(record.name,record);
+  const bytes=await fs.readFile(path.join(root,record.name));
+  if(bytes.length!==record.bytes||createHash('sha256').update(bytes).digest('hex')!==record.sha256)throw Error('Invalid bootstrap file: '+record.name);
+  bootstrapBytes.set(record.name,bytes);
+}
 for(const record of snapshot.index.values()) await verifyFile('assets/distribution/blobs/'+record.sha256.slice(0,2)+'/'+record.sha256,record);
 for(const record of release.files) await verifyFile('assets/distribution/releases/'+release.releaseVersion+'/'+record.name,record);
 validateReleaseFreshness(release);
-return {root,verifiedPaths,descriptorBytes,sequence:release.sequence,releaseVersion:release.releaseVersion,expiresAt:release.expiresAt};
+return {root,verifiedPaths,descriptorBytes,bootstrapBytes,sequence:release.sequence,releaseVersion:release.releaseVersion,expiresAt:release.expiresAt};
 }
