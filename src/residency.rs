@@ -30,6 +30,7 @@ struct Download {
     generation: u64,
     lod: u8,
     handle: Handle<PreparedChunk>,
+    started: std::time::Duration,
 }
 struct Ready {
     generation: u64,
@@ -195,12 +196,12 @@ impl Residency {
         });
     }
 
-    fn poll_downloads(&mut self, state: &TerrainState, server: &AssetServer, assets: &Assets<PreparedChunk>) {
+    fn poll_downloads(&mut self, state: &TerrainState, server: &AssetServer, assets: &Assets<PreparedChunk>, now: std::time::Duration) {
         let ids: Vec<_> = self.downloads.keys().copied().collect();
         for id in ids {
             let job = &self.downloads[&id];
             let loaded = assets.get(&job.handle);
-            if loaded.is_none() && !matches!(server.get_load_state(job.handle.id()), Some(LoadState::Failed(_))) {
+            if loaded.is_none() && now.saturating_sub(job.started) < std::time::Duration::from_secs(10) && !matches!(server.get_load_state(job.handle.id()), Some(LoadState::Failed(_))) {
                 continue;
             }
             let job = self.downloads.remove(&id).unwrap();
@@ -218,7 +219,7 @@ impl Residency {
                 if m.positions == expected.positions && m.normals == expected.normals
                     && m.uv == expected.uv && m.indices == expected.indices {
                     self.http_ok += 1;
-                    expected
+                    ReferenceMesh { positions: m.positions.clone(), normals: m.normals.clone(), uv: m.uv.clone(), indices: m.indices.clone() }
                 } else {
                     self.http_fallback += 1;
                     expected
@@ -233,7 +234,7 @@ impl Residency {
         }
     }
 
-    fn dispatch(&mut self, state: &TerrainState, server: Option<&AssetServer>) {
+    fn dispatch(&mut self, state: &TerrainState, server: Option<&AssetServer>, now: std::time::Duration) {
         for &(id, _) in &self.wanted {
             if self.jobs.len() + self.ready.len() + self.downloads.len() >= self.settings.max_concurrent_loads {
                 break;
@@ -255,7 +256,7 @@ impl Residency {
                 && !state.options.show_hidden && e.desired_lod == 0
             {
                 let path = format!("world/prepared-v1/{}_{}/{}_{}.l2c", id.region[0], id.region[1], id.x, id.y);
-                self.downloads.insert(id, Download { generation: e.generation, lod: 0, handle: server.load(path) });
+                self.downloads.insert(id, Download { generation: e.generation, lod: 0, handle: server.load(path), started: now });
                 continue;
             }
             let normals = self.normals[region].clone();
@@ -364,6 +365,7 @@ pub(super) fn update(
     materials: Res<PatchMaterials>,
     server: Option<Res<AssetServer>>,
     prepared: Option<Res<Assets<PreparedChunk>>>,
+    time: Res<Time>,
 ) {
     let Ok(t) = cameras.single() else { return };
     runtime.frame += 1;
@@ -375,10 +377,10 @@ pub(super) fn update(
     );
     runtime.poll();
     if let (Some(server), Some(prepared)) = (&server, &prepared) {
-        runtime.poll_downloads(&state, server, prepared);
+        runtime.poll_downloads(&state, server, prepared, time.elapsed());
     }
     runtime.upload(&mut commands, &mut meshes, &materials);
-    runtime.dispatch(&state, server.as_deref());
+    runtime.dispatch(&state, server.as_deref(), time.elapsed());
 }
 
 #[cfg(test)]
