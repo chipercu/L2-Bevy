@@ -1,10 +1,18 @@
 import { AssetCache } from './asset-cache.mjs';
 let opening;
-const open = () => opening ??= AssetCache.open().catch(error => { opening = undefined; throw error; });
+
 self.onmessage = async ({data}) => {
   const {id, operation, path} = data;
   try {
-    const cache = await open();
+    if (operation === 'init') {
+      if (opening) throw Error('Already initialized');
+      opening = AssetCache.open(data.manifest);
+      await opening;
+      self.postMessage({id,status:true});
+      return;
+    }
+    if (!opening) throw Error('Worker not initialized');
+    const cache = await opening;
     if (operation === 'read') {
       const bytes = await cache.read(path);
       self.postMessage({id, bytes}, [bytes]);
