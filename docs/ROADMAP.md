@@ -23,3 +23,6 @@ M1 — автономный просмотр одного и нескольки�
 
 ## Уточнение M1–M7 (обязательное)
 M1.0 mobile WebGPU spike; M1.1 capabilities; M1.2 mobile reference terrain; M1.3 quadtree/HeightPyramid и memory budgets; M1.4 GPU CDLOD; M1.5 static LOD; M1.6 authentic vegetation + basic impostors; M1.7 mobile PBR; M1.8 adaptive quality/dynamic resolution; M1.9 Android/iOS acceptance. M2 animation budgets, M3 reconnect, M4 mass combat, M5 touch/UI/PWA, M6 advanced impostors/wind. См. MOBILE_RENDERING.md. Процедурное изменение оригинального мира вне scope.
+
+## Согласованное расширение перед M1.5
+M1.3.2 — единый Asset Manager: SHA-256, версионированный манифест, OPFS, интеграция AssetReader, квоты и обновления. M1.3.3 — Web Workers, планировщик, I/O и вычислительные задачи, адаптивные бюджеты. Полноценная shared-memory сборка WASM — отдельный эксперимент, не обязательное условие запуска.
