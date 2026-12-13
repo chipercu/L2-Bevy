@@ -15,3 +15,5 @@ Use Run Client for normal development; no separate Check is required. Stop befor
 Existing VITE_* environment variables, certificate location, public domain and ports are preserved. No certificates are stored in the repository. If the Windows PowerShell path differs, adjust the interpreter locally. The Shell Script plugin must recognize the shared XML configurations; if absent, enable it and reopen the project.
 
 Local acceptance: pull dev, select Check and run; select Run Client, verify browser and console, Stop, then Run Only and verify the port can be reused. Release and full Test are optional for ordinary edits. Windows/IDE execution has not yet been verified.
+
+Run Client, Check and Test automatically run cargo fmt --all before compilation; Test also retains the strict formatting check. Run Only does not modify sources. Formatting changes tracked files locally: review git diff before pulling or committing; do not discard unrelated edits. CI/release checks can still enforce formatting without modifying files.
