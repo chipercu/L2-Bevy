@@ -50,3 +50,22 @@ for (const asset of assets) {
 const contentVersion = hash(JSON.stringify({assets,packages}));
 await atomicWrite(path.join(output,'manifest.json'), JSON.stringify({schema:2,contentVersion,assets,packages},null,2)+'\n');
 console.log('Published', assets.length, 'assets; version', contentVersion);
+
+ // Optional release publication after building the client.
+if (process.argv.includes('--release')) {
+  const pkg = path.resolve(root,'../web/pkg');
+  const files = [];
+  for (const name of ['l2_bevy.js','l2_bevy_bg.wasm']) {
+    const bytes = await fs.readFile(path.join(pkg,name));
+    files.push({name,bytes:bytes.length,sha256:hash(bytes)});
+  }
+  const releaseVersion = hash(JSON.stringify({contentVersion,files}));
+  const releaseDir = path.join(output,'releases',releaseVersion);
+  for (const file of files) {
+    const bytes = await fs.readFile(path.join(pkg,file.name));
+    if (hash(bytes)!==file.sha256) throw Error('Client changed during publication');
+    await atomicWrite(path.join(releaseDir,file.name),bytes);
+  }
+  await atomicWrite(path.join(output,'release.json'),JSON.stringify({schema:1,releaseVersion,contentVersion,files},null,2)+'\n');
+  console.log('Published client release',releaseVersion);
+}
