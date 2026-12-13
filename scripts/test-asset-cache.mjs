@@ -186,3 +186,38 @@ test('bootstrap deadline includes response body',async()=>{
   })}),/Manifest HTTP timeout/);
   assert.deepEqual(await readHttp('/manifest',{json:true,fetcher:async()=>new Response('{"ok":true}')}),{ok:true});
 });
+
+import {tryExclusiveStorage,storageLockName} from '../web/asset-session.mjs';
+import {scanInventory} from '../web/asset-inventory.mjs';
+test('maintenance gate refuses unavailable and busy locks',async()=>{
+  let calls=0;
+  const task=async()=>++calls;
+  assert.deepEqual(await tryExclusiveStorage(task,null),{state:'unsupported'});
+  const locks={request:async(name,options,callback)=>{
+    assert.equal(name,storageLockName);
+    assert.deepEqual(options,{mode:'exclusive',ifAvailable:true});
+    return callback(null);
+  }};
+  assert.deepEqual(await tryExclusiveStorage(task,locks),{state:'busy'});
+  assert.equal(calls,0);
+  locks.request=async(name,options,callback)=>callback({name});
+  assert.deepEqual(await tryExclusiveStorage(task,locks),{state:'completed',result:1});
+});
+test('inventory excludes retained hashes and ignores metadata',async()=>{
+  const retained=record.sha256, outside='f'.repeat(64);
+  const file=size=>({kind:'file',getFile:async()=>({size})});
+  const root={getDirectoryHandle:async name=>({async *entries(){
+    if(name==='l2-assets-v1') {
+      yield [retained,file(5)];
+      yield [outside,file(9)];
+      yield ['manifest.json',file(100)];
+    }
+  }})};
+  const result=await scanInventory(root,{assets:new Set([retained]),engine:new Set()});
+  assert.equal(result.complete,true);
+  assert.equal(result.assets.files,2);
+  assert.equal(result.assets.bytes,14);
+  assert.equal(result.assets.outsideReleaseFiles,1);
+  assert.equal(result.assets.outsideReleaseBytes,9);
+  assert.equal(result.engine.files,0);
+});
