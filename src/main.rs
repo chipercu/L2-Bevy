@@ -224,7 +224,7 @@ fn setup(
         fields: Arc::new(fields),
         options,
         colors: false,
-        ordered: false,
+        ordered: true,
         visible: !cfg!(target_arch = "wasm32"),
         borders: false,
         stitch: true,
@@ -467,6 +467,7 @@ fn hud(
             "false"
         },
     );
+    editor::publish("blend", if state.ordered { "ordered" } else { "normalized" });
     editor::publish("lod", if state.adaptive_lod { "true" } else { "false" });
     editor::publish("streaming", &patches.report());
     editor::publish("status", &bench.status());
