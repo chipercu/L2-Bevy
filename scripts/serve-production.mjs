@@ -10,7 +10,11 @@ if(process.argv.length!==3) throw Error('Usage: node scripts/serve-production.mj
 const root=await fs.realpath(process.argv[2]);
 const project=await fs.realpath(fileURLToPath(new URL('../',import.meta.url)));
 if(inside(project,root)||inside(root,project)) throw Error('Production root must be isolated');
-await fs.access(path.join(root,'assets/distribution/release.signed.json'));
+const ready=JSON.parse(await fs.readFile(path.join(root,'.production-ready'),'utf8'));
+const envelope=JSON.parse(await fs.readFile(path.join(root,'assets/distribution/release.signed.json'),'utf8'));
+if(ready.schema!==1||!/^[0-9a-f]{64}$/.test(ready.releaseVersion)||JSON.parse(envelope.payload).releaseVersion!==ready.releaseVersion) throw Error('Incomplete production stage');
+const port=Number(process.env.L2_PRODUCTION_PORT??8032);
+if(!Number.isInteger(port)||port<0||port>65535) throw Error('Invalid production port');
 const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.wasm':'application/wasm','.json':'application/json; charset=utf-8','.svg':'image/svg+xml'};
 const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHeaderSize:16384},async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
@@ -37,4 +41,4 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
   }catch{if(!res.headersSent&&!res.destroyed)end(404);else res.destroy();}
 });
 server.setTimeout(30000,socket=>socket.destroy());
-server.listen(8032,'127.0.0.1',()=>console.log('Production backend: http://127.0.0.1:8032 (TLS reverse proxy required)'));
+server.listen(port,'127.0.0.1',()=>console.log('Production backend: http://127.0.0.1:'+server.address().port+' (TLS reverse proxy required)'));
