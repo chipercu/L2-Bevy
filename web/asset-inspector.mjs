@@ -46,14 +46,15 @@ export function assetInspector(panel) {
   };
   preview.onclick=async()=>{
     preview.disabled=true;scan.disabled=true;
-    inventoryOutput.textContent='Analyzing current published release…';
+    inventoryOutput.textContent='Analyzing retained published releases…';
     try {
       maintenance=await previewMaintenance();
       const {assets,engine,complete}=maintenance.inventory;
       inventoryOutput.textContent=[
         'Published content: '+maintenance.contentVersion,
-        'Outside release assets: '+assets.outsideReleaseFiles+' · '+mib(assets.outsideReleaseBytes),
-        'Outside release engine: '+engine.outsideReleaseFiles+' · '+mib(engine.outsideReleaseBytes),
+        'Previous content: '+(maintenance.previousContentVersion??'none'),
+        'Outside retained releases — assets: '+assets.outsideReleaseFiles+' · '+mib(assets.outsideReleaseBytes),
+        'Outside retained releases — engine: '+engine.outsideReleaseFiles+' · '+mib(engine.outsideReleaseBytes),
         'Scan complete: '+complete,
         'Advisory only: older or active sessions may still need these files. Nothing deleted.'
       ].join('\n');
