@@ -19,8 +19,8 @@ export async function resolveRelease(contentVersion) {
   return validateRelease(await readHttp('/assets/distribution/release.json',{kind:'Release',json:true}),contentVersion);
 }
 
-export async function openRelease({includePrevious=false}={}) {
-  const release=await readHttp('/assets/distribution/release.json',{kind:'Release',json:true});
+export async function openRelease({includePrevious=false,fetcher=globalThis.fetch.bind(globalThis)}={}) {
+  const release=await readHttp('/assets/distribution/release.json',{kind:'Release',json:true,fetcher});
   if (release.schema!==2) throw Error('Republish client release with --release');
   const snapshot=await validateManifest(release.manifest);
   const engineUrl=await validateRelease(release,snapshot.version);
