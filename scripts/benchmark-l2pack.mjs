@@ -3,7 +3,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {validateManifest} from '../web/asset-manifest.mjs';
 import {validatePackIndex} from '../web/l2pack-index.mjs';
-export async function benchmark(manifest,transport){
+export async function benchmark(manifest,transport,previousManifest=null){
  const snapshot=await validateManifest(manifest);
  const {index,packages}=snapshot;
  transport=validatePackIndex(transport,snapshot);
@@ -29,17 +29,22 @@ export async function benchmark(manifest,transport){
    }
    return {name,missing:missing.length,blobRequests:missing.length,blobBytes,packRequests,packBytes,extraBytes:packBytes-blobBytes,clientRequests,clientBytes,clientExtraBytes:clientBytes-blobBytes};
  }
+ const previous=previousManifest?await validateManifest(previousManifest):null;
+ const previousRequired=previous?new Set(previous.packages
+   ?previous.packages.filter(p=>p.required).flatMap(p=>p.paths.map(n=>previous.index.get(n).sha256))
+   :[...previous.index.values()].filter(r=>!r.path.startsWith('world/prepared-v1/')).map(r=>r.sha256)):null;
  return {schema:1,contentVersion:manifest.contentVersion,model:'whole-pack fetch, no eviction, no retries, per-scenario deduplication; client fields model sequential OPFS installation of required-only packs, lazy reads use blobs',scenarios:[
  scenario('cold-full',all,new Set()),
  scenario('cold-launcher',required,new Set(),true),
  scenario('warm-full',all,new Set(all)),
  scenario('half-cached',all,new Set(all.filter((_,i)=>i%2===0))),
  scenario('sparse-streaming',all.filter((_,i)=>i%10===0),new Set()),
- scenario('partial-launcher',required,new Set(required.filter((_,i)=>i%2===0)),true)
+ scenario('partial-launcher',required,new Set(required.filter((_,i)=>i%2===0)),true),
+ ...(previousRequired?[scenario('release-update-launcher',required,previousRequired,true)]:[])
  ]};
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- if(process.argv.length!==4)throw Error('Usage: node scripts/benchmark-l2pack.mjs manifest.json transport.experimental.json');
- const [manifest,transport]=await Promise.all(process.argv.slice(2).map(async p=>JSON.parse(await fs.readFile(p,'utf8'))));
- console.log(JSON.stringify(await benchmark(manifest,transport),null,2));
+ if(![4,5].includes(process.argv.length))throw Error('Usage: node scripts/benchmark-l2pack.mjs manifest.json transport.experimental.json [previous-manifest.json]');
+ const [manifest,transport,previousManifest]=await Promise.all(process.argv.slice(2).map(async p=>JSON.parse(await fs.readFile(p,'utf8'))));
+ console.log(JSON.stringify(await benchmark(manifest,transport,previousManifest),null,2));
 }
