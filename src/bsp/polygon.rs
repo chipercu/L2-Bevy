@@ -25,6 +25,12 @@ pub enum PolygonSplit {
 }
 
 impl Polygon {
+    /// Reverse solid orientation without changing the source texture basis.
+    pub fn flip(&mut self) {
+        self.vertices.reverse();
+        self.surface.normal = self.surface.normal.map(|x| -x);
+    }
+
     /// Conservative validation of a strictly convex, ordered planar polygon.
     pub fn validate_convex(&self, epsilon: f64) -> bool {
         let v = &self.vertices;
