@@ -1,10 +1,10 @@
-import {readInventory} from './asset-inventory.mjs';
+import {readInventory,previewMaintenance} from './asset-inventory.mjs';
 import {storageStatus,requestPersistence} from './asset-capabilities.mjs';
 export function assetInspector(panel) {
-  panel.innerHTML='<h3>Asset Manager</h3><div class="buttons"><button>Refresh</button><button disabled>Export JSON</button><button>Scan storage</button><button>Request persistence</button></div><pre></pre><pre data-inventory></pre><small>Session counters; storage usage covers the entire origin. Engine traffic is not included.</small>';
-  const [refresh,save,scan,persist]=panel.querySelectorAll('button');
+  panel.innerHTML='<h3>Asset Manager</h3><div class="buttons"><button>Refresh</button><button disabled>Export JSON</button><button>Scan storage</button><button>Request persistence</button><button>Cleanup preview</button></div><pre></pre><pre data-inventory></pre><small>Session counters; storage usage covers the entire origin. Engine traffic is not included.</small>';
+  const [refresh,save,scan,persist,preview]=panel.querySelectorAll('button');
   const output=panel.querySelector('pre');
-  let report,busy=false,inventory=null;
+  let report,busy=false,inventory=null,maintenance=null;
   const inventoryOutput=panel.querySelector('[data-inventory]');
   const mib=n=>Number.isFinite(n)?(n/1048576).toFixed(2)+' MiB':'—';
   async function update() {
@@ -14,7 +14,7 @@ export function assetInspector(panel) {
       const manager=globalThis.l2AssetManager;
       const status=manager?await manager.status():null;
       const storage=await storageStatus();
-      report={schema:1,timestamp:new Date().toISOString(),status,storage,inventory};
+      report={schema:1,timestamp:new Date().toISOString(),status,storage,inventory,maintenance};
       const requests=status?status.hits+status.misses:0;
       output.textContent=[
         'Mode: '+(status?.mode??'disabled')+' · storage session lock: '+(status?.storageProtected??'—'),
@@ -32,7 +32,7 @@ export function assetInspector(panel) {
     } finally {busy=false;refresh.disabled=false;}
   }
   scan.onclick=async()=>{
-    scan.disabled=true;
+    scan.disabled=true;preview.disabled=true;
     inventoryOutput.textContent='Scanning…';
     try {
       inventory=await readInventory();
@@ -42,7 +42,23 @@ export function assetInspector(panel) {
         'Scan complete: '+inventory.complete+' · sizes only, not integrity verified'
       ].join('\n');
     } catch(error){inventory=null;inventoryOutput.textContent='Scan failed: '+error.message;}
-    finally {scan.disabled=false;if(report)report.inventory=inventory;}
+    finally {scan.disabled=false;preview.disabled=false;if(report)report.inventory=inventory;}
+  };
+  preview.onclick=async()=>{
+    preview.disabled=true;scan.disabled=true;
+    inventoryOutput.textContent='Analyzing current published release…';
+    try {
+      maintenance=await previewMaintenance();
+      const {assets,engine,complete}=maintenance.inventory;
+      inventoryOutput.textContent=[
+        'Published content: '+maintenance.contentVersion,
+        'Outside release assets: '+assets.outsideReleaseFiles+' · '+mib(assets.outsideReleaseBytes),
+        'Outside release engine: '+engine.outsideReleaseFiles+' · '+mib(engine.outsideReleaseBytes),
+        'Scan complete: '+complete,
+        'Advisory only: older or active sessions may still need these files. Nothing deleted.'
+      ].join('\n');
+    } catch(error){maintenance=null;inventoryOutput.textContent='Preview failed: '+error.message;}
+    finally {preview.disabled=false;scan.disabled=false;if(report)report.maintenance=maintenance;}
   };
   persist.onclick=async()=>{
     persist.disabled=true;
