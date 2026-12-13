@@ -21,3 +21,33 @@ pub fn prepare_solid_meshes(polygons:&[Polygon],epsilon:f64,weld:Option<f64>,bud
  if !super::csg::validate_closed_edges(&repaired,epsilon){return Err("open or invalid boundary");}
  repaired.iter().map(|p|boundary_mesh(p,epsilon).ok_or("mesh conversion failed")).collect()
 }
+
+/// Renderer-neutral buffers; UVs still use source texture units.
+#[derive(Default)]
+pub struct RenderBuffers{
+ pub positions:Vec<[f32;3]>,
+ pub normals:Vec<[f32;3]>,
+ pub uv:Vec<[f32;2]>,
+ pub indices:Vec<u32>,
+}
+pub fn render_buffers(polygons:&[Polygon],epsilon:f64)->Result<std::collections::BTreeMap<i32,RenderBuffers>, &'static str>{
+ let mut groups=std::collections::BTreeMap::<i32,RenderBuffers>::new();
+ for p in polygons{
+ let m=boundary_mesh(p,epsilon).ok_or("invalid mesh")?;
+ let n=p.surface.normal;
+ let len=n[0].hypot(n[1]).hypot(n[2]);
+ if !len.is_finite() || len==0.{return Err("invalid normal");}
+ let normal=n.map(|x|(x/len) as f32);
+ let g=groups.entry(m.material_ref).or_default();
+ let base=u32::try_from(g.positions.len()).map_err(|_|"index overflow")?;
+ let count=u32::try_from(m.positions.len()).map_err(|_|"index overflow")?;
+ base.checked_add(count).ok_or("index overflow")?;
+ for (v,uv) in m.positions.into_iter().zip(m.uv){
+ let v=v.map(|x|x as f32);let uv=uv.map(|x|x as f32);
+ if !v.iter().chain(&uv).all(|x|x.is_finite()){return Err("render attribute overflow");}
+ g.positions.push(v);g.normals.push(normal);g.uv.push(uv);
+ }
+ for t in m.triangles{g.indices.extend(t.map(|i|base+i));}
+ }
+ Ok(groups)
+}
