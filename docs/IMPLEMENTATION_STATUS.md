@@ -15,3 +15,6 @@ Archive audited; Cargo.lock pins Bevy 0.19.1 and wasm-bindgen 0.2.130. Existing 
 
 ## Обновление требований — 2.1
 Документация дополнена Original World Visual Fidelity и Mobile-First WebGPU. Код не изменён; новые задачи не выполнены. Блокеры: исходные vegetation layers/placements, real v2 fixture, семантика геометрии, Rust build, реальные мобильные устройства и замеры. Следующий шаг прежний: проверить decoder/tests, затем CoordinateMapper и AssetLoader.
+
+## M1.2.6
+Coordinate orientation patch implemented; legacy LH camera is evidence for UE(X,Y,Z) -> Bevy(X,Z,Y). Original assets unchanged. Rust/WASM and visual checks pending on Windows. Legacy EdgeTurn polarity differs from current reference; deliberately unchanged pending independent verification. IntelliJ launch configurations confirmed working by owner.
