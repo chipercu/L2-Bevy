@@ -9,6 +9,10 @@ on:
       - 'scripts/serve.mjs'
       - 'scripts/static-security.mjs'
       - 'scripts/release-signature.mjs'
+      - 'scripts/production-*.mjs'
+      - 'scripts/stage-production.mjs'
+      - 'scripts/serve-production.mjs'
+      - 'scripts/test-production.mjs'
       - '.github/workflows/asset-tests.yml'
   workflow_dispatch:
 permissions:
@@ -23,4 +27,6 @@ jobs:
         with:
           node-version: '22'
       - run: node --check scripts/serve.mjs
+      - run: node --check scripts/stage-production.mjs
+      - run: node --check scripts/serve-production.mjs
       - run: node --test scripts/test-asset-cache.mjs
