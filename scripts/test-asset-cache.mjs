@@ -63,3 +63,19 @@ test('version changes reuse unchanged blobs and isolate old snapshots',async()=>
   assert.equal(calls,3);
   assert.equal(fresh.stats.storageErrors,1);
 });
+
+import {AssetScheduler} from '../web/asset-scheduler.mjs';
+test('scheduler waits for byte budget and admits oversized jobs alone',async()=>{
+  const scheduler=new AssetScheduler({concurrency:2,budget:10});
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const first=scheduler.run(8,()=>gate);
+  const second=scheduler.run(8,()=>2);
+  const third=scheduler.run(20,()=>3);
+  assert.equal(scheduler.status().active,1);
+  assert.equal(scheduler.status().queued,2);
+  release(1);
+  assert.deepEqual(await Promise.all([first,second,third]),[1,2,3]);
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(scheduler.status().activeBytes,0);
+});
