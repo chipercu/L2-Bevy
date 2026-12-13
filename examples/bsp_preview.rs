@@ -6,17 +6,47 @@ fn cuboid(lo:[f64;3],hi:[f64;3],id:i32)->Vec<Polygon>{
  let faces=[([0,3,2,1],[0.,0.,-1.]),([4,5,6,7],[0.,0.,1.]),([0,1,5,4],[0.,-1.,0.]),([3,7,6,2],[0.,1.,0.]),([0,4,7,3],[-1.,0.,0.]),([1,2,6,5],[1.,0.,0.])];
  faces.into_iter().enumerate().map(|(i,(ids,normal))|Polygon{vertices:ids.map(|j|v[j]).to_vec(),surface:Surface{brush_ref:id,polygon_index:i as u32,material_ref:-id,flags:0,base:[0.;3],normal,texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}).collect()
 }
-fn setup(mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
+#[derive(Resource)]
+struct Preview { offset:f64 }
+#[derive(Component)]
+struct PreviewMesh;
+fn build(offset:f64)->Result<Vec<(i32,Mesh)>, &'static str>{
  let wall=cuboid([-4.,0.,-0.5],[4.,4.,0.5],1);
- let door=cuboid([-1.,-1.,-1.],[1.,2.5,1.],2);
- let cut=boolean(wall,door,Operation::Subtract,1e-8,100000).expect("CSG wall");
- let repaired=subdivide_edges(&cut,100000).expect("repair");
- assert!(l2_bevy::bsp::csg::validate_closed_edges(&repaired,1e-8));
- for (id,b) in render_buffers(&repaired,1e-8).expect("buffers"){
+ let door=cuboid([-1.+offset,-1.,-1.],[1.+offset,2.5,1.],2);
+ let cut=boolean(wall,door,Operation::Subtract,1e-8,100000)?;
+ let repaired=subdivide_edges(&cut,100000)?;
+ if !l2_bevy::bsp::csg::validate_closed_edges(&repaired,1e-8){return Err("open boundary");}
+ render_buffers(&repaired,1e-8)?.into_iter().map(|(id,b)|Ok((id,to_bevy_mesh(b,[1.,1.])?))).collect()
+}
+fn spawn_meshes(commands:&mut Commands,meshes:&mut Assets<Mesh>,materials:&mut Assets<StandardMaterial>,built:Vec<(i32,Mesh)>){
+ for (id,m) in built{
  let color=if id == -1 {Color::srgb(0.65,0.68,0.72)}else{Color::srgb(0.85,0.48,0.2)};
- commands.spawn((Mesh3d(meshes.add(to_bevy_mesh(b,[1.,1.]).expect("mesh"))),MeshMaterial3d(materials.add(StandardMaterial{base_color:color,..default()}))));
+ commands.spawn((PreviewMesh,Mesh3d(meshes.add(m)),MeshMaterial3d(materials.add(StandardMaterial{base_color:color,..default()}))));
  }
+}
+fn setup(mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
+ spawn_meshes(&mut commands,&mut meshes,&mut materials,build(0.).expect("initial BSP"));
+ commands.insert_resource(Preview{offset:0.});
  commands.spawn((Camera3d::default(),Transform::from_xyz(8.,6.,12.).looking_at(Vec3::new(0.,2.,0.),Vec3::Y)));
  commands.spawn((DirectionalLight{illuminance:12000.,..default()},Transform::from_xyz(4.,8.,6.).looking_at(Vec3::ZERO,Vec3::Y)));
 }
-fn main(){App::new().add_plugins(DefaultPlugins).add_systems(Startup,setup).run();}
+fn edit(mut commands:Commands,keys:Res<ButtonInput<KeyCode>>,mut state:ResMut<Preview>,old:Query<Entity,With<PreviewMesh>>,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
+ let delta=if keys.just_pressed(KeyCode::ArrowLeft){-0.5}else if keys.just_pressed(KeyCode::ArrowRight){0.5}else{return;};
+ let next=(state.offset+delta).clamp(-2.5,2.5);
+ if next==state.offset{return;}
+ match build(next){
+ Ok(built)=>{
+ for entity in &old{commands.entity(entity).despawn();}
+ spawn_meshes(&mut commands,&mut meshes,&mut materials,built);
+ state.offset=next;
+ }
+ Err(e)=>warn!("BSP rebuild rejected: {e}"),
+ }
+}
+fn main(){App::new().add_plugins(DefaultPlugins).add_systems(Startup,setup).add_systems(Update,edit).run();}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]
+ fn doorway_positions(){for i in -5..=5{assert!(build(i as f64*0.5).is_ok(),"offset {i}");}}
+}
