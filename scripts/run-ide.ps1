@@ -20,6 +20,11 @@ try {
     foreach ($cert in @('certificate.key','certificate.crt','certificate_ca.crt')) {
         if (!(Test-Path -LiteralPath (Join-Path $sslDir $cert) -PathType Leaf)) { throw "Missing TLS file: $cert in $sslDir" }
     }
+    Write-Host '[l2-bevy] Check JavaScript syntax'
+    foreach ($module in (Get-ChildItem -Path web,scripts -Filter *.mjs -File -Recurse)) {
+        & $node --check $module.FullName
+        if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $($module.FullName)" }
+    }
     if (!$Only) {
         Write-Host "[l2-bevy] Format Rust sources"
         cargo fmt --all
