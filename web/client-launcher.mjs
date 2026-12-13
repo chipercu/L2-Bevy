@@ -97,8 +97,18 @@ export async function launchInstaller(release) {
   });
   const drawer=get('drawer');
   panel.dataset.page='home';
-  const events=[];
-  function logEvent(message){events.unshift({message,time:new Date().toLocaleTimeString('ru-RU')});}
+  const eventKey='l2-launcher-events-v1';
+  let events=[];
+  try {const saved=JSON.parse(localStorage.getItem(eventKey)||'[]');if(Array.isArray(saved))events=saved.filter(e=>typeof e?.message==='string'&&typeof e?.time==='string').slice(0,50);} catch {}
+  function renderEvents(){
+    get('events').replaceChildren();
+    for(const event of events){const p=document.createElement('p');p.textContent=event.time+' · '+event.message;get('events').append(p);}
+  }
+  function logEvent(message){
+    events.unshift({message,time:new Date().toLocaleString('ru-RU')});events=events.slice(0,50);
+    try {localStorage.setItem(eventKey,JSON.stringify(events));} catch {}
+    if(panel.dataset.page==='events')renderEvents();
+  }
   logEvent('Игровой центр открыт');
   function selectPage(page){
     panel.dataset.page=page;
@@ -110,7 +120,7 @@ export async function launchInstaller(release) {
     selectPage(page);
     get('events').replaceChildren();
     if(page==='downloads')return;
-    if(page==='events'){get('drawer-title').textContent='События';get('drawer-text').textContent='История текущего сеанса';for(const event of events){const p=document.createElement('p');p.textContent=event.time+' · '+event.message;get('events').append(p);}drawer.hidden=false;return;}
+    if(page==='events'){get('drawer-title').textContent='События';get('drawer-text').textContent='Последние события клиента';renderEvents();drawer.hidden=false;return;}
     if(page==='home')return;
     get('drawer-title').textContent=page==='settings'?'Настройки клиента':'Помощь';
     get('drawer-text').textContent=page==='settings'?'Игровые настройки появятся здесь после подключения системы настроек клиента.':'При ошибке установки повторите попытку. Сохранённые ресурсы будут проверены повторно.';
@@ -173,10 +183,11 @@ export async function launchInstaller(release) {
       for (const record of release.files) {
         await waitForTransfer();
         status.textContent='Подготовка движка…';
-        buffers.push(await installEngineFile(record,new URL(record.name,new URL(release.engineUrl,location.href)),directory));
+        const bytes=await installEngineFile(record,new URL(record.name,new URL(release.engineUrl,location.href)),directory);
+        if(record.name==='l2_bevy_bg.wasm')buffers[1]=bytes;
         done+=record.bytes; engineProgress.value+=record.bytes; updateProgress();
       }
-      engine={js:buffers[0],wasm:buffers[1]};
+      engine={wasm:buffers[1]};
     }
     await waitForTransfer();
     transfer.disabled=true;
@@ -199,6 +210,8 @@ export async function launchInstaller(release) {
     logEvent('Ошибка подготовки клиента');
     panel.dataset.state='error';
     get('phase').textContent='Требуется повторная попытка';
+    selectPage('downloads');
+    drawer.hidden=true;
     status.textContent='Не удалось подготовить клиент. Повторите попытку.';
     details.textContent=String(error.message);
     button.textContent='Повторить';
