@@ -8,6 +8,19 @@ import {inside} from './static-security.mjs';
 import {fileURLToPath} from 'node:url';
 import {verifyProductionStage,sameFileStat} from './verify-production-stage.mjs';
 if(process.argv.length!==4) throw Error('Usage: node scripts/serve-production.mjs <external-state-directory> <public-key.der>');
+// IDE-owned processes must not outlive their launching PowerShell.
+const ownerPid=process.env.L2_BACKEND_OWNER_PID;
+if(ownerPid!==undefined){
+  const pid=Number(ownerPid);
+  if(!Number.isSafeInteger(pid)||pid<=0||pid!==process.ppid)throw Error('Invalid backend owner PID');
+  const checkOwner=()=>{
+    try{process.kill(pid,0);}catch(error){
+      if(error.code==='ESRCH'){console.error('Production owner exited');process.exit(0);}
+    }
+  };
+  checkOwner();
+  setInterval(checkOwner,1000).unref();
+}
 const state=await fs.realpath(process.argv[2]);
 const project=await fs.realpath(fileURLToPath(new URL('../',import.meta.url)));
 const key=await fs.readFile(process.argv[3]);
@@ -160,4 +173,9 @@ const refreshTimer=setInterval(()=>void refresh(),1000);
 refreshTimer.unref();
 server.once('close',()=>clearInterval(refreshTimer));
 server.setTimeout(30000,socket=>socket.destroy());
+server.on('error',error=>{
+  console.error(error.code==='EADDRINUSE'?'Production port already occupied; inspect the existing listener before stopping it':error.message);
+  process.exitCode=1;
+  clearInterval(refreshTimer);
+});
 server.listen(port,'127.0.0.1',()=>console.log('Production backend: http://127.0.0.1:'+server.address().port+' (TLS reverse proxy required)'));

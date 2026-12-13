@@ -67,6 +67,7 @@ try {
     }
     # Backend receives only public-key configuration, not the signing-key path.
     Remove-Item Env:L2_RELEASE_SIGNING_KEY
+    $env:L2_BACKEND_OWNER_PID = [string]$PID
     $backend = Start-Process -FilePath 'node' -ArgumentList @('scripts/serve-production.mjs',('"' + $env:L2_PRODUCTION_STATE + '"'),('"' + $env:L2_RELEASE_PUBLIC_KEY + '"')) -NoNewWindow -PassThru
     try {
         $ready = $false
@@ -74,7 +75,7 @@ try {
             if ($backend.HasExited) { throw 'Production backend exited' }
             try {
                 $response = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2
-                if ($response.Headers['X-L2-Release-Sequence'] -eq $env:L2_RELEASE_SEQUENCE) { $ready = $true; break }
+                if ($response.Headers['X-L2-Backend-Identity'] -eq $identity -and $response.Headers['X-L2-Release-Sequence'] -eq $env:L2_RELEASE_SEQUENCE) { $ready = $true; break }
             } catch {}
             Start-Sleep -Seconds 1
         }
