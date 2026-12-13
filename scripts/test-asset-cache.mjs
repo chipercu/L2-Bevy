@@ -94,3 +94,24 @@ test('schema 2 binds package policy to version and validates coverage',async()=>
   await assert.rejects(validateManifest(await v2([packages[0]])));
   await assert.rejects(validateManifest(await v2([packages[0],{...packages[1],paths:[record.path,streamed.path]}])));
 });
+
+test('installation receipt requires all mandatory blobs to be verified',async()=>{
+  const snapshot=await validateManifest(await manifest([record]));
+  const files=new Map();
+  const directory={
+    async getDirectoryHandle(){return this;},
+    async getFileHandle(key,options){
+      if (!files.has(key) && !options?.create) throw Object.assign(Error('missing'),{name:'NotFoundError'});
+      return {async getFile(){return new Blob([files.get(key)]);},async createWritable(){
+        let staged;return {async write(data){staged=data;},async close(){files.set(key,staged);},async abort(){}};
+      }};
+    }
+  };
+  const cache=new AssetCache(snapshot,directory,async()=>new Response(bytes));
+  await assert.rejects(cache.finishInstallation(),/not been verified/);
+  await cache.installOne(record.path);
+  assert.equal(await cache.finishInstallation(),true);
+  const receipt=JSON.parse(files.get(snapshot.version+'.json'));
+  assert.equal(receipt.version,snapshot.version);
+  assert.equal(receipt.assets,1);
+});
