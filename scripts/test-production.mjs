@@ -243,18 +243,18 @@ test('production HTTP boundary',async()=>{
       const stopped=once(child,'exit');
       child.kill();
       await stopped;
-      await assert.rejects(exec(process.execPath,[script,state,keyPath]),/Accepted release rollback detected/);
+      await assert.rejects(exec(process.execPath,[script,state,keyPath],{timeout:10000}),/Accepted release rollback detected/);
       assert.deepEqual(JSON.parse(await fs.readFile(floorPath,'utf8')),floor);
       await select({...active,sequence:3,releaseVersion:thirdVersion,stage:await fs.realpath(third)});
       for(const invalid of [null,{...floor,sequence:0},{...floor,releaseVersion:'00'.repeat(32)}]){
         await fs.writeFile(floorPath,JSON.stringify(invalid));
-        await assert.rejects(exec(process.execPath,[script,state,keyPath]),/Invalid accepted release state|Accepted release rollback detected/);
+        await assert.rejects(exec(process.execPath,[script,state,keyPath],{timeout:10000}),/Invalid accepted release state|Accepted release rollback detected/);
       }
       await fs.writeFile(floorPath,JSON.stringify(floor));
     }finally{await fs.rm(third,{recursive:true,force:true});}
 
   }finally{
-    if(child&&child.exitCode===null){const exited=once(child,'exit');child.kill();await exited;}
+    if(child&&child.exitCode===null&&child.signalCode===null){const exited=once(child,'exit');child.kill();await exited;}
     await fs.rm(root,{recursive:true,force:true});
     await fs.rm(state,{recursive:true,force:true});
     await fs.rm(next,{recursive:true,force:true});
