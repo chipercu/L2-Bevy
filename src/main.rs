@@ -1,4 +1,4 @@
-//! M1.2.5 diagnostic viewer; source heightfields remain unchanged.
+//! M1.2.6 diagnostic viewer; source heightfields remain unchanged.
 use bevy::{
     asset::{AssetLoader, LoadContext, LoadState, RenderAssetUsages, io::Reader},
     camera_controller::free_camera::{FreeCamera, FreeCameraPlugin},
@@ -59,14 +59,14 @@ struct Hud;
 #[derive(Component)]
 struct Seam;
 fn camera_start() -> Transform {
-    Transform::from_xyz(260., 240., 220.).looking_at(Vec3::new(0., 0., -150.), Vec3::Y)
+    Transform::from_xyz(260., 240., -220.).looking_at(Vec3::new(0., 0., 150.), Vec3::Y)
 }
 fn main() {
     App::new()
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "l2-bevy M1.2.5".into(),
+                    title: "l2-bevy M1.2.6".into(),
                     fit_canvas_to_parent: true,
                     prevent_default_event_handling: true,
                     ..default()
@@ -207,8 +207,8 @@ fn setup(
         seam_data,
     });
     for (pos, lux) in [
-        (Vec3::new(12., 28., 8.), 10000.),
-        (Vec3::new(-15., 20., -12.), 2000.),
+        (Vec3::new(12., 28., -8.), 10000.),
+        (Vec3::new(-15., 20., 12.), 2000.),
     ] {
         commands.spawn((
             DirectionalLight {
@@ -382,7 +382,7 @@ fn hud(
             Visibility::Hidden
         };
         **text = format!(
-            "M1.2.5 | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
+            "M1.2.6 | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
             if state.ordered {
                 "ordered (hypothesis)"
             } else {
@@ -395,7 +395,7 @@ fn hud(
             p.y,
             p.z,
             p.x as f64 * 100. + REFERENCE_ORIGIN[0],
-            -p.z as f64 * 100. + REFERENCE_ORIGIN[1],
+            p.z as f64 * 100. + REFERENCE_ORIGIN[1],
             p.y as f64 * 100.,
             height,
             state.seam_data.as_ref().map_or(0, |m| m.indices.len() / 3),
