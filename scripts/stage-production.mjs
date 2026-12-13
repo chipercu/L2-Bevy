@@ -1,0 +1,58 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
+import {productionPath,productionBootstrapFiles} from './production-policy.mjs';
+import {inside} from './static-security.mjs';
+import {verifySignedRelease} from '../web/release-signature.mjs';
+import {validateReleaseFreshness} from '../web/release-freshness.mjs';
+import {validateManifest} from '../web/asset-manifest.mjs';
+import {validateRelease} from '../web/client-release.mjs';
+const project=await fs.realpath(fileURLToPath(new URL('../',import.meta.url)));
+if(process.argv.length!==4) throw Error('Usage: node scripts/stage-production.mjs <public-key.der> <new-external-directory>');
+const key=await fs.readFile(process.argv[2]);
+const requested=path.resolve(process.argv[3]);
+const parent=await fs.realpath(path.dirname(requested));
+const dest=path.join(parent,path.basename(requested));
+if(inside(project,dest)||inside(dest,project)) throw Error('Stage directory must be separate from project');
+const distribution=path.join(project,'assets','distribution');
+const envelope=JSON.parse(await fs.readFile(path.join(distribution,'release.signed.json'),'utf8'));
+const release=await verifySignedRelease(envelope,key);
+validateReleaseFreshness(release);
+if(release.schema!==2) throw Error('Expected schema 2');
+const snapshot=await validateManifest(release.manifest);
+await validateRelease(release,snapshot.version);
+await fs.mkdir(dest); // refuse existing directory; never replace live deployment
+async function put(name,bytes){
+  if(productionPath('/'+name)!==name) throw Error('Forbidden production file: '+name);
+  const target=path.join(dest,name);
+  await fs.mkdir(path.dirname(target),{recursive:true});
+  await fs.writeFile(target,bytes,{flag:'wx'});
+}
+async function verified(name,record){
+  const source=await fs.realpath(path.join(project,name));
+  if(!inside(distribution,source)) throw Error('Distribution path escape');
+  const bytes=await fs.readFile(source);
+  if(bytes.length!==record.bytes||createHash('sha256').update(bytes).digest('hex')!==record.sha256) throw Error('Invalid distribution file: '+name);
+  await put(name,bytes);
+}
+try{
+  for(const name of productionBootstrapFiles){
+    const bytes=name==='release-trust.mjs'
+      ? Buffer.from('export const productionMode = true;\nexport const releaseTrustKey = Uint8Array.from(['+Array.from(key).join(',')+']);\n')
+      : await fs.readFile(path.join(project,'web',name));
+    await put(name,bytes);
+  }
+  const seen=new Set();
+  for(const record of release.manifest.assets){
+    if(seen.has(record.sha256)) continue;
+    await verified('assets/distribution/blobs/'+record.sha256.slice(0,2)+'/'+record.sha256,record);
+    seen.add(record.sha256);
+  }
+  for(const record of release.files) await verified('assets/distribution/releases/'+release.releaseVersion+'/'+record.name,record);
+  await put('assets/distribution/release.signed.json',Buffer.from(JSON.stringify(envelope)));
+  console.log('Staged verified release',release.releaseVersion,'in',dest);
+}catch(error){
+  console.error('Incomplete staging directory; do not deploy:',dest);
+  throw error;
+}
