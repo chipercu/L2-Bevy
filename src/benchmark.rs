@@ -38,8 +38,13 @@ impl Benchmark {
             format!(
                 "BENCHMARK RUNNING | {} | Mode {}/{}: {}\n[{}{}] {}% | {} | Esc: cancel",
                 if run.near { "N / seam" } else { "B / overview" },
-                run.mode + 1, MODES.len(), MODES[run.mode],
-                "#".repeat(filled), "-".repeat(20 - filled), percent, phase
+                run.mode + 1,
+                MODES.len(),
+                MODES[run.mode],
+                "#".repeat(filled),
+                "-".repeat(20 - filled),
+                percent,
+                phase
             )
         } else if self.status.is_empty() {
             "BENCHMARK READY | B: overview | N: seam".into()
@@ -127,7 +132,11 @@ pub fn update(
         }
         return;
     }
-    let Benchmark { run, report, status } = &mut *bench;
+    let Benchmark {
+        run,
+        report,
+        status,
+    } = &mut *bench;
     let current = run.as_mut().unwrap();
     let reason = if keys.just_pressed(KeyCode::Escape) {
         Some("cancelled by user")

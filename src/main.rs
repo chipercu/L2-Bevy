@@ -211,7 +211,12 @@ fn setup(
         materials.add(terrain_material::make(&server, 2)),
     );
     spawn_patches(&mut commands, &mut meshes, &fields, parts, &patch_materials);
-    spawn_seams(&mut commands, &mut meshes, seam_data.as_ref(), &patch_materials);
+    spawn_seams(
+        &mut commands,
+        &mut meshes,
+        seam_data.as_ref(),
+        &patch_materials,
+    );
     commands.insert_resource(patch_materials);
     commands.insert_resource(TerrainState {
         fields,
@@ -267,7 +272,8 @@ fn spawn_patches(
         for p in patches {
             let bounds = PatchBounds::from_mesh(&p.mesh);
             commands.spawn((
-                Region(i),                bounds,
+                Region(i),
+                bounds,
                 Mesh3d(meshes.add(render_mesh(p.mesh))),
                 MeshMaterial3d(materials.0[i].clone()),
                 Transform::default(),
@@ -300,13 +306,30 @@ fn patch_visibility(
     }
 }
 // The current viewer has two axis-aligned regions adjoining along Z.
-fn spawn_seams(commands: &mut Commands, meshes: &mut Assets<Mesh>, data: Option<&reference::ReferenceMesh>, materials: &PatchMaterials) {
-    let Some(data) = data else { return; };
+fn spawn_seams(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    data: Option<&reference::ReferenceMesh>,
+    materials: &PatchMaterials,
+) {
+    let Some(data) = data else {
+        return;
+    };
     let mut groups = std::collections::BTreeMap::new();
     for tri in data.indices.chunks_exact(3) {
-        let x = tri.iter().map(|&i| data.positions[i as usize][0]).fold(f32::INFINITY, f32::min);
+        let x = tri
+            .iter()
+            .map(|&i| data.positions[i as usize][0])
+            .fold(f32::INFINITY, f32::min);
         let key = ((x + 163.84 + 0.001) / 81.92).floor() as i32;
-        let part = groups.entry(key).or_insert_with(|| reference::ReferenceMesh { positions: vec![], normals: vec![], uv: vec![], indices: vec![] });
+        let part = groups
+            .entry(key)
+            .or_insert_with(|| reference::ReferenceMesh {
+                positions: vec![],
+                normals: vec![],
+                uv: vec![],
+                indices: vec![],
+            });
         for &i in tri {
             let i = i as usize;
             part.indices.push(part.positions.len() as u32);
@@ -317,29 +340,59 @@ fn spawn_seams(commands: &mut Commands, meshes: &mut Assets<Mesh>, data: Option<
     }
     for (_, part) in groups {
         let bounds = PatchBounds::from_mesh(&part);
-        commands.spawn((Seam, bounds, Mesh3d(meshes.add(render_mesh(part))), MeshMaterial3d(materials.1.clone()), Transform::default()));
+        commands.spawn((
+            Seam,
+            bounds,
+            Mesh3d(meshes.add(render_mesh(part))),
+            MeshMaterial3d(materials.1.clone()),
+            Transform::default(),
+        ));
     }
 }
-fn seam_visibility(state: Res<TerrainState>, regions: Query<(&Region, &PatchBounds, &Visibility), Without<Seam>>, mut seams: Query<(&PatchBounds, &mut Visibility), (With<Seam>, Without<Region>)>) {
+fn seam_visibility(
+    state: Res<TerrainState>,
+    regions: Query<(&Region, &PatchBounds, &Visibility), Without<Seam>>,
+    mut seams: Query<(&PatchBounds, &mut Visibility), (With<Seam>, Without<Region>)>,
+) {
     for (bounds, mut visibility) in &mut seams {
         let mut adjacent = [false; 2];
         for (region, patch, vis) in &regions {
-            if *vis != Visibility::Hidden && patch.min.x < bounds.max.x && patch.max.x > bounds.min.x
-                && patch.min.y <= bounds.max.y + 0.01 && patch.max.y >= bounds.min.y - 0.01 {
+            if *vis != Visibility::Hidden
+                && patch.min.x < bounds.max.x
+                && patch.max.x > bounds.min.x
+                && patch.min.y <= bounds.max.y + 0.01
+                && patch.max.y >= bounds.min.y - 0.01
+            {
                 adjacent[region.0] = true;
             }
         }
-        let next = if !state.distance_culling || adjacent.iter().all(|&v| v) { Visibility::Inherited } else { Visibility::Hidden };
-        if *visibility != next { *visibility = next; }
+        let next = if !state.distance_culling || adjacent.iter().all(|&v| v) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != next {
+            *visibility = next;
+        }
     }
 }
 fn editor_input(mut keys: ResMut<ButtonInput<KeyCode>>, mut previous: Local<Option<KeyCode>>) {
-    if let Some(key) = previous.take() { keys.release(key); }
+    if let Some(key) = previous.take() {
+        keys.release(key);
+    }
     let key = match editor::command().as_str() {
-        "overview" => KeyCode::KeyB, "seam" => KeyCode::KeyN, "cancel" => KeyCode::Escape,
-        "colors" => KeyCode::F3, "yaw" => KeyCode::F4, "holes" => KeyCode::F5,
-        "borders" => KeyCode::F6, "stitch" => KeyCode::F7, "reset" => KeyCode::F8,
-        "masks" => KeyCode::F9, "culling" => KeyCode::F10, "blend" => KeyCode::KeyO,
+        "overview" => KeyCode::KeyB,
+        "seam" => KeyCode::KeyN,
+        "cancel" => KeyCode::Escape,
+        "colors" => KeyCode::F3,
+        "yaw" => KeyCode::F4,
+        "holes" => KeyCode::F5,
+        "borders" => KeyCode::F6,
+        "stitch" => KeyCode::F7,
+        "reset" => KeyCode::F8,
+        "masks" => KeyCode::F9,
+        "culling" => KeyCode::F10,
+        "blend" => KeyCode::KeyO,
         _ => return,
     };
     keys.press(key);
@@ -397,8 +450,15 @@ fn controls(
             parts,
             &patch_materials,
         );
-        for entity in &seams { commands.entity(entity).despawn(); }
-        spawn_seams(&mut commands, &mut meshes, state.seam_data.as_ref(), &patch_materials);
+        for entity in &seams {
+            commands.entity(entity).despawn();
+        }
+        spawn_seams(
+            &mut commands,
+            &mut meshes,
+            state.seam_data.as_ref(),
+            &patch_materials,
+        );
     }
     if keys.just_pressed(KeyCode::F3) {
         if let Some(mut mat) = materials.get_mut(&patch_materials.1) {
@@ -473,11 +533,26 @@ fn hud(
     }
     editor::publish("status", &bench.status());
     editor::publish("report", &bench.report);
-    editor::publish("metrics", &format!("{:.1}|{:.2}|{}|{}|{}|{:.1}, {:.1}, {:.1}|{}|{}|{}|{}|{}|{}",
-        1. / time.delta_secs().max(0.000001), time.delta_secs() * 1000.,
-        patches.iter().filter(|v| **v != Visibility::Hidden).count(), patches.iter().count(),
-        state.distance_culling, p.x, p.y, p.z, height, state.colors, state.options.apply_yaw,
-        state.options.show_hidden, state.borders, state.stitch));
+    editor::publish(
+        "metrics",
+        &format!(
+            "{:.1}|{:.2}|{}|{}|{}|{:.1}, {:.1}, {:.1}|{}|{}|{}|{}|{}|{}",
+            1. / time.delta_secs().max(0.000001),
+            time.delta_secs() * 1000.,
+            patches.iter().filter(|v| **v != Visibility::Hidden).count(),
+            patches.iter().count(),
+            state.distance_culling,
+            p.x,
+            p.y,
+            p.z,
+            height,
+            state.colors,
+            state.options.apply_yaw,
+            state.options.show_hidden,
+            state.borders,
+            state.stitch
+        ),
+    );
     for (mut text, mut vis) in &mut labels {
         *vis = if state.visible {
             Visibility::Visible

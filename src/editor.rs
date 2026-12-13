@@ -2,7 +2,9 @@
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use wasm_bindgen::prelude::*;
-    #[wasm_bindgen(inline_js = "export function editor_publish(channel, value) { globalThis.dispatchEvent(new CustomEvent('l2-editor', {detail:{channel,value}})); } export function editor_command() { return (globalThis.l2EditorCommands || []).shift() || ''; }")]
+    #[wasm_bindgen(
+        inline_js = "export function editor_publish(channel, value) { globalThis.dispatchEvent(new CustomEvent('l2-editor', {detail:{channel,value}})); } export function editor_command() { return (globalThis.l2EditorCommands || []).shift() || ''; }"
+    )]
     extern "C" {
         pub fn editor_publish(channel: &str, value: &str);
         pub fn editor_command() -> String;

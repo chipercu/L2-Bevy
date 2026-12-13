@@ -1,0 +1,14 @@
+{
+  "schema": 2,
+  "overview": {
+    "timestamp": "2026-12-13T11:14:41.416Z",
+    "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "report": [
+      "overview 1920x919 | yaw=false holes=false stitch=true ordered=true | distance_culling=true | 4x AF | 60 warmup + 240 frames/mode",
+      "flat: 59.8 FPS | P50/P95/P99 16.66/17.92/19.27 ms",
+      "all layers: 60.0 FPS | P50/P95/P99 16.64/18.41/19.62 ms",
+      "active layers: 60.0 FPS | P50/P95/P99 16.64/18.07/20.65 ms"
+    ]
+  },
+  "seam": null
+}
