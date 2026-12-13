@@ -11,8 +11,8 @@ if(process.argv.length!==4) throw Error('Usage: node scripts/serve-production.mj
 const state=await fs.realpath(process.argv[2]);
 const project=await fs.realpath(fileURLToPath(new URL('../',import.meta.url)));
 const key=await fs.readFile(process.argv[3]);
-async function loadActive(){
-const active=JSON.parse(await fs.readFile(path.join(state,'active.json'),'utf8'));
+async function readActive(){return JSON.parse(await fs.readFile(path.join(state,'active.json'),'utf8'));}
+async function loadActive(active){
 if(active.schema!==1||!Number.isSafeInteger(active.sequence)||active.sequence<1||typeof active.releaseVersion!=='string'||typeof active.stage!=='string'||!path.isAbsolute(active.stage)) throw Error('Invalid activation state');
 const root=await fs.realpath(active.stage);
 if([root,state].some(dir=>inside(project,dir)||inside(dir,project))||inside(root,state)||inside(state,root)) throw Error('Production root must be isolated');
@@ -20,9 +20,17 @@ const candidate=await verifyProductionStage(root,key);
 if(active.sequence!==candidate.sequence||active.releaseVersion!==candidate.releaseVersion) throw Error('Active release mismatch');
 return candidate;
 }
-let current=await loadActive();
+const initial=await readActive();
+let current=await loadActive(initial);
 const retained=[];
 const retentionLimit=3;
+for(const entry of (Array.isArray(initial.history)?initial.history:[]).slice(0,retentionLimit)){
+  try{
+    if(!Number.isSafeInteger(entry?.sequence)||entry.sequence>=current.sequence||retained.some(r=>r.sequence===entry.sequence))continue;
+    retained.push(await loadActive(entry));
+  }catch(error){console.error('Production history rejected:',error.message);}
+}
+retained.sort((a,b)=>b.sequence-a.sequence);
 function pruneRetained(){
   for(let i=retained.length-1;i>=0;i--)if(Date.now()>=retained[i].expiresAt)retained.splice(i,1);
   retained.splice(retentionLimit);
@@ -34,7 +42,7 @@ async function refresh(){
   try{
     const active=JSON.parse(await fs.readFile(path.join(state,'active.json'),'utf8'));
     if(active.sequence<=current.sequence)return;
-    const candidate=await loadActive();
+    const candidate=await loadActive(active);
     const latest=JSON.parse(await fs.readFile(path.join(state,'active.json'),'utf8'));
     if(candidate.sequence<=current.sequence||latest.sequence!==candidate.sequence||latest.releaseVersion!==candidate.releaseVersion||await fs.realpath(latest.stage)!==candidate.root)return;
     retained.unshift(current);

@@ -236,7 +236,9 @@ test('signed publication stages only verified files and rejects corruption',asyn
     assert.equal(await fs.readFile(pointer,'utf8'),first);
     await fs.writeFile(nextHtml,originalHtml);
     await activate(next);
-    assert.equal(JSON.parse(await fs.readFile(pointer,'utf8')).sequence,2);
+    const activated=JSON.parse(await fs.readFile(pointer,'utf8'));
+    assert.equal(activated.sequence,2);
+    assert.deepEqual(activated.history,[{schema:1,sequence:1,releaseVersion:JSON.parse(first).releaseVersion,stage:await fs.realpath(dest)}]);
     await assert.rejects(activate(dest),/Activation sequence must increase/);
     const hash=createHash('sha256').update(asset).digest('hex');
     await fs.writeFile(path.join(project,'target/release-web/distribution/blobs',hash.slice(0,2),hash),'corrupt');

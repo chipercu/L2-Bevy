@@ -18,9 +18,10 @@ try{
   let old;
   try{old=JSON.parse(await fs.readFile(pointer,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}
   if(old&&(!Number.isSafeInteger(old.sequence)||release.sequence<=old.sequence)) throw Error('Activation sequence must increase');
+  const history=old?[old,...(Array.isArray(old.history)?old.history:[])].slice(0,3).map(({schema,sequence,releaseVersion,stage})=>({schema,sequence,releaseVersion,stage})):[];
   const temp=pointer+'.'+randomUUID()+'.tmp';
   try{
-    await fs.writeFile(temp,JSON.stringify({schema:1,sequence:release.sequence,releaseVersion:release.releaseVersion,stage}),{flag:'wx'});
+    await fs.writeFile(temp,JSON.stringify({schema:1,sequence:release.sequence,releaseVersion:release.releaseVersion,stage,history}),{flag:'wx'});
     await fs.rename(temp,pointer);
   }finally{await fs.rm(temp,{force:true});}
   console.log('Selected production stage; running backend will verify and reload:',stage);
