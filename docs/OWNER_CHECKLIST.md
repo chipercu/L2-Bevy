@@ -558,3 +558,6 @@ Cache CI 49161601259 и Docker 49161601362 success. Docker fixture теперь 
 
 ### L2PACK: готовность к локальной приёмке
 Docker HTTPS CI 49161706160 и 49161817360 success; cache CI 49161601259 success. Проверены GET/HEAD, SHA-256, неизвестный пакет 404, retained routing после hot activation/restart. Коммиты 651956403b26a7930ba6a76bec210d61ed40082b и dde57e2afd8b6a38dd9788a7cf95b4bab87ac2c6. Следующий gate — реальный браузер Windows/IDEA: Build Release, Deploy Production L2PACK, холодный профиль, Network pack GET, Play/terrain, Console/CSP, повторный запуск. Не очищать рабочий профиль. Не отмечать принятым до отчёта владельца. Mobile и публичный TLS отложены.
+
+### L2PACK — локальная холодная приёмка, 2026-12-13
+Владелец подтвердил 10/10: Build Release, Deploy Production L2PACK (публикация и активация), Launcher, успешные GET .l2pack, установка ресурсов, Play, Terrain, камера, отсутствие неожиданных ошибок Console и нарушений CSP. Замечаний нет. Базовый коммит приёмки 04f6d320f08987dc2421e7cc66723be117adcb82. Холодная установка принята по отчёту владельца. Warm cache, Hot Deploy L2PACK, количественные замеры и мобильная приёмка остаются открытыми.
