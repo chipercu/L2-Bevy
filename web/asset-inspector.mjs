@@ -23,6 +23,7 @@ export function assetInspector(panel) {
         'Hits / misses: '+(status?.hits??'—')+' / '+(status?.misses??'—')+' · hit rate: '+(requests?(100*status.hits/requests).toFixed(1)+'%':'—'),
         'HTTP payload: '+mib(status?.networkBytes)+' · OPFS read: '+mib(status?.cacheBytesRead)+' · written: '+mib(status?.cacheBytesWritten),
         'Queue: '+(status?.scheduler?.queued??'—')+' · active: '+(status?.scheduler?.active??'—')+' · payload: '+mib(status?.scheduler?.activeBytes)+' / '+mib(status?.scheduler?.budget),
+        'Queue timeouts: '+(status?.scheduler?.queueTimeouts??'—'),
         'Storage errors: '+(status?.storageErrors??'—')+' · quota errors: '+(status?.quotaErrors??'—')+' · recoveries: '+(status?.recoveries??'—'),
         'Origin usage / quota: '+mib(storage.usage)+' / '+mib(storage.quota)+' · persisted: '+(storage.persisted??'—')
       ].join('\n');
