@@ -292,7 +292,7 @@ test('signed publication stages only verified files and rejects corruption',asyn
     await fs.mkdir(path.join(project,'target/release-web/pkg'),{recursive:true});
     await fs.mkdir(path.join(project,'web'),{recursive:true});
     await fs.mkdir(path.join(project,'assets/world'),{recursive:true});
-    for(const name of ['publish-assets.mjs','stage-production.mjs','production-policy.mjs','static-security.mjs','release-signature.mjs'])
+    for(const name of ['compile-l2pack.mjs','publish-assets.mjs','stage-production.mjs','production-policy.mjs','static-security.mjs','release-signature.mjs'])
       await fs.copyFile(path.join(source,'scripts',name),path.join(project,'scripts',name));
     for(const name of [...productionBootstrapFiles,'l2pack.mjs','l2pack-index.mjs'])
       await fs.copyFile(path.join(source,'web',name),path.join(project,'web',name));
@@ -327,9 +327,18 @@ test('signed publication stages only verified files and rejects corruption',asyn
     await assert.rejects(activate(dest),/EEXIST/);
     await fs.rmdir(path.join(state,'activation.lock'));
     assert.equal(await fs.readFile(pointer,'utf8'),first);
-    await exec(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:priv,L2_RELEASE_SEQUENCE:'2'}});
+    await exec(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production','--l2pack'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:priv,L2_RELEASE_SEQUENCE:'2'}});
     const next=path.join(temp,'next');
     await stage(next);
+    const signed=JSON.parse(await fs.readFile(path.join(next,'assets/distribution/release.signed.json'),'utf8'));
+    const transport=JSON.parse(signed.payload).transport;
+    assert.equal(transport.packs.length,1);
+    const packPath=path.join(next,'assets/distribution/packs',transport.packs[0].sha256+'.l2pack');
+    const originalPack=await fs.readFile(packPath);
+    await fs.writeFile(packPath,Buffer.alloc(originalPack.length));
+    await assert.rejects(activate(next),/Invalid production file/);
+    assert.equal(await fs.readFile(pointer,'utf8'),first);
+    await fs.writeFile(packPath,originalPack);
     const nextHtml=path.join(next,'index.html');
     const originalHtml=await fs.readFile(nextHtml);
     await fs.writeFile(nextHtml,Buffer.alloc(originalHtml.length));

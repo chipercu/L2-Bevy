@@ -122,7 +122,7 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
   }
   res.setHeader('X-L2-Release-Sequence',String(selected.sequence));
   if(Date.now()>=selected.expiresAt)return end(503);
-  if(/^assets\/distribution\/(blobs|releases)\//.test(name)&&!selected.verifiedPaths.has(name)){
+  if(/^assets\/distribution\/(blobs|releases|packs)\//.test(name)&&!selected.verifiedPaths.has(name)){
     pruneRetained();
     const older=retained.find(snapshot=>snapshot.verifiedPaths.has(name));
     if(!older)return end(404);

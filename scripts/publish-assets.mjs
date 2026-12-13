@@ -105,6 +105,22 @@ if (process.argv.includes('--release')) {
     await atomicWrite(path.join(releaseDir,file.name),bytes);
   }
   const descriptor={schema:2,releaseVersion,contentVersion,files,manifest};
+  if(process.argv.includes('--l2pack')){
+    if(!production||!signingKey)throw Error('L2PACK requires signed production');
+    const {compilePacks}=await import('./compile-l2pack.mjs');
+    const {validatePackIndex}=await import('../web/l2pack-index.mjs');
+    const {validateManifest}=await import('../web/asset-manifest.mjs');
+    const temp=await fs.mkdtemp(path.join(path.dirname(output),'l2pack-'));
+    try{
+      const dir=path.join(temp,'packs');
+      const report=await compilePacks(output,dir);
+      descriptor.transport=validatePackIndex(report,await validateManifest(manifest));
+      for(const pack of descriptor.transport.packs){
+        const name=pack.sha256+'.l2pack';
+        await atomicWrite(path.join(output,'packs',name),await fs.readFile(path.join(dir,name)));
+      }
+    }finally{await fs.rm(temp,{recursive:true,force:true});}
+  }
   if(production){
     const {productionBootstrapFiles,productionTrustBytes}=await import('./production-policy.mjs');
     const {createPublicKey}=await import('node:crypto');
