@@ -20,3 +20,5 @@
 Экспериментальная публикация: `node scripts/publish-assets.mjs --release --production --l2pack` с существующими signing env. Все blobs сохраняются. Без флага прежний транспорт. Не включать в штатный deploy до браузерной приёмки.
 
 Windows IDEA: `L2 - Deploy Production L2PACK` и `L2 - Hot Deploy Production L2PACK` передают явный `-L2Pack` в publisher. Обычные конфигурации сохраняют прежний режим. Для Linux переносится готовый подписанный stage по существующей инструкции LINUX_DEPLOYMENT.md.
+
+Benchmark: поля clientRequests/clientBytes/clientExtraBytes моделируют последовательную установку OPFS только required-only packs; lazy streaming использует blobs. Старые packRequests/packBytes показывают гипотетическую загрузку целых пакетов. partial-launcher моделирует частично прогретый кеш. Это расчёт payload, не замер HTTP overhead, времени или памяти.
