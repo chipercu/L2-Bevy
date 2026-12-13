@@ -5,6 +5,7 @@ on:
     paths:
       - 'web/**'
       - 'scripts/test-asset-cache.mjs'
+      - 'scripts/publish-assets.mjs'
       - '.github/workflows/asset-tests.yml'
   workflow_dispatch:
 permissions:
