@@ -15,7 +15,10 @@ use l2_bevy::{
         reference::{GeometryOptions, ReferenceMesh},
     },
 };
-use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 const UPLOAD_LIMIT: u64 = 256 * 1024;
 const EVICT_LIMIT: usize = 4;
@@ -237,7 +240,12 @@ impl Residency {
             // Pilot: verify the derived cache against canonical geometry until
             // source identity is bound by a validated manifest.
             let field = &state.fields[region];
-            let expected = lod::simplify(tile.mesh(field, &self.normals[region], state.options), tile, field, job.lod);
+            let expected = lod::simplify(
+                tile.mesh(field, &self.normals[region], state.options),
+                tile,
+                field,
+                job.lod,
+            );
             let mesh = if let Some(asset) = assets.get(&job.handle) {
                 let m = &asset.0;
                 self.http_bytes += chunk::bytes(m) + 12;
@@ -260,7 +268,7 @@ impl Residency {
                 }
             } else {
                 self.unavailable.insert((id, job.lod));
-                    self.http_fallback += 1;
+                self.http_fallback += 1;
                 expected
             };
             if self.roots.contains_key(&id)
@@ -314,7 +322,11 @@ impl Residency {
                 && !state.options.show_hidden
                 && !self.unavailable.contains(&(id, e.desired_lod))
             {
-                let suffix = if e.desired_lod == 0 { String::new() } else { format!("_lod{}", e.desired_lod) };
+                let suffix = if e.desired_lod == 0 {
+                    String::new()
+                } else {
+                    format!("_lod{}", e.desired_lod)
+                };
                 let path = format!(
                     "world/prepared-v1/{}_{}/{}_{}{}.l2c",
                     id.region[0], id.region[1], id.x, id.y, suffix

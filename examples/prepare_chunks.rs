@@ -3,8 +3,9 @@ use l2_bevy::terrain::{
     chunk::{CELLS, Window},
     chunk_asset,
     format::Heightfield,
+    lod,
     reference::{self, GeometryOptions, REFERENCE_ORIGIN},
-    lod, seam, surface,
+    seam, surface,
 };
 use std::{fs, io, path::Path};
 
@@ -21,7 +22,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|region| {
             let bytes = fs::read(format!("assets/world/regions/{region}/height.bin"))?;
-            sources.push(format!(r#"{{"region":"{region}","bytes":{},"fingerprint":"{:016x}"}}"#, bytes.len(), chunk_asset::fingerprint(&bytes)));
+            sources.push(format!(
+                r#"{{"region":"{region}","bytes":{},"fingerprint":"{:016x}"}}"#,
+                bytes.len(),
+                chunk_asset::fingerprint(&bytes)
+            ));
             Heightfield::decode(&bytes).map_err(|_| invalid())
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -46,13 +51,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         fs::create_dir_all(output.join(region))?;
         for tile in Window::catalog(field, options) {
             for level in 0..=3u8 {
-            let mesh = lod::simplify(tile.mesh(field, &parts[i].normals, options), tile, field, level);
-            let bytes = chunk_asset::encode(&mesh).ok_or_else(invalid)?;
-            let x = tile.x / CELLS;
-            let y = tile.y / CELLS;
-            let path = if level == 0 { format!("{region}/{x}_{y}.l2c") } else { format!("{region}/{x}_{y}_lod{level}.l2c") };
-            fs::write(output.join(&path), &bytes)?;
-            records.push(format!(
+                let mesh = lod::simplify(
+                    tile.mesh(field, &parts[i].normals, options),
+                    tile,
+                    field,
+                    level,
+                );
+                let bytes = chunk_asset::encode(&mesh).ok_or_else(invalid)?;
+                let x = tile.x / CELLS;
+                let y = tile.y / CELLS;
+                let path = if level == 0 {
+                    format!("{region}/{x}_{y}.l2c")
+                } else {
+                    format!("{region}/{x}_{y}_lod{level}.l2c")
+                };
+                fs::write(output.join(&path), &bytes)?;
+                records.push(format!(
                 r#"{{"region":"{region}","x":{x},"y":{y},"lod":{level},"path":"{path}","bytes":{},"triangles":{},"fingerprint":"{:016x}"}}"#,
                 bytes.len(), mesh.indices.len()/3, chunk_asset::fingerprint(&bytes)
             ));
