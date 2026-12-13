@@ -152,6 +152,17 @@ server.on('error', (err) => {
 
 fs.mkdirSync(assets, { recursive: true });
 
+async function warmWasm() {
+  const file = path.join(root, 'pkg', 'l2_bevy_bg.wasm');
+  try {
+    const stat = await fs.promises.stat(file);
+    const started = Date.now();
+    const br = await packed(file, stat, 'br');
+    const gzip = await packed(file, stat, 'gzip');
+    console.log('[l2-bevy] WASM compression: original=' + stat.size + ' br=' + br.size + ' gzip=' + gzip.size + ' (' + (Date.now()-started) + ' ms)');
+  } catch (e) { console.warn('[l2-bevy] WASM warmup skipped:', e.message); }
+}
+await warmWasm();
 server.listen(port, bindHost, () => {
   console.log(`[l2-bevy] https://${publicHost}/`);
   console.log(`[l2-bevy] listen ${bindHost}:${port}`);
