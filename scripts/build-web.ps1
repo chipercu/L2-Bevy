@@ -1,4 +1,4 @@
-﻿param([ValidateSet('web-dev','release')][string]$Profile = 'release', [switch]$TerrainLow, [switch]$OptimizeWasm)
+﻿param([ValidateSet('web-dev','release')][string]$Profile = 'release', [switch]$TerrainLow, [switch]$OptimizeWasm, [switch]$FullBevy)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $env:RUSTFLAGS = '--cfg getrandom_backend="wasm_js"'
@@ -11,6 +11,7 @@ if ($LASTEXITCODE -ne 0 -or "$actual".Trim() -ne "wasm-bindgen $required") { thr
 # Always let Cargo check freshness, including dependencies and build scripts.
 Write-Host "Building $Profile (Cargo incremental cache)"
 $features = if ($TerrainLow) { 'webgpu,terrain-low' } else { 'webgpu' }
+if ($FullBevy) { $features += ',full-bevy' }
  $buildTimer = [Diagnostics.Stopwatch]::StartNew()
 cargo build --locked --timings --profile $Profile --target wasm32-unknown-unknown --features $features
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -24,7 +25,7 @@ if ($OptimizeWasm) {
     $optimizer = (& wasm-opt --version)
     if ($LASTEXITCODE -ne 0) { throw 'wasm-opt unavailable' }
 }
-$stamp = "$Profile|$required|$hash|$OptimizeWasm|$optimizer"
+$stamp = "$Profile|$required|$hash|$OptimizeWasm|$optimizer|$features"
 $stampPath = 'web/pkg/.l2-build-stamp'
 if ((Test-Path $stampPath) -and (Test-Path 'web/pkg/l2_bevy.js') -and (Test-Path 'web/pkg/l2_bevy_bg.wasm') -and ((Get-Content $stampPath -Raw).Trim() -eq $stamp)) {
     Write-Host 'WASM unchanged; skipping wasm-bindgen'
