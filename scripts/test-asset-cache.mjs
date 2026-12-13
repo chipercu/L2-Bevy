@@ -410,12 +410,13 @@ test('signed discovery never falls back to unsigned release',async()=>{
   const contentVersion=snapshot.contentVersion;
   const files=['l2_bevy.js','l2_bevy_bg.wasm'].map(name=>({name,bytes:5,sha256:record.sha256}));
   const releaseVersion=await sha256(new TextEncoder().encode(JSON.stringify({contentVersion,files})));
-  const descriptor={schema:2,contentVersion,releaseVersion,files,manifest:snapshot};
+  const descriptor={schema:2,contentVersion,releaseVersion,files,manifest:snapshot,sequence:1,issuedAt:Date.now(),expiresAt:Date.now()+60000};
+  const rollbackOptions={storage:{getItem:()=>null,setItem:()=>{}},locks:{request:async(n,o,fn)=>fn()}};
   let value=signRelease(descriptor,pair.privateKey.export({type:'pkcs8',format:'pem'})),calls=0;
   const fetcher=async url=>{calls++;assert.ok(url.endsWith('/release.signed.json'));return new Response(JSON.stringify(value));};
-  assert.equal((await openRelease({publicKey,fetcher})).manifest.contentVersion,contentVersion);
+  assert.equal((await openRelease({publicKey,fetcher,rollbackOptions})).manifest.contentVersion,contentVersion);
   value=descriptor;
-  await assert.rejects(openRelease({publicKey,fetcher}),/Invalid signed/);
+  await assert.rejects(openRelease({publicKey,fetcher,rollbackOptions}),/Invalid signed/);
   assert.equal(calls,2);
   await assert.rejects(openRelease({requireSignature:true,fetcher:async()=>new Response('',{status:404})}));
 });
@@ -436,4 +437,19 @@ test('local key generator refuses project paths and existing private keys',async
     await assert.rejects(run(external));
     assert.deepEqual(await fs.readFile(privateFile),before);
   }finally{await fs.rm(root,{recursive:true,force:true});}
+});
+
+import {validateReleaseFreshness,rememberRelease} from '../web/release-freshness.mjs';
+test('signed freshness rejects expired releases and rollback across discoveries',async()=>{
+  const now=1000000,release={sequence:2,issuedAt:now-100,expiresAt:now+100,releaseVersion:'a'};
+  validateReleaseFreshness(release,{now});
+  assert.throws(()=>validateReleaseFreshness(release,{now:now+100}),/expired/);
+  assert.throws(()=>validateReleaseFreshness({...release,sequence:0},{now}),/metadata/);
+  let value=null;
+  const options={storage:{getItem:()=>value,setItem:(k,v)=>{value=v;}},locks:{request:async(n,o,fn)=>fn()}};
+  await rememberRelease(release,options);
+  await rememberRelease(release,options);
+  await assert.rejects(rememberRelease({...release,sequence:1},options),/rollback/);
+  await assert.rejects(rememberRelease({...release,releaseVersion:'b'},options),/rollback/);
+  await rememberRelease({...release,sequence:3,releaseVersion:'b'},options);
 });
