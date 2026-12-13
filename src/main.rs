@@ -486,7 +486,7 @@ fn hud(
             state.seam_data.as_ref().map_or(0, |m| m.indices.len() / 3),
             gap,
             dz / n as f64,
-            bench.report
+            format_args!("{}\n{}", bench.status(), bench.report)
         );
     }
 }
