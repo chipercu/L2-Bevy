@@ -827,3 +827,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Browser-ready CPU entry synthetic CI: https://github.com/chipercu/L2-Bevy/actions/runs/49181146322.
 - [ ] d4d4b7a: full affine undo/redo, source-axis scale, UE world-axis rotation about mapped source origin, singular transform rejection; tests pending.
 - [ ] Native example R rotates 15 degrees, F/G scale up/down. No visual gizmos yet; compile/runtime pending. Pivot is mapped source origin, not verified legacy PrePivot. Browser transport and persistent overlay still pending.
+
+### Placement overlay persistence
+- [x] Affine editing CI: https://github.com/chipercu/L2-Bevy/actions/runs/49181337822.
+- [ ] 905cbe7: BSE1 binary overlay, caller-verified source SHA-256 identity, origin, complete resolved affine placement set; bounded decode and transactional preview replacement, history reset on successful load. Roundtrip and rejection regression pending.
+- [ ] File/OPFS storage, verified source digest integration, CSG operation persistence and browser worker transport remain open. No original UNR writes.
