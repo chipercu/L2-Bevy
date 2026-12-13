@@ -12,6 +12,7 @@ pub struct Benchmark {
 }
 
 struct Run {
+    near: bool,
     mode: usize,
     frames: usize,
     samples: Vec<f64>,
@@ -66,7 +67,7 @@ pub fn update(
         }
         let debug = mat.params.debug;
         bench.report = format!(
-            "{} {}x{} | yaw={} holes={} stitch={} ordered={} | {}x AF | 60 warmup + 240 frames/mode",
+            "{} {}x{} | yaw={} holes={} stitch={} ordered={} | distance_culling={} | {}x AF | 60 warmup + 240 frames/mode",
             if near { "seam" } else { "overview" },
             size.x,
             size.y,
@@ -74,9 +75,11 @@ pub fn update(
             state.options.show_hidden,
             state.stitch,
             state.ordered,
+            state.distance_culling,
             super::terrain_material::ANISOTROPY
         );
         bench.run = Some(Run {
+            near,
             mode: 0,
             frames: 0,
             samples: Vec::with_capacity(SAMPLES),
@@ -127,6 +130,10 @@ pub fn update(
         }
     } else {
         report.push_str("\nInterrupted by focus or resolution change");
+    }
+    if !interrupted {
+        let kind = if current.near { "seam" } else { "overview" };
+        info!("L2_BENCHMARK_COMPLETE|{kind}|{}", report.replace('\n', "|"));
     }
     for (_, mat) in materials.iter_mut() {
         mat.params.debug = current.debug;
