@@ -664,3 +664,8 @@ Commits: fab2490, a9a08d1, 5a6c736, fea5b7a, 66ee941, d5b3e7c, 9c4692f, 1faadc9.
 - [ ] Add nested solids, manifold topology, orientation, material provenance and budget tests.
 - [ ] Verify real UNR brush transforms and CSG order; do not treat synthetic volume tests as real-map acceptance.
 Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Boolean input assumes closed outward-oriented solids; topology validation and T-junction repair pending.
+
+### CSG volume and edge checks
+- [x] Twelve cube boolean volume scenarios passed CI: https://github.com/chipercu/L2-Bevy/actions/runs/49174848016.
+- [ ] Verify nested solids, material provenance, budget rejection and exact closed edge tests in subsequent CI.
+- [ ] Exact edge validation (46d96cb) is opt-in and not full manifold/self-intersection validation; T-junction repair and real-map acceptance remain pending.
