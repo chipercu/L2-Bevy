@@ -762,3 +762,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Synthetic Node encoder to Rust decoder CI: https://github.com/chipercu/L2-Bevy/actions/runs/49179231537.
 - [ ] Source/JSON/geometry SHA-256 binding (3123fd7), mutation tests (807f6b9); CI pending. Binding is consistency metadata, not authentication.
 - [ ] Integrate binding into export/import CLI; real UNR validation and transforms pending.
+
+### Explicit imported brush placement
+- [x] Source binding synthetic CI passed: https://github.com/chipercu/L2-Bevy/actions/runs/49179341081.
+- [ ] Placement module (9efa860, 469b0a5): require explicit per-brush UE world affine, apply terrain axes/origin, reject missing/duplicate placement, preserve source geometry.
+- [ ] Synthetic placement test pending; no legacy transform composition inferred, no CSG or original map acceptance.
