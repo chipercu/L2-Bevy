@@ -37,6 +37,24 @@ export class AssetCache {
     }
     return cache;
   }
+  installationPlan() {
+    // Prototype: all published non-streamed assets are required.
+    const unique = new Map();
+    for (const record of this.snapshot.index.values()) {
+      if (record.path.startsWith('world/prepared-v1/')) continue;
+      if (!unique.has(record.sha256)) unique.set(record.sha256, record);
+    }
+    return [...unique.values()];
+  }
+  async installOne(path) {
+    if (!this.directory) throw Error('OPFS unavailable');
+    const record = this.snapshot.index.get(path);
+    if (!record) throw Error('Unknown installation resource');
+    await this.read(path);
+    const file = await (await this.directory.getFileHandle(record.sha256)).getFile();
+    await verifyBytes(record, await file.arrayBuffer());
+    return record.bytes;
+  }
   async read(path) {
     const record = this.snapshot.index.get(path);
     if (!record) throw Error('Asset not in snapshot: '+path);
