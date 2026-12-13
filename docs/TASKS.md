@@ -88,3 +88,10 @@ LOD and seam update. L toggles conservative CPU LOD0–3. Region trees prune by 
 ### Prepared chunk transport
 - [x] Add bounded L2C1 derived mesh codec and regression test source.
 - [ ] Run tests, generate versioned chunk files and manifest, integrate AssetServer and fallback. Canonical heightfields unchanged.
+
+## M1.3.1 — Аудит зависимостей и загрузки
+- [x] Добавить измерения Cargo, wasm-bindgen, размера WASM и браузерных ресурсов.
+- [ ] Получить исходные замеры web-dev и release, холодный и повторный запуск.
+- [ ] Снять дерево активных возможностей Bevy для WASM (`cargo tree --locked --target wasm32-unknown-unknown --features webgpu -e features`).
+- [ ] Проверить минимальный набор возможностей по одной группе за раз; сравнить сборку, размер и функциональность.
+- [ ] Оценить сжатие, версионированное кеширование и wasm-opt отдельно от аудита возможностей.
