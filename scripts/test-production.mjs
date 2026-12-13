@@ -1,3 +1,4 @@
+import {get as httpGet} from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -95,6 +96,11 @@ test('production HTTP boundary',async()=>{
       child.once('error',reject);
     });
     const base='http://127.0.0.1:'+port;
+    const navigation=await new Promise((resolve,reject)=>{
+      httpGet(base+'/?test=1',{headers:{'Sec-Fetch-Mode':'navigate'}},res=>{res.resume();resolve(res);}).on('error',reject);
+    });
+    assert.equal(navigation.statusCode,302);
+    assert.equal(navigation.headers.location,'/client/1/index.html?test=1');
     const response=await fetch(base);
     assert.equal(response.status,200);
     assert.equal(response.headers.get('x-l2-release-sequence'),'1');

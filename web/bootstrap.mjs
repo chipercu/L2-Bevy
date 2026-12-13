@@ -18,7 +18,7 @@ try {
   let releaseFiles = [];
   const policy=startupPolicy(location.search,releaseTrustKey,productionMode);
   if (policy.launcher) {
-    const release = policy.release ? await openRelease({publicKey:releaseTrustKey}) : null;
+    const release = policy.release ? await openRelease({publicKey:releaseTrustKey,descriptorUrl:productionMode?new URL('./assets/distribution/release.signed.json',import.meta.url):null}) : null;
     const installed = await launchInstaller(release);
     globalThis.l2AssetManager = installed.manager;
     engine = installed.engine;

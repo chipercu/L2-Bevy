@@ -92,6 +92,11 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
     res.setHeader('X-L2-Release-Sequence',String(selected.sequence));
   }
   if(expected!==undefined&&Number(expected)!==selected.sequence)return end(409);
+  if(!versioned&&name==='index.html'&&req.headers['sec-fetch-mode']==='navigate'){
+    const query=(req.url||'').split('?').slice(1).join('?');
+    res.writeHead(302,{'Location':'/client/'+selected.sequence+'/index.html'+(query?'?'+query:''),'Cache-Control':'no-store'});
+    return res.end();
+  }
   if(name==='assets/distribution/release.signed.json'){
     const bytes=selected.descriptorBytes;
     res.writeHead(200,{'Content-Type':types['.json'],'Content-Length':bytes.length,'Cache-Control':'no-store'});

@@ -26,9 +26,9 @@ export async function resolveRelease(contentVersion) {
   return validateRelease(await readHttp('/assets/distribution/release.json',{kind:'Release',json:true}),contentVersion);
 }
 
-export async function openRelease({includePrevious=false,fetcher=globalThis.fetch.bind(globalThis),requireSignature=false,publicKey=null,rollbackOptions=undefined}={}) {
+export async function openRelease({includePrevious=false,fetcher=globalThis.fetch.bind(globalThis),requireSignature=false,publicKey=null,rollbackOptions=undefined,descriptorUrl=null}={}) {
   const signed=requireSignature||publicKey!==null;
-  const value=await readHttp('/assets/distribution/'+(signed?'release.signed.json':'release.json'),{kind:'Release',json:true,fetcher});
+  const value=await readHttp(descriptorUrl??('/assets/distribution/'+(signed?'release.signed.json':'release.json')),{kind:'Release',json:true,fetcher});
   const release=signed?await verifySignedRelease(value,publicKey):value;
   if (release.schema!==2) throw Error('Republish client release with --release');
   if(signed) validateReleaseFreshness(release);
