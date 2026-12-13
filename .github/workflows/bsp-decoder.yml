@@ -16,4 +16,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tools/l2-world-extractor/legacy/bsp.test.mjs
+      - run: node --test tools/l2-world-extractor/legacy/bsp.test.mjs tools/l2-world-extractor/legacy/bsp-binding.test.mjs
