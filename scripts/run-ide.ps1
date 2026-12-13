@@ -40,7 +40,7 @@ try {
     }
     if (!$ready) { throw 'Server readiness timeout' }
     Write-Host "[l2-bevy] Ready: $url (PID $($server.Id))"
-    Start-Process $url
+    & (Join-Path $PSScriptRoot 'open-client-browser.ps1') -Url $url
     while (!$server.WaitForExit(500)) {}
     exit $server.ExitCode
 } catch {
