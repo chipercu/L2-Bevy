@@ -1,6 +1,7 @@
 //! Mesh ownership for the two reference regions. The canonical height query
 //! source and unified normals outlive transient Bevy mesh assets.
-use super::{PatchMaterials, Region, TerrainState, render_mesh};
+use super::{PatchMaterials, PreparedChunk, Region, TerrainState, render_mesh};
+use bevy::asset::LoadState;
 use bevy::{
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
@@ -25,6 +26,11 @@ struct Build {
     lod: u8,
     task: Task<ReferenceMesh>,
 }
+struct Download {
+    generation: u64,
+    lod: u8,
+    handle: Handle<PreparedChunk>,
+}
 struct Ready {
     generation: u64,
     lod: u8,
@@ -45,6 +51,10 @@ pub(super) struct Residency {
     wanted: Vec<(ChunkId, f32)>,
     jobs: BTreeMap<ChunkId, Build>,
     ready: BTreeMap<ChunkId, Ready>,
+    downloads: BTreeMap<ChunkId, Download>,
+    http_ok: u64,
+    http_fallback: u64,
+    http_bytes: u64,
     roots: BTreeMap<ChunkId, Root>,
     observer: Option<(Vec2, bool, bool)>,
     frame: u64,
@@ -120,7 +130,7 @@ impl Residency {
             let Some(g) = self.registry.evict(id) else {
                 continue;
             };
-            if self.jobs.remove(&id).is_some() || self.ready.remove(&id).is_some() {
+            if self.jobs.remove(&id).is_some() | self.ready.remove(&id).is_some() | self.downloads.remove(&id).is_some() {
                 self.cancelled += 1;
             }
             if let Some(root) = self.roots.remove(&id) {
@@ -140,7 +150,7 @@ impl Residency {
             if let Some(e) = old
                 && e.desired_lod != desired
             {
-                if self.jobs.remove(&id).is_some() || self.ready.remove(&id).is_some() {
+                if self.jobs.remove(&id).is_some() | self.ready.remove(&id).is_some() | self.downloads.remove(&id).is_some() {
                     self.cancelled += 1;
                 }
                 if !self.roots.contains_key(&id) {
@@ -185,12 +195,50 @@ impl Residency {
         });
     }
 
-    fn dispatch(&mut self, state: &TerrainState) {
+    fn poll_downloads(&mut self, state: &TerrainState, server: &AssetServer, assets: &Assets<PreparedChunk>) {
+        let ids: Vec<_> = self.downloads.keys().copied().collect();
+        for id in ids {
+            let job = &self.downloads[&id];
+            let loaded = assets.get(&job.handle);
+            if loaded.is_none() && !matches!(server.get_load_state(job.handle.id()), Some(LoadState::Failed(_))) {
+                continue;
+            }
+            let job = self.downloads.remove(&id).unwrap();
+            if !self.registry.entries().get(&id).is_some_and(|e| e.generation == job.generation && e.desired_lod == job.lod) {
+                self.cancelled += 1;
+                continue;
+            }
+            let (region, tile) = self.catalog[&id];
+            // Pilot: verify the derived cache against canonical geometry until
+            // source identity is bound by a validated manifest.
+            let expected = tile.mesh(&state.fields[region], &self.normals[region], state.options);
+            let mesh = if let Some(asset) = assets.get(&job.handle) {
+                let m = &asset.0;
+                self.http_bytes += chunk::bytes(m) + 12;
+                if m.positions == expected.positions && m.normals == expected.normals
+                    && m.uv == expected.uv && m.indices == expected.indices {
+                    self.http_ok += 1;
+                    expected
+                } else {
+                    self.http_fallback += 1;
+                    expected
+                }
+            } else {
+                self.http_fallback += 1;
+                expected
+            };
+            if self.roots.contains_key(&id) || self.registry.loaded(id, job.generation, chunk::bytes(&mesh), &self.settings) {
+                self.ready.insert(id, Ready { generation: job.generation, lod: job.lod, mesh });
+            }
+        }
+    }
+
+    fn dispatch(&mut self, state: &TerrainState, server: Option<&AssetServer>) {
         for &(id, _) in &self.wanted {
-            if self.jobs.len() + self.ready.len() >= self.settings.max_concurrent_loads {
+            if self.jobs.len() + self.ready.len() + self.downloads.len() >= self.settings.max_concurrent_loads {
                 break;
             }
-            if self.jobs.contains_key(&id) || self.ready.contains_key(&id) {
+            if self.jobs.contains_key(&id) || self.ready.contains_key(&id) || self.downloads.contains_key(&id) {
                 continue;
             }
             let e = self.registry.entries()[&id];
@@ -202,6 +250,14 @@ impl Residency {
                 continue;
             }
             let (region, tile) = self.catalog[&id];
+            if let Some(server) = server
+                && state.distance_culling && state.stitch && !state.options.apply_yaw
+                && !state.options.show_hidden && e.desired_lod == 0
+            {
+                let path = format!("world/prepared-v1/{}_{}/{}_{}.l2c", id.region[0], id.region[1], id.x, id.y);
+                self.downloads.insert(id, Download { generation: e.generation, lod: 0, handle: server.load(path) });
+                continue;
+            }
             let normals = self.normals[region].clone();
             let fields = state.fields.clone();
             let options = state.options;
@@ -306,6 +362,8 @@ pub(super) fn update(
     cameras: Query<&Transform, With<Camera3d>>,
     mut meshes: ResMut<Assets<Mesh>>,
     materials: Res<PatchMaterials>,
+    server: Option<Res<AssetServer>>,
+    prepared: Option<Res<Assets<PreparedChunk>>>,
 ) {
     let Ok(t) = cameras.single() else { return };
     runtime.frame += 1;
@@ -316,8 +374,11 @@ pub(super) fn update(
         &mut commands,
     );
     runtime.poll();
+    if let (Some(server), Some(prepared)) = (&server, &prepared) {
+        runtime.poll_downloads(&state, server, prepared);
+    }
     runtime.upload(&mut commands, &mut meshes, &materials);
-    runtime.dispatch(&state);
+    runtime.dispatch(&state, server.as_deref());
 }
 
 #[cfg(test)]
@@ -440,13 +501,14 @@ impl Residency {
                 .count()
         };
         let mut report = format!(
-            "Wanted {} · Queue {} · Failed {}|Building {} · Ready {} · Limit {}|Mesh CPU {} KiB · GPU ≈ {} KiB|Last frame {} / {} KiB|{} triangles · Evicted {}|Cancelled {} · {}",
+            "Wanted {} · Queue {} · Failed {}|Building {} · Ready {} · Limit {} · HTTP {}|Mesh CPU {} KiB · GPU ≈ {} KiB|Last frame {} / {} KiB|{} triangles · Evicted {}|Cancelled {} · {} · HTTP OK {} / fallback {} / {} KiB",
             self.wanted.len(),
             count(ChunkState::Requested),
             count(ChunkState::Failed),
             self.jobs.len(),
             self.ready.len(),
             self.settings.max_concurrent_loads,
+            self.downloads.len(),
             cpu.div_ceil(1024),
             gpu.div_ceil(1024),
             self.uploaded.div_ceil(1024),
@@ -454,7 +516,8 @@ impl Residency {
             triangles,
             self.evicted,
             self.cancelled,
-            if self.settled() { "Stable" } else { "Updating" }
+            if self.settled() { "Stable" } else { "Updating" },
+            self.http_ok, self.http_fallback, self.http_bytes.div_ceil(1024)
         );
         for id in self.catalog.keys() {
             let e = self.registry.entries().get(id).copied().unwrap_or_default();
