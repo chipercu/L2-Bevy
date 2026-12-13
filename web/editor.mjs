@@ -19,9 +19,43 @@ export function mountEditor() {
     </section>
     <section data-panel="streaming" hidden><h3>Terrain patches</h3><strong id="patches">—</strong><p id="culling"></p><button data-command="culling">Toggle distance culling</button><p>Visibility only; meshes remain resident.</p></section>
   `;
+  const header = root.querySelector("header");
+  header.insertAdjacentHTML("beforeend", '<span class="editor-title">Scene workspace</span>');
+  const nav = root.querySelector("nav");
+  nav.querySelector('[data-tab="performance"]').remove();
+  const left = document.createElement("aside");
+  left.className = "outliner";
+  left.innerHTML = '<h3>World Outliner</h3><details open><summary>World</summary><details open><summary>17_22</summary><span>Terrain</span></details><details open><summary>17_23</summary><span>Terrain</span></details></details><hr><small>Reference regions · read-only hierarchy</small>';
+  const right = document.createElement("aside");
+  right.className = "inspector";
+  right.innerHTML = "<h3>Inspector</h3>";
+  right.append(nav, root.querySelector('[data-panel="terrain"]'), root.querySelector('[data-panel="streaming"]'));
+  const bottom = document.createElement("aside");
+  bottom.className = "editor-bottom";
+  bottom.innerHTML = '<nav><button data-bottom="assets">Content Browser</button><button data-bottom="performance">Performance</button></nav><section id="asset-browser"><strong>Assets / World / Regions</strong><p>17_22 / height.bin</p><p>17_23 / height.bin</p><small>Reference asset paths. Registry and previews pending.</small></section>';
+  bottom.append(root.querySelector('[data-panel="performance"]'));
+  root.append(left,right,bottom);
+  const bottomTabs = [...bottom.querySelectorAll("[data-bottom]")];
+  const chooseBottom = name => {
+    bottomTabs.forEach(b => b.setAttribute("aria-selected", String(b.dataset.bottom === name)));
+    bottom.querySelector("#asset-browser").hidden = name !== "assets";
+    bottom.querySelector('[data-panel="performance"]').hidden = name !== "performance";
+  };
+  bottomTabs.forEach(b => b.onclick = () => chooseBottom(b.dataset.bottom));
+  chooseBottom("performance");
   const style = document.createElement("style");
   style.textContent = `
-    #l2-editor{position:fixed;top:12px;right:12px;width:min(340px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;z-index:1000;background:#171d26f5;color:#e5eaf2;border:1px solid #465365;border-radius:8px;font:13px/1.5 system-ui;box-shadow:0 6px 24px #0005}
+    #l2-editor{position:fixed;inset:0;display:grid;grid-template-columns: minmax(130px,16vw) minmax(0,1fr) minmax(220px,23vw);grid-template-rows:40px minmax(0,1fr) minmax(150px,27vh);gap:2px;pointer-events:none;z-index:1000;color:#e5eaf2;font:13px/1.5 system-ui}
+    #l2-editor > *{pointer-events:auto;background:#24272c;border:1px solid #42464d;min-height:0;overflow:auto}
+    #l2-editor > header{grid-column:1/-1;grid-row:1}
+    #l2-editor .outliner{grid-column:1;grid-row:2;padding:8px}
+    #l2-editor .inspector{grid-column:3;grid-row:2}
+    #l2-editor .editor-bottom{grid-column:1/-1;grid-row:3}
+    #l2-editor details{padding-left:12px} #l2-editor details span{padding-left:12px}
+    #l2-editor .inspector > h3{padding:0 12px}
+    #l2-editor .editor-bottom section[data-panel="performance"]:not([hidden]){display:grid;grid-template-columns:minmax(160px,1fr) minmax(200px,2fr);gap:6px 16px;align-items:center}
+    #l2-editor .editor-bottom pre{margin:0}
+    @media(max-width:700px){#l2-editor{grid-template-columns:0 minmax(0,1fr) minmax(150px,45vw);grid-template-rows:40px minmax(0,1fr) minmax(120px,32vh)}#l2-editor .outliner{display:none}}
     #l2-editor header,#l2-editor nav,#l2-editor section{padding:10px 12px}
     #l2-editor header{display:flex;justify-content:space-between;align-items:center;background:#252e3b}
     #l2-editor nav,.buttons{display:flex;gap:6px;flex-wrap:wrap}
@@ -53,9 +87,9 @@ export function mountEditor() {
   const tabs = [...root.querySelectorAll("[data-tab]")];
   const select = name => {
     for(const t of tabs) t.setAttribute("aria-selected", String(t.dataset.tab === name));
-    for(const p of root.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== name;
+    for(const p of right.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== name;
   };
-  tabs.forEach(t => t.onclick = () => select(t.dataset.tab)); select("performance");
+  tabs.forEach(t => t.onclick = () => select(t.dataset.tab)); select("terrain");
   globalThis.l2EditorCommands = [];
   for(const b of root.querySelectorAll("[data-command]")) b.onclick = () => {
     if(globalThis.l2EditorCommands.length < 8) globalThis.l2EditorCommands.push(b.dataset.command);
@@ -73,6 +107,8 @@ export function mountEditor() {
     const a=document.createElement("a"); a.href=url; a.download="benchmark-latest.json"; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
   const samples = [];
+  const sceneStatus = document.createElement("span");
+  header.append(sceneStatus);
   const chart = get("frame-chart"), ctx = chart.getContext("2d");
   window.addEventListener("l2-editor", ({detail:{channel,value}}) => {
     if(channel === "overview" || channel === "seam") {
@@ -89,6 +125,7 @@ export function mountEditor() {
     } else if(channel === "report") get("bench-report").textContent=value;
     else if(channel === "metrics") {
       const [fps,ms,on,total,culling,camera,ground,...flags]=value.split("|");
+      sceneStatus.textContent=fps+" FPS · "+on+"/"+total+" patches";
       get("fps").textContent=fps+" FPS";get("frame").textContent=ms+" ms";
       get("patches").textContent=on+" / "+total;get("culling").textContent="Distance culling: "+culling;
       get("camera").textContent="Camera: "+camera;get("ground").textContent="Ground: "+ground;
