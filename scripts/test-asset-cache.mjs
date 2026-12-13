@@ -221,3 +221,27 @@ test('inventory excludes retained hashes and ignores metadata',async()=>{
   assert.equal(result.assets.outsideReleaseBytes,9);
   assert.equal(result.engine.files,0);
 });
+
+import {openRelease} from '../web/client-release.mjs';
+test('release discovery pins current and validates distinct previous snapshot',async()=>{
+  async function descriptor(assets) {
+    const snapshot=await manifest(assets);
+    const contentVersion=snapshot.contentVersion;
+    const files=['l2_bevy.js','l2_bevy_bg.wasm'].map(name=>({name,bytes:5,sha256:record.sha256}));
+    const releaseVersion=await sha256(new TextEncoder().encode(JSON.stringify({contentVersion,files})));
+    return {schema:2,contentVersion,releaseVersion,files,manifest:snapshot};
+  }
+  const old=await descriptor([record]);
+  const current=await descriptor([{...record,path:'world/new.bin'}]);
+  let value={...current,previous:old},calls=0;
+  const fetcher=async()=>{calls++;return new Response(JSON.stringify(value));};
+  const release=await openRelease({includePrevious:true,fetcher});
+  assert.equal(calls,1);
+  assert.equal(release.manifest.contentVersion,current.contentVersion);
+  assert.equal(release.previous.manifest.contentVersion,old.contentVersion);
+  value={...current,previous:current};
+  await assert.rejects(openRelease({includePrevious:true,fetcher}),/Invalid previous release/);
+  value={...current,previous:{...old,manifest:current.manifest}};
+  await assert.rejects(openRelease({includePrevious:true,fetcher}));
+  assert.equal((await openRelease({fetcher})).previous,null);
+});
