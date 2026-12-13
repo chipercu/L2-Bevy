@@ -13,7 +13,20 @@ test('production HTTP boundary',async()=>{
   let child;
   try{
     await fs.mkdir(path.join(root,'assets/distribution'),{recursive:true});
-    const releaseVersion='ab'.repeat(32);
+    const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+    const asset=Buffer.from('terrain');
+    const assets=[{path:'world/height.bin',bytes:asset.length,sha256:digest(asset)}];
+    const contentVersion=digest(JSON.stringify(assets));
+    const manifest={schema:1,contentVersion,assets};
+    const engine=[Buffer.from('export default 0'),Buffer.from([0,97,115,109])];
+    const files=['l2_bevy.js','l2_bevy_bg.wasm'].map((name,i)=>({name,bytes:engine[i].length,sha256:digest(engine[i])}));
+    const releaseVersion=digest(JSON.stringify({contentVersion,files}));
+    const blob=path.join(root,'assets/distribution/blobs',assets[0].sha256.slice(0,2),assets[0].sha256);
+    await fs.mkdir(path.dirname(blob),{recursive:true});
+    await fs.writeFile(blob,asset);
+    const engineDir=path.join(root,'assets/distribution/releases',releaseVersion);
+    await fs.mkdir(engineDir,{recursive:true});
+    for(let i=0;i<files.length;i++) await fs.writeFile(path.join(engineDir,files[i].name),engine[i]);
     const {privateKey,publicKey}=generateKeyPairSync('ed25519');
     const keyPath=path.join(root,'test-public.der');
     await fs.writeFile(keyPath,publicKey.export({format:'der',type:'spki'}));
@@ -23,7 +36,7 @@ test('production HTTP boundary',async()=>{
       const payload=JSON.stringify(metadata);
       return {schema:1,payload,signature:sign(null,Buffer.from(payload),privateKey).toString('hex')};
     };
-    const envelope=envelopeFor({releaseVersion,sequence:1,issuedAt:now,expiresAt:now+60000});
+    const envelope=envelopeFor({schema:2,manifest,contentVersion,files,releaseVersion,sequence:1,issuedAt:now,expiresAt:now+60000});
     await fs.writeFile(descriptor,JSON.stringify(envelope));
     const pointer=path.join(state,'active.json');
     const active={schema:1,sequence:1,releaseVersion,stage:await fs.realpath(root)};
@@ -47,6 +60,14 @@ test('production HTTP boundary',async()=>{
       assert.notEqual((await once(child,'exit'))[0],0);
     }
     await fs.writeFile(pointer,JSON.stringify(active));
+    await fs.writeFile(blob,Buffer.alloc(asset.length));
+    child=launch();
+    assert.notEqual((await once(child,'exit'))[0],0);
+    await fs.writeFile(blob,asset);
+    await fs.rm(path.join(engineDir,files[1].name));
+    child=launch();
+    assert.notEqual((await once(child,'exit'))[0],0);
+    await fs.writeFile(path.join(engineDir,files[1].name),engine[1]);
     await fs.writeFile(path.join(root,'index.html'),'production');
     await fs.writeFile(path.join(root,'editor.mjs'),'private editor');
     await fs.symlink(path.join(root,'editor.mjs'),path.join(root,'bootstrap.mjs'));

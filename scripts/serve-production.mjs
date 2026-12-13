@@ -1,5 +1,8 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {validateManifest} from '../web/asset-manifest.mjs';
+import {validateRelease} from '../web/client-release.mjs';
 import {createReadStream} from 'node:fs';
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
@@ -21,6 +24,26 @@ const release=await verifySignedRelease(envelope,await fs.readFile(process.argv[
 validateReleaseFreshness(release);
 if(active.sequence!==release.sequence||active.releaseVersion!==release.releaseVersion) throw Error('Active release mismatch');
 if(ready.schema!==1||!/^[0-9a-f]{64}$/.test(ready.releaseVersion)||release.releaseVersion!==ready.releaseVersion) throw Error('Incomplete production stage');
+if(release.schema!==2) throw Error('Expected schema 2');
+const snapshot=await validateManifest(release.manifest);
+await validateRelease(release,snapshot.version);
+const verifiedPaths=new Set();
+async function verifyFile(name,record){
+  if(productionPath('/'+name)!==name) throw Error('Forbidden production file: '+name);
+  if(verifiedPaths.has(name)) return;
+  const target=path.join(root,name);
+  const real=await fs.realpath(target);
+  if(real!==target||!inside(root,real)) throw Error('Invalid production path: '+name);
+  const stat=await fs.stat(real);
+  if(!stat.isFile()||stat.size!==record.bytes) throw Error('Invalid production file: '+name);
+  const hash=createHash('sha256');
+  let bytes=0;
+  for await(const chunk of createReadStream(real)){hash.update(chunk);bytes+=chunk.length;}
+  if(bytes!==record.bytes||hash.digest('hex')!==record.sha256) throw Error('Invalid production file: '+name);
+  verifiedPaths.add(name);
+}
+for(const record of snapshot.index.values()) await verifyFile('assets/distribution/blobs/'+record.sha256.slice(0,2)+'/'+record.sha256,record);
+for(const record of release.files) await verifyFile('assets/distribution/releases/'+release.releaseVersion+'/'+record.name,record);
 const port=Number(process.env.L2_PRODUCTION_PORT??8032);
 if(!Number.isInteger(port)||port<0||port>65535) throw Error('Invalid production port');
 const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.wasm':'application/wasm','.json':'application/json; charset=utf-8','.svg':'image/svg+xml'};
@@ -38,6 +61,7 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
   let name;
   try{name=productionPath(req.url||'/');}catch{return end(400);}
   if(!name)return end(404);
+  if(/^assets\/distribution\/(blobs|releases)\//.test(name)&&!verifiedPaths.has(name))return end(404);
   try{
     const file=await fs.realpath(path.join(root,name));
     if(!inside(root,file)||file!==path.join(root,name))return end(404);
