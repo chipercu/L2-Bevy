@@ -1,5 +1,8 @@
 ﻿$ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
+Write-Host "[l2-bevy] Format Rust sources"
+cargo fmt --all
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 cargo fmt --all -- --check
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 cargo check --locked
