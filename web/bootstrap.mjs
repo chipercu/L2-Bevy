@@ -16,9 +16,11 @@ try {
   let engineUrl = "./pkg/l2_bevy.js";
   let engine = null;
   let releaseFiles = [];
+  const scoped=/^\/client\/([1-9][0-9]*)\//.exec(location.pathname);
+  const expectedSequence=productionMode&&scoped?Number(scoped[1]):null;
   const policy=startupPolicy(location.search,releaseTrustKey,productionMode);
   if (policy.launcher) {
-    const release = policy.release ? await openRelease({publicKey:releaseTrustKey,descriptorUrl:productionMode?new URL('./assets/distribution/release.signed.json',import.meta.url):null}) : null;
+    const release = policy.release ? await openRelease({publicKey:releaseTrustKey,expectedSequence,descriptorUrl:productionMode?new URL('./assets/distribution/release.signed.json',import.meta.url):null}) : null;
     const installed = await launchInstaller(release);
     globalThis.l2AssetManager = installed.manager;
     engine = installed.engine;
@@ -77,6 +79,6 @@ try {
   boot.textContent = "ошибка: " + (err && err.message ? err.message : String(err));
   const retry=document.createElement("button");
   retry.textContent="Повторить";
-  retry.onclick=()=>location.reload();
+  retry.onclick=()=>productionMode?location.assign('/'+location.search):location.reload();
   boot.append(" ",retry);
 }

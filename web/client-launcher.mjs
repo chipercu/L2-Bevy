@@ -226,7 +226,7 @@ export async function launchInstaller(release) {
     details.parentElement.open=true;
     button.textContent='Повторить';
     button.disabled=false;
-    button.addEventListener('click',()=>location.reload(),{once:true});
+    button.addEventListener('click',()=>/^\/client\/[1-9][0-9]*\//.test(location.pathname)?location.assign('/'+location.search):location.reload(),{once:true});
     throw error;
   }
 }
