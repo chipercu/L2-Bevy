@@ -1,0 +1,21 @@
+name: BSP Bevy preview
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'src/bsp/**'
+      - 'src/bsp_render.rs'
+      - 'src/lib.rs'
+      - 'examples/bsp_preview.rs'
+      - '.github/workflows/bsp-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config
+      - run: cargo +1.95.0 check --locked --example bsp_preview
