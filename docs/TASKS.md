@@ -61,6 +61,7 @@
 ## M1.2.6 — Coordinate & Terrain Fidelity
 - [x] Correct handedness in reference geometry, seams, materials, HUD and benchmark cameras.
 - [x] Add coordinate regression tests.
-- [ ] Run local Rust/WASM checks and compare original camera orientation and seams.
+- [x] User confirmed the mirrored world orientation is corrected.
+- [ ] Record full Rust/WASM test results and verify seams/material alignment.
 - [ ] Investigate EdgeTurn convention difference against original UNR.
 - [ ] Complete remaining M1.2.5 visual/mobile acceptance before M1.3.
