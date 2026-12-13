@@ -1,6 +1,6 @@
 use super::{brush::Brush,placement::Placement,transform::Affine,preview::{BrushPreview,prepare_preview}};
 #[derive(Clone,Copy)]
-struct Edit{index:usize,before:[f64;3],after:[f64;3]}
+struct Edit{index:usize,before:Affine,after:Affine}
 pub struct Editor{
  brushes:std::sync::Arc<[Brush]>,placements:Vec<Placement>,origin:[f64;3],epsilon:f64,
  previews:Vec<BrushPreview>,past:Vec<Edit>,future:Vec<Edit>,
@@ -13,12 +13,12 @@ impl Editor{
  pub fn previews(&self)->&[BrushPreview]{&self.previews}
  pub fn brushes(&self)->&[Brush]{&self.brushes}
  pub fn placements(&self)->&[Placement]{&self.placements}
- fn apply(&mut self,index:usize,target:[f64;3])->Result<(),&'static str>{
- if !target.iter().all(|v|v.is_finite()){return Err("invalid translation");}
+ fn apply(&mut self,index:usize,target:Affine)->Result<(),&'static str>{
+ if !target.translation.iter().chain(target.linear.iter().flatten()).all(|v|v.is_finite())||!target.determinant().is_finite()||target.determinant()==0.{return Err("invalid transform");}
  let p=&self.placements[index];
  let id=p.source_ref;
  let b=self.brushes.iter().find(|b|b.source_ref==id).ok_or("missing brush")?;
- let candidate=Placement{source_ref:id,world:Affine{linear:p.world.linear,translation:target}};
+ let candidate=Placement{source_ref:id,world:target};
  let mut preview=prepare_preview(std::slice::from_ref(b),std::slice::from_ref(&candidate),self.origin,self.epsilon)?;
  let slot=self.previews.iter_mut().find(|b|b.source_ref==id).ok_or("missing preview")?;
  *slot=preview.pop().ok_or("empty preview")?;
@@ -27,12 +27,38 @@ impl Editor{
  /// Delta is in Bevy local meters; stored placement remains in UE centimeters.
  pub fn translate(&mut self,id:i32,delta:[f64;3])->Result<bool,&'static str>{
  let index=self.placements.iter().position(|p|p.source_ref==id).ok_or("unknown brush")?;
- let before=self.placements[index].world.translation;
- let after=[before[0]+delta[0]*100.,before[1]+delta[2]*100.,before[2]+delta[1]*100.];
- if before==after{return Ok(false);}
+ let mut after=self.placements[index].world;
+ after.translation=[after.translation[0]+delta[0]*100.,after.translation[1]+delta[2]*100.,after.translation[2]+delta[1]*100.];
+ self.set_transform(id,after)
+ }
+ /// Explicit resolved affine, not a legacy actor property rewrite.
+ pub fn set_transform(&mut self,id:i32,after:Affine)->Result<bool,&'static str>{
+ let index=self.placements.iter().position(|p|p.source_ref==id).ok_or("unknown brush")?;
+ let before=self.placements[index].world;
+ if before.linear==after.linear&&before.translation==after.translation{return Ok(false);}
  self.apply(index,after)?;
  if self.past.len()==256{self.past.remove(0);}
  self.past.push(Edit{index,before,after});self.future.clear();Ok(true)
+ }
+ /// Scale in brush source axes, retaining the mapped source origin.
+ pub fn scale_brush(&mut self,id:i32,factors:[f64;3])->Result<bool,&'static str>{
+ let p=self.placements.iter().find(|p|p.source_ref==id).ok_or("unknown brush")?;
+ let scale=Affine::scale(factors).ok_or("invalid scale")?;
+ let after=scale.then(&p.world).ok_or("invalid scale composition")?;
+ self.set_transform(id,after)
+ }
+ /// Rotate about mapped source origin, around a UE world axis.
+ pub fn rotate_brush(&mut self,id:i32,axis:usize,radians:f64)->Result<bool,&'static str>{
+ if axis>=3||!radians.is_finite(){return Err("invalid rotation");}
+ let p=self.placements.iter().find(|p|p.source_ref==id).ok_or("unknown brush")?;
+ let (sin,cos)=radians.sin_cos();
+ let mut rotation=Affine::scale([1.;3]).unwrap();
+ let a=(axis+1)%3;let b=(axis+2)%3;
+ rotation.linear[a][a]=cos;rotation.linear[b][b]=cos;
+ rotation.linear[a][b]=-sin;rotation.linear[b][a]=sin;
+ let mut after=p.world.then(&rotation).ok_or("invalid rotation composition")?;
+ after.translation=p.world.translation;
+ self.set_transform(id,after)
  }
  pub fn undo(&mut self)->Result<bool,&'static str>{
  let Some(e)=self.past.last().copied() else{return Ok(false);};
@@ -58,6 +84,12 @@ mod tests{
  assert!(e.undo().unwrap());assert_eq!(e.previews()[0].bounds,original);
  assert!(e.redo().unwrap());assert!(e.undo().unwrap());
  assert!(e.translate(1,[1.,0.,0.]).unwrap());assert!(!e.redo().unwrap());
+ assert!(e.scale_brush(1,[2.,1.,1.]).unwrap());
+ assert!(e.rotate_brush(1,2,std::f64::consts::FRAC_PI_2).unwrap());
+ assert!(e.scale_brush(1,[0.,1.,1.]).is_err());
+ assert!(e.undo().unwrap());assert_eq!(e.placements()[0].world.linear[0][0],2.);
+ assert!(e.undo().unwrap());assert_eq!(e.placements()[0].world.linear[0][0],1.);
+ assert!(e.redo().unwrap());
  assert_eq!(e.brushes()[0].polygons[0].vertices[1],[100.,0.,0.]);
  }
 }
