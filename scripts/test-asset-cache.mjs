@@ -245,3 +245,44 @@ test('release discovery pins current and validates distinct previous snapshot',a
   await assert.rejects(openRelease({includePrevious:true,fetcher}));
   assert.equal((await openRelease({fetcher})).previous,null);
 });
+
+import {openAssetManager} from '../web/asset-manager.mjs';
+test('worker failure recovers concurrent reads on pinned snapshot',async()=>{
+  let calls=0,terminated=0;
+  const worker={
+    postMessage({id,operation}){
+      if(operation==='init') queueMicrotask(()=>this.onmessage({data:{id,status:true}}));
+      else if(operation==='read') queueMicrotask(()=>this.onerror());
+    },
+    terminate(){terminated++;}
+  };
+  const manager=await openAssetManager(await manifest([record]),{
+    createWorker:()=>worker,
+    fetcher:async url=>{calls++;assert.ok(url.endsWith(record.sha256));return new Response(bytes);}
+  });
+  try {
+    assert.equal(manager.mode,'worker');
+    const results=await Promise.all([manager.read(record.path),manager.read(record.path)]);
+    for(const result of results) assert.deepEqual(new Uint8Array(result),bytes);
+    assert.notEqual(results[0],results[1]);
+    assert.equal(calls,1);
+    assert.ok(terminated>0);
+    const status=await manager.status();
+    assert.equal(status.mode,'main');
+    assert.equal(status.recoveries,1);
+    assert.equal(status.version,(await manifest([record])).contentVersion);
+  } finally {manager.close();}
+  await assert.rejects(manager.read(record.path),/closed/);
+});
+test('worker resource error does not trigger global fallback',async()=>{
+  const worker={
+    postMessage({id,operation}){
+      queueMicrotask(()=>this.onmessage({data:operation==='init'?{id,status:true}:{id,error:'Asset missing'}}));
+    },terminate(){}
+  };
+  const manager=await openAssetManager(await manifest([record]),{createWorker:()=>worker,fetcher:async()=>{throw Error('Unexpected HTTP');}});
+  try {
+    await assert.rejects(manager.read(record.path),/Asset missing/);
+    assert.equal(manager.mode,'worker');
+  } finally {manager.close();}
+});
