@@ -12,3 +12,5 @@
 !web/release-freshness.mjs
 !deploy/
 !deploy/Dockerfile
+
+!web/http-transfer.mjs
