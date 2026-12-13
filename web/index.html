@@ -34,6 +34,39 @@
     import init from "./pkg/l2_bevy.js";
 
     const boot = document.getElementById("boot");
+    // Keep only the latest completed result per benchmark, including across reloads.
+    const results = {};
+    for (const kind of ["overview", "seam"]) {
+      try { results[kind] = JSON.parse(localStorage.getItem("l2-bench-" + kind) || "null"); } catch {}
+    }
+    const save = document.createElement("button");
+    save.textContent = "Скачать benchmark-latest.json";
+    save.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:1000;padding:8px;display:none";
+    document.body.append(save);
+    const refresh = () => { save.style.display = Object.values(results).some(Boolean) ? "block" : "none"; };
+    refresh();
+    save.onclick = () => {
+      const blob = new Blob([JSON.stringify({schema:1, ...results}, null, 2) + "\n"], {type:"application/json"});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "benchmark-latest.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    for (const level of ["log", "info", "debug"]) {
+      const original = console[level].bind(console);
+      console[level] = (...args) => {
+        original(...args);
+        const line = args.filter(x => typeof x === "string").join(" ");
+        const match = line.match(/L2_BENCHMARK_COMPLETE\\|(overview|seam)\\|([^\\n]+)/);
+        if (!match) return;
+        const kind = match[1];
+        results[kind] = { timestamp: new Date().toISOString(), browser: navigator.userAgent, report: match[2].split("|").map(s => s.trim()) };
+        try { localStorage.setItem("l2-bench-" + kind, JSON.stringify(results[kind])); } catch {}
+        refresh();
+      };
+    }
     try {
       if (!navigator.gpu) {
         throw new Error("WebGPU недоступен в этом браузере");
