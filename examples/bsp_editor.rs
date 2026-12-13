@@ -1,0 +1,61 @@
+//! Native diagnostic editor. No original assets or legacy enum assumptions.
+#[cfg(not(target_arch="wasm32"))]
+mod desktop{
+ use bevy::prelude::*;
+ use l2_bevy::{bsp::{brush::Brush,polygon::{Polygon,Surface},placement::Placement,transform::Affine,csg::Operation,edit::{Editor,native::Worker},preview::pick_surface},bsp_render::RebuiltBspScene};
+ #[derive(Resource)]
+ struct State{editor:Editor,worker:std::sync::Mutex<Worker>,scene:RebuiltBspScene,selected:i32}
+ fn cuboid(lo:[f64;3],hi:[f64;3],id:i32)->Brush{
+ let [x,y,z]=lo;let [a,b,c]=hi;
+ let v=[[x,y,z],[a,y,z],[a,b,z],[x,b,z],[x,y,c],[a,y,c],[a,b,c],[x,b,c]];
+ let faces=[([0,3,2,1],[0.,0.,-1.]),([4,5,6,7],[0.,0.,1.]),([0,1,5,4],[0.,-1.,0.]),([3,7,6,2],[0.,1.,0.]),([0,4,7,3],[-1.,0.,0.]),([1,2,6,5],[1.,0.,0.])];
+ Brush{source_ref:id,order_index:id as usize,raw_operation:None,polygons:faces.into_iter().enumerate().map(|(i,(ids,normal))|Polygon{vertices:ids.map(|j|v[j]).to_vec(),surface:Surface{brush_ref:id,polygon_index:i as u32,material_ref:-id,flags:0,base:[0.;3],normal,texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}).collect()}
+ }
+ fn submit(state:&mut State)->Result<(),&'static str>{
+ let snapshot=state.editor.snapshot(vec![(1,Operation::Union),(2,Operation::Subtract)],100000)?;
+ state.worker.get_mut().map_err(|_|"worker lock poisoned")?.submit(snapshot,100000)?;Ok(())
+ }
+ fn setup(mut commands:Commands){
+ let brushes=vec![cuboid([-400.,-50.,0.],[400.,50.,400.],1),cuboid([-100.,-100.,-100.],[100.,100.,250.],2)];
+ let placements=(1..=2).map(|source_ref|Placement{source_ref,world:Affine::scale([1.;3]).unwrap()}).collect();
+ let mut state=State{editor:Editor::new(brushes,placements,[0.;3],1e-8).expect("fixture"),worker:Default::default(),scene:Default::default(),selected:2};
+ submit(&mut state).expect("initial rebuild");commands.insert_resource(state);
+ commands.spawn((Camera3d::default(),Transform::from_xyz(8.,6.,12.).looking_at(Vec3::new(0.,2.,0.),Vec3::Y)));
+ commands.spawn((DirectionalLight{illuminance:12000.,..default()},Transform::from_xyz(4.,8.,6.).looking_at(Vec3::ZERO,Vec3::Y)));
+ }
+ fn edit(keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,windows:Query<&Window>,cameras:Query<(&Camera,&GlobalTransform)>,mut state:ResMut<State>){
+ if keys.just_pressed(KeyCode::Digit1){state.selected=1;}
+ if keys.just_pressed(KeyCode::Digit2){state.selected=2;}
+ if mouse.just_pressed(MouseButton::Left){
+ if let (Ok(window),Ok((camera,transform)))=(windows.single(),cameras.single()){
+ if let Some(cursor)=window.cursor_position(){
+ if let Ok(ray)=camera.viewport_to_world(transform,cursor){
+ let origin=ray.origin.to_array().map(f64::from);
+ let direction=ray.direction.as_vec3().to_array().map(f64::from);
+ if let Ok(Some(hit))=pick_surface(state.editor.previews(),origin,direction,1000.,100000){state.selected=hit.source_ref;info!("Selected brush {}",hit.source_ref);}
+ }
+ }
+ }
+ }
+ let id=state.selected;
+ let result=if keys.just_pressed(KeyCode::KeyZ){state.editor.undo()}else if keys.just_pressed(KeyCode::KeyY){state.editor.redo()}else{
+ let x=if keys.just_pressed(KeyCode::ArrowLeft){-0.5}else if keys.just_pressed(KeyCode::ArrowRight){0.5}else{0.};
+ let y=if keys.just_pressed(KeyCode::ArrowUp){0.5}else if keys.just_pressed(KeyCode::ArrowDown){-0.5}else{0.};
+ state.editor.translate(id,[x,y,0.])
+ };
+ match result{Ok(true)=>{if let Err(e)=submit(&mut state){warn!("Submit: {e}");}},Err(e)=>warn!("Edit: {e}"),_=>{}}
+ }
+ fn poll(mut commands:Commands,mut state:ResMut<State>,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
+ let State{worker,scene,..}=&mut *state;
+ let Ok(worker)=worker.get_mut() else{return;};
+ if let Some(event)=worker.poll(){if let Some(error)=worker.last_error{warn!("BSP worker {event:?}: {error}");}}
+ if let Some((revision,buffers))=worker.committed(){
+ if let Err(e)=scene.apply(revision,buffers,&mut commands,&mut meshes,&mut materials){warn!("BSP render: {e}");}
+ }
+ }
+ pub fn run(){App::new().add_plugins(DefaultPlugins).add_systems(Startup,setup).add_systems(Update,(edit,poll).chain()).run();}
+}
+#[cfg(not(target_arch="wasm32"))]
+fn main(){desktop::run();}
+#[cfg(target_arch="wasm32")]
+fn main(){}
