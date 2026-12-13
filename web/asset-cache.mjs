@@ -11,13 +11,29 @@ export class AssetCache {
   static async open() {
     const response = await fetch(base+'manifest.json', {cache:'no-store'});
     if (!response.ok) throw Error('Manifest HTTP '+response.status);
-    const snapshot = await validateManifest(await response.json());
+    const manifest = await response.json();
+    const snapshot = await validateManifest(manifest);
     let directory = null;
     try {
       const root = await navigator.storage.getDirectory();
       directory = await root.getDirectoryHandle('l2-assets-v1', {create:true});
     } catch { /* HTTP-only fallback */ }
-    return new AssetCache(snapshot, directory);
+    const cache = new AssetCache(snapshot, directory);
+    // Keep immutable validated snapshots; never silently use a stale version.
+    if (directory) {
+      let writer;
+      try {
+        const manifests = await directory.getDirectoryHandle('manifests', {create:true});
+        const handle = await manifests.getFileHandle(snapshot.version+'.json', {create:true});
+        writer = await handle.createWritable();
+        await writer.write(JSON.stringify(manifest));
+        await writer.close();
+      } catch {
+        cache.stats.storageErrors++;
+        if (writer) await writer.abort().catch(()=>{});
+      }
+    }
+    return cache;
   }
   async read(path) {
     const record = this.snapshot.index.get(path);
