@@ -1,3 +1,4 @@
+import {readHttp} from './http-transfer.mjs';
 import { AssetScheduler } from './asset-scheduler.mjs';
 import { validateManifest, verifyBytes } from './asset-manifest.mjs';
 const base = '/assets/distribution/';
@@ -14,9 +15,7 @@ export class AssetCache {
   }
   static async open(manifest, fetcher = globalThis.fetch.bind(globalThis)) {
     if (!manifest) {
-      const response = await fetcher(base+'manifest.json', {cache:'no-store'});
-      if (!response.ok) throw Error('Manifest HTTP '+response.status);
-      manifest = await response.json();
+      manifest=await readHttp(base+'manifest.json',{fetcher,kind:'Manifest',json:true});
     }
     const snapshot = await validateManifest(manifest);
     let directory = null;
