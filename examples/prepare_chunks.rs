@@ -1,7 +1,10 @@
 //! Run via scripts/prepare-chunks.ps1 (standalone Rust compiler, no Bevy).
 use l2_bevy::terrain::{
-    chunk::{CELLS, Window}, chunk_asset, format::Heightfield,
-    reference::{self, GeometryOptions, REFERENCE_ORIGIN}, seam, surface,
+    chunk::{CELLS, Window},
+    chunk_asset,
+    format::Heightfield,
+    reference::{self, GeometryOptions, REFERENCE_ORIGIN},
+    seam, surface,
 };
 use std::{fs, io, path::Path};
 
@@ -13,14 +16,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let started = std::time::Instant::now();
     println!("Preparing reference terrain...");
     let regions = ["17_22", "17_23"];
-    let fields = regions.iter().map(|region| {
-        let bytes = fs::read(format!("assets/world/regions/{region}/height.bin"))?;
-        Heightfield::decode(&bytes).map_err(|_| invalid())
-    }).collect::<Result<Vec<_>, _>>()?;
-    let options = GeometryOptions { apply_yaw: false, show_hidden: false };
-    let mut parts = fields.iter().map(|h| {
-        reference::build_with(h, REFERENCE_ORIGIN, options).map_err(|_| invalid())
-    }).collect::<Result<Vec<_>, _>>()?;
+    let fields = regions
+        .iter()
+        .map(|region| {
+            let bytes = fs::read(format!("assets/world/regions/{region}/height.bin"))?;
+            Heightfield::decode(&bytes).map_err(|_| invalid())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let options = GeometryOptions {
+        apply_yaw: false,
+        show_hidden: false,
+    };
+    let mut parts = fields
+        .iter()
+        .map(|h| reference::build_with(h, REFERENCE_ORIGIN, options).ok_or_else(invalid))
+        .collect::<Result<Vec<_>, _>>()?;
     if let Some(mesh) = seam::build_all(&fields, REFERENCE_ORIGIN, options) {
         parts.push(mesh);
     }
@@ -50,6 +60,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         records.join(",\n")
     );
     fs::write(output.join("manifest.json"), manifest)?;
-    println!("Prepared {} chunks in {} ({:.2} s)", records.len(), output.display(), started.elapsed().as_secs_f64());
+    println!(
+        "Prepared {} chunks in {} ({:.2} s)",
+        records.len(),
+        output.display(),
+        started.elapsed().as_secs_f64()
+    );
     Ok(())
 }

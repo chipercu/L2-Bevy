@@ -71,10 +71,9 @@ impl AssetLoader for PreparedChunkLoader {
         reader.read_to_end(&mut bytes).await?;
         l2_bevy::terrain::chunk_asset::decode(&bytes)
             .map(PreparedChunk)
-            .ok_or_else(|| std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "Invalid L2C1 chunk",
-            ))
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid L2C1 chunk")
+            })
     }
 
     fn extensions(&self) -> &[&str] {
@@ -502,7 +501,14 @@ fn hud(
             "false"
         },
     );
-    editor::publish("blend", if state.ordered { "ordered" } else { "normalized" });
+    editor::publish(
+        "blend",
+        if state.ordered {
+            "ordered"
+        } else {
+            "normalized"
+        },
+    );
     editor::publish("lod", if state.adaptive_lod { "true" } else { "false" });
     editor::publish("streaming", &patches.report());
     editor::publish("status", &bench.status());

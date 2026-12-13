@@ -10,11 +10,20 @@ const MAX_INDICES: usize = 64 * 64 * 6;
 pub fn encode(mesh: &ReferenceMesh) -> Option<Vec<u8>> {
     let n = mesh.positions.len();
     let k = mesh.indices.len();
-    if n == 0 || n > MAX_VERTICES || k > MAX_INDICES || k % 3 != 0
-        || mesh.normals.len() != n || mesh.uv.len() != n
+    if n == 0
+        || n > MAX_VERTICES
+        || k > MAX_INDICES
+        || k % 3 != 0
+        || mesh.normals.len() != n
+        || mesh.uv.len() != n
         || mesh.indices.iter().any(|&i| i as usize >= n)
-        || mesh.positions.iter().flatten().chain(mesh.normals.iter().flatten())
-            .chain(mesh.uv.iter().flatten()).any(|v| !v.is_finite())
+        || mesh
+            .positions
+            .iter()
+            .flatten()
+            .chain(mesh.normals.iter().flatten())
+            .chain(mesh.uv.iter().flatten())
+            .any(|v| !v.is_finite())
     {
         return None;
     }
@@ -23,7 +32,11 @@ pub fn encode(mesh: &ReferenceMesh) -> Option<Vec<u8>> {
     out.extend_from_slice(&(n as u32).to_le_bytes());
     out.extend_from_slice(&(k as u32).to_le_bytes());
     for i in 0..n {
-        for v in mesh.positions[i].into_iter().chain(mesh.normals[i]).chain(mesh.uv[i]) {
+        for v in mesh.positions[i]
+            .into_iter()
+            .chain(mesh.normals[i])
+            .chain(mesh.uv[i])
+        {
             out.extend_from_slice(&v.to_le_bytes());
         }
     }
@@ -39,7 +52,10 @@ pub fn decode(data: &[u8]) -> Option<ReferenceMesh> {
     }
     let n = u32::from_le_bytes(data[4..8].try_into().ok()?) as usize;
     let k = u32::from_le_bytes(data[8..12].try_into().ok()?) as usize;
-    if n == 0 || n > MAX_VERTICES || k > MAX_INDICES || k % 3 != 0
+    if n == 0
+        || n > MAX_VERTICES
+        || k > MAX_INDICES
+        || k % 3 != 0
         || data.len() != HEADER + n * 32 + k * 4
     {
         return None;
@@ -75,7 +91,12 @@ pub fn decode(data: &[u8]) -> Option<ReferenceMesh> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terrain::{chunk::Window, format::Heightfield, reference::{self, GeometryOptions, REFERENCE_ORIGIN}, surface};
+    use crate::terrain::{
+        chunk::Window,
+        format::Heightfield,
+        reference::{self, GeometryOptions, REFERENCE_ORIGIN},
+        surface,
+    };
 
     #[test]
     fn real_chunks_roundtrip_and_reject_corruption() {
@@ -84,7 +105,10 @@ mod tests {
             include_bytes!("../../assets/world/regions/17_23/height.bin").as_slice(),
         ] {
             let field = Heightfield::decode(data).unwrap();
-            let opts = GeometryOptions { apply_yaw: false, show_hidden: false };
+            let opts = GeometryOptions {
+                apply_yaw: false,
+                show_hidden: false,
+            };
             let mut reference = reference::build_with(&field, REFERENCE_ORIGIN, opts).unwrap();
             surface::unify(std::slice::from_mut(&mut reference));
             for tile in Window::catalog(&field, opts) {
@@ -92,7 +116,7 @@ mod tests {
                 let bytes = encode(&mesh).unwrap();
                 let restored = decode(&bytes).unwrap();
                 assert_eq!(encode(&restored).unwrap(), bytes);
-                assert!(decode(&bytes[..bytes.len()-1]).is_none());
+                assert!(decode(&bytes[..bytes.len() - 1]).is_none());
                 let mut corrupt = bytes.clone();
                 corrupt[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
                 assert!(decode(&corrupt).is_none());

@@ -131,7 +131,10 @@ impl Residency {
             let Some(g) = self.registry.evict(id) else {
                 continue;
             };
-            if self.jobs.remove(&id).is_some() | self.ready.remove(&id).is_some() | self.downloads.remove(&id).is_some() {
+            if self.jobs.remove(&id).is_some()
+                | self.ready.remove(&id).is_some()
+                | self.downloads.remove(&id).is_some()
+            {
                 self.cancelled += 1;
             }
             if let Some(root) = self.roots.remove(&id) {
@@ -151,7 +154,10 @@ impl Residency {
             if let Some(e) = old
                 && e.desired_lod != desired
             {
-                if self.jobs.remove(&id).is_some() | self.ready.remove(&id).is_some() | self.downloads.remove(&id).is_some() {
+                if self.jobs.remove(&id).is_some()
+                    | self.ready.remove(&id).is_some()
+                    | self.downloads.remove(&id).is_some()
+                {
                     self.cancelled += 1;
                 }
                 if !self.roots.contains_key(&id) {
@@ -196,16 +202,33 @@ impl Residency {
         });
     }
 
-    fn poll_downloads(&mut self, state: &TerrainState, server: &AssetServer, assets: &Assets<PreparedChunk>, now: std::time::Duration) {
+    fn poll_downloads(
+        &mut self,
+        state: &TerrainState,
+        server: &AssetServer,
+        assets: &Assets<PreparedChunk>,
+        now: std::time::Duration,
+    ) {
         let ids: Vec<_> = self.downloads.keys().copied().collect();
         for id in ids {
             let job = &self.downloads[&id];
             let loaded = assets.get(&job.handle);
-            if loaded.is_none() && now.saturating_sub(job.started) < std::time::Duration::from_secs(10) && !matches!(server.get_load_state(job.handle.id()), Some(LoadState::Failed(_))) {
+            if loaded.is_none()
+                && now.saturating_sub(job.started) < std::time::Duration::from_secs(10)
+                && !matches!(
+                    server.get_load_state(job.handle.id()),
+                    Some(LoadState::Failed(_))
+                )
+            {
                 continue;
             }
             let job = self.downloads.remove(&id).unwrap();
-            if !self.registry.entries().get(&id).is_some_and(|e| e.generation == job.generation && e.desired_lod == job.lod) {
+            if !self
+                .registry
+                .entries()
+                .get(&id)
+                .is_some_and(|e| e.generation == job.generation && e.desired_lod == job.lod)
+            {
                 self.cancelled += 1;
                 continue;
             }
@@ -216,10 +239,18 @@ impl Residency {
             let mesh = if let Some(asset) = assets.get(&job.handle) {
                 let m = &asset.0;
                 self.http_bytes += chunk::bytes(m) + 12;
-                if m.positions == expected.positions && m.normals == expected.normals
-                    && m.uv == expected.uv && m.indices == expected.indices {
+                if m.positions == expected.positions
+                    && m.normals == expected.normals
+                    && m.uv == expected.uv
+                    && m.indices == expected.indices
+                {
                     self.http_ok += 1;
-                    ReferenceMesh { positions: m.positions.clone(), normals: m.normals.clone(), uv: m.uv.clone(), indices: m.indices.clone() }
+                    ReferenceMesh {
+                        positions: m.positions.clone(),
+                        normals: m.normals.clone(),
+                        uv: m.uv.clone(),
+                        indices: m.indices.clone(),
+                    }
                 } else {
                     self.http_fallback += 1;
                     expected
@@ -228,18 +259,39 @@ impl Residency {
                 self.http_fallback += 1;
                 expected
             };
-            if self.roots.contains_key(&id) || self.registry.loaded(id, job.generation, chunk::bytes(&mesh), &self.settings) {
-                self.ready.insert(id, Ready { generation: job.generation, lod: job.lod, mesh });
+            if self.roots.contains_key(&id)
+                || self
+                    .registry
+                    .loaded(id, job.generation, chunk::bytes(&mesh), &self.settings)
+            {
+                self.ready.insert(
+                    id,
+                    Ready {
+                        generation: job.generation,
+                        lod: job.lod,
+                        mesh,
+                    },
+                );
             }
         }
     }
 
-    fn dispatch(&mut self, state: &TerrainState, server: Option<&AssetServer>, now: std::time::Duration) {
+    fn dispatch(
+        &mut self,
+        state: &TerrainState,
+        server: Option<&AssetServer>,
+        now: std::time::Duration,
+    ) {
         for &(id, _) in &self.wanted {
-            if self.jobs.len() + self.ready.len() + self.downloads.len() >= self.settings.max_concurrent_loads {
+            if self.jobs.len() + self.ready.len() + self.downloads.len()
+                >= self.settings.max_concurrent_loads
+            {
                 break;
             }
-            if self.jobs.contains_key(&id) || self.ready.contains_key(&id) || self.downloads.contains_key(&id) {
+            if self.jobs.contains_key(&id)
+                || self.ready.contains_key(&id)
+                || self.downloads.contains_key(&id)
+            {
                 continue;
             }
             let e = self.registry.entries()[&id];
@@ -252,11 +304,25 @@ impl Residency {
             }
             let (region, tile) = self.catalog[&id];
             if let Some(server) = server
-                && state.distance_culling && state.stitch && !state.options.apply_yaw
-                && !state.options.show_hidden && e.desired_lod == 0
+                && state.distance_culling
+                && state.stitch
+                && !state.options.apply_yaw
+                && !state.options.show_hidden
+                && e.desired_lod == 0
             {
-                let path = format!("world/prepared-v1/{}_{}/{}_{}.l2c", id.region[0], id.region[1], id.x, id.y);
-                self.downloads.insert(id, Download { generation: e.generation, lod: 0, handle: server.load(path), started: now });
+                let path = format!(
+                    "world/prepared-v1/{}_{}/{}_{}.l2c",
+                    id.region[0], id.region[1], id.x, id.y
+                );
+                self.downloads.insert(
+                    id,
+                    Download {
+                        generation: e.generation,
+                        lod: 0,
+                        handle: server.load(path),
+                        started: now,
+                    },
+                );
                 continue;
             }
             let normals = self.normals[region].clone();
@@ -519,7 +585,9 @@ impl Residency {
             self.evicted,
             self.cancelled,
             if self.settled() { "Stable" } else { "Updating" },
-            self.http_ok, self.http_fallback, self.http_bytes.div_ceil(1024)
+            self.http_ok,
+            self.http_fallback,
+            self.http_bytes.div_ceil(1024)
         );
         for id in self.catalog.keys() {
             let e = self.registry.entries().get(id).copied().unwrap_or_default();
