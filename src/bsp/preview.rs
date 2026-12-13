@@ -78,3 +78,51 @@ fn bounds_selection(){
  assert!(pick_bounds(&b,[0.;3],[0.;3],10.).is_err());
  assert_eq!(b[0].info().materials,0);
 }
+
+#[derive(Debug,PartialEq)]
+pub struct SurfaceHit{pub source_ref:i32,pub material_ref:i32,pub triangle:usize,pub distance:f64}
+/// Diagnostic two-sided picking, with explicit triangle work budget.
+pub fn pick_surface(brushes:&[BrushPreview],origin:[f64;3],direction:[f64;3],max_distance:f64,mut budget:usize)->Result<Option<SurfaceHit>, &'static str>{
+ pick_bounds(&[],origin,direction,max_distance)?;
+ let len=direction[0].hypot(direction[1]).hypot(direction[2]);
+ let d=direction.map(|v|v/len);
+ let sub=|a:[f64;3],b:[f64;3]|std::array::from_fn::<_,3,_>(|i|a[i]-b[i]);
+ let cross=|a:[f64;3],b:[f64;3]|[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+ let dot=|a:[f64;3],b:[f64;3]|(0..3).map(|i|a[i]*b[i]).sum::<f64>();
+ let mut best:Option<SurfaceHit>=None;
+ for b in brushes{
+ let limit=best.as_ref().map_or(max_distance,|h|h.distance);
+ if pick_bounds(std::slice::from_ref(b),origin,direction,limit)?.is_none(){continue;}
+ for (&material_ref,mesh) in &b.batches{
+ if mesh.indices.len()%3!=0{return Err("invalid triangle indices");}
+ for (triangle,ids) in mesh.indices.chunks_exact(3).enumerate(){
+ budget=budget.checked_sub(1).ok_or("picking budget exceeded")?;
+ let vertex=|i:u32|mesh.positions.get(i as usize).filter(|v|v.iter().all(|x|x.is_finite())).map(|v|v.map(f64::from)).ok_or("invalid triangle vertex");
+ let a=vertex(ids[0])?;let e1=sub(vertex(ids[1])?,a);let e2=sub(vertex(ids[2])?,a);
+ let p=cross(d,e2);let det=dot(e1,p);
+ let scale=dot(e1,e1).sqrt()*dot(e2,e2).sqrt();
+ if det.abs()<=1e-12*scale{continue;}
+ let s=sub(origin,a);let u=dot(s,p)/det;
+ if !(0.0..=1.0).contains(&u){continue;}
+ let q=cross(s,e1);let v=dot(d,q)/det;
+ if v<0.||u+v>1.{continue;}
+ let t=dot(e2,q)/det;
+ if !t.is_finite()||t<0.||t>max_distance{continue;}
+ if best.as_ref().is_none_or(|h|t<h.distance||(t==h.distance&&(b.source_ref,material_ref,triangle)<(h.source_ref,h.material_ref,h.triangle))){
+ best=Some(SurfaceHit{source_ref:b.source_ref,material_ref,triangle,distance:t});
+ }
+ }
+ }
+ }
+ Ok(best)
+}
+#[cfg(test)]
+#[test]
+fn triangle_selection(){
+ let make=|id,z|BrushPreview{source_ref:id,order_index:0,raw_operation:None,bounds:[[0.,0.,z],[1.,1.,z]],batches:std::collections::BTreeMap::from([(-1,RenderBuffers{positions:vec![[0.,0.,z],[1.,0.,z],[0.,1.,z]],indices:vec![0,1,2],..Default::default()})])};
+ let b=[make(2,2.),make(1,1.)];
+ assert_eq!(pick_surface(&b,[0.2,0.2,0.],[0.,0.,2.],10.,2).unwrap().unwrap().source_ref,1);
+ assert!(pick_surface(&b,[0.9,0.9,0.],[0.,0.,1.],10.,2).unwrap().is_none());
+ assert!(pick_surface(&b,[0.2,0.2,0.],[0.,0.,1.],10.,0).is_err());
+ assert_eq!(pick_surface(&b,[0.2,0.2,3.],[0.,0.,-1.],10.,2).unwrap().unwrap().source_ref,2);
+}
