@@ -822,3 +822,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [ ] 378fef45: native synthetic editor example; `cargo run --locked --example bsp_editor`; select 1/2 or click diagnostic brush surfaces, arrows translate, Z/Y undo/redo. Compile/runtime unverified; heavy CI intentionally not started. Picking uses uncut brush surfaces, not final CSG.
 - [ ] 294f8f45: CPU-only BSP1 worker entry, explicit placements/operations, no editor preview creation; malformed input regression pending.
 - [ ] Browser transport requires separate worker-safe WASM entry/build (main client initializes Bevy canvas); do not initialize main engine inside Worker. Main terrain viewport, real map, gizmos and persistent edits remain open.
+
+### Full affine brush editing
+- [x] Browser-ready CPU entry synthetic CI: https://github.com/chipercu/L2-Bevy/actions/runs/49181146322.
+- [ ] d4d4b7a: full affine undo/redo, source-axis scale, UE world-axis rotation about mapped source origin, singular transform rejection; tests pending.
+- [ ] Native example R rotates 15 degrees, F/G scale up/down. No visual gizmos yet; compile/runtime pending. Pivot is mapped source origin, not verified legacy PrePivot. Browser transport and persistent overlay still pending.
