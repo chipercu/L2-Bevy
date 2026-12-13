@@ -17,3 +17,6 @@ Existing VITE_* environment variables, certificate location, public domain and p
 Local acceptance: pull dev, select Check and run; select Run Client, verify browser and console, Stop, then Run Only and verify the port can be reused. Release and full Test are optional for ordinary edits. Windows/IDE execution has not yet been verified.
 
 Run Client, Check and Test automatically run cargo fmt --all before compilation; Test also retains the strict formatting check. Run Only does not modify sources. Formatting changes tracked files locally: review git diff before pulling or committing; do not discard unrelated edits. CI/release checks can still enforce formatting without modifying files.
+
+## Раздельный Release
+L2 - Build Release (также прежний L2 - Release) пишет target/release-web/pkg, Dev сохраняет web/pkg. L2 - Publish Release требует локальные переменные L2_RELEASE_SIGNING_KEY, L2_RELEASE_PUBLIC_KEY, L2_RELEASE_SEQUENCE, L2_PRODUCTION_STAGE (новый внешний каталог с существующим родителем). Не хранить секреты в общих конфигурациях. L2 - Run Production запускает выбранный готовый каталог на loopback:8032; TLS-прокси пока не настроен. Старые Dev-конфигурации и адрес пока сохранены. Не запускать одновременно несколько публикаций или сборку Release во время публикации. Переключение версии требует перезапуска Production. Проверка Windows ожидается.
