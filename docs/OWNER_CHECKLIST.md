@@ -627,3 +627,11 @@ Consolidated desktop M1.SEC acceptance gates in [M1.SEC_ACCEPTANCE.md](M1.SEC_AC
 - [ ] Verify 17_23 separately; unsupported version must fail explicitly.
 - [ ] Preserve Level order, raw CSG tags and transform fields before CSG reconstruction.
 Commits: 840503e (polygon decoder), fbec62d (CLI), f5583b5 (short Model resolver). No original assets or dependencies changed. Full Brush resolver, UI and Rust CSG pending.
+
+### BSP decoder CI and export follow-up
+- [x] Synthetic BSP regression workflow completed successfully: https://github.com/chipercu/L2-Bevy/actions/runs/49173811185 (commit 9858942).
+- [ ] Verify portable inspector CLI on Windows (c9c3baa).
+- [ ] Run node legacy/bsp-export.mjs <original-map.unr> <new-private-output.json>; verify 292 Brush records for 17_22, source digest, order and no errors. Keep output outside public assets.
+- [ ] Replace name-based Brush reference resolution with bounded numeric references; verify actor property parsing and defaults.
+- [ ] Validate transforms, material semantics and CSG order against compiled BSP before acceptance.
+Commits: 6788280, 6081c34, 7179dbb, f50cc72, dab2bd4, 9858942, c9c3baa. Synthetic CI is not real-map acceptance.
