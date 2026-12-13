@@ -1,0 +1,356 @@
+//! Mesh ownership for the two reference regions. The canonical height query
+//! source and unified normals outlive transient Bevy mesh assets.
+use super::{PatchBounds, PatchMaterials, Region, TerrainState, render_mesh};
+use bevy::{
+    prelude::*,
+    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
+};
+use l2_bevy::{
+    streaming::{ChunkId, ChunkRegistry, ChunkState, StreamingSettings, working_set},
+    terrain::{
+        chunk::{self, Window as Tile},
+        format::Heightfield,
+        reference::{GeometryOptions, ReferenceMesh},
+    },
+};
+use std::{collections::BTreeMap, sync::Arc};
+
+const UPLOAD_LIMIT: u64 = 256 * 1024;
+const EVICT_LIMIT: usize = 4;
+const RADII: (f32, f32) = (300., 380.);
+
+struct Build {
+    generation: u64,
+    lod: u8,
+    task: Task<ReferenceMesh>,
+}
+struct Ready {
+    generation: u64,
+    lod: u8,
+    mesh: ReferenceMesh,
+}
+struct Root {
+    entity: Entity,
+    triangles: usize,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct Residency {
+    catalog: BTreeMap<ChunkId, (usize, Tile)>,
+    normals: Vec<Arc<Vec<[f32; 3]>>>,
+    registry: ChunkRegistry,
+    settings: StreamingSettings,
+    wanted: Vec<(ChunkId, f32)>,
+    jobs: BTreeMap<ChunkId, Build>,
+    ready: BTreeMap<ChunkId, Ready>,
+    roots: BTreeMap<ChunkId, Root>,
+    frame: u64,
+    cancelled: u64,
+    evicted: u64,
+    uploaded: u64,
+}
+
+impl Residency {
+    pub fn new(
+        fields: &[Heightfield],
+        options: GeometryOptions,
+        parts: Vec<ReferenceMesh>,
+    ) -> Self {
+        let mut this = Self::default();
+        for (i, part) in parts.into_iter().enumerate() {
+            this.normals.push(Arc::new(part.normals));
+            for tile in Tile::catalog(&fields[i], options) {
+                let id = ChunkId {
+                    region: [17, 22 + i as i32],
+                    x: (tile.x / chunk::CELLS) as i32,
+                    y: (tile.y / chunk::CELLS) as i32,
+                };
+                this.catalog.insert(id, (i, tile));
+            }
+        }
+        this
+    }
+
+    pub fn counts(&self) -> (usize, usize) {
+        (self.roots.len(), self.catalog.len())
+    }
+
+    pub fn settled(&self) -> bool {
+        self.frame > 0
+            && self.wanted.len() == self.roots.len()
+            && self.wanted.iter().all(|(id, _)| {
+                self.registry
+                    .entries()
+                    .get(id)
+                    .is_some_and(|e| e.current_lod == Some(e.desired_lod))
+            })
+    }
+
+    fn select(&mut self, camera: Vec2, culling: bool, commands: &mut Commands) {
+        let candidates = self
+            .catalog
+            .iter()
+            .map(|(&id, (_, tile))| {
+                let bounds = PatchBounds::from_tile(*tile);
+                (id, camera.distance(camera.clamp(bounds.min, bounds.max)))
+            })
+            .collect();
+        self.wanted = working_set(candidates, &self.registry, culling.then_some(RADII));
+        let mut removed = 0;
+        let old: Vec<_> = self.registry.entries().keys().copied().collect();
+        for id in old {
+            if self.wanted.iter().any(|&(key, _)| key == id) {
+                continue;
+            }
+            // Cancel all out-of-range jobs immediately. Only ECS teardown is throttled.
+            if self.roots.contains_key(&id) && removed >= EVICT_LIMIT {
+                continue;
+            }
+            let Some(g) = self.registry.evict(id) else {
+                continue;
+            };
+            if self.jobs.remove(&id).is_some() || self.ready.remove(&id).is_some() {
+                self.cancelled += 1;
+            }
+            if let Some(root) = self.roots.remove(&id) {
+                commands.entity(root.entity).despawn();
+                removed += 1;
+                self.evicted += 1;
+            }
+            self.registry.finish_evict(id, g);
+        }
+        for &(id, _) in &self.wanted {
+            self.registry.request(id, 0, self.frame);
+        }
+    }
+
+    fn poll(&mut self) {
+        self.jobs.retain(|&id, job| {
+            let Some(mesh) = check_ready(&mut job.task) else {
+                return true;
+            };
+            let g = job.generation;
+            if !self
+                .registry
+                .entries()
+                .get(&id)
+                .is_some_and(|e| e.generation == g && e.desired_lod == job.lod)
+            {
+                self.cancelled += 1;
+                return false;
+            }
+            if self.roots.contains_key(&id)
+                || self
+                    .registry
+                    .loaded(id, g, chunk::bytes(&mesh), &self.settings)
+            {
+                self.ready.insert(
+                    id,
+                    Ready {
+                        generation: g,
+                        lod: job.lod,
+                        mesh,
+                    },
+                );
+            }
+            false
+        });
+    }
+
+    fn dispatch(&mut self, state: &TerrainState) {
+        for &(id, _) in &self.wanted {
+            if self.jobs.len() + self.ready.len() >= self.settings.max_concurrent_loads {
+                break;
+            }
+            if self.jobs.contains_key(&id) || self.ready.contains_key(&id) {
+                continue;
+            }
+            let e = self.registry.entries()[&id];
+            if e.state == ChunkState::Requested {
+                if !self.registry.begin_load(id, e.generation, &self.settings) {
+                    continue;
+                }
+            } else if e.state != ChunkState::Resident || e.current_lod == Some(e.desired_lod) {
+                continue;
+            }
+            let (region, tile) = self.catalog[&id];
+            let normals = self.normals[region].clone();
+            let fields = state.fields.clone();
+            let options = state.options;
+            let lod = e.desired_lod;
+            let task = AsyncComputeTaskPool::get()
+                .spawn(async move { tile.mesh(&fields[region], &normals, options) });
+            self.jobs.insert(
+                id,
+                Build {
+                    generation: e.generation,
+                    lod,
+                    task,
+                },
+            );
+            // Browser tasks share the main thread. Avoid a burst of four builds.
+            if cfg!(target_arch = "wasm32") {
+                break;
+            }
+        }
+    }
+
+    fn upload(
+        &mut self,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &PatchMaterials,
+    ) {
+        self.uploaded = 0;
+        let mut count = 0;
+        for &(id, _) in &self.wanted {
+            if count >= self.settings.max_chunk_spawns_per_frame {
+                break;
+            }
+            let Some(next) = self.ready.get(&id) else {
+                continue;
+            };
+            let bytes = chunk::bytes(&next.mesh);
+            if self.uploaded + bytes > UPLOAD_LIMIT {
+                continue;
+            }
+            let (g, lod) = (next.generation, next.lod);
+            let accepted = if self.roots.contains_key(&id) {
+                self.registry
+                    .replace_mesh(id, g, lod, bytes, &self.settings)
+            } else {
+                self.registry.begin_spawn(id, g, bytes, &self.settings)
+                    && self.registry.resident(id, g, lod)
+            };
+            if !accepted {
+                continue;
+            }
+            let (i, tile) = self.catalog[&id];
+            let next = self.ready.remove(&id).unwrap();
+            let triangles = next.mesh.indices.len() / 3;
+            let mesh = Mesh3d(meshes.add(render_mesh(next.mesh)));
+            if let Some(root) = self.roots.get_mut(&id) {
+                commands.entity(root.entity).insert(mesh);
+                root.triangles = triangles;
+            } else {
+                let entity = commands
+                    .spawn((
+                        Region(i),
+                        PatchBounds::from_tile(tile),
+                        mesh,
+                        MeshMaterial3d(materials.0[i].clone()),
+                        Transform::default(),
+                    ))
+                    .id();
+                self.roots.insert(id, Root { entity, triangles });
+            }
+            self.uploaded += bytes;
+            count += 1;
+        }
+    }
+}
+
+impl PatchBounds {
+    fn from_tile(t: Tile) -> Self {
+        Self {
+            min: Vec2::new(t.min[0], t.min[2]),
+            max: Vec2::new(t.max[0], t.max[2]),
+        }
+    }
+}
+
+pub(super) fn update(
+    mut commands: Commands,
+    mut runtime: ResMut<Residency>,
+    state: Res<TerrainState>,
+    cameras: Query<&Transform, With<Camera3d>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    materials: Res<PatchMaterials>,
+) {
+    let Ok(t) = cameras.single() else { return };
+    runtime.frame += 1;
+    runtime.select(t.translation.xz(), state.distance_culling, &mut commands);
+    runtime.poll();
+    runtime.upload(&mut commands, &mut meshes, &materials);
+    runtime.dispatch(&state);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{TerrainMaterial, geometry};
+
+    #[test]
+    fn headless_load_cancel_evict_reload() {
+        let fields = [
+            Heightfield::decode(include_bytes!("../assets/world/regions/17_22/height.bin"))
+                .unwrap(),
+            Heightfield::decode(include_bytes!("../assets/world/regions/17_23/height.bin"))
+                .unwrap(),
+        ];
+        let options = GeometryOptions {
+            apply_yaw: false,
+            show_hidden: false,
+        };
+        let (parts, seam_data) = geometry(&fields, options, true);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Mesh>>()
+            .insert_resource(PatchMaterials(
+                vec![Handle::<TerrainMaterial>::default(); 2],
+                Handle::default(),
+            ))
+            .insert_resource(Residency::new(&fields, options, parts))
+            .insert_resource(TerrainState {
+                fields: Arc::new(fields),
+                options,
+                colors: false,
+                ordered: false,
+                visible: false,
+                borders: false,
+                stitch: true,
+                seam_data,
+                distance_culling: true,
+            })
+            .add_systems(Update, update);
+        let camera = app
+            .world_mut()
+            .spawn((Camera3d::default(), Transform::default()))
+            .id();
+        let far = Transform::from_xyz(5000., 0., 5000.);
+        app.update();
+        assert!(!app.world().resource::<Residency>().jobs.is_empty());
+        app.world_mut().entity_mut(camera).insert(far);
+        app.update();
+        assert!(app.world().resource::<Residency>().cancelled > 0);
+        for _ in 0..2 {
+            app.world_mut()
+                .entity_mut(camera)
+                .insert(Transform::default());
+            for _ in 0..1000 {
+                app.update();
+                let r = app.world().resource::<Residency>();
+                assert!(r.uploaded <= UPLOAD_LIMIT);
+                assert!(r.jobs.len() + r.ready.len() <= 4);
+                if r.settled() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let r = app.world().resource::<Residency>();
+            assert!(r.settled() && !r.roots.is_empty());
+            let mut n = r.roots.len();
+            app.world_mut().entity_mut(camera).insert(far);
+            for _ in 0..10 {
+                app.update();
+                let r = app.world().resource::<Residency>();
+                assert!(n - r.roots.len() <= EVICT_LIMIT);
+                n = r.roots.len();
+            }
+            assert_eq!(n, 0);
+            assert_eq!(app.world().resource::<Residency>().registry.usage(), (0, 0));
+            let world = app.world_mut();
+            assert_eq!(world.query::<&Region>().iter(world).count(), 0);
+        }
+    }
+}

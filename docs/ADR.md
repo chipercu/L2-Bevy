@@ -27,3 +27,6 @@ Canonical UE XYZ remains unchanged. Local Bevy meters use (X,Z,Y) relative to or
 
 ## ADR 032 — Scene Viewport
 Keep one Bevy canvas throughout layout changes. CSS gives the scene its own grid cell and winit handles resolution. Panel preferences remain browser-local and independent of world assets.
+
+## ADR 033 — Residency of terrain meshes
+Keep immutable query sources and unified normals for the two reference regions. Build render meshes by source window through Bevy tasks. Cancel obsolete jobs by dropping tasks, gate results by generation and release mesh handles on despawn. F10 selects the working set using XZ distance to bounds, 300/380 m. Default requests all windows for comparisons. Budget estimates cover vertex and index payloads only.

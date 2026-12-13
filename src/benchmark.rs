@@ -74,6 +74,7 @@ pub fn update(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time<Real>>,
     state: Res<TerrainState>,
+    chunks: Res<super::Residency>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut cameras: Query<(&mut Transform, &mut FreeCameraState), With<Camera3d>>,
     mut bench: ResMut<Benchmark>,
@@ -149,6 +150,9 @@ pub fn update(
     };
     let interrupted = reason.is_some();
     if !interrupted {
+        if !chunks.settled() {
+            return;
+        }
         current.frames += 1;
         if current.frames > WARMUP {
             current.samples.push(time.delta_secs_f64() * 1000.);

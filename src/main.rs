@@ -1,4 +1,4 @@
-//! M1.2.6 diagnostic viewer; source heightfields remain unchanged.
+//! M1.3 terrain viewer; source heightfields remain unchanged.
 use bevy::{
     asset::{AssetLoader, LoadContext, LoadState, RenderAssetUsages, io::Reader},
     camera_controller::free_camera::{FreeCamera, FreeCameraPlugin},
@@ -7,10 +7,13 @@ use bevy::{
 };
 mod benchmark;
 mod editor;
+mod residency;
+use residency::Residency;
+use std::sync::Arc;
 mod terrain_material;
 use l2_bevy::terrain::{
+    chunk::CELLS as PATCH_CELLS,
     format::Heightfield,
-    patch,
     reference::{self, GeometryOptions, REFERENCE_ORIGIN},
     seam, surface,
 };
@@ -45,7 +48,7 @@ struct Pending([Handle<HeightAsset>; 2]);
 struct LoadingLabel;
 #[derive(Resource)]
 struct TerrainState {
-    fields: [Heightfield; 2],
+    fields: Arc<[Heightfield; 2]>,
     options: GeometryOptions,
     colors: bool,
     ordered: bool,
@@ -57,7 +60,7 @@ struct TerrainState {
 }
 #[derive(Component)]
 struct Region(usize);
-const PATCH_CELLS: usize = 64;
+
 #[derive(Component)]
 struct PatchBounds {
     min: Vec2,
@@ -111,7 +114,7 @@ fn main() {
                 editor_input,
                 benchmark::update,
                 controls.run_if(benchmark::idle),
-                patch_visibility,
+                residency::update,
                 seam_visibility,
                 hud,
                 borders,
@@ -211,7 +214,7 @@ fn setup(
             .collect(),
         materials.add(terrain_material::make(&server, 2)),
     );
-    spawn_patches(&mut commands, &mut meshes, &fields, parts, &patch_materials);
+    commands.insert_resource(Residency::new(&fields, options, parts));
     spawn_seams(
         &mut commands,
         &mut meshes,
@@ -220,7 +223,7 @@ fn setup(
     );
     commands.insert_resource(patch_materials);
     commands.insert_resource(TerrainState {
-        fields,
+        fields: Arc::new(fields),
         options,
         colors: false,
         ordered: false,
@@ -260,52 +263,6 @@ fn setup(
         TextColor(Color::WHITE),
     ));
 }
-fn spawn_patches(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    fields: &[Heightfield],
-    parts: Vec<reference::ReferenceMesh>,
-    materials: &PatchMaterials,
-) {
-    for (i, part) in parts.into_iter().enumerate() {
-        let patches = patch::partition(&part, fields[i].width(), fields[i].height(), PATCH_CELLS)
-            .expect("reference patch grid");
-        for p in patches {
-            let bounds = PatchBounds::from_mesh(&p.mesh);
-            commands.spawn((
-                Region(i),
-                bounds,
-                Mesh3d(meshes.add(render_mesh(p.mesh))),
-                MeshMaterial3d(materials.0[i].clone()),
-                Transform::default(),
-            ));
-        }
-    }
-}
-fn patch_visibility(
-    state: Res<TerrainState>,
-    cameras: Query<&Transform, With<Camera3d>>,
-    mut patches: Query<(&PatchBounds, &mut Visibility), With<Region>>,
-) {
-    let Some(camera) = cameras.iter().next() else {
-        return;
-    };
-    let p = Vec2::new(camera.translation.x, camera.translation.z);
-    for (bounds, mut visibility) in &mut patches {
-        let distance = p.distance(p.clamp(bounds.min, bounds.max));
-        let next = if !state.distance_culling
-            || distance <= 300.
-            || (*visibility != Visibility::Hidden && distance <= 380.)
-        {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        if *visibility != next {
-            *visibility = next;
-        }
-    }
-}
 // The current viewer has two axis-aligned regions adjoining along Z.
 fn spawn_seams(
     commands: &mut Commands,
@@ -322,7 +279,7 @@ fn spawn_seams(
             .iter()
             .map(|&i| data.positions[i as usize][0])
             .fold(f32::INFINITY, f32::min);
-        let key = ((x + 163.84 + 0.001) / 81.92).floor() as i32;
+        let key = ((x + 163.84 + 0.001) / (PATCH_CELLS as f32 * 1.28)).floor() as i32;
         let part = groups
             .entry(key)
             .or_insert_with(|| reference::ReferenceMesh {
@@ -351,7 +308,6 @@ fn spawn_seams(
     }
 }
 fn seam_visibility(
-    state: Res<TerrainState>,
     regions: Query<(&Region, &PatchBounds, &Visibility), Without<Seam>>,
     mut seams: Query<(&PatchBounds, &mut Visibility), (With<Seam>, Without<Region>)>,
 ) {
@@ -367,7 +323,7 @@ fn seam_visibility(
                 adjacent[region.0] = true;
             }
         }
-        let next = if !state.distance_culling || adjacent.iter().all(|&v| v) {
+        let next = if adjacent.iter().all(|&v| v) {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -439,18 +395,12 @@ fn controls(
         state.stitch = !state.stitch;
     }
     if rebuild || toggle {
-        let (parts, seam_data) = geometry(&state.fields, state.options, state.stitch);
+        let (parts, seam_data) = geometry(state.fields.as_ref(), state.options, state.stitch);
         state.seam_data = seam_data;
         for entity in &regions {
             commands.entity(entity).despawn();
         }
-        spawn_patches(
-            &mut commands,
-            &mut meshes,
-            &state.fields,
-            parts,
-            &patch_materials,
-        );
+        commands.insert_resource(Residency::new(state.fields.as_ref(), state.options, parts));
         for entity in &seams {
             commands.entity(entity).despawn();
         }
@@ -495,7 +445,7 @@ fn hud(
     cameras: Query<&Transform, With<Camera3d>>,
     mut labels: Query<(&mut Text, &mut Visibility), (With<Hud>, Without<Region>)>,
     mut elapsed: Local<f32>,
-    patches: Query<&Visibility, (With<Region>, Without<Hud>)>,
+    patches: Res<Residency>,
 ) {
     *elapsed += time.delta_secs();
     if *elapsed < 0.25 && !state.is_changed() {
@@ -540,8 +490,8 @@ fn hud(
             "{:.1}|{:.2}|{}|{}|{}|{:.1}, {:.1}, {:.1}|{}|{}|{}|{}|{}|{}",
             1. / time.delta_secs().max(0.000001),
             time.delta_secs() * 1000.,
-            patches.iter().filter(|v| **v != Visibility::Hidden).count(),
-            patches.iter().count(),
+            patches.counts().0,
+            patches.counts().1,
             state.distance_culling,
             p.x,
             p.y,
@@ -561,7 +511,7 @@ fn hud(
             Visibility::Hidden
         };
         **text = format!(
-            "M1.3 patches | F10 distance culling | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nPatches enabled: {}/{} | distance culling: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
+            "M1.3 patches | F10 streaming | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nResident patches: {}/{} | streaming: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
             if state.ordered {
                 "ordered (hypothesis)"
             } else {
@@ -577,8 +527,8 @@ fn hud(
             p.z as f64 * 100. + REFERENCE_ORIGIN[1],
             p.y as f64 * 100.,
             height,
-            patches.iter().filter(|v| **v != Visibility::Hidden).count(),
-            patches.iter().count(),
+            patches.counts().0,
+            patches.counts().1,
             state.distance_culling,
             state.seam_data.as_ref().map_or(0, |m| m.indices.len() / 3),
             gap,
