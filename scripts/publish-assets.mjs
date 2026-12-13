@@ -56,7 +56,17 @@ console.log('Published', assets.length, 'assets; version', contentVersion);
 if (process.argv.includes('--release')) {
   const pkg = path.resolve(root,'../web/pkg');
   const files = [];
-  for (const name of ['l2_bevy.js','l2_bevy_bg.wasm']) {
+  const names=['l2_bevy.js','l2_bevy_bg.wasm'];
+  async function collect(dir) {
+    for(const entry of (await fs.readdir(path.join(pkg,dir),{withFileTypes:true})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)){
+      const name=dir+'/'+entry.name;
+      if(entry.isSymbolicLink()) throw Error('Unexpected symlink in engine package');
+      if(entry.isDirectory()) await collect(name);
+      else if(entry.isFile()) names.push(name);
+    }
+  }
+  try {await collect('snippets');} catch(error){if(error.code!=='ENOENT')throw error;}
+  for (const name of names) {
     const bytes = await fs.readFile(path.join(pkg,name));
     files.push({name,bytes:bytes.length,sha256:hash(bytes)});
   }
