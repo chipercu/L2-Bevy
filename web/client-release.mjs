@@ -20,14 +20,22 @@ export async function resolveRelease(contentVersion) {
   return validateRelease(await response.json(),contentVersion);
 }
 
-export async function openRelease() {
+export async function openRelease({includePrevious=false}={}) {
   const response=await fetch('/assets/distribution/release.json',{cache:'no-store'});
   if (!response.ok) throw Error('Release HTTP '+response.status);
   const release=await response.json();
   if (release.schema!==2) throw Error('Republish client release with --release');
   const snapshot=await validateManifest(release.manifest);
   const engineUrl=await validateRelease(release,snapshot.version);
-  return {manifest:release.manifest,engineUrl,files:release.files};
+  let previous=null;
+  if (includePrevious && release.previous !== undefined) {
+    const old=release.previous;
+    if (old?.schema!==2 || old.releaseVersion===release.releaseVersion) throw Error('Invalid previous release');
+    const oldSnapshot=await validateManifest(old.manifest);
+    const oldUrl=await validateRelease(old,oldSnapshot.version);
+    previous={manifest:old.manifest,engineUrl:oldUrl,files:old.files};
+  }
+  return {manifest:release.manifest,engineUrl,files:release.files,previous};
 }
 
 export async function engineStorage() {
