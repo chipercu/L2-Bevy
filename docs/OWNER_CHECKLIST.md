@@ -800,3 +800,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Editor translation/history synthetic CI: https://github.com/chipercu/L2-Bevy/actions/runs/49180227035.
 - [ ] Editor rebuild (2df72e0): explicit per-brush CSG operations, current placements, local coordinates, shared budget; synthetic subtraction/edit/undo regression pending.
 - [ ] Legacy operation/order verification, real map acceptance, worker and viewport integration pending. Rebuild returns derived polygons, not automatic scene replacement.
+
+### Async BSP rebuild scheduler
+- [x] Edited rebuild synthetic CI: https://github.com/chipercu/L2-Bevy/actions/runs/49180358718.
+- [ ] Scheduler (3c3952e, a5b1307): single-flight, latest pending request, revision checks, last good result retained on failure; regression pending.
+- [ ] Worker transport, request snapshots, timeout/disconnect handling, WASM and viewport integration pending.
