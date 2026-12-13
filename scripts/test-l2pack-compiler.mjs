@@ -52,3 +52,31 @@ test('required aliases claim shared blobs before optional groups in both schemas
   }
  }finally{await fs.rm(base,{recursive:true,force:true});}
 });
+
+test('oversized groups retain unaffected digest buckets after insertion and deletion',async()=>{
+ const base=await fs.mkdtemp(path.join(os.tmpdir(),'l2pack-stable-'));
+ try{
+  const source=path.join(base,'distribution');await fs.mkdir(source);
+  const assets=[];
+  for(let i=0;i<65;i++){
+   const bytes=Buffer.from('asset-'+i),digest=await sha256(bytes);
+   const file=path.join(source,'blobs',digest.slice(0,2),digest);
+   await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,bytes);
+   assets.push({path:'asset-'+i,bytes:bytes.length,sha256:digest});
+  }
+  async function build(items,name){
+   await fs.writeFile(path.join(source,'manifest.json'),JSON.stringify({schema:1,assets:items,contentVersion:await sha256(Buffer.from(JSON.stringify(items)))}));
+   return compilePacks(source,path.join(base,name),{maxBytes:256});
+  }
+  const before=await build(assets.slice(0,64),'before');
+  const after=await build(assets,'after');
+  const prefix=assets[64].sha256[0];
+  const unaffected=before.packs.filter(p=>p.blobs.every(d=>d[0]!==prefix));
+  assert.ok(unaffected.length>0);
+  for(const p of unaffected)assert.ok(after.packs.some(q=>q.sha256===p.sha256));
+  assert.ok(after.packs.every(p=>p.bytes<=256));
+  assert.deepEqual(after.packs.flatMap(p=>p.blobs).sort(),assets.map(a=>a.sha256).sort());
+  const restored=await build(assets.slice(0,64),'restored');
+  assert.deepEqual(restored,before);
+ }finally{await fs.rm(base,{recursive:true,force:true});}
+});
