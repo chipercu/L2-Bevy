@@ -70,6 +70,7 @@ test('signed publication stages only verified files and rejects corruption',asyn
     await fs.writeFile(priv,privateKey.export({format:'pem',type:'pkcs8'}));
     await fs.writeFile(pub,publicKey.export({format:'der',type:'spki'}));
     await exec(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:priv,L2_RELEASE_SEQUENCE:'1'}});
+    await assert.rejects(exec(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:priv,L2_RELEASE_SEQUENCE:'1'}}),/Production sequence must increase/);
     const stage=dest=>exec(process.execPath,[path.join(project,'scripts/stage-production.mjs'),pub,dest,'--production']);
     const dest=path.join(temp,'production');
     await stage(dest);
