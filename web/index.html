@@ -84,7 +84,12 @@
       boot.remove();
     } catch (err) {
       console.error(err);
+      globalThis.l2AssetManager?.close();
       boot.textContent = "ошибка: " + (err && err.message ? err.message : String(err));
+      const retry=document.createElement("button");
+      retry.textContent="Повторить";
+      retry.onclick=()=>location.reload();
+      boot.append(" ",retry);
     }
   </script>
 </body>
