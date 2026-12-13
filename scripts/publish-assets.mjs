@@ -37,6 +37,8 @@ if(signingKeyPath){
   const {createPrivateKey}=await import('node:crypto');
   if(createPrivateKey(signingKey).asymmetricKeyType!=='ed25519') throw Error('Expected Ed25519 signing key');
 }
+const sequence=Number(process.env.L2_RELEASE_SEQUENCE);
+if(signingKey&&(!Number.isSafeInteger(sequence)||sequence<1)) throw Error('Set positive L2_RELEASE_SEQUENCE for signed publication');
 const assets = [];
 for await (const file of walk(root)) {
   const bytes = await fs.readFile(file);
@@ -100,7 +102,8 @@ if (process.argv.includes('--release')) {
   }
   if(signingKey){
     const {signRelease}=await import('./release-signature.mjs');
-    const envelope=signRelease(descriptor,signingKey);
+    const issuedAt=Date.now();
+    const envelope=signRelease({...descriptor,sequence,issuedAt,expiresAt:issuedAt+30*86400000},signingKey);
     await atomicWrite(path.join(output,'release.signed.json'),JSON.stringify(envelope)+'\n');
   }
   await atomicWrite(path.join(output,'release.json'),JSON.stringify(descriptor,null,2)+'\n');
