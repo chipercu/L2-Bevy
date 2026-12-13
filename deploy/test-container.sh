@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+export L2_DATA_DIR="$(mktemp -d)"
+export L2_DOMAIN=localhost
+export COMPOSE_PROJECT_NAME=l2-ci
+cleanup() {
+  docker compose -f deploy/compose.yaml logs backend || true
+  docker compose -f deploy/compose.yaml down -v || true
+  sudo rm -rf "$L2_DATA_DIR"
+}
+trap cleanup EXIT
+node scripts/create-docker-fixture.mjs "$L2_DATA_DIR"
+chmod 755 "$L2_DATA_DIR"
+sudo chown 1000:1000 "$L2_DATA_DIR/state"
+chmod 755 "$L2_DATA_DIR/state"
+sh deploy/activate.sh release-0001
+docker compose -f deploy/compose.yaml up -d --no-deps backend
+dc() { docker compose -f deploy/compose.yaml "$@"; }
+wait_sequence() {
+  for i in $(seq 1 60); do
+    if dc exec -T backend node -e "fetch('http://127.0.0.1:8032/',{method:'HEAD'}).then(r=>{if(!r.ok||r.headers.get('x-l2-release-sequence')!==process.argv[1])process.exit(1)}).catch(()=>process.exit(1))" "$1"; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+wait_sequence 1
+id=$(dc ps -q backend)
+dc exec -T backend node -e "const f=require('node:fs');if(process.getuid()===0)throw Error('root');for(const p of ['/app/probe','/data/releases/probe','/data/trust/public.der']){try{f.writeFileSync(p,'probe');throw Error('write allowed '+p)}catch(e){if(!['EROFS','EACCES','EPERM'].includes(e.code))throw e}}f.writeFileSync('/data/state/probe','ok');f.unlinkSync('/data/state/probe')"
+test -z "$(docker port "$id")"
+sh deploy/activate.sh release-0002
+wait_sequence 2
+test "$id" = "$(dc ps -q backend)"
+dc restart backend
+wait_sequence 2
+if sh deploy/activate.sh release-0001; then echo 'Rollback accepted' >&2; exit 1; fi

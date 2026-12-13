@@ -515,3 +515,6 @@ CI 641ddb17 и cfe83242 успешно завершён. Добавлена ко
 
 ## Docker: активация и CI
 Исправлен отсутствующий транзитивный импорт http-transfer.mjs в образе. Добавлены deploy/activate.sh и отдельный Docker workflow (build, import smoke test, non-root, compose config). Для переноса копировать целиком готовый подписанный stage включая .production-ready в отдельный incoming на сервере, затем доверенный оператор переносит каталог в releases под новым именем без перезаписи; права чтения UID 1000, state доступен UID 1000 на запись. Не переносить Windows state и приватный ключ. Установить L2_DATA_DIR и L2_DOMAIN, выполнить docker compose -f deploy/compose.yaml build, sh deploy/activate.sh release-NNNN, docker compose -f deploy/compose.yaml up -d. Для hot deployment повторить перенос нового stage и activate.sh без перезапуска. Автоматический импорт и полноценные контейнерные тесты ещё не реализованы. CI предыдущего коммита успешен, новый Docker workflow ожидает проверки.
+
+## Docker integration
+Первый Docker CI успешно завершён: run 49159387179 (462e1309). Добавлен интеграционный тест с синтетическим подписанным stage, проверкой запрета записи, writable state, отсутствия опубликованного порта, hot activation, restart и rollback. Новый тест ещё не принят: ожидается CI. Ключ теста генерируется в памяти, не сохраняется. Публичный TLS и реальный сервер не проверены.
