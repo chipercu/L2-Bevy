@@ -385,3 +385,19 @@ test('static server denies common secret and debug file types',()=>{
   assert.ok(locateStatic('/assets/world/height.bin','web','assets'));
   assert.ok(locateStatic('/pkg/l2_bevy.js','web','assets'));
 });
+
+import {signRelease} from './release-signature.mjs';
+import {verifySignedRelease} from '../web/release-signature.mjs';
+test('Ed25519 release signature rejects tampering and wrong trust key',async()=>{
+  const {generateKeyPairSync}=await import('node:crypto');
+  const pair=generateKeyPairSync('ed25519'),other=generateKeyPairSync('ed25519');
+  const pem=pair.privateKey.export({type:'pkcs8',format:'pem'});
+  const pub=pair.publicKey.export({type:'spki',format:'der'});
+  const descriptor={schema:2,releaseVersion:'fixture',manifest:{assets:[]}};
+  const envelope=signRelease(descriptor,pem);
+  assert.deepEqual(await verifySignedRelease(envelope,pub),descriptor);
+  await assert.rejects(verifySignedRelease({...envelope,payload:envelope.payload.replace('fixture','modified')},pub),/signature mismatch/);
+  await assert.rejects(verifySignedRelease(envelope,other.publicKey.export({type:'spki',format:'der'})),/signature mismatch/);
+  await assert.rejects(verifySignedRelease(envelope,null),/trust key/);
+  await assert.rejects(verifySignedRelease({...envelope,signature:'00'},pub),/Invalid/);
+});
