@@ -717,3 +717,10 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Ordered brush rebuild regression passed: https://github.com/chipercu/L2-Bevy/actions/runs/49176305893.
 - [ ] Shared partition/clipping budget and input vertex accounting (e67a974, a2c1d92): CI pending.
 - [ ] Budget is not a wall-clock or memory bound; quadratic polygon validation and final repair need separate limits. Real map acceptance pending.
+
+### BSP renderer adapter
+- [x] Render buffers compile: https://github.com/chipercu/L2-Bevy/actions/runs/49176576841.
+- [ ] Material batching regression (2456aa7): CI pending.
+- [ ] Bevy mesh adapter (8dae17d, 5e533ac): full Cargo check required; standalone BSP rustc CI does not compile adapter.
+- [ ] Verify texture dimensions, pan and UV conventions on original assets; local coordinate conversion is caller responsibility.
+- [ ] Synthetic scene visual acceptance and real UNR import remain pending.
