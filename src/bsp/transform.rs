@@ -7,3 +7,51 @@ impl Affine {
  v.iter().all(|x|x.is_finite()).then_some(v)
  }
 }
+
+impl Affine {
+ pub fn determinant(&self)->f64{
+ let [a,b,c]=self.linear;
+ a[0]*(b[1]*c[2]-b[2]*c[1])-a[1]*(b[0]*c[2]-b[2]*c[0])+a[2]*(b[0]*c[1]-b[1]*c[0])
+ }
+ /// Transform a covector (normal or texture gradient), without normalization.
+ pub fn covector(&self,v:Vertex)->Option<Vertex>{
+ let [a,b,c]=self.linear;
+ let cross=|u:Vertex,w:Vertex|[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]];
+ let d=self.determinant();
+ if !d.is_finite() || d==0.0{return None;}
+ let rows=[cross(b,c),cross(c,a),cross(a,b)];
+ let out=rows.map(|r|(0..3).map(|i|r[i]*v[i]).sum::<f64>()/d);
+ out.iter().all(|x|x.is_finite()).then_some(out)
+ }
+ /// Preserve source UV values under affine transformation, including reflection.
+ pub fn polygon(&self,p:&super::polygon::Polygon)->Option<super::polygon::Polygon>{
+ let mut q=p.clone();
+ q.vertices=p.vertices.iter().map(|&v|self.point(v)).collect::<Option<_>>()?;
+ q.surface.base=self.point(p.surface.base)?;
+ let n=self.covector(p.surface.normal)?;
+ let len=n[0].hypot(n[1]).hypot(n[2]);
+ if !len.is_finite() || len==0.0{return None;}
+ q.surface.normal=n.map(|x|x/len);
+ q.surface.texture_u=self.covector(p.surface.texture_u)?;
+ q.surface.texture_v=self.covector(p.surface.texture_v)?;
+ if self.determinant()<0.0{q.vertices.reverse();}
+ Some(q)
+ }
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ use super::super::{polygon::{Polygon,Surface},material::source_uv};
+ #[test]
+ fn reflected_nonuniform_transform_preserves_uv(){
+ let p=Polygon{vertices:vec![[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],surface:Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}};
+ let a=Affine{linear:[[-2.,0.,0.],[0.,3.,0.],[0.,0.,4.]],translation:[5.,6.,7.]};
+ let q=a.polygon(&p).unwrap();
+ assert_eq!(q.vertices[0],a.point(p.vertices[2]).unwrap());
+ assert_eq!(q.surface.normal,[0.,0.,1.]);
+ for v in p.vertices {assert_eq!(source_uv(&p.surface,v),source_uv(&q.surface,a.point(v).unwrap()));}
+ assert!(q.validate_convex(1e-8));
+ let singular=Affine{linear:[[0.;3];3],translation:[0.;3]};
+ assert!(singular.covector([1.,0.,0.]).is_none());
+ }
+}
