@@ -18,3 +18,4 @@ pub mod brush;
 pub mod import;
 pub mod placement;
 pub mod preview;
+pub mod edit;
