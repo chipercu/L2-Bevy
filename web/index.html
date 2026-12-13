@@ -32,7 +32,7 @@
 <body>
   <div id="boot">загрузка WASM / WebGPU…</div>
   <script type="module">
-    import { resolveRelease } from "./client-release.mjs";
+    import { openRelease } from "./client-release.mjs";
     import { launchInstaller } from "./client-launcher.mjs";
 
     const boot = document.getElementById("boot");
@@ -48,10 +48,9 @@
       let engineUrl = "./pkg/l2_bevy.js";
       // Opt-in transport experiment; normal startup remains unchanged.
       if (new URLSearchParams(location.search).get("launcher") === "1") {
-        globalThis.l2AssetManager = await launchInstaller();
-        if (new URLSearchParams(location.search).get("release") === "1") {
-          engineUrl = await resolveRelease((await globalThis.l2AssetManager.status()).version);
-        }
+        const release = new URLSearchParams(location.search).get("release") === "1" ? await openRelease() : null;
+        if (release) engineUrl = release.engineUrl;
+        globalThis.l2AssetManager = await launchInstaller(release?.manifest);
         installAssetFetch(globalThis.l2AssetManager);
       } else if (new URLSearchParams(location.search).get("asset-cache") === "1") {
         try {
