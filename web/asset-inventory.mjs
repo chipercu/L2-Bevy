@@ -28,11 +28,15 @@ export async function readInventory() {
 }
 
 export async function previewMaintenance() {
-  const release=await openRelease();
+  const release=await openRelease({includePrevious:true});
   const retained={
     assets:new Set(release.manifest.assets.map(r=>r.sha256)),
     engine:new Set(release.files.map(r=>r.sha256))
   };
+  if (release.previous) {
+    for (const r of release.previous.manifest.assets) retained.assets.add(r.sha256);
+    for (const r of release.previous.files) retained.engine.add(r.sha256);
+  }
   const inventory=await scanInventory(await navigator.storage.getDirectory(),retained);
-  return {contentVersion:release.manifest.contentVersion,engineUrl:release.engineUrl,inventory,advisoryOnly:true};
+  return {contentVersion:release.manifest.contentVersion,engineUrl:release.engineUrl,previousContentVersion:release.previous?.manifest.contentVersion??null,previousEngineUrl:release.previous?.engineUrl??null,inventory,advisoryOnly:true};
 }
