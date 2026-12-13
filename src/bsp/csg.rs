@@ -81,6 +81,28 @@ mod tests {
  assert!(boolean(cube(0.),cube(0.5),Operation::Union,1e-8,1).is_err());
  }
  #[test]
+ fn repaired_union_mesh(){
+ let out=boolean(cube(0.),cube(0.5),Operation::Union,1e-8,100000).unwrap();
+ let repaired=super::super::repair::subdivide_edges(&out,100000).unwrap();
+ assert!(validate_closed_edges(&repaired,1e-8));
+ assert!((volume(&repaired)-1.5).abs()<1e-8);
+ for p in &repaired {
+ let m=super::super::mesh::boundary_mesh(p,1e-8).unwrap();
+ assert_eq!(m.positions.len(),m.uv.len());
+ assert_eq!(m.material_ref,p.surface.material_ref);
+ assert_eq!(m.triangles.len(),p.vertices.len());
+ for (i,t) in m.triangles.iter().enumerate(){
+ assert_eq!(t[1] as usize,i);
+ assert_eq!(t[2] as usize,(i+1)%p.vertices.len());
+ let [a,b,c]=t.map(|j|m.positions[j as usize]);
+ let u:[f64;3]=std::array::from_fn(|k|b[k]-a[k]);
+ let v:[f64;3]=std::array::from_fn(|k|c[k]-a[k]);
+ let cross=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+ assert!((0..3).map(|k|cross[k]*p.surface.normal[k]).sum::<f64>()>0.);
+ }
+ }
+ }
+ #[test]
  fn cube_booleans(){
  for (x,expected) in [(0.5,[1.5,0.5,0.5]),(2.,[2.,1.,0.]),(0.,[1.,0.,1.]),(1.,[2.,1.,0.])] {
  for (op,want) in [Operation::Union,Operation::Subtract,Operation::Intersect].into_iter().zip(expected){
