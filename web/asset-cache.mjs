@@ -7,9 +7,10 @@ export class AssetCache {
     this.directory = directory;
     this.fetcher = fetcher;
     this.pending = new Map();
+    this.httpTimeoutMs = 45000;
     this.installed = new Set();
     this.scheduler = new AssetScheduler();
-    this.stats = {hits:0, misses:0, networkBytes:0, storageErrors:0, cacheBytesRead:0, cacheBytesWritten:0, quotaErrors:0};
+    this.stats = {hits:0, misses:0, networkBytes:0, storageErrors:0, cacheBytesRead:0, cacheBytesWritten:0, quotaErrors:0, httpTimeouts:0};
   }
   static async open(manifest, fetcher = globalThis.fetch.bind(globalThis)) {
     if (!manifest) {
@@ -119,9 +120,20 @@ export class AssetCache {
       } catch (e) { if (e.name !== 'NotFoundError') this.stats.storageErrors++; }
     }
     this.stats.misses++;
-    const response = await this.fetcher(base+'blobs/'+key.slice(0,2)+'/'+key);
-    if (!response.ok) throw Error('Asset HTTP '+response.status);
-    const bytes = await response.arrayBuffer();
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),this.httpTimeoutMs);
+    let bytes;
+    try {
+      const response=await this.fetcher(base+'blobs/'+key.slice(0,2)+'/'+key,{signal:controller.signal});
+      if (!response.ok) throw Error('Asset HTTP '+response.status);
+      bytes=await response.arrayBuffer();
+    } catch(error) {
+      if (controller.signal.aborted) {
+        this.stats.httpTimeouts++;
+        throw Error('Asset HTTP timeout');
+      }
+      throw error;
+    } finally {clearTimeout(timer);}
     this.stats.networkBytes += bytes.byteLength;
     await verifyBytes(record, bytes);
     if (this.directory) {
