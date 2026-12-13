@@ -1,5 +1,6 @@
 use super::vertex::Vertex;
 /// Explicit affine transform; legacy Unreal brush composition is not assumed.
+#[derive(Clone,Copy)]
 pub struct Affine { pub linear:[[f64;3];3], pub translation:Vertex }
 impl Affine {
  pub fn point(&self,p:Vertex)->Option<Vertex>{
