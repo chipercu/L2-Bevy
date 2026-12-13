@@ -90,6 +90,14 @@ mod tests{
  assert!(e.undo().unwrap());assert_eq!(e.placements()[0].world.linear[0][0],2.);
  assert!(e.undo().unwrap());assert_eq!(e.placements()[0].world.linear[0][0],1.);
  assert!(e.redo().unwrap());
+ let saved=e.save_overlay([7;32]).unwrap();
+ e.translate(1,[5.,0.,0.]).unwrap();
+ let changed=e.previews()[0].bounds;
+ assert!(e.load_overlay(&saved,[8;32]).is_err());
+ assert!(e.load_overlay(&saved[..saved.len()-1],[7;32]).is_err());
+ assert_eq!(e.previews()[0].bounds,changed);
+ e.load_overlay(&saved,[7;32]).unwrap();
+ assert_eq!(e.save_overlay([7;32]).unwrap(),saved);assert!(!e.undo().unwrap());
  assert_eq!(e.brushes()[0].polygons[0].vertices[1],[100.,0.,0.]);
  }
 }
@@ -242,4 +250,41 @@ pub fn rebuild_imported(bytes:&[u8],placements:&[Placement],operations:Vec<(i32,
 #[test]
 fn imported_worker_rejects_bad_request(){
  assert!(rebuild_imported(b"BSP1",&[],vec![],[0.;3],1e-8,100,100).is_err());
+}
+
+impl Editor{
+ /// Bounded overlay of resolved placements. Identity is a caller-verified source digest.
+ pub fn save_overlay(&self,source_digest:[u8;32])->Result<Vec<u8>, &'static str>{
+ if self.placements.len()>10000{return Err("overlay count limit");}
+ let mut out=b"BSE1".to_vec();out.extend(source_digest);
+ for v in self.origin{out.extend(v.to_le_bytes());}
+ out.extend((self.placements.len() as u32).to_le_bytes());
+ for p in &self.placements{
+ out.extend(p.source_ref.to_le_bytes());
+ for v in p.world.linear.iter().flatten().chain(&p.world.translation){out.extend(v.to_le_bytes());}
+ }
+ Ok(out)
+ }
+ /// Restore all placements transactionally; successful load starts a new history.
+ pub fn load_overlay(&mut self,bytes:&[u8],source_digest:[u8;32])->Result<(), &'static str>{
+ if bytes.len()<64||&bytes[..4]!=b"BSE1"||bytes[4..36]!=source_digest{return Err("overlay identity mismatch");}
+ let mut offset=36;
+ fn read<const N:usize>(bytes:&[u8],offset:&mut usize)->Result<[u8;N], &'static str>{
+ let end=offset.checked_add(N).ok_or("overlay overflow")?;
+ let v=bytes.get(*offset..end).ok_or("truncated overlay")?.try_into().unwrap();*offset=end;Ok(v)
+ }
+ for v in self.origin{if f64::from_le_bytes(read(bytes,&mut offset)?)!=v{return Err("overlay origin mismatch");}}
+ let count=u32::from_le_bytes(read(bytes,&mut offset)?) as usize;
+ if count>10000||count!=self.placements.len()||bytes.len()!=64+100*count{return Err("overlay size mismatch");}
+ let mut placements=Vec::with_capacity(count);
+ for _ in 0..count{
+ let source_ref=i32::from_le_bytes(read(bytes,&mut offset)?);
+ let mut world=Affine{linear:[[0.;3];3],translation:[0.;3]};
+ for v in world.linear.iter_mut().flatten().chain(&mut world.translation){*v=f64::from_le_bytes(read(bytes,&mut offset)?);if !v.is_finite(){return Err("nonfinite overlay transform");}}
+ if !world.determinant().is_finite()||world.determinant()==0.{return Err("singular overlay transform");}
+ placements.push(Placement{source_ref,world});
+ }
+ let previews=prepare_preview(&self.brushes,&placements,self.origin,self.epsilon)?;
+ self.placements=placements;self.previews=previews;self.past.clear();self.future.clear();Ok(())
+ }
 }
