@@ -462,3 +462,16 @@ test('module integrity maps engine and snippets to exact hierarchical URLs',()=>
   assert.deepEqual(moduleIntegrity(files,base+'l2_bevy.js',base),{[base+'l2_bevy.js']:sri,[base+'snippets/example/inline0.js']:sri});
   assert.throws(()=>moduleIntegrity(files.slice(1),base+'l2_bevy.js',base),/Missing engine/);
 });
+
+import {startupPolicy} from '../web/startup-policy.mjs';
+test('production startup cannot be downgraded by URL parameters',()=>{
+  const key=new Uint8Array([1]);
+  for(const query of ['', '?launcher=0&release=0','?asset-cache=1','?editor=1']){
+    assert.deepEqual(startupPolicy(query,key,true),{launcher:true,release:true,cache:false,editor:false});
+    assert.deepEqual(startupPolicy(query,key,false),{launcher:true,release:true,cache:false,editor:true});
+  }
+  assert.throws(()=>startupPolicy('',null,true),/trust key missing/);
+  assert.deepEqual(startupPolicy('',null),{launcher:false,release:false,cache:false,editor:true});
+  assert.deepEqual(startupPolicy('?launcher=1&release=1',null),{launcher:true,release:true,cache:false,editor:true});
+  assert.deepEqual(startupPolicy('?asset-cache=1',null),{launcher:false,release:false,cache:true,editor:true});
+});
