@@ -6,6 +6,7 @@ use bevy::{
     prelude::*,
 };
 mod benchmark;
+mod editor;
 mod terrain_material;
 use l2_bevy::terrain::{
     format::Heightfield,
@@ -106,6 +107,7 @@ fn main() {
         .add_systems(
             Update,
             (
+                editor_input,
                 benchmark::update,
                 controls.run_if(benchmark::idle),
                 patch_visibility,
@@ -216,7 +218,7 @@ fn setup(
         options,
         colors: false,
         ordered: false,
-        visible: true,
+        visible: !cfg!(target_arch = "wasm32"),
         borders: false,
         stitch: true,
         seam_data,
@@ -330,6 +332,18 @@ fn seam_visibility(state: Res<TerrainState>, regions: Query<(&Region, &PatchBoun
         let next = if !state.distance_culling || adjacent.iter().all(|&v| v) { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != next { *visibility = next; }
     }
+}
+fn editor_input(mut keys: ResMut<ButtonInput<KeyCode>>, mut previous: Local<Option<KeyCode>>) {
+    if let Some(key) = previous.take() { keys.release(key); }
+    let key = match editor::command().as_str() {
+        "overview" => KeyCode::KeyB, "seam" => KeyCode::KeyN, "cancel" => KeyCode::Escape,
+        "colors" => KeyCode::F3, "yaw" => KeyCode::F4, "holes" => KeyCode::F5,
+        "borders" => KeyCode::F6, "stitch" => KeyCode::F7, "reset" => KeyCode::F8,
+        "masks" => KeyCode::F9, "culling" => KeyCode::F10, "blend" => KeyCode::KeyO,
+        _ => return,
+    };
+    keys.press(key);
+    *previous = Some(key);
 }
 fn controls(
     keys: Res<ButtonInput<KeyCode>>,
@@ -457,6 +471,13 @@ fn hud(
         gap = gap.max((p[0] - q[0]).hypot(p[2] - q[2]));
         dz += (p[1] - q[1]).abs();
     }
+    editor::publish("status", &bench.status());
+    editor::publish("report", &bench.report);
+    editor::publish("metrics", &format!("{:.1}|{:.2}|{}|{}|{}|{:.1}, {:.1}, {:.1}|{}|{}|{}|{}|{}|{}",
+        1. / time.delta_secs().max(0.000001), time.delta_secs() * 1000.,
+        patches.iter().filter(|v| **v != Visibility::Hidden).count(), patches.iter().count(),
+        state.distance_culling, p.x, p.y, p.z, height, state.colors, state.options.apply_yaw,
+        state.options.show_hidden, state.borders, state.stitch));
     for (mut text, mut vis) in &mut labels {
         *vis = if state.visible {
             Visibility::Visible
