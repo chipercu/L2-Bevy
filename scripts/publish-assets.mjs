@@ -48,7 +48,8 @@ for (const asset of assets) {
   packages[group].paths.push(asset.path);
 }
 const contentVersion = hash(JSON.stringify({assets,packages}));
-await atomicWrite(path.join(output,'manifest.json'), JSON.stringify({schema:2,contentVersion,assets,packages},null,2)+'\n');
+const manifest = {schema:2,contentVersion,assets,packages};
+await atomicWrite(path.join(output,'manifest.json'), JSON.stringify(manifest,null,2)+'\n');
 console.log('Published', assets.length, 'assets; version', contentVersion);
 
  // Optional release publication after building the client.
@@ -66,6 +67,6 @@ if (process.argv.includes('--release')) {
     if (hash(bytes)!==file.sha256) throw Error('Client changed during publication');
     await atomicWrite(path.join(releaseDir,file.name),bytes);
   }
-  await atomicWrite(path.join(output,'release.json'),JSON.stringify({schema:1,releaseVersion,contentVersion,files},null,2)+'\n');
+  await atomicWrite(path.join(output,'release.json'),JSON.stringify({schema:2,releaseVersion,contentVersion,files,manifest},null,2)+'\n');
   console.log('Published client release',releaseVersion);
 }
