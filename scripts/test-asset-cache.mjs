@@ -126,3 +126,27 @@ test('release binds engine files to content version',async()=>{
   await assert.rejects(validateRelease(release,'b'.repeat(64)));
   await assert.rejects(validateRelease({...release,files:[{...files[0],bytes:6},files[1]]},contentVersion));
 });
+
+import {installEngineFile,estimateEngine} from '../web/client-release.mjs';
+test('engine installation reuses verified bytes and repairs corruption',async()=>{
+  let stored,calls=0;
+  const directory={async getFileHandle(key,options){
+    assert.equal(key,record.sha256);
+    if (!stored && !options?.create) throw Error('missing');
+    return {async getFile(){return new Blob([stored]);},async createWritable(){
+      let staged;return {async write(data){staged=data;},async close(){stored=staged;},async abort(){}};
+    }};
+  }};
+  const fetcher=async()=>{calls++;return new Response(bytes);};
+  const release={files:[record]};
+  assert.equal(await estimateEngine(release,directory),5);
+  await installEngineFile(record,'/engine',directory,fetcher);
+  assert.equal(await estimateEngine(release,directory),0);
+  assert.deepEqual(new Uint8Array(await installEngineFile(record,'/engine',directory,fetcher)),bytes);
+  assert.equal(calls,1);
+  stored=new TextEncoder().encode('wrong');
+  await installEngineFile(record,'/engine',directory,fetcher);
+  assert.equal(calls,2);
+  stored=undefined;
+  await assert.rejects(installEngineFile(record,'/engine',directory,async()=>new Response('wrong')),/integrity/);
+});
