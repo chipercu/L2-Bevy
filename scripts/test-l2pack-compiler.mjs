@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {sha256} from '../web/asset-manifest.mjs';
+import {decodePack} from '../web/l2pack.mjs';
+import {compilePacks} from './compile-l2pack.mjs';
+test('offline compiler deduplicates and preserves source',async()=>{
+ const base=await fs.mkdtemp(path.join(os.tmpdir(),'l2pack-'));
+ try{
+ const source=path.join(base,'distribution');await fs.mkdir(source);
+ const assets=[];
+ for(const [name,bytes] of [['a',Buffer.from('abc')],['b',Buffer.from('abc')],['c',Buffer.from('def')],['large',Buffer.alloc(300)]]){
+ const digest=await sha256(bytes),file=path.join(source,'blobs',digest.slice(0,2),digest);
+ await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,bytes);
+ assets.push({path:name,bytes:bytes.length,sha256:digest});
+ }
+ const manifest={schema:1,assets,contentVersion:await sha256(Buffer.from(JSON.stringify(assets)))};
+ const original=JSON.stringify(manifest);await fs.writeFile(path.join(source,'manifest.json'),original);
+ const out=path.join(base,'out'),report=await compilePacks(source,out,{smallBytes:100});
+ assert.equal(report.metrics.uniqueBlobs,3);assert.equal(report.metrics.requestsAfter,2);
+ assert.equal(report.metrics.indexOverhead,112);
+ const pack=report.packs[0];assert.equal((await decodePack(await fs.readFile(path.join(out,pack.sha256+'.l2pack')),pack.sha256)).size,2);
+ assert.deepEqual(report,await compilePacks(source,path.join(base,'out2'),{smallBytes:100}));
+ await assert.rejects(compilePacks(source,out));
+ await assert.rejects(compilePacks(source,path.join(source,'bad')),/outside/);
+ assert.equal(await fs.readFile(path.join(source,'manifest.json'),'utf8'),original);
+ }finally{await fs.rm(base,{recursive:true,force:true});}
+});

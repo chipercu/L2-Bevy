@@ -2,7 +2,7 @@ name: L2PACK codec
 on:
   push:
     branches: [dev]
-    paths: ['web/l2pack.mjs','web/asset-manifest.mjs','scripts/test-l2pack.mjs','.github/workflows/l2pack.yml']
+    paths: ['web/l2pack.mjs','web/asset-manifest.mjs','scripts/test-l2pack.mjs','scripts/compile-l2pack.mjs','scripts/test-l2pack-compiler.mjs','.github/workflows/l2pack.yml']
   workflow_dispatch:
 jobs:
   codec:
@@ -12,4 +12,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test scripts/test-l2pack.mjs
+      - run: node --test scripts/test-l2pack.mjs scripts/test-l2pack-compiler.mjs
