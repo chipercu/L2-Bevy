@@ -55,3 +55,33 @@ mod tests{
  assert!(singular.covector([1.,0.,0.]).is_none());
  }
 }
+
+impl Affine {
+ /// Apply self first, then next.
+ pub fn then(&self,next:&Self)->Option<Self>{
+ let linear:[[f64;3];3]=std::array::from_fn(|i|std::array::from_fn(|j|(0..3).map(|k|next.linear[i][k]*self.linear[k][j]).sum()));
+ let translation=next.point(self.translation)?;
+ if !linear.iter().flatten().all(|x|x.is_finite()){return None;}
+ Some(Self{linear,translation})
+ }
+ /// Existing terrain convention: UE X,Y,Z -> local X,Z,Y, centimeters to meters.
+ pub fn ue_to_local(origin:Vertex)->Option<Self>{
+ if !origin.iter().all(|x|x.is_finite()){return None;}
+ Some(Self{linear:[[0.01,0.,0.],[0.,0.,0.01],[0.,0.01,0.]],translation:[-origin[0]/100.,-origin[2]/100.,-origin[1]/100.]})
+ }
+}
+#[cfg(test)]
+mod composition_tests{
+ use super::*;
+ #[test]
+ fn composition_and_world_axes(){
+ let a=Affine{linear:[[2.,0.,0.],[0.,3.,0.],[0.,0.,4.]],translation:[10.,20.,30.]};
+ let b=Affine::ue_to_local([10.,20.,30.]).unwrap();
+ let p=[100.,200.,300.];
+ let q=a.then(&b).unwrap().point(p).unwrap();
+ let expected=b.point(a.point(p).unwrap()).unwrap();
+ for i in 0..3{assert!((q[i]-expected[i]).abs()<1e-10);}
+ assert_eq!(q,[2.,12.,6.]);
+ assert!(b.determinant()<0.);
+ }
+}
