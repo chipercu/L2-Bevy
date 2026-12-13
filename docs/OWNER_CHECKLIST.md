@@ -635,3 +635,8 @@ Commits: 840503e (polygon decoder), fbec62d (CLI), f5583b5 (short Model resolver
 - [ ] Replace name-based Brush reference resolution with bounded numeric references; verify actor property parsing and defaults.
 - [ ] Validate transforms, material semantics and CSG order against compiled BSP before acceptance.
 Commits: 6788280, 6081c34, 7179dbb, f50cc72, dab2bd4, 9858942, c9c3baa. Synthetic CI is not real-map acceptance.
+
+### Rust BSP core
+- [ ] Compile and run plane unit tests (`cargo test --lib bsp::plane`).
+- [ ] Validate epsilon policy in source units against real map geometry before CSG acceptance.
+Initial dependency-free f64 plane classification: 08313e7; module wiring: 5e62906, c07dcda. No Rust test execution confirmed. Polygon splitting and CSG pending.
