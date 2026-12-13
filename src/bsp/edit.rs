@@ -61,3 +61,45 @@ mod tests{
  assert_eq!(e.brushes()[0].polygons[0].vertices[1],[100.,0.,0.]);
  }
 }
+
+impl Editor{
+ /// Explicit operations keyed by source reference; never infer legacy CSG enums.
+ /// Returns derived local-space geometry without changing editor state.
+ pub fn rebuild(&self,operations:Vec<(i32,super::csg::Operation)>,budget:usize)->Result<Vec<super::polygon::Polygon>, &'static str>{
+ let mut ops=std::collections::BTreeMap::new();
+ for (id,op) in operations{if ops.insert(id,op).is_some(){return Err("duplicate operation");}}
+ let axes=Affine::ue_to_local(self.origin).ok_or("invalid origin")?;
+ let mut transforms=Vec::new();
+ let mut resolved_ops=Vec::new();
+ for b in &self.brushes{
+ let p=self.placements.iter().find(|p|p.source_ref==b.source_ref).ok_or("missing placement")?;
+ transforms.push(p.world.then(&axes).ok_or("invalid transform")?);
+ resolved_ops.push(ops.remove(&b.source_ref).ok_or("missing operation")?);
+ }
+ if !ops.is_empty(){return Err("unused operation");}
+ let sequence:Vec<_>=self.brushes.iter().zip(&transforms).zip(resolved_ops).map(|((brush,transform),operation)|super::brush::ResolvedBrush{brush,transform,operation}).collect();
+ super::brush::rebuild(&sequence,self.epsilon,budget)
+ }
+}
+#[cfg(test)]
+#[test]
+fn edited_rebuild(){
+ use super::polygon::{Polygon,Surface};
+ use super::csg::Operation;
+ let cube=|id:i32,order_index| {
+ let v=[[0.,0.,0.],[100.,0.,0.],[100.,100.,0.],[0.,100.,0.],[0.,0.,100.],[100.,0.,100.],[100.,100.,100.],[0.,100.,100.]];
+ let faces=[([0,3,2,1],[0.,0.,-1.]),([4,5,6,7],[0.,0.,1.]),([0,1,5,4],[0.,-1.,0.]),([3,7,6,2],[0.,1.,0.]),([0,4,7,3],[-1.,0.,0.]),([1,2,6,5],[1.,0.,0.])];
+ Brush{source_ref:id,order_index,raw_operation:None,polygons:faces.into_iter().enumerate().map(|(i,(ids,normal))|Polygon{vertices:ids.map(|j|v[j]).to_vec(),surface:Surface{brush_ref:id,polygon_index:i as u32,material_ref:-id,flags:0,base:[0.;3],normal,texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}).collect()}
+ };
+ let mut e=Editor::new(vec![cube(1,0),cube(2,1)],vec![Placement{source_ref:1,world:Affine::scale([1.;3]).unwrap()},Placement{source_ref:2,world:Affine::scale([1.;3]).unwrap()}],[0.;3],1e-8).unwrap();
+ let ops=||vec![(1,Operation::Union),(2,Operation::Subtract)];
+ assert!(e.rebuild(ops(),100000).unwrap().is_empty());
+ e.translate(2,[0.5,0.,0.]).unwrap();
+ let out=e.rebuild(ops(),100000).unwrap();
+ assert!(!out.is_empty());
+ assert!(super::mesh::prepare_solid_meshes(&out,1e-8,None,100000).is_ok());
+ assert!(e.rebuild(vec![],100000).is_err());
+ assert!(e.rebuild(ops(),1).is_err());
+ e.undo().unwrap();
+ assert!(e.rebuild(ops(),100000).unwrap().is_empty());
+}
