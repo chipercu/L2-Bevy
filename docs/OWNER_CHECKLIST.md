@@ -682,3 +682,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [ ] End-to-end repaired union mesh test (3ca2aa8).
 - [ ] Conservative welding: test displacement, deterministic input order, budget and invalid polygon rejection. Not automatically applied; source data unchanged.
 - [ ] Full topology, UV correctness and real-map acceptance remain pending.
+
+### Solid mesh preparation
+- [x] Repaired union mesh regression passed: https://github.com/chipercu/L2-Bevy/actions/runs/49175255993.
+- [ ] Welding regression (1b82d5e) and prepare_solid_meshes integration tests pending.
+- [ ] Pipeline rejects open boundaries; welding opt-in; no automatic deletion of degenerate source faces. Full manifold and self-intersection validation pending.
