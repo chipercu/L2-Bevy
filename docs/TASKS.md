@@ -65,3 +65,11 @@
 - [x] User reports successful L2 - Test and seam/material visual checks (console log not supplied).
 - [ ] Investigate EdgeTurn convention difference against original UNR.
 - [ ] Complete remaining M1.2.5 visual/mobile acceptance before M1.3.
+
+## M1.3 — streaming foundation
+- [x] Implement backend-independent registry, generation checks and admission budgets.
+- [x] Implement lossless source-cell mesh partition and regression tests.
+- [ ] Compile/test foundation locally.
+- [ ] Integrate patches with viewer, bounded spawn/evict and camera selection.
+- [ ] Implement HTTP chunk assets, LOD, neighbor stitching and diagnostics.
+Mobile acceptance deferred by owner, not waived. EdgeTurn investigation remains open; retain current reference topology.
