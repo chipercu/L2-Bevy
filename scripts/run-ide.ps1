@@ -20,6 +20,9 @@ try {
         if (!(Test-Path -LiteralPath (Join-Path $sslDir $cert) -PathType Leaf)) { throw "Missing TLS file: $cert in $sslDir" }
     }
     if (!$Only) {
+        Write-Host "[l2-bevy] Format Rust sources"
+        cargo fmt --all
+        if ($LASTEXITCODE -ne 0) { throw "Formatting failed (exit $LASTEXITCODE)" }
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-web.ps1 -Profile web-dev
         if ($LASTEXITCODE -ne 0) { throw "Build failed (exit $LASTEXITCODE)" }
     }
