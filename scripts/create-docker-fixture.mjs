@@ -1,7 +1,8 @@
+import {encodePack} from '../web/l2pack.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash,generateKeyPairSync,sign} from 'node:crypto';
-import {productionBootstrapFiles,productionTrustBytes} from './production-policy.mjs';
+import {productionBootstrapFiles,packBootstrapFiles,productionTrustBytes} from './production-policy.mjs';
 const base=path.resolve(process.argv[2]);
 const root=path.join(base,'releases/release-0001');
 await fs.mkdir(root,{recursive:true});
@@ -32,16 +33,27 @@ await fs.mkdir(path.join(root,'assets/distribution'),{recursive:true});
       return {schema:1,payload,signature:sign(null,Buffer.from(payload),privateKey).toString('hex')};
     };
     const htmlTemplate='production<script type="module" src="./bootstrap.mjs"></script>';
+    const packed=await encodePack([asset]);
+    const packHash=digest(packed);
+    const packDir=path.join(root,'assets/distribution/packs');
+    await fs.mkdir(packDir);
+    await fs.writeFile(path.join(packDir,packHash+'.l2pack'),packed);
+    await fs.writeFile(path.join(base,'pack-hash'),packHash);
+    const transport={schema:1,contentVersion,packs:[{sha256:packHash,bytes:packed.length,blobs:[assets[0].sha256]}],loose:[]};
     const bootstrap=[];
-    for(const name of productionBootstrapFiles){
+    for(const name of [...productionBootstrapFiles,...packBootstrapFiles]){
       const bytes=name==='release-trust.mjs'?productionTrustBytes(publicKey.export({format:'der',type:'spki'})):Buffer.from(name==='index.html'?htmlTemplate:'fixture '+name);
       await fs.writeFile(path.join(root,name),bytes);
       bootstrap.push({name,bytes:bytes.length,sha256:digest(bytes)});
     }
-    const envelope=envelopeFor({bootstrap,schema:2,manifest,contentVersion,files,releaseVersion,sequence:1,issuedAt:now,expiresAt:now+3600000});
+    const envelope=envelopeFor({bootstrap,transport,schema:2,manifest,contentVersion,files,releaseVersion,sequence:1,issuedAt:now,expiresAt:now+3600000});
     await fs.writeFile(descriptor,JSON.stringify(envelope));
 
 await fs.writeFile(path.join(root,'.production-ready'),JSON.stringify({schema:1,releaseVersion}));
 const next=path.join(base,'releases/release-0002');
 await fs.cp(root,next,{recursive:true});
-await fs.writeFile(path.join(next,'assets/distribution/release.signed.json'),JSON.stringify(envelopeFor({...JSON.parse(envelope.payload),sequence:2})));
+await fs.rm(path.join(next,'assets/distribution/packs'),{recursive:true});
+const nextMetadata={...JSON.parse(envelope.payload),sequence:2,bootstrap:bootstrap.slice(0,productionBootstrapFiles.length)};
+delete nextMetadata.transport;
+for(const name of packBootstrapFiles)await fs.unlink(path.join(next,name));
+await fs.writeFile(path.join(next,'assets/distribution/release.signed.json'),JSON.stringify(envelopeFor(nextMetadata)));

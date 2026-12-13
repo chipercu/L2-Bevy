@@ -550,3 +550,5 @@ CI 49161258960/49161258942/49161258908 success. AssetCache/Worker/Manager при
 Asset CI 49161397636 и codec CI 49161397611 success; Docker 49161397614 pending на момент проверки. Launcher получает transport только из проверенного подписанного descriptor; новые bootstrap modules обязательны только для transport-релиза. Старый список сохранён. CI ожидается, браузерная приёмка и отдельные OPFS тесты ещё не выполнены.
 
 Launcher integration CI 49161491779/49161491761 success. Добавлен тест AssetCache с in-memory OPFS double: cold install одним пакетом, warm без сети, повреждение пакета и fallback, lazy read отдельного blob. CI ожидается. Это не реальный браузерный OPFS; локальная приёмка пока не требуется.
+
+Cache CI 49161601259 и Docker 49161601362 success. Docker fixture теперь содержит подписанный L2PACK в sequence 1, sequence 2 без transport; HTTPS GET/HEAD, SHA-256, неизвестный пакет 404, retained pack после hot activation и restart, scoped bootstrap. CI ожидается. TLS smoke использует curl -k только в CI; реальный браузер не проверен.

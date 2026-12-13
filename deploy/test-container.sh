@@ -46,12 +46,27 @@ grep -qi '^x-l2-release-sequence: 1' "$L2_DATA_DIR/headers"
 grep -qi '^content-security-policy:.*script-src-attr' "$L2_DATA_DIR/headers"
 grep -qi '^cross-origin-opener-policy: same-origin' "$L2_DATA_DIR/headers"
 grep -qi '^cross-origin-embedder-policy: require-corp' "$L2_DATA_DIR/headers"
+pack_hash=$(cat "$L2_DATA_DIR/pack-hash")
+pack_url="https://localhost/assets/distribution/packs/$pack_hash.l2pack"
+check_pack() {
+  curl -ksS --fail "$pack_url" -o "$L2_DATA_DIR/pack-download"
+  test "$(sha256sum "$L2_DATA_DIR/pack-download" | cut -d ' ' -f 1)" = "$pack_hash"
+  curl -ksS --fail -I "$pack_url" > "$L2_DATA_DIR/pack-headers"
+  grep -qi '^content-type: application/octet-stream' "$L2_DATA_DIR/pack-headers"
+  grep -qi '^x-l2-release-sequence: 1' "$L2_DATA_DIR/pack-headers"
+  test "$(curl -ksS -o /dev/null -w '%{http_code}' "https://localhost/assets/distribution/packs/$(printf '%064d' 0).l2pack")" = 404
+}
+check_pack
+curl -ksS --fail https://localhost/client/1/l2pack-fetch.mjs > /dev/null
 id=$(dc ps -q backend)
 dc exec -T backend node -e "const f=require('node:fs');if(process.getuid()===0)throw Error('root');for(const p of ['/app/probe','/data/releases/probe','/data/trust/public.der']){try{f.writeFileSync(p,'probe');throw Error('write allowed '+p)}catch(e){if(!['EROFS','EACCES','EPERM'].includes(e.code))throw e}}f.writeFileSync('/data/state/probe','ok');f.unlinkSync('/data/state/probe')"
 test -z "$(docker port "$id")"
 sh deploy/activate.sh release-0002
 wait_sequence 2
+check_pack
+curl -ksS --fail https://localhost/client/1/l2pack-fetch.mjs > /dev/null
 test "$id" = "$(dc ps -q backend)"
 dc restart backend
 wait_sequence 2
+check_pack
 if sh deploy/activate.sh release-0001; then echo 'Rollback accepted' >&2; exit 1; fi
