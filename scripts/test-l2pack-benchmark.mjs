@@ -29,3 +29,21 @@ test('client avoids mixed required and optional packs',async()=>{
  assert.equal(scenarios[1].clientBytes,10);
  assert.equal(scenarios[1].clientRequests,1);
 });
+
+test('release update reuses previous required digests, not optional assets',async()=>{
+ const a={path:'a',bytes:10,sha256:'a'.repeat(64)};
+ const b={path:'b',bytes:20,sha256:'b'.repeat(64)};
+ const c={path:'c',bytes:30,sha256:'d'.repeat(64)};
+ async function manifest(assets){return {schema:1,assets,contentVersion:await sha256(new TextEncoder().encode(JSON.stringify(assets)))};}
+ const previous=await manifest([a,{...b,path:'world/prepared-v1/b'}]);
+ const current=await manifest([a,b,c]);
+ const transport={schema:1,contentVersion:current.contentVersion,packs:[{sha256:'c'.repeat(64),bytes:142,blobs:[a.sha256,b.sha256]}],loose:[c.sha256]};
+ const {scenarios}=await benchmark(current,transport,previous);
+ const update=scenarios.find(s=>s.name==='release-update-launcher');
+ assert.equal(update.missing,2);
+ assert.equal(update.blobBytes,50);
+ assert.equal(update.clientRequests,2);
+ assert.equal(update.clientBytes,172);
+ const warm=await benchmark(current,transport,current);
+ assert.equal(warm.scenarios.at(-1).clientRequests,0);
+});
