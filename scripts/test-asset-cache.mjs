@@ -401,3 +401,21 @@ test('Ed25519 release signature rejects tampering and wrong trust key',async()=>
   await assert.rejects(verifySignedRelease(envelope,null),/trust key/);
   await assert.rejects(verifySignedRelease({...envelope,signature:'00'},pub),/Invalid/);
 });
+
+test('signed discovery never falls back to unsigned release',async()=>{
+  const {generateKeyPairSync}=await import('node:crypto');
+  const pair=generateKeyPairSync('ed25519');
+  const publicKey=pair.publicKey.export({type:'spki',format:'der'});
+  const snapshot=await manifest([record]);
+  const contentVersion=snapshot.contentVersion;
+  const files=['l2_bevy.js','l2_bevy_bg.wasm'].map(name=>({name,bytes:5,sha256:record.sha256}));
+  const releaseVersion=await sha256(new TextEncoder().encode(JSON.stringify({contentVersion,files})));
+  const descriptor={schema:2,contentVersion,releaseVersion,files,manifest:snapshot};
+  let value=signRelease(descriptor,pair.privateKey.export({type:'pkcs8',format:'pem'})),calls=0;
+  const fetcher=async url=>{calls++;assert.ok(url.endsWith('/release.signed.json'));return new Response(JSON.stringify(value));};
+  assert.equal((await openRelease({publicKey,fetcher})).manifest.contentVersion,contentVersion);
+  value=descriptor;
+  await assert.rejects(openRelease({publicKey,fetcher}),/Invalid signed/);
+  assert.equal(calls,2);
+  await assert.rejects(openRelease({requireSignature:true,fetcher:async()=>new Response('',{status:404})}));
+});
