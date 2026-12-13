@@ -1,10 +1,10 @@
-import {readInventory,previewMaintenance} from './asset-inventory.mjs';
+import {readInventory,previewMaintenance,exclusiveMaintenancePreview} from './asset-inventory.mjs';
 import {storageStatus,requestPersistence} from './asset-capabilities.mjs';
 export function assetInspector(panel) {
-  panel.innerHTML='<h3>Asset Manager</h3><div class="buttons"><button>Refresh</button><button disabled>Export JSON</button><button>Scan storage</button><button>Request persistence</button><button>Cleanup preview</button></div><pre></pre><pre data-inventory></pre><small>Session counters; storage usage covers the entire origin. Engine traffic is not included.</small>';
-  const [refresh,save,scan,persist,preview]=panel.querySelectorAll('button');
+  panel.innerHTML='<h3>Asset Manager</h3><div class="buttons"><button>Refresh</button><button disabled>Export JSON</button><button>Scan storage</button><button>Request persistence</button><button>Cleanup preview</button><button>Maintenance check</button></div><pre></pre><pre data-inventory></pre><small>Session counters; storage usage covers the entire origin. Engine traffic is not included.</small>';
+  const [refresh,save,scan,persist,preview,check]=panel.querySelectorAll('button');
   const output=panel.querySelector('pre');
-  let report,busy=false,inventory=null,maintenance=null;
+  let report,busy=false,inventory=null,maintenance=null,gate=null;
   const inventoryOutput=panel.querySelector('[data-inventory]');
   const mib=n=>Number.isFinite(n)?(n/1048576).toFixed(2)+' MiB':'—';
   async function update() {
@@ -14,7 +14,7 @@ export function assetInspector(panel) {
       const manager=globalThis.l2AssetManager;
       const status=manager?await manager.status():null;
       const storage=await storageStatus();
-      report={schema:1,timestamp:new Date().toISOString(),status,storage,inventory,maintenance};
+      report={schema:1,timestamp:new Date().toISOString(),status,storage,inventory,maintenance,gate};
       const requests=status?status.hits+status.misses:0;
       output.textContent=[
         'Mode: '+(status?.mode??'disabled')+' · storage session lock: '+(status?.storageProtected??'—'),
@@ -60,6 +60,16 @@ export function assetInspector(panel) {
       ].join('\n');
     } catch(error){maintenance=null;inventoryOutput.textContent='Preview failed: '+error.message;}
     finally {preview.disabled=false;scan.disabled=false;if(report)report.maintenance=maintenance;}
+  };
+  check.onclick=async()=>{
+    check.disabled=true;
+    try {
+      gate=await exclusiveMaintenancePreview();
+      inventoryOutput.textContent=gate.state==='busy'?'Maintenance blocked: active protected session. Close cached client tabs and use normal mode.':
+        gate.state==='unsupported'?'Maintenance blocked: Web Locks unavailable.':
+        'Exclusive dry run completed. Nothing deleted. See exported JSON for details.';
+    } catch(error){gate=null;inventoryOutput.textContent='Maintenance check failed: '+error.message;}
+    finally {check.disabled=false;if(report)report.gate=gate;}
   };
   persist.onclick=async()=>{
     persist.disabled=true;
