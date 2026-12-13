@@ -30,7 +30,13 @@ $bindgenPolicy = if ($Profile -eq 'release') { 'release-strip-debug-v1' } else {
 $stamp = "$Profile|$required|$hash|$OptimizeWasm|$optimizer|$features|$bindgenPolicy"
 $pkg = if ($Profile -eq 'release') { 'target/release-web/pkg' } else { 'web/pkg' }
 $stampPath = Join-Path $pkg '.l2-build-stamp'
+function Test-ReleaseWasm {
+    if ($Profile -ne 'release') { return }
+    & node scripts/audit-wasm.mjs (Join-Path $pkg 'l2_bevy_bg.wasm')
+    if ($LASTEXITCODE -ne 0) { throw 'Release WASM audit failed' }
+}
 if ((Test-Path $stampPath) -and (Test-Path (Join-Path $pkg 'l2_bevy.js')) -and (Test-Path (Join-Path $pkg 'l2_bevy_bg.wasm')) -and ((Get-Content $stampPath -Raw).Trim() -eq $stamp)) {
+    Test-ReleaseWasm
     Write-Host 'WASM unchanged; skipping wasm-bindgen'
     Write-Host ('WASM: {0:N2} MiB' -f ((Get-Item (Join-Path $pkg 'l2_bevy_bg.wasm')).Length / 1MB))
     exit 0
@@ -52,6 +58,7 @@ if ($OptimizeWasm) {
     Move-Item -Force (Join-Path $pkg 'l2_bevy_bg.optimized.wasm') (Join-Path $pkg 'l2_bevy_bg.wasm')
     Write-Host ("wasm-opt: {0:N2} s, {1:N2} -> {2:N2} MiB" -f $timer.Elapsed.TotalSeconds, ($before / 1MB), ((Get-Item (Join-Path $pkg 'l2_bevy_bg.wasm')).Length / 1MB))
 }
+Test-ReleaseWasm
 Set-Content -Path $stampPath -Value $stamp -Encoding ASCII
 Write-Host ("wasm-bindgen: {0:N2} s" -f $bindTimer.Elapsed.TotalSeconds)
 Write-Host ("WASM: {0:N2} MiB" -f ((Get-Item (Join-Path $pkg 'l2_bevy_bg.wasm')).Length / 1MB))
