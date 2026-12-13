@@ -2,8 +2,10 @@ import {readHttp} from './http-transfer.mjs';
 import { acquireStorageSession } from './asset-session.mjs';
 import { AssetCache } from './asset-cache.mjs';
 import { validateManifest } from './asset-manifest.mjs';
-export async function openAssetManager(manifest) {
-  const fetcher=globalThis.fetch.bind(globalThis);
+export async function openAssetManager(manifest,{
+  fetcher=globalThis.fetch.bind(globalThis),
+  createWorker=()=>new Worker(new URL('./asset-worker.mjs',import.meta.url),{type:'module'})
+}={}) {
   if (!manifest) {
     manifest=await readHttp('/assets/distribution/manifest.json',{fetcher,kind:'Manifest',json:true});
   }
@@ -29,7 +31,7 @@ export async function openAssetManager(manifest) {
     });
   }
   try {
-    worker=new Worker(new URL('./asset-worker.mjs',import.meta.url),{type:'module'});
+    worker=createWorker();
     worker.onmessage=({data})=>{
       const p=pending.get(data.id);
       if (!p) return;
@@ -56,6 +58,7 @@ export async function openAssetManager(manifest) {
       catch(error){if (!failed || closed) throw error;}
     }
     const cache=await main();
+    if (closed) throw Error('Asset manager closed');
     switch(operation) {
       case 'read':return cache.read(path);
       case 'install':return cache.installOne(path);
