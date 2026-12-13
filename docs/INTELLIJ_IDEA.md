@@ -20,3 +20,6 @@ Run Client, Check and Test automatically run cargo fmt --all before compilation;
 
 ## Раздельный Release
 L2 - Build Release (также прежний L2 - Release) пишет target/release-web/pkg, Dev сохраняет web/pkg. L2 - Publish Release требует локальные переменные L2_RELEASE_SIGNING_KEY, L2_RELEASE_PUBLIC_KEY, L2_RELEASE_SEQUENCE, L2_PRODUCTION_STAGE (новый внешний каталог с существующим родителем). Не хранить секреты в общих конфигурациях. L2 - Run Production запускает выбранный готовый каталог на loopback:8032; TLS-прокси пока не настроен. Старые Dev-конфигурации и адрес пока сохранены. Не запускать одновременно несколько публикаций или сборку Release во время публикации. Переключение версии требует перезапуска Production. Проверка Windows ожидается.
+
+### Активация Production
+Создать отдельный внешний каталог состояния и задать L2_PRODUCTION_STATE. После Publish Release выполнить L2 - Activate Production с теми же L2_PRODUCTION_STAGE и L2_RELEASE_PUBLIC_KEY. Затем перезапустить L2 - Run Production, который читает active.json. Активация не останавливает работающий сервер. Номер должен строго увеличиваться. Защитить каталог состояния и релизов правами ОС.
