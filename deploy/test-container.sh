@@ -63,6 +63,21 @@ check_pack() {
   test "$(curl -ksS -o /dev/null -w '%{http_code}' "$https_base/assets/distribution/packs/$(printf '%064d' 0).l2pack")" = 404
 }
 check_pack
+# Verify gateway errors through the actual HTTPS reverse proxy.
+check_error() {
+  expected="$1"
+  shift
+  test "$(curl -ksS -D "$L2_DATA_DIR/error-headers" -o /dev/null -w '%{http_code}' "$@")" = "$expected"
+  grep -qi '^cache-control: no-store' "$L2_DATA_DIR/error-headers"
+}
+check_error 404 "$https_base/assets/distribution/manifest.json"
+check_error 409 -H 'X-L2-Expected-Sequence: 2' "$https_base/"
+check_error 400 -H 'X-L2-Expected-Sequence: invalid' "$https_base/"
+check_error 405 -X POST "$https_base/"
+grep -qi '^allow: GET, HEAD' "$L2_DATA_DIR/error-headers"
+# Range is deliberately ignored until partial delivery is implemented.
+test "$(curl -ksS -H 'Range: bytes=0-7' -o "$L2_DATA_DIR/range-download" -w '%{http_code}' "$pack_url")" = 200
+test "$(sha256sum "$L2_DATA_DIR/range-download" | cut -d ' ' -f 1)" = "$pack_hash"
 curl -ksS --fail "$https_base/client/1/l2pack-fetch.mjs" > /dev/null
 id=$(dc ps -q backend)
 dc exec -T backend node -e "const f=require('node:fs');if(process.getuid()===0)throw Error('root');for(const p of ['/app/probe','/data/releases/probe','/data/trust/public.der']){try{f.writeFileSync(p,'probe');throw Error('write allowed '+p)}catch(e){if(!['EROFS','EACCES','EPERM'].includes(e.code))throw e}}f.writeFileSync('/data/state/probe','ok');f.unlinkSync('/data/state/probe')"
