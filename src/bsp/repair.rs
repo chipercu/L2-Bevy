@@ -43,3 +43,26 @@ mod tests{
  assert!(subdivide_edges(&input,0).is_err());
  }
 }
+
+/// Snap to the first existing representative within tolerance.
+/// No transitive clustering; every displacement is bounded by tolerance.
+/// Reject the entire result if snapping invalidates a polygon.
+pub fn weld_vertices(polygons:&[Polygon],tolerance:f64,epsilon:f64,mut budget:usize)->Result<Vec<Polygon>, &'static str>{
+ if !tolerance.is_finite() || tolerance<=0. || !epsilon.is_finite() || epsilon<=0.{return Err("invalid tolerance");}
+ let mut representatives:Vec<[f64;3]>=Vec::new();
+ let mut out=polygons.to_vec();
+ for p in &mut out {
+  for v in &mut p.vertices {
+   if !v.iter().all(|x|x.is_finite()){return Err("nonfinite vertex");}
+   let mut found=None;
+   for &r in &representatives {
+    if budget==0{return Err("weld budget exceeded");}budget-=1;
+    let d=(v[0]-r[0]).hypot(v[1]-r[1]).hypot(v[2]-r[2]);
+    if d<=tolerance{found=Some(r);break;}
+   }
+   if let Some(r)=found{*v=r;}else{representatives.push(*v);}
+  }
+  if !p.validate_boundary(epsilon,true){return Err("welding invalidated polygon");}
+ }
+ Ok(out)
+}
