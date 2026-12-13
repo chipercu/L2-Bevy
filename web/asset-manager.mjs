@@ -1,3 +1,4 @@
+import { acquireStorageSession } from './asset-session.mjs';
 import { AssetCache } from './asset-cache.mjs';
 import { validateManifest } from './asset-manifest.mjs';
 export async function openAssetManager(manifest) {
@@ -8,6 +9,7 @@ export async function openAssetManager(manifest) {
     manifest=await response.json();
   }
   await validateManifest(manifest);
+  const session=await acquireStorageSession();
   let worker, fallback, failed=false, closed=false, next=0, recoveries=0;
   const pending=new Map();
   function fail(reason) {
@@ -73,7 +75,7 @@ export async function openAssetManager(manifest) {
     get mode(){return failed?'main':'worker';},
     read:path=>call('read',path),install:path=>call('install',path),
     plan:()=>call('plan'),estimate:()=>call('estimate'),finish:()=>call('finish'),
-    status:async()=>({...await call('status'),mode:failed?'main':'worker',recoveries}),
-    close(){closed=true;fail(Error('Asset manager closed'));fallback?.then(cache=>cache.scheduler.close(),()=>{});}
+    status:async()=>({...await call('status'),mode:failed?'main':'worker',recoveries,storageProtected:session.protected}),
+    close(){closed=true;fail(Error('Asset manager closed'));fallback?.then(cache=>cache.scheduler.close(),()=>{}); /* Keep lock until document unload: active main-thread writes may still finish. */}
   };
 }
