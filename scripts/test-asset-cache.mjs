@@ -22,3 +22,18 @@ test('HTTP fallback deduplicates requests and rejects corrupt data',async()=>{
   const bad=new AssetCache(snapshot,null,async()=>new Response('wrong'));
   await assert.rejects(bad.read(record.path),/integrity/);
 });
+
+import {installAssetFetch} from '../web/asset-fetch.mjs';
+test('transport isolates snapshot reads and preserves unrelated requests',async()=>{
+  const paths=[];
+  const native=async()=>new Response('native');
+  const target={fetch:native,location:new URL('https://example.test/')};
+  const restore=installAssetFetch({read:async path=>{paths.push(path);return bytes.buffer.slice(0);}},target);
+  assert.equal(await (await target.fetch('/assets/world/test.bin')).text(),'hello');
+  assert.equal(await (await target.fetch('/pkg/client.wasm')).text(),'native');
+  assert.equal(await (await target.fetch('https://other.test/assets/test.bin')).text(),'native');
+  assert.equal(await (await target.fetch('/assets/distribution/manifest.json')).text(),'native');
+  assert.deepEqual(paths,['world/test.bin']);
+  restore();
+  assert.equal(target.fetch,native);
+});
