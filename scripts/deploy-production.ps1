@@ -1,3 +1,4 @@
+param([switch]$Hot)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 # Read current user settings even when IDEA inherited an older environment.
@@ -11,6 +12,7 @@ $parent = Split-Path $env:L2_PRODUCTION_STAGE -Parent
 if (!(Test-Path -LiteralPath $parent -PathType Container)) { throw 'Release parent directory missing' }
 $lock = Join-Path $env:L2_PRODUCTION_STATE 'deploy.lock'
 New-Item -ItemType Directory -Path $lock -ErrorAction Stop | Out-Null
+$locked = $true
 try {
     $max = [long]0
     foreach ($name in @('active.json','accepted.json')) {
@@ -34,13 +36,34 @@ try {
     $port = 8032
     if ($env:L2_PRODUCTION_PORT) { $port = [int]$env:L2_PRODUCTION_PORT }
     $url = "http://127.0.0.1:$port/"
-    # Do not silently deploy against an unknown existing backend.
-    if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
-        throw 'Stop the existing Production backend before running Deploy Production'
-    }
+    $listeners = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+    $identity = & node -e "const f=require('fs'),c=require('crypto'); console.log(c.createHash('sha256').update(JSON.stringify([f.realpathSync(process.argv[1]),f.readFileSync(process.argv[2]).toString('hex')])).digest('hex'))" $env:L2_PRODUCTION_STATE $env:L2_RELEASE_PUBLIC_KEY
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine backend identity' }
+    if ($Hot) {
+        if (!$listeners.Count) { throw 'Start Production before Hot Deploy' }
+        $probe = Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -TimeoutSec 5
+        if ($probe.Headers['X-L2-Backend-Identity'] -ne $identity) { throw 'Backend state/key identity mismatch' }
+        $pidBefore = @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)
+        if ($pidBefore.Count -ne 1) { throw 'Ambiguous backend listener' }
+    } elseif ($listeners.Count) { throw 'Use L2 - Hot Deploy Production for an existing backend' }
     foreach ($step in @('publish-production.ps1','activate-production.ps1')) {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $step)
         if ($LASTEXITCODE -ne 0) { throw "$step failed ($LASTEXITCODE)" }
+    }
+    if ($Hot) {
+        for ($i=0; $i -lt 300; $i++) {
+            $now = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
+            if ($now.Count -ne 1 -or $now[0] -ne $pidBefore[0]) { throw 'Backend listener changed during deployment' }
+            try {
+                $response = Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -TimeoutSec 2
+                if ($response.Headers['X-L2-Backend-Identity'] -eq $identity -and $response.Headers['X-L2-Release-Sequence'] -eq $env:L2_RELEASE_SEQUENCE) {
+                    & (Join-Path $PSScriptRoot 'open-client-browser.ps1') -Url $url
+                    return
+                }
+            } catch {}
+            Start-Sleep -Seconds 1
+        }
+        throw 'Hot activation timeout; inspect backend log and active state'
     }
     # Backend receives only public-key configuration, not the signing-key path.
     Remove-Item Env:L2_RELEASE_SIGNING_KEY
@@ -57,11 +80,13 @@ try {
         }
         if (!$ready) { throw 'Production backend readiness timeout' }
         & (Join-Path $PSScriptRoot 'open-client-browser.ps1') -Url $url
+        Remove-Item -LiteralPath $lock -ErrorAction Stop
+        $locked = $false
         $backend.WaitForExit()
         if ($backend.ExitCode -ne 0) { throw "Backend exited ($($backend.ExitCode))" }
     } finally {
         if (!$backend.HasExited) { Stop-Process -Id $backend.Id -ErrorAction SilentlyContinue }
     }
 } finally {
-    Remove-Item -LiteralPath $lock -ErrorAction SilentlyContinue
+    if ($locked) { Remove-Item -LiteralPath $lock -ErrorAction SilentlyContinue }
 }

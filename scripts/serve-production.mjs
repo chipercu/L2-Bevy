@@ -1,4 +1,4 @@
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -11,6 +11,7 @@ if(process.argv.length!==4) throw Error('Usage: node scripts/serve-production.mj
 const state=await fs.realpath(process.argv[2]);
 const project=await fs.realpath(fileURLToPath(new URL('../',import.meta.url)));
 const key=await fs.readFile(process.argv[3]);
+const backendIdentity=createHash('sha256').update(JSON.stringify([state,key.toString('hex')])).digest('hex');
 async function readActive(){return JSON.parse(await fs.readFile(path.join(state,'active.json'),'utf8'));}
 async function loadActive(active){
 if(active.schema!==1||!Number.isSafeInteger(active.sequence)||active.sequence<1||typeof active.releaseVersion!=='string'||typeof active.stage!=='string'||!path.isAbsolute(active.stage)) throw Error('Invalid activation state');
@@ -79,6 +80,7 @@ const port=Number(process.env.L2_PRODUCTION_PORT??8032);
 if(!Number.isInteger(port)||port<0||port>65535) throw Error('Invalid production port');
 const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.wasm':'application/wasm','.json':'application/json; charset=utf-8','.svg':'image/svg+xml'};
 const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHeaderSize:16384},async(req,res)=>{
+  res.setHeader('X-L2-Backend-Identity',backendIdentity);
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('X-Frame-Options','DENY');
   res.setHeader('Referrer-Policy','no-referrer');
