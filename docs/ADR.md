@@ -30,3 +30,6 @@ Keep one Bevy canvas throughout layout changes. CSS gives the scene its own grid
 
 ## ADR 033 — Residency of terrain meshes
 Keep immutable query sources and unified normals for the two reference regions. Build render meshes by source window through Bevy tasks. Cancel obsolete jobs by dropping tasks, gate results by generation and release mesh handles on despawn. F10 selects the working set using XZ distance to bounds, 300/380 m. Default requests all windows for comparisons. Budget estimates cover vertex and index payloads only.
+
+## ADR 034 — Conservative CPU LOD
+Use a region quadtree for XZ range search with full-resolution min/max bounds. L selects distance LOD with hysteresis. Keep chunks containing hidden cells at reference detail. Coarse blocks preserve each outer source edge using boundary fans so all four levels share a perimeter even during asynchronous swaps. Keep shared normals and query geometry independent of LOD. Thresholds are provisional. Screen-space error, morphing and GPU CDLOD remain open.

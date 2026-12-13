@@ -10,6 +10,7 @@ use l2_bevy::{
     terrain::{
         chunk::{self, Window as Tile},
         format::Heightfield,
+        lod,
         reference::{GeometryOptions, ReferenceMesh},
     },
 };
@@ -39,6 +40,7 @@ pub(super) struct Residency {
     catalog: BTreeMap<ChunkId, (usize, Tile)>,
     normals: Vec<Arc<Vec<[f32; 3]>>>,
     registry: ChunkRegistry,
+    trees: Vec<lod::Node>,
     settings: StreamingSettings,
     wanted: Vec<(ChunkId, f32)>,
     jobs: BTreeMap<ChunkId, Build>,
@@ -59,6 +61,7 @@ impl Residency {
         let mut this = Self::default();
         for (i, part) in parts.into_iter().enumerate() {
             this.normals.push(Arc::new(part.normals));
+            let mut leaves = vec![];
             for tile in Tile::catalog(&fields[i], options) {
                 let id = ChunkId {
                     region: [17, 22 + i as i32],
@@ -66,6 +69,10 @@ impl Residency {
                     y: (tile.y / chunk::CELLS) as i32,
                 };
                 this.catalog.insert(id, (i, tile));
+                leaves.push((id, tile));
+            }
+            if let Some(root) = lod::Node::build(&leaves) {
+                this.trees.push(root);
             }
         }
         this
@@ -86,15 +93,12 @@ impl Residency {
             })
     }
 
-    fn select(&mut self, camera: Vec2, culling: bool, commands: &mut Commands) {
-        let candidates = self
-            .catalog
-            .iter()
-            .map(|(&id, (_, tile))| {
-                let bounds = PatchBounds::from_tile(*tile);
-                (id, camera.distance(camera.clamp(bounds.min, bounds.max)))
-            })
-            .collect();
+    fn select(&mut self, camera: Vec2, culling: bool, adaptive: bool, commands: &mut Commands) {
+        let mut candidates = Vec::with_capacity(self.catalog.len());
+        let radius = if culling { RADII.1 } else { f32::INFINITY };
+        for tree in &self.trees {
+            tree.search(camera.to_array(), radius, &mut candidates);
+        }
         self.wanted = working_set(candidates, &self.registry, culling.then_some(RADII));
         let mut removed = 0;
         let old: Vec<_> = self.registry.entries().keys().copied().collect();
@@ -119,8 +123,25 @@ impl Residency {
             }
             self.registry.finish_evict(id, g);
         }
-        for &(id, _) in &self.wanted {
-            self.registry.request(id, 0, self.frame);
+        for &(id, distance) in &self.wanted {
+            let old = self.registry.entries().get(&id).copied();
+            let desired = if adaptive {
+                lod::select(self.catalog[&id].1, distance, old.map(|e| e.desired_lod))
+            } else {
+                0
+            };
+            if let Some(e) = old
+                && e.desired_lod != desired
+            {
+                if self.jobs.remove(&id).is_some() || self.ready.remove(&id).is_some() {
+                    self.cancelled += 1;
+                }
+                if !self.roots.contains_key(&id) {
+                    self.registry.evict(id);
+                    self.registry.finish_evict(id, e.generation);
+                }
+            }
+            self.registry.request(id, desired, self.frame);
         }
     }
 
@@ -178,8 +199,10 @@ impl Residency {
             let fields = state.fields.clone();
             let options = state.options;
             let lod = e.desired_lod;
-            let task = AsyncComputeTaskPool::get()
-                .spawn(async move { tile.mesh(&fields[region], &normals, options) });
+            let task = AsyncComputeTaskPool::get().spawn(async move {
+                let field = &fields[region];
+                lod::simplify(tile.mesh(field, &normals, options), tile, field, lod)
+            });
             self.jobs.insert(
                 id,
                 Build {
@@ -269,7 +292,12 @@ pub(super) fn update(
 ) {
     let Ok(t) = cameras.single() else { return };
     runtime.frame += 1;
-    runtime.select(t.translation.xz(), state.distance_culling, &mut commands);
+    runtime.select(
+        t.translation.xz(),
+        state.distance_culling,
+        state.adaptive_lod,
+        &mut commands,
+    );
     runtime.poll();
     runtime.upload(&mut commands, &mut meshes, &materials);
     runtime.dispatch(&state);
@@ -311,6 +339,7 @@ mod tests {
                 stitch: true,
                 seam_data,
                 distance_culling: true,
+                adaptive_lod: true,
             })
             .add_systems(Update, update);
         let camera = app

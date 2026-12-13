@@ -57,6 +57,7 @@ struct TerrainState {
     stitch: bool,
     seam_data: Option<reference::ReferenceMesh>,
     distance_culling: bool,
+    adaptive_lod: bool,
 }
 #[derive(Component)]
 struct Region(usize);
@@ -232,6 +233,7 @@ fn setup(
         stitch: true,
         seam_data,
         distance_culling: false,
+        adaptive_lod: false,
     });
     for (pos, lux) in [
         (Vec3::new(12., 28., -8.), 10000.),
@@ -349,6 +351,7 @@ fn editor_input(mut keys: ResMut<ButtonInput<KeyCode>>, mut previous: Local<Opti
         "reset" => KeyCode::F8,
         "masks" => KeyCode::F9,
         "culling" => KeyCode::F10,
+        "lod" => KeyCode::KeyL,
         "blend" => KeyCode::KeyO,
         _ => return,
     };
@@ -426,6 +429,9 @@ fn controls(
             mat.params.debug.y = (mat.params.debug.y + 1.) % 10.;
         }
     }
+    if keys.just_pressed(KeyCode::KeyL) {
+        state.adaptive_lod = !state.adaptive_lod;
+    }
     if keys.just_pressed(KeyCode::F10) {
         state.distance_culling = !state.distance_culling;
     }
@@ -482,6 +488,7 @@ fn hud(
         gap = gap.max((p[0] - q[0]).hypot(p[2] - q[2]));
         dz += (p[1] - q[1]).abs();
     }
+    editor::publish("lod", if state.adaptive_lod { "true" } else { "false" });
     editor::publish("streaming", &patches.report());
     editor::publish("status", &bench.status());
     editor::publish("report", &bench.report);
@@ -512,7 +519,7 @@ fn hud(
             Visibility::Hidden
         };
         **text = format!(
-            "M1.3 patches | F10 streaming | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nResident patches: {}/{} | streaming: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
+            "M1.3 patches | F10 streaming | L adaptive LOD | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nResident patches: {}/{} | streaming: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
             if state.ordered {
                 "ordered (hypothesis)"
             } else {
