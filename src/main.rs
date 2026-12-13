@@ -340,8 +340,8 @@ fn controls(
         }
     }
     if keys.just_pressed(KeyCode::F9) {
-        for (_, _, m) in &regions {
-            if let Some(mut mat) = materials.get_mut(&m.0) {
+        for m in &patch_materials.0 {
+            if let Some(mut mat) = materials.get_mut(m) {
                 mat.params.debug.y = (mat.params.debug.y + 1.) % 10.;
             }
         }
