@@ -36,3 +36,8 @@ Use a region quadtree for XZ range search with full-resolution min/max bounds. L
 
 ## ADR 035 — Isolated R16Uint vertex experiment
 Use G to opt into a separate material on terrain chunks. Preserve the reference material, fragment shader, CPU topology, bounds, normals, UVs and seam renderer. Yaw diagnostics force the original material. Release experimental handles on disable. First compare fidelity before changing vertex layout or reusing grids. No claim of memory or speed improvement.
+
+## ADR 036 — постоянный кеш ресурсов (согласовано)
+Логический путь разрешается через неизменяемый снимок манифеста в SHA-256 содержимого. При старте проверяется корневой манифест, загрузка ресурсов ленивая. OPFS основной постоянный кеш, HTTP fallback обязателен. Проверять размер и SHA-256 перед публикацией записи, сохранять предыдущий рабочий снимок, не смешивать версии. Квоты, очистка и конкурентные вкладки требуют проверки. FNV остаётся диагностическим отпечатком террейна, не идентификатором распределения. SHA-256 не заменяет доверие к HTTPS и манифесту.
+## ADR 037 — рабочие потоки браузера (согласовано)
+Bevy и ECS остаются в основном потоке. Начать с независимых Web Workers, ограниченных очередей и transferable ArrayBuffer; shared memory/atomics исследовать отдельно. Сохранять однопоточный fallback, проверять возможности и мобильные бюджеты. Не считать async задачами на отдельных ядрах.
