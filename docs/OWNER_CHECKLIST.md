@@ -832,3 +832,7 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Affine editing CI: https://github.com/chipercu/L2-Bevy/actions/runs/49181337822.
 - [ ] 905cbe7: BSE1 binary overlay, caller-verified source SHA-256 identity, origin, complete resolved affine placement set; bounded decode and transactional preview replacement, history reset on successful load. Roundtrip and rejection regression pending.
 - [ ] File/OPFS storage, verified source digest integration, CSG operation persistence and browser worker transport remain open. No original UNR writes.
+
+### Standalone browser BSP worker
+- [x] BSE1 overlay CI: https://github.com/chipercu/L2-Bevy/actions/runs/49181488616.
+- [ ] Standalone wasm-bindgen CPU crate, BSE1/BSP1 request and BSM1 output, latest-wins JS transport, transferable buffers, timeout termination. Local WASM build and browser acceptance pending; not published or integrated with Bevy. Source digest verification remains caller responsibility. New isolated crate uses existing wasm-bindgen version; root dependencies unchanged.
