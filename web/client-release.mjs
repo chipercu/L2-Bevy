@@ -1,4 +1,4 @@
-import {sha256, validateManifest} from './asset-manifest.mjs';
+import {sha256, validateManifest, verifyBytes} from './asset-manifest.mjs';
 export async function validateRelease(value,contentVersion) {
   const hex=/^[0-9a-f]{64}$/;
   if (!value || ![1,2].includes(value.schema) || value.contentVersion!==contentVersion ||
@@ -27,5 +27,34 @@ export async function openRelease() {
   if (release.schema!==2) throw Error('Republish client release with --release');
   const snapshot=await validateManifest(release.manifest);
   const engineUrl=await validateRelease(release,snapshot.version);
-  return {manifest:release.manifest,engineUrl};
+  return {manifest:release.manifest,engineUrl,files:release.files};
+}
+
+export async function engineStorage() {
+  const root=await navigator.storage.getDirectory();
+  return root.getDirectoryHandle('l2-engine-v1',{create:true});
+}
+export async function estimateEngine(release,directory) {
+  let missing=0;
+  for (const record of release.files) {
+    try {
+      const file=await (await directory.getFileHandle(record.sha256)).getFile();
+      if (file.size!==record.bytes) missing+=record.bytes;
+    } catch {missing+=record.bytes;}
+  }
+  return missing;
+}
+export async function installEngineFile(record,url,directory,fetcher=globalThis.fetch.bind(globalThis)) {
+  try {
+    const file=await (await directory.getFileHandle(record.sha256)).getFile();
+    return await verifyBytes(record,await file.arrayBuffer());
+  } catch { /* Missing or damaged: repair from immutable release. */ }
+  const response=await fetcher(url,{cache:'no-store'});
+  if (!response.ok) throw Error('Engine HTTP '+response.status);
+  const bytes=await verifyBytes(record,await response.arrayBuffer());
+  const handle=await directory.getFileHandle(record.sha256,{create:true});
+  const writer=await handle.createWritable();
+  try {await writer.write(bytes);await writer.close();}
+  catch(error){await writer.abort().catch(()=>{});throw error;}
+  return verifyBytes(record,await (await handle.getFile()).arrayBuffer());
 }
