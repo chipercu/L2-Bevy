@@ -32,6 +32,19 @@ mod tests{
  use super::super::polygon::Surface;
  fn poly(vertices:Vec<[f64;3]>)->Polygon{Polygon{vertices,surface:Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}}
  #[test]
+ fn welding_is_bounded_and_preserves_input(){
+ let a=poly(vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]]);
+ let b=poly(vec![[0.0001,0.,0.],[0.,-2.,0.],[2.,-2.,0.]]);
+ let input=vec![a,b];
+ let out=weld_vertices(&input,0.001,1e-8,1000).unwrap();
+ assert_eq!(out[1].vertices[0],[0.;3]);
+ assert_eq!(input[1].vertices[0],[0.0001,0.,0.]);
+ assert_eq!(out[1].surface,input[1].surface);
+ assert!(weld_vertices(&input,0.001,1e-8,0).is_err());
+ assert!(weld_vertices(&input,3.,1e-8,1000).is_err());
+ assert_eq!(weld_vertices(&input,0.001,1e-8,1000).unwrap(),out);
+ }
+ #[test]
  fn inserts_existing_midpoint_without_moving_geometry(){
  let a=poly(vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]]);
  let b=poly(vec![[1.,0.,0.],[0.,-1.,0.],[2.,-1.,0.]]);
