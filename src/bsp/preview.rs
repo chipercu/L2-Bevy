@@ -34,3 +34,47 @@ mod tests{
  assert_eq!(out[1].raw_operation,Some(2));assert_eq!(out[0].batches[&-1].indices.len(),9);
  }
 }
+
+#[derive(Debug,PartialEq)]
+pub struct BrushInfo{
+ pub source_ref:i32,pub order_index:usize,pub raw_operation:Option<i32>,
+ pub bounds:[[f32;3];2],pub materials:usize,pub render_vertices:usize,pub triangles:usize,
+}
+impl BrushPreview{
+ pub fn info(&self)->BrushInfo{
+ BrushInfo{source_ref:self.source_ref,order_index:self.order_index,raw_operation:self.raw_operation,bounds:self.bounds,materials:self.batches.len(),render_vertices:self.batches.values().map(|b|b.positions.len()).sum(),triangles:self.batches.values().map(|b|b.indices.len()/3).sum()}
+ }
+}
+/// Broad-phase selection only. Distance is in local meters; direction is normalized.
+pub fn pick_bounds(brushes:&[BrushPreview],origin:[f64;3],direction:[f64;3],max_distance:f64)->Result<Option<(i32,f64)>, &'static str>{
+ let len=direction[0].hypot(direction[1]).hypot(direction[2]);
+ if !origin.iter().all(|v|v.is_finite())||!len.is_finite()||len==0.||!max_distance.is_finite()||max_distance<0.{return Err("invalid ray");}
+ let d=direction.map(|v|v/len);
+ let mut best:Option<(i32,f64)>=None;
+ for b in brushes{
+ let mut near=0f64;let mut far=max_distance;
+ for k in 0..3{
+ let lo=b.bounds[0][k] as f64;let hi=b.bounds[1][k] as f64;
+ if !lo.is_finite()||!hi.is_finite()||lo>hi{return Err("invalid bounds");}
+ if d[k]==0.{if origin[k]<lo||origin[k]>hi{near=f64::INFINITY;}}
+ else{
+ let a=(lo-origin[k])/d[k];let z=(hi-origin[k])/d[k];
+ near=near.max(a.min(z));far=far.min(a.max(z));
+ }
+ }
+ if near<=far && best.is_none_or(|(id,t)|near<t||(near==t&&b.source_ref<id)){best=Some((b.source_ref,near));}
+ }
+ Ok(best)
+}
+#[cfg(test)]
+#[test]
+fn bounds_selection(){
+ let make=|id,x|BrushPreview{source_ref:id,order_index:0,raw_operation:None,bounds:[[x,0.,0.],[x+1.,1.,1.]],batches:Default::default()};
+ let b=[make(2,4.),make(1,2.)];
+ assert_eq!(pick_bounds(&b,[0.,0.5,0.5],[2.,0.,0.],10.).unwrap(),Some((1,2.)));
+ assert_eq!(pick_bounds(&b,[2.5,0.5,0.5],[1.,0.,0.],10.).unwrap(),Some((1,0.)));
+ assert_eq!(pick_bounds(&b,[0.,2.,0.5],[1.,0.,0.],10.).unwrap(),None);
+ assert_eq!(pick_bounds(&b,[0.,0.5,0.5],[1.,0.,0.],1.).unwrap(),None);
+ assert!(pick_bounds(&b,[0.;3],[0.;3],10.).is_err());
+ assert_eq!(b[0].info().materials,0);
+}
