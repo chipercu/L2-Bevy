@@ -28,5 +28,5 @@ try{
     await fs.writeFile(temp,JSON.stringify({schema:1,sequence:release.sequence,releaseVersion:release.releaseVersion,stage}),{flag:'wx'});
     await fs.rename(temp,pointer);
   }finally{await fs.rm(temp,{force:true});}
-  console.log('Selected production stage; restart backend to apply:',stage);
+  console.log('Selected production stage; running backend will verify and reload:',stage);
 }finally{await fs.rmdir(lock);}

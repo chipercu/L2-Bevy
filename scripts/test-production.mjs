@@ -10,6 +10,7 @@ const script=fileURLToPath(new URL('./serve-production.mjs',import.meta.url));
 test('production HTTP boundary',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'l2-prod-'));
   const state=await fs.mkdtemp(path.join(os.tmpdir(),'l2-state-'));
+  const next=await fs.mkdtemp(path.join(os.tmpdir(),'l2-next-'));
   let child;
   try{
     await fs.mkdir(path.join(root,'assets/distribution'),{recursive:true});
@@ -101,10 +102,39 @@ test('production HTTP boundary',async()=>{
     for(const url of ['/editor.mjs','/.production-ready','/assets/distribution/release.json','/pkg/l2_bevy.js']) assert.equal((await fetch(base+url)).status,404,url);
     assert.equal((await fetch(base,{method:'POST'})).status,405);
     assert.equal((await fetch(base,{method:'HEAD'})).status,200);
+    await fs.cp(root,next,{recursive:true});
+    const nextHtml=Buffer.from('production v2');
+    const nextBootstrap=bootstrap.map(r=>r.name==='index.html'?{name:r.name,bytes:nextHtml.length,sha256:digest(nextHtml)}:r);
+    const nextEnvelope=envelopeFor({...JSON.parse(envelope.payload),bootstrap:nextBootstrap,sequence:2});
+    await fs.writeFile(path.join(next,'assets/distribution/release.signed.json'),JSON.stringify(nextEnvelope));
+    const nextActive={...active,sequence:2,stage:await fs.realpath(next)};
+    async function select(value){
+      await fs.writeFile(pointer+'.tmp',JSON.stringify(value));
+      await fs.rename(pointer+'.tmp',pointer);
+    }
+    const rejected=new Promise(resolve=>{
+      child.stderr.on('data',chunk=>{if(String(chunk).includes('Production refresh rejected:'))resolve();});
+    });
+    await select(nextActive);
+    await Promise.race([rejected,new Promise((_,reject)=>setTimeout(()=>reject(Error('Refresh rejection timeout')),5000).unref())]);
+    assert.equal(await (await fetch(base)).text(),'production');
+    await fs.writeFile(path.join(next,'index.html'),nextHtml);
+    const deadline=Date.now()+10000;
+    let html;
+    do{
+      html=await (await fetch(base)).text();
+      if(html==='production v2')break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }while(Date.now()<deadline);
+    assert.equal(html,'production v2');
+    await select(active);
+    await new Promise(resolve=>setTimeout(resolve,1200));
+    assert.equal(await (await fetch(base)).text(),'production v2');
   }finally{
     if(child&&child.exitCode===null){const exited=once(child,'exit');child.kill();await exited;}
     await fs.rm(root,{recursive:true,force:true});
     await fs.rm(state,{recursive:true,force:true});
+    await fs.rm(next,{recursive:true,force:true});
   }
 });
 
