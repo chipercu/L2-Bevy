@@ -11,7 +11,10 @@ export const productionBootstrapFiles=Object.freeze([
 export const packBootstrapFiles=Object.freeze(['l2pack.mjs','l2pack-index.mjs','l2pack-fetch.mjs']);
 const bootstrapFiles=new Set([...productionBootstrapFiles,...packBootstrapFiles]);
 export function productionPath(url){
-  const decoded=decodeURIComponent(url.split('?')[0]);
+  if(typeof url!=='string')return null;
+  let decoded;
+  try {decoded=decodeURIComponent(url.split('?')[0]);} catch {return null;}
+  if(/[\x00-\x1f\x7f]/.test(decoded))return null;
   if(decoded==='/') return 'index.html';
   if(!decoded.startsWith('/')||decoded.includes('\\')||decoded.split('/').slice(1).some(p=>!p||p.startsWith('.'))) return null;
   const name=decoded.slice(1);
