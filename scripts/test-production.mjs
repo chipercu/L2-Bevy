@@ -39,9 +39,10 @@ test('production HTTP boundary',async()=>{
       const payload=JSON.stringify(metadata);
       return {schema:1,payload,signature:sign(null,Buffer.from(payload),privateKey).toString('hex')};
     };
+    const htmlTemplate='production<script type="module" src="./bootstrap.mjs"></script>';
     const bootstrap=[];
     for(const name of productionBootstrapFiles){
-      const bytes=Buffer.from(name==='index.html'?'production':'fixture '+name);
+      const bytes=Buffer.from(name==='index.html'?htmlTemplate:'fixture '+name);
       await fs.writeFile(path.join(root,name),bytes);
       bootstrap.push({name,bytes:bytes.length,sha256:digest(bytes)});
     }
@@ -96,7 +97,7 @@ test('production HTTP boundary',async()=>{
     child=launch();
     assert.notEqual((await once(child,'exit'))[0],0);
     await fs.writeFile(path.join(engineDir,files[1].name),engine[1]);
-    await fs.writeFile(path.join(root,'index.html'),'production');
+    await fs.writeFile(path.join(root,'index.html'),htmlTemplate);
     await fs.writeFile(path.join(root,'editor.mjs'),'private editor');
     await fs.rm(path.join(root,'bootstrap.mjs'));
     await fs.symlink(path.join(root,'editor.mjs'),path.join(root,'bootstrap.mjs'));
@@ -107,7 +108,7 @@ test('production HTTP boundary',async()=>{
     await fs.writeFile(path.join(root,'index.html'),'corruption');
     child=launch();
     assert.notEqual((await once(child,'exit'))[0],0);
-    await fs.writeFile(path.join(root,'index.html'),'production');
+    await fs.writeFile(path.join(root,'index.html'),htmlTemplate);
     child=launch();
     const port=await new Promise((resolve,reject)=>{
       let output='';
@@ -127,7 +128,10 @@ test('production HTTP boundary',async()=>{
     assert.equal((await fetch(base,{headers:{'X-L2-Expected-Sequence':'1'}})).status,200);
     assert.equal((await fetch(base,{headers:{'X-L2-Expected-Sequence':'2'}})).status,409);
     assert.equal((await fetch(base,{headers:{'X-L2-Expected-Sequence':'invalid'}})).status,400);
-    assert.equal(await response.text(),'production');
+    const servedHtml=await response.text();
+    const nonce= /'nonce-([^']+)'/.exec(response.headers.get('content-security-policy-report-only'))[1];
+    assert.equal(servedHtml,htmlTemplate.replace('<script type="module"','<script type="module" nonce="'+nonce+'"'));
+    assert.equal(Number(response.headers.get('content-length')),Buffer.byteLength(servedHtml));
     assert.equal(response.headers.get('x-content-type-options'),'nosniff');
     assert.match(response.headers.get('content-security-policy'),/object-src 'none'/);
     for(const directive of ["connect-src 'self'","worker-src 'self'","img-src 'self' data: blob:","frame-src 'none'"])assert.ok(response.headers.get('content-security-policy').includes(directive),directive);
@@ -136,8 +140,8 @@ test('production HTTP boundary',async()=>{
     assert.match(noncePolicy,/'nonce-[A-Za-z0-9+/=]+'/);
     assert.notEqual((await fetch(base)).headers.get('content-security-policy-report-only'),noncePolicy);
     await fs.writeFile(path.join(root,'index.html'),'corrupt after startup');
-    assert.equal(await (await fetch(base)).text(),'production');
-    await fs.writeFile(path.join(root,'index.html'),'production');
+    assert.equal((await (await fetch(base)).text()).replace(/ nonce="[^"]+"/,''),htmlTemplate);
+    await fs.writeFile(path.join(root,'index.html'),htmlTemplate);
     await fs.writeFile(descriptor,'corrupt after startup');
     const pinned=await fetch(base+'/assets/distribution/release.signed.json');
     assert.deepEqual(await pinned.json(),envelope);
@@ -161,7 +165,7 @@ test('production HTTP boundary',async()=>{
     });
     await select(nextActive);
     await Promise.race([rejected,new Promise((_,reject)=>setTimeout(()=>reject(Error('Refresh rejection timeout')),5000).unref())]);
-    assert.equal(await (await fetch(base)).text(),'production');
+    assert.equal((await (await fetch(base)).text()).replace(/ nonce="[^"]+"/,''),htmlTemplate);
     await fs.writeFile(path.join(next,'index.html'),nextHtml);
     const deadline=Date.now()+10000;
     let html;
@@ -171,7 +175,7 @@ test('production HTTP boundary',async()=>{
       await new Promise(resolve=>setTimeout(resolve,100));
     }while(Date.now()<deadline);
     assert.equal(html,'production v2');
-    assert.equal(await (await fetch(base+'/client/1/index.html')).text(),'production');
+    assert.equal((await (await fetch(base+'/client/1/index.html')).text()).replace(/ nonce="[^"]+"/,''),htmlTemplate);
     assert.equal(await (await fetch(base+'/client/2/index.html')).text(),'production v2');
     assert.deepEqual(await (await fetch(base+'/client/1/assets/distribution/release.signed.json')).json(),envelope);
     assert.equal((await fetch(base+'/client/999/index.html')).status,404);
