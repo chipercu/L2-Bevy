@@ -119,7 +119,8 @@ for (const asset of assets) {
 }
 const contentVersion = hash(JSON.stringify({assets,packages}));
 const manifest = {schema:2,contentVersion,assets,packages};
-await atomicWrite(path.join(output,'manifest.json'), JSON.stringify(manifest,null,2)+'\n');
+const writeManifest=()=>atomicWrite(path.join(output,'manifest.json'), JSON.stringify(manifest,null,2)+'\n');
+if(!production)await writeManifest();
 console.log('Published', assets.length, 'assets; version', contentVersion);
 
  // Optional release publication after building the client.
@@ -140,7 +141,7 @@ if (process.argv.includes('--release')) {
     const temp=await fs.mkdtemp(path.join(path.dirname(output),'l2pack-'));
     try{
       const dir=path.join(temp,'packs');
-      const report=await compilePacks(output,dir);
+      const report=await compilePacks(output,dir,{manifest});
       descriptor.transport=validatePackIndex(report,await validateManifest(manifest));
       for(const pack of descriptor.transport.packs){
         const name=pack.sha256+'.l2pack';
@@ -166,12 +167,16 @@ if (process.argv.includes('--release')) {
     const {schema,releaseVersion,contentVersion,files,manifest}=previous;
     descriptor.previous={schema,releaseVersion,contentVersion,files,manifest};
   }
+  let envelope;
   if(signingKey){
     const {signRelease}=await import('./release-signature.mjs');
     const issuedAt=Date.now();
-    const envelope=signRelease({...descriptor,sequence,issuedAt,expiresAt:issuedAt+30*86400000},signingKey);
-    await atomicWrite(path.join(output,'release.signed.json'),JSON.stringify(envelope)+'\n');
+    envelope=signRelease({...descriptor,sequence,issuedAt,expiresAt:issuedAt+30*86400000},signingKey);
+
   }
+  if(production)await writeManifest();
   await atomicWrite(path.join(output,'release.json'),JSON.stringify(descriptor,null,2)+'\n');
+  // The signed descriptor is the production visibility boundary.
+  if(envelope)await atomicWrite(path.join(output,'release.signed.json'),JSON.stringify(envelope)+'\n');
   console.log('Published client release',releaseVersion);
 }
