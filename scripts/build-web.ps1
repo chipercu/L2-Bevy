@@ -11,8 +11,10 @@ if ($LASTEXITCODE -ne 0 -or "$actual".Trim() -ne "wasm-bindgen $required") { thr
 # Always let Cargo check freshness, including dependencies and build scripts.
 Write-Host "Building $Profile (Cargo incremental cache)"
 $features = if ($TerrainLow) { 'webgpu,terrain-low' } else { 'webgpu' }
-cargo build --locked --profile $Profile --target wasm32-unknown-unknown --features $features
+ $buildTimer = [Diagnostics.Stopwatch]::StartNew()
+cargo build --locked --timings --profile $Profile --target wasm32-unknown-unknown --features $features
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Write-Host ("Cargo build: {0:N2} s" -f $buildTimer.Elapsed.TotalSeconds)
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
 $wasm = Join-Path $target "wasm32-unknown-unknown/$Profile/l2-bevy.wasm"
 if (!(Test-Path $wasm -PathType Leaf)) { throw "Missing $wasm" }
@@ -21,12 +23,16 @@ $stamp = "$Profile|$required|$hash"
 $stampPath = 'web/pkg/.l2-build-stamp'
 if ((Test-Path $stampPath) -and (Test-Path 'web/pkg/l2_bevy.js') -and (Test-Path 'web/pkg/l2_bevy_bg.wasm') -and ((Get-Content $stampPath -Raw).Trim() -eq $stamp)) {
     Write-Host 'WASM unchanged; skipping wasm-bindgen'
+    Write-Host ('WASM: {0:N2} MiB' -f ((Get-Item web/pkg/l2_bevy_bg.wasm).Length / 1MB))
     exit 0
 }
 # Invalidate the stamp before generating outputs; failed builds cannot be marked fresh.
 New-Item -ItemType Directory -Force -Path 'web/pkg' | Out-Null
 Remove-Item $stampPath -ErrorAction SilentlyContinue
+$bindTimer = [Diagnostics.Stopwatch]::StartNew()
 wasm-bindgen --out-dir web/pkg --out-name l2_bevy --target web $wasm
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Set-Content -Path $stampPath -Value $stamp -Encoding ASCII
+Write-Host ("wasm-bindgen: {0:N2} s" -f $bindTimer.Elapsed.TotalSeconds)
+Write-Host ("WASM: {0:N2} MiB" -f ((Get-Item web/pkg/l2_bevy_bg.wasm).Length / 1MB))
 Write-Host "Ready: web/pkg ($Profile)"
