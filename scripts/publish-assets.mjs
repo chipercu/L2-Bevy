@@ -66,6 +66,7 @@ const files = [];
 if(process.argv.includes('--release')) {
   pkg = path.resolve(root,process.argv.includes('--production')?'../target/release-web/pkg':'../web/pkg');
 
+  if(production&&await fs.realpath(pkg)!==pkg)throw Error('Unexpected production package link');
   const names=['l2_bevy.js','l2_bevy_bg.wasm'];
   const {productionPath}=await import('./production-policy.mjs');
   async function collect(dir) {
@@ -79,9 +80,16 @@ if(process.argv.includes('--release')) {
       }
     }
   }
-  try {await collect('snippets');} catch(error){if(error.code!=='ENOENT')throw error;}
+  let snippets;
+  try {snippets=await fs.lstat(path.join(pkg,'snippets'));} catch(error){if(error.code!=='ENOENT')throw error;}
+  if(snippets){
+    if(snippets.isSymbolicLink()||!snippets.isDirectory())throw Error('Invalid snippets directory');
+    await collect('snippets');
+  }
   for (const name of names) {
-    const bytes = await fs.readFile(path.join(pkg,name));
+    const file=path.join(pkg,name);
+    if(production&&(!(await fs.lstat(file)).isFile()||await fs.realpath(file)!==file))throw Error('Unexpected production engine link: '+name);
+    const bytes = await fs.readFile(file);
     const digest=hash(bytes);
     if(production&&name==='l2_bevy_bg.wasm'&&digest!==auditedWasmDigest)throw Error('WASM changed after production audit');
     files.push({name,bytes:bytes.length,sha256:digest});
