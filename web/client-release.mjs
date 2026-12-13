@@ -4,11 +4,16 @@ export async function validateRelease(value,contentVersion) {
   const hex=/^[0-9a-f]{64}$/;
   if (!value || ![1,2].includes(value.schema) || value.contentVersion!==contentVersion ||
       typeof value.releaseVersion!=='string' || !hex.test(value.releaseVersion) ||
-      !Array.isArray(value.files) || value.files.length!==2) throw Error('Client release mismatch');
+      !Array.isArray(value.files) || value.files.length<2) throw Error('Client release mismatch');
+  const names=new Set();
   const files=value.files.map((file,i)=>{
-    if (file?.name!==['l2_bevy.js','l2_bevy_bg.wasm'][i] ||
+    if (!file || typeof file.name!=='string' || names.has(file.name) ||
+        (i<2 ? file.name!==['l2_bevy.js','l2_bevy_bg.wasm'][i] :
+          !/^snippets\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(file.name) ||
+          file.name.split('/').some(part=>part==='.'||part==='..')) ||
         !Number.isSafeInteger(file.bytes) || file.bytes<=0 ||
         typeof file.sha256!=='string' || !hex.test(file.sha256)) throw Error('Invalid release file');
+    names.add(file.name);
     return {name:file.name,bytes:file.bytes,sha256:file.sha256};
   });
   const digest=await sha256(new TextEncoder().encode(JSON.stringify({contentVersion,files})));
