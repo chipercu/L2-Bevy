@@ -97,6 +97,7 @@ test('production HTTP boundary',async()=>{
     const base='http://127.0.0.1:'+port;
     const response=await fetch(base);
     assert.equal(response.status,200);
+    assert.equal(response.headers.get('x-l2-release-sequence'),'1');
     assert.equal(await response.text(),'production');
     assert.equal(response.headers.get('x-content-type-options'),'nosniff');
     assert.match(response.headers.get('content-security-policy'),/object-src 'none'/);
@@ -137,6 +138,7 @@ test('production HTTP boundary',async()=>{
       await new Promise(resolve=>setTimeout(resolve,100));
     }while(Date.now()<deadline);
     assert.equal(html,'production v2');
+    assert.equal((await fetch(base,{method:'HEAD'})).headers.get('x-l2-release-sequence'),'2');
     await select(active);
     await new Promise(resolve=>setTimeout(resolve,1200));
     assert.equal(await (await fetch(base)).text(),'production v2');

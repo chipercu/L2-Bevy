@@ -57,10 +57,12 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
   try{name=productionPath(req.url||'/');}catch{return end(400);}
   if(!name)return end(404);
   let selected=current;
+  res.setHeader('X-L2-Release-Sequence',String(selected.sequence));
   if(Date.now()>=selected.expiresAt)return end(503);
   if(/^assets\/distribution\/(blobs|releases)\//.test(name)&&!selected.verifiedPaths.has(name)){
     if(!previous||Date.now()>=previous.expiresAt||!previous.verifiedPaths.has(name))return end(404);
     selected=previous;
+    res.setHeader('X-L2-Release-Sequence',String(selected.sequence));
   }
   if(name==='assets/distribution/release.signed.json'){
     const bytes=selected.descriptorBytes;
