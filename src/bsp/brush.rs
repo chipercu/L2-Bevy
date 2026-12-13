@@ -38,8 +38,31 @@ pub fn rebuild(brushes:&[ResolvedBrush<'_>],epsilon:f64,stage_budget:usize)->Res
  let p=b.brush.transformed(b.transform,epsilon)?;
  if !super::csg::validate_closed_edges(&p,epsilon){return Err("open brush boundary");}
  solid=super::csg::boolean(solid,p,b.operation,epsilon,stage_budget)?;
- // Repair between stages; the next BSP build requires strict convex polygons.
+ // The next BSP build requires strict convex polygons.
  // Do not insert collinear vertices here; final mesh preparation repairs seams.
  }
  Ok(solid)
+}
+
+#[cfg(test)]
+mod tests{
+ use super::*;
+ use super::super::polygon::Surface;
+ fn cube(id:i32,order_index:usize)->Brush{
+ let v=[[0.,0.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.],[0.,0.,1.],[1.,0.,1.],[1.,1.,1.],[0.,1.,1.]];
+ let faces=[([0,3,2,1],[0.,0.,-1.]),([4,5,6,7],[0.,0.,1.]),([0,1,5,4],[0.,-1.,0.]),([3,7,6,2],[0.,1.,0.]),([0,4,7,3],[-1.,0.,0.]),([1,2,6,5],[1.,0.,0.])];
+ Brush{source_ref:id,order_index,raw_operation:None,polygons:faces.into_iter().enumerate().map(|(i,(ids,normal))|Polygon{vertices:ids.map(|j|v[j]).to_vec(),surface:Surface{brush_ref:id,polygon_index:i as u32,material_ref:-id,flags:0,base:[0.;3],normal,texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}).collect()}
+ }
+ #[test]
+ fn rebuild_order_and_edit(){
+ let a=cube(1,0);let b=cube(2,1);
+ let identity=Affine::scale([1.;3]).unwrap();
+ let moved=Affine{linear:identity.linear,translation:[0.5,0.,0.]};
+ let sequence=[ResolvedBrush{brush:&a,operation:Operation::Union,transform:&identity},ResolvedBrush{brush:&b,operation:Operation::Subtract,transform:&moved}];
+ let out=rebuild(&sequence,1e-8,100000).unwrap();
+ assert!(!out.is_empty());
+ assert!(super::super::mesh::prepare_solid_meshes(&out,1e-8,None,100000).is_ok());
+ assert!(rebuild(&[ResolvedBrush{brush:&b,operation:Operation::Union,transform:&identity},ResolvedBrush{brush:&a,operation:Operation::Union,transform:&identity}],1e-8,100000).is_err());
+ assert_eq!(a.polygons[0].vertices[0],[0.;3]);
+ }
 }
