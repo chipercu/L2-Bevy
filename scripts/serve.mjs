@@ -1,6 +1,7 @@
 import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createGzip } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 process.title = 'l2-bevy-server';
@@ -78,9 +79,11 @@ function send(req, res) {
       return;
     }
     const type = types[path.extname(file).toLowerCase()] || 'application/octet-stream';
+    const compress = path.extname(file) === '.wasm' && (req.headers['accept-encoding'] || '').split(',').some(v => v.trim().toLowerCase() === 'gzip');
     res.writeHead(200, {
       'Content-Type': type,
-      'Content-Length': stat.size,
+      ...(compress ? {'Content-Encoding': 'gzip'} : {'Content-Length': stat.size}),
+      ...(path.extname(file) === '.wasm' ? {'Vary': 'Accept-Encoding'} : {}),
       'Cache-Control': 'no-cache',
       ...isolationHeaders,
     });
@@ -92,7 +95,12 @@ function send(req, res) {
     stream.on('error', () => {
       res.destroy();
     });
-    stream.pipe(res);
+    if (compress) {
+      const gzip = createGzip({ level: 1 });
+      gzip.on('error', () => res.destroy());
+      res.on('close', () => { stream.destroy(); gzip.destroy(); });
+      stream.pipe(gzip).pipe(res);
+    } else stream.pipe(res);
   });
 }
 
