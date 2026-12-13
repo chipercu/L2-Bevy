@@ -640,3 +640,8 @@ Commits: 6788280, 6081c34, 7179dbb, f50cc72, dab2bd4, 9858942, c9c3baa. Syntheti
 - [ ] Compile and run plane unit tests (`cargo test --lib bsp::plane`).
 - [ ] Validate epsilon policy in source units against real map geometry before CSG acceptance.
 Initial dependency-free f64 plane classification: 08313e7; module wiring: 5e62906, c07dcda. No Rust test execution confirmed. Polygon splitting and CSG pending.
+
+### BSP convex polygon splitting
+- [ ] Run `cargo test --lib bsp::split`; verify shared intersection vertices and coplanar classification.
+- [ ] Add convexity/planarity validation, degenerate fragment cleanup and attribute preservation before CSG integration.
+Splitter commits c72208f, 61706d0. Position-only f64 implementation; assumes ordered convex input, no Rust execution confirmed.
