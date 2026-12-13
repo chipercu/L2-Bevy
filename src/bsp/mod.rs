@@ -14,3 +14,4 @@ pub mod collision;
 pub mod tree;
 pub mod csg;
 pub mod repair;
+pub mod brush;
