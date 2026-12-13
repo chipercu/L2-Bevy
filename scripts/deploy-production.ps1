@@ -1,4 +1,4 @@
-param([switch]$Hot)
+param([switch]$Hot,[switch]$L2Pack)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 # Read current user settings even when IDEA inherited an older environment.
@@ -47,7 +47,9 @@ try {
         if ($pidBefore.Count -ne 1) { throw 'Ambiguous backend listener' }
     } elseif ($listeners.Count) { throw 'Use L2 - Hot Deploy Production for an existing backend' }
     foreach ($step in @('publish-production.ps1','activate-production.ps1')) {
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $step)
+        $stepArgs = @()
+        if ($L2Pack -and $step -eq 'publish-production.ps1') { $stepArgs += '-L2Pack' }
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $step) @stepArgs
         if ($LASTEXITCODE -ne 0) { throw "$step failed ($LASTEXITCODE)" }
     }
     if ($Hot) {
