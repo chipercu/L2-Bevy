@@ -36,7 +36,13 @@ test('production HTTP boundary',async()=>{
       const payload=JSON.stringify(metadata);
       return {schema:1,payload,signature:sign(null,Buffer.from(payload),privateKey).toString('hex')};
     };
-    const envelope=envelopeFor({schema:2,manifest,contentVersion,files,releaseVersion,sequence:1,issuedAt:now,expiresAt:now+60000});
+    const bootstrap=[];
+    for(const name of productionBootstrapFiles){
+      const bytes=Buffer.from(name==='index.html'?'production':'fixture '+name);
+      await fs.writeFile(path.join(root,name),bytes);
+      bootstrap.push({name,bytes:bytes.length,sha256:digest(bytes)});
+    }
+    const envelope=envelopeFor({bootstrap,schema:2,manifest,contentVersion,files,releaseVersion,sequence:1,issuedAt:now,expiresAt:now+60000});
     await fs.writeFile(descriptor,JSON.stringify(envelope));
     const pointer=path.join(state,'active.json');
     const active={schema:1,sequence:1,releaseVersion,stage:await fs.realpath(root)};
@@ -70,7 +76,16 @@ test('production HTTP boundary',async()=>{
     await fs.writeFile(path.join(engineDir,files[1].name),engine[1]);
     await fs.writeFile(path.join(root,'index.html'),'production');
     await fs.writeFile(path.join(root,'editor.mjs'),'private editor');
+    await fs.rm(path.join(root,'bootstrap.mjs'));
     await fs.symlink(path.join(root,'editor.mjs'),path.join(root,'bootstrap.mjs'));
+    child=launch();
+    assert.notEqual((await once(child,'exit'))[0],0);
+    await fs.rm(path.join(root,'bootstrap.mjs'));
+    await fs.writeFile(path.join(root,'bootstrap.mjs'),'fixture bootstrap.mjs');
+    await fs.writeFile(path.join(root,'index.html'),'corruption');
+    child=launch();
+    assert.notEqual((await once(child,'exit'))[0],0);
+    await fs.writeFile(path.join(root,'index.html'),'production');
     child=launch();
     const port=await new Promise((resolve,reject)=>{
       let output='';
@@ -83,7 +98,7 @@ test('production HTTP boundary',async()=>{
     assert.equal(response.status,200);
     assert.equal(await response.text(),'production');
     assert.equal(response.headers.get('x-content-type-options'),'nosniff');
-    for(const url of ['/editor.mjs','/bootstrap.mjs','/.production-ready','/assets/distribution/release.json','/pkg/l2_bevy.js']) assert.equal((await fetch(base+url)).status,404,url);
+    for(const url of ['/editor.mjs','/.production-ready','/assets/distribution/release.json','/pkg/l2_bevy.js']) assert.equal((await fetch(base+url)).status,404,url);
     assert.equal((await fetch(base,{method:'POST'})).status,405);
     assert.equal((await fetch(base,{method:'HEAD'})).status,200);
   }finally{

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {productionPath,productionBootstrapFiles} from './production-policy.mjs';
+import {productionPath,productionTrustBytes,validateBootstrapRecords} from './production-policy.mjs';
 import {inside} from './static-security.mjs';
 import {verifySignedRelease} from '../web/release-signature.mjs';
 import {validateReleaseFreshness} from '../web/release-freshness.mjs';
@@ -37,10 +37,12 @@ async function verified(name,record){
   await put(name,bytes);
 }
 try{
-  for(const name of productionBootstrapFiles){
+  for(const record of validateBootstrapRecords(release.bootstrap)){
+    const {name}=record;
     const bytes=name==='release-trust.mjs'
-      ? Buffer.from('export const productionMode = true;\nexport const releaseTrustKey = Uint8Array.from(['+Array.from(key).join(',')+']);\n')
+      ? productionTrustBytes(key)
       : await fs.readFile(path.join(project,'web',name));
+    if(bytes.length!==record.bytes||createHash('sha256').update(bytes).digest('hex')!==record.sha256) throw Error('Invalid bootstrap file: '+name);
     await put(name,bytes);
   }
   const seen=new Set();

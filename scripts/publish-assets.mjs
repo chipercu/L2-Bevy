@@ -105,6 +105,16 @@ if (process.argv.includes('--release')) {
     await atomicWrite(path.join(releaseDir,file.name),bytes);
   }
   const descriptor={schema:2,releaseVersion,contentVersion,files,manifest};
+  if(production){
+    const {productionBootstrapFiles,productionTrustBytes}=await import('./production-policy.mjs');
+    const {createPublicKey}=await import('node:crypto');
+    const key=createPublicKey(signingKey).export({format:'der',type:'spki'});
+    descriptor.bootstrap=[];
+    for(const name of productionBootstrapFiles){
+      const bytes=name==='release-trust.mjs'?productionTrustBytes(key):await fs.readFile(path.join(root,'../web',name));
+      descriptor.bootstrap.push({name,bytes:bytes.length,sha256:hash(bytes)});
+    }
+  }
   let old;
   try {old=JSON.parse(await fs.readFile(path.join(output,'release.json'),'utf8'));}
   catch(error){if(error.code!=='ENOENT')throw error;}

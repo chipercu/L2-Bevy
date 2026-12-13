@@ -6,7 +6,7 @@ import {validateRelease} from '../web/client-release.mjs';
 import {createReadStream} from 'node:fs';
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
-import {productionPath} from './production-policy.mjs';
+import {productionPath,validateBootstrapRecords} from './production-policy.mjs';
 import {inside} from './static-security.mjs';
 import {fileURLToPath} from 'node:url';
 import {verifySignedRelease} from '../web/release-signature.mjs';
@@ -42,6 +42,7 @@ async function verifyFile(name,record){
   if(bytes!==record.bytes||hash.digest('hex')!==record.sha256) throw Error('Invalid production file: '+name);
   verifiedPaths.add(name);
 }
+for(const record of validateBootstrapRecords(release.bootstrap)) await verifyFile(record.name,record);
 for(const record of snapshot.index.values()) await verifyFile('assets/distribution/blobs/'+record.sha256.slice(0,2)+'/'+record.sha256,record);
 for(const record of release.files) await verifyFile('assets/distribution/releases/'+release.releaseVersion+'/'+record.name,record);
 const port=Number(process.env.L2_PRODUCTION_PORT??8032);
