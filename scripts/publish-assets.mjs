@@ -92,12 +92,16 @@ if (process.argv.includes('--release')) {
   const pkg = path.resolve(root,process.argv.includes('--production')?'../target/release-web/pkg':'../web/pkg');
   const files = [];
   const names=['l2_bevy.js','l2_bevy_bg.wasm'];
+  const {productionPath}=await import('./production-policy.mjs');
   async function collect(dir) {
     for(const entry of (await fs.readdir(path.join(pkg,dir),{withFileTypes:true})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)){
       const name=dir+'/'+entry.name;
       if(entry.isSymbolicLink()) throw Error('Unexpected symlink in engine package');
       if(entry.isDirectory()) await collect(name);
-      else if(entry.isFile()) names.push(name);
+      else if(entry.isFile()) {
+        if(production&&!productionPath('/assets/distribution/releases/'+'0'.repeat(64)+'/'+name)) throw Error('Unexpected production engine file: '+name);
+        names.push(name);
+      }
     }
   }
   try {await collect('snippets');} catch(error){if(error.code!=='ENOENT')throw error;}
