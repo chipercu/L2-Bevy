@@ -1,3 +1,4 @@
+import {randomBytes} from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
@@ -103,7 +104,14 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
     return res.end(req.method==='HEAD'?undefined:bytes);
   }
   if(selected.bootstrapBytes.has(name)){
-    const bytes=selected.bootstrapBytes.get(name);
+    let bytes=selected.bootstrapBytes.get(name);
+    if(name==='index.html'){
+      const nonce=randomBytes(24).toString('base64');
+      const html=bytes.toString('utf8');
+      // Only decorate the verified bootstrap tag, never arbitrary markup.
+      bytes=Buffer.from(html.replace('<script type="module" src="./bootstrap.mjs">','<script type="module" nonce="'+nonce+'" src="./bootstrap.mjs">'));
+      res.setHeader('Content-Security-Policy-Report-Only',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'nonce-"+nonce+"'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+    }
     res.writeHead(200,{'Content-Type':types[path.extname(name)]||'application/octet-stream','Content-Length':bytes.length,'Cache-Control':'no-store'});
     return res.end(req.method==='HEAD'?undefined:bytes);
   }

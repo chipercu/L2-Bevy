@@ -132,6 +132,9 @@ test('production HTTP boundary',async()=>{
     assert.match(response.headers.get('content-security-policy'),/object-src 'none'/);
     for(const directive of ["connect-src 'self'","worker-src 'self'","img-src 'self' data: blob:","frame-src 'none'"])assert.ok(response.headers.get('content-security-policy').includes(directive),directive);
     assert.match(response.headers.get('content-security-policy-report-only'),/wasm-unsafe-eval/);
+    const noncePolicy=response.headers.get('content-security-policy-report-only');
+    assert.match(noncePolicy,/'nonce-[A-Za-z0-9+/=]+'/);
+    assert.notEqual((await fetch(base)).headers.get('content-security-policy-report-only'),noncePolicy);
     await fs.writeFile(path.join(root,'index.html'),'corrupt after startup');
     assert.equal(await (await fetch(base)).text(),'production');
     await fs.writeFile(path.join(root,'index.html'),'production');

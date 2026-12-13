@@ -14,6 +14,7 @@ export function installModuleIntegrity(files,engineUrl){
   const integrity=moduleIntegrity(files,engineUrl,location.href);
   const script=document.createElement('script');
   script.type='importmap';
+  script.nonce=document.querySelector('script[type="module"][src$="bootstrap.mjs"]')?.nonce||'';
   script.textContent=JSON.stringify({integrity});
   document.head.append(script);
 }
@@ -29,6 +30,7 @@ export async function requireModuleIntegritySupport(){
   const sri='sha256-'+btoa(String.fromCharCode(...digest));
   const map=document.createElement('script');
   map.type='importmap';
+  map.nonce=document.querySelector('script[type="module"][src$="bootstrap.mjs"]')?.nonce||'';
   map.textContent=JSON.stringify({integrity:{[good.href]:sri,[bad.href]:'sha256-'+btoa(String.fromCharCode(...new Uint8Array(32)))}});
   document.head.append(map);
   if((await import(good.href)).integrityProbe!==true) throw Error('Module integrity probe failed');
