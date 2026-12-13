@@ -379,3 +379,9 @@ test('static server rejects symlink escaping public root',async()=>{
     assert.equal(await resolveStatic(locateStatic('/',root,root)),await fs.realpath(p.join(root,'index.html')));
   }finally{await fs.rm(tmp,{recursive:true,force:true});}
 });
+
+test('static server denies common secret and debug file types',()=>{
+  for(const url of ['/certificate.key','/assets/backup.SQL','/pkg/client.js.map','/secrets/config.json','/assets/release.tmp','/credentials/token.json']) assert.equal(locateStatic(url,'web','assets'),null,url);
+  assert.ok(locateStatic('/assets/world/height.bin','web','assets'));
+  assert.ok(locateStatic('/pkg/l2_bevy.js','web','assets'));
+});
