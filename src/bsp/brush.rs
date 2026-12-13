@@ -26,8 +26,8 @@ pub struct ResolvedBrush<'a>{
 }
 
 /// Evaluate an explicitly resolved brush sequence. No legacy enum inference.
-/// Budget is per stage, not a global work limit.
-pub fn rebuild(brushes:&[ResolvedBrush<'_>],epsilon:f64,stage_budget:usize)->Result<Vec<Polygon>, &'static str>{
+/// Shared partition/clipping budget plus input vertex accounting.
+pub fn rebuild(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:usize)->Result<Vec<Polygon>, &'static str>{
  if !epsilon.is_finite() || epsilon<=0. || stage_budget==0{return Err("invalid rebuild limits");}
  let mut previous=None;
  let mut refs=std::collections::BTreeSet::new();
@@ -35,9 +35,12 @@ pub fn rebuild(brushes:&[ResolvedBrush<'_>],epsilon:f64,stage_budget:usize)->Res
  for b in brushes{
  if previous.is_some_and(|i|i>=b.brush.order_index) || !refs.insert(b.brush.source_ref){return Err("invalid brush order or duplicate reference");}
  previous=Some(b.brush.order_index);
+ for p in &b.brush.polygons {
+ stage_budget=stage_budget.checked_sub(p.vertices.len()).ok_or("rebuild budget exceeded")?;
+ }
  let p=b.brush.transformed(b.transform,epsilon)?;
  if !super::csg::validate_closed_edges(&p,epsilon){return Err("open brush boundary");}
- solid=super::csg::boolean(solid,p,b.operation,epsilon,stage_budget)?;
+ solid=super::csg::boolean_with_budget(solid,p,b.operation,epsilon,&mut stage_budget)?;
  // The next BSP build requires strict convex polygons.
  // Do not insert collinear vertices here; final mesh preparation repairs seams.
  }
@@ -61,6 +64,7 @@ mod tests{
  let sequence=[ResolvedBrush{brush:&a,operation:Operation::Union,transform:&identity},ResolvedBrush{brush:&b,operation:Operation::Subtract,transform:&moved}];
  let out=rebuild(&sequence,1e-8,100000).unwrap();
  assert!(!out.is_empty());
+ assert!(rebuild(&sequence,1e-8,24).is_err());
  assert!(super::super::mesh::prepare_solid_meshes(&out,1e-8,None,100000).is_ok());
  assert!(rebuild(&[ResolvedBrush{brush:&b,operation:Operation::Union,transform:&identity},ResolvedBrush{brush:&a,operation:Operation::Union,transform:&identity}],1e-8,100000).is_err());
  assert_eq!(a.polygons[0].vertices[0],[0.;3]);
