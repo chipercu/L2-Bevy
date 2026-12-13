@@ -79,3 +79,18 @@ test('scheduler waits for byte budget and admits oversized jobs alone',async()=>
   await new Promise(resolve=>setTimeout(resolve,0));
   assert.equal(scheduler.status().activeBytes,0);
 });
+
+test('schema 2 binds package policy to version and validates coverage',async()=>{
+  const streamed={...record,path:'world/prepared-v1/test.l2c'};
+  const assets=[record,streamed];
+  const packages=[{id:'core',required:true,paths:[record.path]},
+    {id:'streaming-content',required:false,paths:[streamed.path]}];
+  const v2=async packages=>({schema:2,assets,packages,
+    contentVersion:await sha256(new TextEncoder().encode(JSON.stringify({assets,packages})))});
+  const valid=await v2(packages);
+  const snapshot=await validateManifest(valid);
+  assert.deepEqual(new AssetCache(snapshot,null).installationPlan(),[record]);
+  await assert.rejects(validateManifest({...valid,packages:[packages[0],{...packages[1],required:true}]}));
+  await assert.rejects(validateManifest(await v2([packages[0]])));
+  await assert.rejects(validateManifest(await v2([packages[0],{...packages[1],paths:[record.path,streamed.path]}])));
+});
