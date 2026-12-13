@@ -36,12 +36,17 @@
 
     const boot = document.getElementById("boot");
     import { mountEditor } from "./editor.mjs";
+    import { startupMark } from "./startup.mjs";
+    startupMark("editor_start");
     mountEditor();
+    startupMark("editor_mounted");
     try {
       if (!navigator.gpu) {
         throw new Error("WebGPU недоступен в этом браузере");
       }
+      startupMark("wasm_init_start");
       await init();
+      startupMark("wasm_init_returned");
       boot.remove();
     } catch (err) {
       console.error(err);
