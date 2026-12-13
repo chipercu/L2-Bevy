@@ -82,3 +82,9 @@ G меняет источник высоты вершины на textureLoad и�
 ## M1.3 · Prepared chunk transport foundation
 - [ ] Run L2 - Test; new chunk_asset roundtrip/corruption test must pass for both reference regions.
 Codec only: no HTTP requests or runtime switch yet. [Codec · b15b791](https://github.com/chipercu/L2-Bevy/commit/b15b79144c8c1b082189966141f9d062d48d99ed). Local compilation not executed by this agent.
+
+## Editor polish / ordered blend default
+- [ ] Restart client: Ordered blend active by default, O toggles both ways, GPU mode matches CPU.
+- [ ] Performance graph sharp at browser zoom and after resizing dock; frame time guides 16.7/33.3 ms; benchmark/export still work.
+- [ ] Inspector two-column controls and compact header usable at narrow panel widths.
+Commits 9fc26e9, 97b38ca, 09e0045. Ordered is owner visual preference, not verified original engine semantics. Graph remains periodic frame samples, not full per-frame telemetry. Browser and Rust checks pending.
