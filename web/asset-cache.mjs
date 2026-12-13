@@ -11,17 +11,19 @@ export class AssetCache {
     this.scheduler = new AssetScheduler();
     this.stats = {hits:0, misses:0, networkBytes:0, storageErrors:0, cacheBytesRead:0, cacheBytesWritten:0, quotaErrors:0};
   }
-  static async open() {
-    const response = await fetch(base+'manifest.json', {cache:'no-store'});
-    if (!response.ok) throw Error('Manifest HTTP '+response.status);
-    const manifest = await response.json();
+  static async open(manifest, fetcher = globalThis.fetch.bind(globalThis)) {
+    if (!manifest) {
+      const response = await fetcher(base+'manifest.json', {cache:'no-store'});
+      if (!response.ok) throw Error('Manifest HTTP '+response.status);
+      manifest = await response.json();
+    }
     const snapshot = await validateManifest(manifest);
     let directory = null;
     try {
       const root = await navigator.storage.getDirectory();
       directory = await root.getDirectoryHandle('l2-assets-v1', {create:true});
     } catch { /* HTTP-only fallback */ }
-    const cache = new AssetCache(snapshot, directory);
+    const cache = new AssetCache(snapshot, directory, fetcher);
     // Keep immutable validated snapshots; never silently use a stale version.
     if (directory) {
       let writer;
