@@ -1,9 +1,11 @@
-import {storageStatus} from './asset-capabilities.mjs';
+import {readInventory} from './asset-inventory.mjs';
+import {storageStatus,requestPersistence} from './asset-capabilities.mjs';
 export function assetInspector(panel) {
-  panel.innerHTML='<h3>Asset Manager</h3><div class="buttons"><button>Refresh</button><button disabled>Export JSON</button></div><pre></pre><small>Session counters; storage usage covers the entire origin. Engine traffic is not included.</small>';
-  const [refresh,save]=panel.querySelectorAll('button');
+  panel.innerHTML='<h3>Asset Manager</h3><div class="buttons"><button>Refresh</button><button disabled>Export JSON</button><button>Scan storage</button><button>Request persistence</button></div><pre></pre><pre data-inventory></pre><small>Session counters; storage usage covers the entire origin. Engine traffic is not included.</small>';
+  const [refresh,save,scan,persist]=panel.querySelectorAll('button');
   const output=panel.querySelector('pre');
-  let report,busy=false;
+  let report,busy=false,inventory=null;
+  const inventoryOutput=panel.querySelector('[data-inventory]');
   const mib=n=>Number.isFinite(n)?(n/1048576).toFixed(2)+' MiB':'—';
   async function update() {
     if (busy || panel.hidden || !panel.getClientRects().length || document.hidden) return;
@@ -12,7 +14,7 @@ export function assetInspector(panel) {
       const manager=globalThis.l2AssetManager;
       const status=manager?await manager.status():null;
       const storage=await storageStatus();
-      report={schema:1,timestamp:new Date().toISOString(),status,storage};
+      report={schema:1,timestamp:new Date().toISOString(),status,storage,inventory};
       const requests=status?status.hits+status.misses:0;
       output.textContent=[
         'Mode: '+(status?.mode??'disabled'),
@@ -29,6 +31,24 @@ export function assetInspector(panel) {
       report=null;save.disabled=true;output.textContent='Diagnostics error: '+error.message;
     } finally {busy=false;refresh.disabled=false;}
   }
+  scan.onclick=async()=>{
+    scan.disabled=true;
+    inventoryOutput.textContent='Scanning…';
+    try {
+      inventory=await readInventory();
+      inventoryOutput.textContent=[
+        'Cached asset blobs: '+inventory.assets.files+' · '+mib(inventory.assets.bytes),
+        'Cached engine blobs: '+inventory.engine.files+' · '+mib(inventory.engine.bytes),
+        'Scan complete: '+inventory.complete+' · sizes only, not integrity verified'
+      ].join('\n');
+    } catch(error){inventory=null;inventoryOutput.textContent='Scan failed: '+error.message;}
+    finally {scan.disabled=false;if(report)report.inventory=inventory;}
+  };
+  persist.onclick=async()=>{
+    persist.disabled=true;
+    try {persist.textContent=await requestPersistence()?'Persistence granted':'Persistence not granted';}
+    finally {persist.disabled=false;update();}
+  };
   refresh.onclick=update;
   save.onclick=()=>{
     if (!report) return;
