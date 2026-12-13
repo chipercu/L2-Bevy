@@ -741,3 +741,9 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [ ] Explicitly remove exclusively owned preview mesh/material assets after successful rebuild; verify repeated edits do not increase asset counts.
 - [ ] Previous doorway regression CI still running at inspection: https://github.com/chipercu/L2-Bevy/actions/runs/49177601645.
 - [ ] No asynchronous rebuild yet; shared production materials must not use this exclusive removal policy.
+
+### Native asynchronous BSP preview
+- [ ] Native single worker (62bad88): poll completion without blocking, coalesce requested offsets, discard stale results, retain previous scene on error.
+- [ ] Verify rapid alternating arrow presses, worker failure and stable asset counts; initial build remains synchronous.
+- [ ] WASM editing disabled in this example until a browser-compatible worker is implemented. No browser performance claim.
+- [ ] Cargo check and runtime tests pending.
