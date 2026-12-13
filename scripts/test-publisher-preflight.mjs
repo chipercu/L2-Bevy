@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {generateKeyPairSync,sign} from 'node:crypto';
+import {generateKeyPairSync,sign,verify} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 const scripts=path.dirname(fileURLToPath(import.meta.url));
 test('production preflight rejects invalid engine without changing existing distribution',async()=>{
@@ -12,8 +12,8 @@ test('production preflight rejects invalid engine without changing existing dist
  try{
   const project=path.join(base,'project'),pkg=path.join(project,'target/release-web/pkg'),out=path.join(project,'target/release-web/distribution');
   for(const dir of [pkg,out,path.join(project,'assets'),path.join(project,'scripts')])await fs.mkdir(dir,{recursive:true});
-  for(const name of ['publish-assets.mjs','audit-wasm.mjs','production-policy.mjs'])await fs.copyFile(path.join(scripts,name),path.join(project,'scripts',name));
-  const {privateKey}=generateKeyPairSync('ed25519'),key=path.join(base,'key.pem');
+  for(const name of ['publish-assets.mjs','audit-wasm.mjs','production-policy.mjs','release-signature.mjs'])await fs.copyFile(path.join(scripts,name),path.join(project,'scripts',name));
+  const {privateKey,publicKey}=generateKeyPairSync('ed25519'),key=path.join(base,'key.pem');
   await fs.writeFile(key,privateKey.export({format:'pem',type:'pkcs8'}));
   const payload=JSON.stringify({sequence:1});
   const envelope=JSON.stringify({schema:1,payload,signature:sign(null,Buffer.from(payload),privateKey).toString('hex')});
@@ -69,5 +69,29 @@ test('production preflight rejects invalid engine without changing existing dist
   await reject(/ENOENT.*index\.html/,true);
   await assert.rejects(fs.access(lock),{code:'ENOENT'});
   assert.ok((await fs.readdir(out)).includes('releases'));
+  const {productionBootstrapFiles}=await import('./production-policy.mjs');
+  await fs.mkdir(path.join(project,'web'));
+  for(const name of productionBootstrapFiles)await fs.writeFile(path.join(project,'web',name),'fixture');
+  function publish(sequence){
+   return spawnSync(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:key,L2_RELEASE_SEQUENCE:String(sequence)},encoding:'utf8'});
+  }
+  const success=publish(2);
+  assert.equal(success.status,0,success.stderr);
+  const signed=await fs.readFile(path.join(out,'release.signed.json'),'utf8');
+  const next=JSON.parse(signed),descriptor=JSON.parse(next.payload);
+  assert.equal(descriptor.sequence,2);
+  assert.ok(verify(null,Buffer.from(next.payload),publicKey,Buffer.from(next.signature,'hex')));
+  const manifest=await fs.readFile(path.join(out,'manifest.json'),'utf8');
+  assert.deepEqual(JSON.parse(manifest),descriptor.manifest);
+  const release=await fs.readFile(path.join(out,'release.json'),'utf8');
+  for(const sequence of [1,2]){
+   const rejected=publish(sequence);
+   assert.notEqual(rejected.status,0);
+   assert.match(rejected.stderr,/Production sequence must increase/);
+   assert.equal(await fs.readFile(path.join(out,'release.signed.json'),'utf8'),signed);
+   assert.equal(await fs.readFile(path.join(out,'manifest.json'),'utf8'),manifest);
+   assert.equal(await fs.readFile(path.join(out,'release.json'),'utf8'),release);
+  }
+  await assert.rejects(fs.access(lock),{code:'ENOENT'});
  }finally{await fs.rm(base,{recursive:true,force:true});}
 });
