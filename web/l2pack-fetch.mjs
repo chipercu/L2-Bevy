@@ -5,12 +5,12 @@ export class PackReader {
   this.fetcher=fetcher;this.byBlob=new Map();this.active=null;
   for(const pack of index.packs)for(const digest of pack.blobs)this.byBlob.set(digest,pack);
  }
- async read(digest){
+ async read(digest,onPack){
   const pack=this.byBlob.get(digest);
   if(!pack)return null;
   if(this.active&&this.active.pack!==pack)return null;
   if(!this.active){
-   const job=this.download(pack);
+   const job=this.download(pack).then(async decoded=>{if(onPack)await onPack(decoded,pack);return decoded;});
    this.active={pack,job};
    const clear=()=>{if(this.active?.job===job)this.active=null;};
    job.then(clear,clear);

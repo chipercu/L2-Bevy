@@ -6,7 +6,7 @@ self.onmessage = async ({data}) => {
   try {
     if (operation === 'init') {
       if (opening) throw Error('Already initialized');
-      opening = AssetCache.open(data.manifest);
+      opening = AssetCache.open(data.manifest,undefined,data.transport);
       await opening;
       self.postMessage({id,status:true});
       return;

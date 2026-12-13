@@ -3,6 +3,7 @@ import { acquireStorageSession } from './asset-session.mjs';
 import { AssetCache } from './asset-cache.mjs';
 import { validateManifest } from './asset-manifest.mjs';
 export async function openAssetManager(manifest,{
+  transport=null,
   fetcher=globalThis.fetch.bind(globalThis),
   createWorker=()=>new Worker(new URL('./asset-worker.mjs',import.meta.url),{type:'module'})
 }={}) {
@@ -26,7 +27,7 @@ export async function openAssetManager(manifest,{
       const id=++next;
       const timer=setTimeout(()=>fail(Error('Asset worker timeout')),120000);
       pending.set(id,{resolve,reject,timer});
-      try {worker.postMessage({id,operation,path,...(operation==='init'?{manifest}:{})});}
+      try {worker.postMessage({id,operation,path,...(operation==='init'?{manifest,transport}:{})});}
       catch(error){fail(error);}
     });
   }
@@ -47,7 +48,7 @@ export async function openAssetManager(manifest,{
     if (closed) throw Error('Asset manager closed');
     if (!fallback) {
       recoveries++;
-      fallback=AssetCache.open(manifest,fetcher);
+      fallback=AssetCache.open(manifest,fetcher,transport);
     }
     return fallback;
   }

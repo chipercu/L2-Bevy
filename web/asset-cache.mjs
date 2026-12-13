@@ -3,17 +3,20 @@ import { AssetScheduler } from './asset-scheduler.mjs';
 import { validateManifest, verifyBytes } from './asset-manifest.mjs';
 const base = '/assets/distribution/';
 export class AssetCache {
-  constructor(snapshot, directory = null, fetcher = globalThis.fetch.bind(globalThis)) {
+  constructor(snapshot, directory = null, fetcher = globalThis.fetch.bind(globalThis), transport=null) {
     this.snapshot = snapshot;
     this.directory = directory;
     this.fetcher = fetcher;
     this.pending = new Map();
+    this.packReader=null;
+    this.packFailures=new Set();
+    this.requiredDigests=new Set(this.installationPlan().map(r=>r.sha256));
     this.httpTimeoutMs = 45000;
     this.installed = new Set();
     this.scheduler = new AssetScheduler();
-    this.stats = {hits:0, misses:0, networkBytes:0, storageErrors:0, cacheBytesRead:0, cacheBytesWritten:0, quotaErrors:0, httpTimeouts:0};
+    this.stats = {hits:0, misses:0, networkBytes:0, storageErrors:0, cacheBytesRead:0, cacheBytesWritten:0, quotaErrors:0, httpTimeouts:0,packRequests:0,packFallbacks:0,packBytes:0};
   }
-  static async open(manifest, fetcher = globalThis.fetch.bind(globalThis)) {
+  static async open(manifest, fetcher = globalThis.fetch.bind(globalThis), transport=null) {
     if (!manifest) {
       manifest=await readHttp(base+'manifest.json',{fetcher,kind:'Manifest',json:true});
     }
@@ -24,6 +27,11 @@ export class AssetCache {
       directory = await root.getDirectoryHandle('l2-assets-v1', {create:true});
     } catch { /* HTTP-only fallback */ }
     const cache = new AssetCache(snapshot, directory, fetcher);
+    if(transport&&directory){
+      const {PackReader}=await import('./l2pack-fetch.mjs');
+      const {validatePackIndex}=await import('./l2pack-index.mjs');
+      cache.packReader=new PackReader(validatePackIndex(transport,snapshot),fetcher);
+    }
     // Keep immutable validated snapshots; never silently use a stale version.
     if (directory) {
       let writer;
@@ -71,7 +79,7 @@ export class AssetCache {
     if (!this.directory) throw Error('OPFS unavailable');
     const record = this.snapshot.index.get(path);
     if (!record) throw Error('Unknown installation resource');
-    await this.read(path);
+    await this.read(path,true);
     const file = await (await this.directory.getFileHandle(record.sha256)).getFile();
     await verifyBytes(record, await file.arrayBuffer());
     this.installed.add(record.sha256);
@@ -93,19 +101,19 @@ export class AssetCache {
     }
     return true;
   }
-  async read(path) {
+  async read(path,install=false) {
     const record = this.snapshot.index.get(path);
     if (!record) throw Error('Asset not in snapshot: '+path);
     const key = record.sha256;
     if (!this.pending.has(key)) {
-      const job = this.scheduler.run(record.bytes, () => this.load(record));
+      const job = this.scheduler.run(record.bytes, () => this.load(record,install));
       this.pending.set(key,job);
       job.then(()=>this.pending.delete(key),()=>this.pending.delete(key));
     }
     // Each consumer owns its buffer, including when transferred to a worker.
     return (await this.pending.get(key)).slice(0);
   }
-  async load(record) {
+  async load(record,install=false) {
     const key = record.sha256;
     if (this.directory) {
       try {
@@ -119,6 +127,18 @@ export class AssetCache {
       } catch (e) { if (e.name !== 'NotFoundError') this.stats.storageErrors++; }
     }
     this.stats.misses++;
+    if(install&&this.packReader&&this.requiredDigests.has(key)){
+      const pack=this.packReader.byBlob.get(key);
+      if(pack&&!this.packFailures.has(pack.sha256)&&pack.blobs.every(d=>this.requiredDigests.has(d))){
+        try{
+          const packed=await this.packReader.read(key,async(decoded,p)=>{
+            this.stats.packRequests++;this.stats.packBytes+=p.bytes;this.stats.networkBytes+=p.bytes;
+            for(const [digest,blob] of decoded)await this.store(digest,blob);
+          });
+          if(packed){await verifyBytes(record,packed);return packed;}
+        }catch{this.packFailures.add(pack.sha256);this.stats.packFallbacks++;}
+      }
+    }
     const controller=new AbortController();
     const timer=setTimeout(()=>controller.abort(),this.httpTimeoutMs);
     let bytes;
@@ -135,6 +155,10 @@ export class AssetCache {
     } finally {clearTimeout(timer);}
     this.stats.networkBytes += bytes.byteLength;
     await verifyBytes(record, bytes);
+    await this.store(key,bytes);
+    return bytes;
+  }
+  async store(key,bytes){
     if (this.directory) {
       let writer;
       try {
@@ -149,6 +173,5 @@ export class AssetCache {
         if (writer) await writer.abort().catch(()=>{});
       }
     }
-    return bytes;
   }
 }
