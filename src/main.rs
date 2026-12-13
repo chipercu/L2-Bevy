@@ -34,9 +34,15 @@ impl AssetLoader for HeightLoader {
     ) -> Result<HeightAsset, Self::Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
-        Heightfield::decode(&bytes)
-            .map(HeightAsset)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        let h = Heightfield::decode(&bytes)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        if h.width() * h.height() > 1_048_576 || h.header().scale[..2].contains(&0.) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Unsupported reference grid",
+            ));
+        }
+        Ok(HeightAsset(h))
     }
     fn extensions(&self) -> &[&str] {
         &["bin"]
@@ -60,31 +66,13 @@ struct TerrainState {
     adaptive_lod: bool,
 }
 #[derive(Component)]
-struct Region(usize);
-
-#[derive(Component)]
-struct PatchBounds {
-    min: Vec2,
-    max: Vec2,
-}
-impl PatchBounds {
-    fn from_mesh(mesh: &reference::ReferenceMesh) -> Self {
-        let mut min = Vec2::splat(f32::INFINITY);
-        let mut max = Vec2::splat(f32::NEG_INFINITY);
-        for p in &mesh.positions {
-            let v = Vec2::new(p[0], p[2]);
-            min = min.min(v);
-            max = max.max(v);
-        }
-        Self { min, max }
-    }
-}
+struct Region;
 #[derive(Resource)]
 struct PatchMaterials(Vec<Handle<TerrainMaterial>>, Handle<TerrainMaterial>);
 #[derive(Component)]
 struct Hud;
 #[derive(Component)]
-struct Seam;
+struct Seam(usize);
 fn camera_start() -> Transform {
     Transform::from_xyz(260., 240., -220.).looking_at(Vec3::new(0., 0., 150.), Vec3::Y)
 }
@@ -275,34 +263,10 @@ fn spawn_seams(
     let Some(data) = data else {
         return;
     };
-    let mut groups = std::collections::BTreeMap::new();
-    for tri in data.indices.chunks_exact(3) {
-        let x = tri
-            .iter()
-            .map(|&i| data.positions[i as usize][0])
-            .fold(f32::INFINITY, f32::min);
-        let key = ((x + 163.84 + 0.001) / (PATCH_CELLS as f32 * 1.28)).floor() as i32;
-        let part = groups
-            .entry(key)
-            .or_insert_with(|| reference::ReferenceMesh {
-                positions: vec![],
-                normals: vec![],
-                uv: vec![],
-                indices: vec![],
-            });
-        for &i in tri {
-            let i = i as usize;
-            part.indices.push(part.positions.len() as u32);
-            part.positions.push(data.positions[i]);
-            part.normals.push(data.normals[i]);
-            part.uv.push(data.uv[i]);
-        }
-    }
-    for (_, part) in groups {
-        let bounds = PatchBounds::from_mesh(&part);
+    for (column, part) in seam::segments(data, PATCH_CELLS) {
         commands.spawn((
-            Seam,
-            bounds,
+            Seam(column),
+            Visibility::Hidden,
             Mesh3d(meshes.add(render_mesh(part))),
             MeshMaterial3d(materials.1.clone()),
             Transform::default(),
@@ -310,22 +274,13 @@ fn spawn_seams(
     }
 }
 fn seam_visibility(
-    regions: Query<(&Region, &PatchBounds, &Visibility), Without<Seam>>,
-    mut seams: Query<(&PatchBounds, &mut Visibility), (With<Seam>, Without<Region>)>,
+    runtime: Res<Residency>,
+    state: Res<TerrainState>,
+    mut seams: Query<(&Seam, &mut Visibility)>,
 ) {
-    for (bounds, mut visibility) in &mut seams {
-        let mut adjacent = [false; 2];
-        for (region, patch, vis) in &regions {
-            if *vis != Visibility::Hidden
-                && patch.min.x < bounds.max.x
-                && patch.max.x > bounds.min.x
-                && patch.min.y <= bounds.max.y + 0.01
-                && patch.max.y >= bounds.min.y - 0.01
-            {
-                adjacent[region.0] = true;
-            }
-        }
-        let next = if adjacent.iter().all(|&v| v) {
+    let last_row = (state.fields[0].quads_y() - 1) / PATCH_CELLS;
+    for (segment, mut visibility) in &mut seams {
+        let next = if runtime.seam_ready(segment.0, last_row) {
             Visibility::Inherited
         } else {
             Visibility::Hidden

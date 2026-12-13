@@ -1,6 +1,6 @@
 //! Mesh ownership for the two reference regions. The canonical height query
 //! source and unified normals outlive transient Bevy mesh assets.
-use super::{PatchBounds, PatchMaterials, Region, TerrainState, render_mesh};
+use super::{PatchMaterials, Region, TerrainState, render_mesh};
 use bevy::{
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
@@ -46,6 +46,7 @@ pub(super) struct Residency {
     jobs: BTreeMap<ChunkId, Build>,
     ready: BTreeMap<ChunkId, Ready>,
     roots: BTreeMap<ChunkId, Root>,
+    observer: Option<(Vec2, bool, bool)>,
     frame: u64,
     cancelled: u64,
     evicted: u64,
@@ -94,16 +95,22 @@ impl Residency {
     }
 
     fn select(&mut self, camera: Vec2, culling: bool, adaptive: bool, commands: &mut Commands) {
+        let observer = (camera, culling, adaptive);
+        if self.observer == Some(observer) && self.registry.entries().len() == self.wanted.len() {
+            return;
+        }
+        self.observer = Some(observer);
         let mut candidates = Vec::with_capacity(self.catalog.len());
         let radius = if culling { RADII.1 } else { f32::INFINITY };
         for tree in &self.trees {
             tree.search(camera.to_array(), radius, &mut candidates);
         }
         self.wanted = working_set(candidates, &self.registry, culling.then_some(RADII));
+        let wanted: std::collections::BTreeSet<_> = self.wanted.iter().map(|(id, _)| *id).collect();
         let mut removed = 0;
         let old: Vec<_> = self.registry.entries().keys().copied().collect();
         for id in old {
-            if self.wanted.iter().any(|&(key, _)| key == id) {
+            if wanted.contains(&id) {
                 continue;
             }
             // Cancel all out-of-range jobs immediately. Only ECS teardown is throttled.
@@ -258,8 +265,11 @@ impl Residency {
             } else {
                 let entity = commands
                     .spawn((
-                        Region(i),
-                        PatchBounds::from_tile(tile),
+                        Region,
+                        bevy::camera::primitives::Aabb::from_min_max(
+                            tile.min.into(),
+                            tile.max.into(),
+                        ),
                         mesh,
                         MeshMaterial3d(materials.0[i].clone()),
                         Transform::default(),
@@ -273,12 +283,19 @@ impl Residency {
     }
 }
 
-impl PatchBounds {
-    fn from_tile(t: Tile) -> Self {
-        Self {
-            min: Vec2::new(t.min[0], t.min[2]),
-            max: Vec2::new(t.max[0], t.max[2]),
-        }
+impl Residency {
+    pub fn seam_ready(&self, column: usize, last_row: usize) -> bool {
+        let id = ChunkId {
+            region: [17, 22],
+            x: column as i32,
+            y: last_row as i32,
+        };
+        self.roots.contains_key(&id)
+            && self.roots.contains_key(&ChunkId {
+                region: [17, 23],
+                y: 0,
+                ..id
+            })
     }
 }
 
@@ -369,6 +386,30 @@ mod tests {
             let r = app.world().resource::<Residency>();
             assert!(r.settled() && !r.roots.is_empty());
             let mut n = r.roots.len();
+            assert!(r.seam_ready(1, 3));
+            let original_entities: Vec<_> = r.roots.values().map(|r| r.entity).collect();
+            app.world_mut().resource_mut::<TerrainState>().adaptive_lod = false;
+            for _ in 0..1000 {
+                app.update();
+                let r = app.world().resource::<Residency>();
+                assert_eq!(r.roots.len(), n);
+                if r.settled() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let r = app.world().resource::<Residency>();
+            assert!(
+                r.registry
+                    .entries()
+                    .values()
+                    .all(|e| e.current_lod == Some(0))
+            );
+            assert_eq!(
+                original_entities,
+                r.roots.values().map(|r| r.entity).collect::<Vec<_>>()
+            );
+            app.world_mut().resource_mut::<TerrainState>().adaptive_lod = true;
             app.world_mut().entity_mut(camera).insert(far);
             for _ in 0..10 {
                 app.update();
@@ -377,6 +418,7 @@ mod tests {
                 n = r.roots.len();
             }
             assert_eq!(n, 0);
+            assert!(!app.world().resource::<Residency>().seam_ready(1, 3));
             assert_eq!(app.world().resource::<Residency>().registry.usage(), (0, 0));
             let world = app.world_mut();
             assert_eq!(world.query::<&Region>().iter(world).count(), 0);

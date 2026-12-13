@@ -96,3 +96,37 @@ fn four_tiles() {
     assert!(m.normals.iter().all(|n| n[1] > 0.99));
     assert_eq!(seam::height_at(&m, 0.64, -0.64), Some(0.));
 }
+
+#[test]
+fn segmented_strip_preserves_shared_attributes_and_source_columns() {
+    let a =
+        Heightfield::decode(include_bytes!("../assets/world/regions/17_22/height.bin")).unwrap();
+    let b =
+        Heightfield::decode(include_bytes!("../assets/world/regions/17_23/height.bin")).unwrap();
+    for show_hidden in [false, true] {
+        let m = seam::build(
+            &a,
+            &b,
+            REFERENCE_ORIGIN,
+            GeometryOptions {
+                apply_yaw: false,
+                show_hidden,
+            },
+        )
+        .unwrap();
+        let mut indices = m.indices.chunks_exact(3);
+        for (column, part) in seam::segments(&m, 64) {
+            assert!(part.positions.len() <= 130);
+            for t in part.indices.chunks_exact(3) {
+                let source = indices.next().unwrap();
+                assert_eq!(column, *source.iter().min().unwrap() as usize / 128);
+                for (&i, &j) in t.iter().zip(source) {
+                    assert_eq!(part.positions[i as usize], m.positions[j as usize]);
+                    assert_eq!(part.normals[i as usize], m.normals[j as usize]);
+                    assert_eq!(part.uv[i as usize], m.uv[j as usize]);
+                }
+            }
+        }
+        assert!(indices.next().is_none());
+    }
+}

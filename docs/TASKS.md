@@ -82,3 +82,5 @@ M1.3 follow-up: owner screenshot shows isolated seam during distance culling. Se
 Scene Viewport and adjustable layout implemented. Browser DOM smoke check passed with a stub loader. WebGPU acceptance pending in [OWNER_CHECKLIST.md](OWNER_CHECKLIST.md). Mobile checks deferred at owner's request.
 
 ChunkRegistry now drives asynchronous mesh preparation and residency. Streaming Inspector shows the actual runtime queue, allocations and tile states. See OWNER_CHECKLIST for open verification. Source heightfields and unified normals remain resident. Independent HTTP chunk transport is pending.
+
+LOD and seam update. L toggles conservative CPU LOD0–3. Region trees prune by XZ distance and carry full source min/max. Two-region seam segments follow exact source column and residency on both sides. Pending visual acceptance, general multi-region adjacency, offline HeightPyramid, morphing and device profiling. No acceptance claimed.
