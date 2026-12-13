@@ -67,6 +67,15 @@ if (process.argv.includes('--release')) {
     if (hash(bytes)!==file.sha256) throw Error('Client changed during publication');
     await atomicWrite(path.join(releaseDir,file.name),bytes);
   }
-  await atomicWrite(path.join(output,'release.json'),JSON.stringify({schema:2,releaseVersion,contentVersion,files,manifest},null,2)+'\n');
+  const descriptor={schema:2,releaseVersion,contentVersion,files,manifest};
+  let old;
+  try {old=JSON.parse(await fs.readFile(path.join(output,'release.json'),'utf8'));}
+  catch(error){if(error.code!=='ENOENT')throw error;}
+  const previous=old?.releaseVersion===releaseVersion ? old.previous : old;
+  if (previous?.schema===2) {
+    const {schema,releaseVersion,contentVersion,files,manifest}=previous;
+    descriptor.previous={schema,releaseVersion,contentVersion,files,manifest};
+  }
+  await atomicWrite(path.join(output,'release.json'),JSON.stringify(descriptor,null,2)+'\n');
   console.log('Published client release',releaseVersion);
 }
