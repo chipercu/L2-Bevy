@@ -16,6 +16,14 @@ chmod 755 "$L2_DATA_DIR/state"
 sudo chown 1000:1000 "$L2_DATA_DIR/state"
 mkdir "$L2_DATA_DIR/incoming"
 mv "$L2_DATA_DIR/releases/release-0002" "$L2_DATA_DIR/incoming/"
+cp -R "$L2_DATA_DIR/incoming/release-0002" "$L2_DATA_DIR/incoming/release-corrupt"
+printf 'corrupt' > "$L2_DATA_DIR/incoming/release-corrupt/index.html"
+if sh deploy/import-release.sh release-corrupt; then echo 'Corrupt import accepted' >&2; exit 1; fi
+test ! -e "$L2_DATA_DIR/releases/release-corrupt"
+cp -R "$L2_DATA_DIR/incoming/release-0002" "$L2_DATA_DIR/incoming/release-link"
+ln -s /etc/passwd "$L2_DATA_DIR/incoming/release-link/extra"
+if sh deploy/import-release.sh release-link; then echo 'Symlink import accepted' >&2; exit 1; fi
+test ! -e "$L2_DATA_DIR/releases/release-link"
 sh deploy/import-release.sh release-0002
 if sh deploy/import-release.sh release-0002; then echo 'Duplicate import accepted' >&2; exit 1; fi
 sh deploy/activate.sh release-0001
@@ -29,6 +37,15 @@ wait_sequence() {
   return 1
 }
 wait_sequence 1
+dc up -d --no-deps proxy
+for i in $(seq 1 60); do
+  if curl -ksS --fail -I https://localhost/ > "$L2_DATA_DIR/headers"; then break; fi
+  sleep 1
+done
+grep -qi '^x-l2-release-sequence: 1' "$L2_DATA_DIR/headers"
+grep -qi '^content-security-policy:.*script-src-attr' "$L2_DATA_DIR/headers"
+grep -qi '^cross-origin-opener-policy: same-origin' "$L2_DATA_DIR/headers"
+grep -qi '^cross-origin-embedder-policy: require-corp' "$L2_DATA_DIR/headers"
 id=$(dc ps -q backend)
 dc exec -T backend node -e "const f=require('node:fs');if(process.getuid()===0)throw Error('root');for(const p of ['/app/probe','/data/releases/probe','/data/trust/public.der']){try{f.writeFileSync(p,'probe');throw Error('write allowed '+p)}catch(e){if(!['EROFS','EACCES','EPERM'].includes(e.code))throw e}}f.writeFileSync('/data/state/probe','ok');f.unlinkSync('/data/state/probe')"
 test -z "$(docker port "$id")"
