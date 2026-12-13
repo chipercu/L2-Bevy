@@ -615,3 +615,5 @@ Signed loose publication and sequence regression CI 49166547385 passed. Added ch
 Signed changed-asset L2PACK fixture CI 49166619054 passed. Production route policy (10d6d9e, ffd9de7) rejects malformed percent encoding and control characters without throwing; tests private paths, traversal, source maps and valid routes. New CI pending; HTTP server integration/status codes and proxy normalization not verified. Docker CI 49166619081 in progress at last check.
 
 Route policy CI 49166691121 passed. Gateway HTTP hardening (f46cb33): error responses no-store, recheck expiry after retained snapshot fallback. Verify HTTP 404/409/503 headers and expired retained resource rejection; integration pending. Existing GET/HEAD allowlist and request limits retained; Range currently full 200 response, not partial transfer. Docker CI pending at last check.
+
+HTTPS gateway integration (a9eea0e): Docker proxy test checks 404/409/400/405 and no-store, Allow header, Range ignored with full 200 and matching pack SHA-256. CI pending. curl -k is fixture-only TLS bypass; public certificate validation and actual partial delivery remain open.
