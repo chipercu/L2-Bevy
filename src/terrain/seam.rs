@@ -48,7 +48,7 @@ fn build_axis(
         let (along, across) = if x_axis {
             (q[0] - p[0], q[2] - p[2])
         } else {
-            (p[2] - q[2], q[0] - p[0])
+            (q[2] - p[2], q[0] - p[0])
         };
         if (along - step).abs() > 1e-6 || across.abs() > 1e-6 {
             return None;
@@ -68,9 +68,9 @@ fn build_axis(
         }
         let j = (2 * i) as u32;
         if x_axis {
-            m.indices.extend([j, j + 1, j + 3, j, j + 3, j + 2]);
+            m.indices.extend([j, j + 3, j + 1, j, j + 2, j + 3]);
         } else {
-            m.indices.extend([j, j + 2, j + 3, j, j + 3, j + 1]);
+            m.indices.extend([j, j + 3, j + 2, j, j + 1, j + 3]);
         }
     }
     super::surface::unify(std::slice::from_mut(&mut m));
@@ -147,7 +147,7 @@ pub fn build_all(
         for (f, x, y) in [(a, w - 1, h - 1), (b, 0, h - 1), (c, w - 1, 0), (d, 0, 0)] {
             push(&mut m, reference::vertex_with(f, x, y, origin, options));
         }
-        m.indices.extend([0, 1, 3, 0, 3, 2]);
+        m.indices.extend([0, 3, 1, 0, 2, 3]);
         append(&mut out, m);
     }
     if out.indices.is_empty() {
