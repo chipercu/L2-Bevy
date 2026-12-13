@@ -52,6 +52,14 @@ if(production){
     if(!Number.isSafeInteger(previous.sequence)||sequence<=previous.sequence) throw Error('Production sequence must increase');
   }
 }
+// Fail before writing distribution files if the production engine is invalid.
+let auditedWasmDigest=null;
+if(production){
+  const {auditWasm}=await import('./audit-wasm.mjs');
+  const bytes=await fs.readFile(path.resolve(root,'../target/release-web/pkg/l2_bevy_bg.wasm'));
+  if(!auditWasm(bytes).passed)throw Error('Production WASM audit failed');
+  auditedWasmDigest=hash(bytes);
+}
 const assets = [];
 for await (const file of walk(root)) {
   const bytes = await fs.readFile(file);
@@ -95,7 +103,9 @@ if (process.argv.includes('--release')) {
   try {await collect('snippets');} catch(error){if(error.code!=='ENOENT')throw error;}
   for (const name of names) {
     const bytes = await fs.readFile(path.join(pkg,name));
-    files.push({name,bytes:bytes.length,sha256:hash(bytes)});
+    const digest=hash(bytes);
+    if(production&&name==='l2_bevy_bg.wasm'&&digest!==auditedWasmDigest)throw Error('WASM changed after production audit');
+    files.push({name,bytes:bytes.length,sha256:digest});
   }
   const releaseVersion = hash(JSON.stringify({contentVersion,files}));
   const releaseDir = path.join(output,'releases',releaseVersion);
