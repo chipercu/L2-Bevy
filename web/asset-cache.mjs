@@ -7,6 +7,7 @@ export class AssetCache {
     this.directory = directory;
     this.fetcher = fetcher;
     this.pending = new Map();
+    this.installed = new Set();
     this.scheduler = new AssetScheduler();
     this.stats = {hits:0, misses:0, networkBytes:0, storageErrors:0, cacheBytesRead:0, cacheBytesWritten:0, quotaErrors:0};
   }
@@ -71,7 +72,24 @@ export class AssetCache {
     await this.read(path);
     const file = await (await this.directory.getFileHandle(record.sha256)).getFile();
     await verifyBytes(record, await file.arrayBuffer());
+    this.installed.add(record.sha256);
     return record.bytes;
+  }
+  async finishInstallation() {
+    const plan = this.installationPlan();
+    if (!this.directory || !plan.length || plan.some(r=>!this.installed.has(r.sha256)))
+      throw Error('Installation has not been verified');
+    const dir = await this.directory.getDirectoryHandle('installations',{create:true});
+    const handle = await dir.getFileHandle(this.snapshot.version+'.json',{create:true});
+    const writer = await handle.createWritable();
+    try {
+      await writer.write(JSON.stringify({schema:1,version:this.snapshot.version,verifiedAt:new Date().toISOString(),assets:plan.length}));
+      await writer.close();
+    } catch(error) {
+      await writer.abort().catch(()=>{});
+      throw error;
+    }
+    return true;
   }
   async read(path) {
     const record = this.snapshot.index.get(path);
