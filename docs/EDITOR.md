@@ -21,3 +21,6 @@ Implemented fixed CSS grid overlay in web/editor.mjs: outliner, inspector, botto
 
 ## Scene Viewport
 The web window targets #scene-canvas inside the center grid cell. Winit owns backing resolution. F2 keeps the same canvas mounted. Resize using the three separators or arrow keys with a separator focused. Toolbar toggles collapse the panels. The browser stores panel sizes locally under l2-editor-layout-v1. Narrow windows temporarily suppress panels to keep room for the scene. See [owner checks](OWNER_CHECKLIST.md).
+
+## Единый конвейер ресурсов
+Согласовано объединение интерфейса экспортера, компилятора и редактора при независимых внутренних инструментах. Первый шаг: вкладка Asset Compiler открывает отдельную локальную страницу 127.0.0.1:8031. Сервис запускается из run-ide.ps1, принимает только фиксированную операцию подготовки чанков, проверяет Host, Origin и случайный токен. Публичный HTTPS-сервер не получает административных маршрутов. Далее: интеграция существующего экспортера, реестр, инкрементальная обработка и очередь задач. Пока нет отмены, горячего обновления и гарантированного завершения дочерних процессов при остановке IDE.
