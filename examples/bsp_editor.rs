@@ -38,7 +38,7 @@ mod desktop{
  }
  }
  let id=state.selected;
- let result=if keys.just_pressed(KeyCode::KeyZ){state.editor.undo()}else if keys.just_pressed(KeyCode::KeyY){state.editor.redo()}else{
+ let result=if keys.just_pressed(KeyCode::KeyZ){state.editor.undo()}else if keys.just_pressed(KeyCode::KeyY){state.editor.redo()}else if keys.just_pressed(KeyCode::KeyR){state.editor.rotate_brush(id,2,std::f64::consts::PI/12.)}else if keys.just_pressed(KeyCode::KeyF){state.editor.scale_brush(id,[1.1;3])}else if keys.just_pressed(KeyCode::KeyG){state.editor.scale_brush(id,[1./1.1;3])}else{
  let x=if keys.just_pressed(KeyCode::ArrowLeft){-0.5}else if keys.just_pressed(KeyCode::ArrowRight){0.5}else{0.};
  let y=if keys.just_pressed(KeyCode::ArrowUp){0.5}else if keys.just_pressed(KeyCode::ArrowDown){-0.5}else{0.};
  state.editor.translate(id,[x,y,0.])
