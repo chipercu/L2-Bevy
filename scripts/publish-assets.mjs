@@ -36,6 +36,17 @@ for await (const file of walk(root)) {
   if (!existing || hash(existing) !== sha256) await atomicWrite(blob, bytes);
   assets.push({ path: path.relative(root,file).split(path.sep).join('/'), bytes: bytes.length, sha256 });
 }
-const contentVersion = hash(JSON.stringify(assets));
-await atomicWrite(path.join(output,'manifest.json'), JSON.stringify({schema:1,contentVersion,assets},null,2)+'\n');
+// Provisional classification for the current two-region viewer.
+const packages = [
+  {id:'core',required:true,paths:[]},
+  {id:'starter-world',required:true,paths:[]},
+  {id:'streaming-content',required:false,paths:[]}
+];
+for (const asset of assets) {
+  const group = asset.path.startsWith('world/prepared-v1/') ? 2 :
+    asset.path.startsWith('world/') ? 1 : 0;
+  packages[group].paths.push(asset.path);
+}
+const contentVersion = hash(JSON.stringify({assets,packages}));
+await atomicWrite(path.join(output,'manifest.json'), JSON.stringify({schema:2,contentVersion,assets,packages},null,2)+'\n');
 console.log('Published', assets.length, 'assets; version', contentVersion);
