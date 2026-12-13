@@ -4,6 +4,8 @@ on:
     branches: [dev]
     paths:
       - 'src/bsp/**'
+      - 'tools/l2-world-extractor/legacy/bsp-binary.mjs'
+      - 'tools/l2-world-extractor/legacy/bsp-fixture.mjs'
       - '.github/workflows/bsp-rust.yml'
   workflow_dispatch:
 permissions:
@@ -15,4 +17,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.95.0 --profile minimal
       - run: rustc +1.95.0 --edition=2024 --test src/bsp/mod.rs -o /tmp/bsp-tests
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node tools/l2-world-extractor/legacy/bsp-fixture.mjs /tmp/fixture.bsp1
       - run: /tmp/bsp-tests
+        env:
+          BSP1_FIXTURE: /tmp/fixture.bsp1
