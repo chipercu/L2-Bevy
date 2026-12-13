@@ -16,13 +16,26 @@ export async function launchInstaller() {
     if (!plan.length) throw Error('Пустой набор установки');
     const total=plan.reduce((sum,r)=>sum+r.bytes,0);
     progress.max=Math.max(1,total);
-    let done=0;
-    for (const record of plan) {
+    const estimate=await manager.estimate();
+    if (estimate.availableBytes !== null && estimate.missingBytes > estimate.availableBytes)
+      throw Error('Недостаточно места для обязательных ресурсов');
+    details.textContent='Предварительно требуется '+(estimate.missingBytes/1048576).toFixed(1)+' МиБ';
+    let done=0, cursor=0, failure;
+    const started=performance.now();
+    async function consume() {
+      while (!failure && cursor<plan.length) {
+        const record=plan[cursor++];
+        try {
       status.textContent='Проверка и установка: '+record.path;
       await manager.install(record.path);
       done+=record.bytes; progress.value=done;
-      details.textContent=(done/1048576).toFixed(1)+' / '+(total/1048576).toFixed(1)+' МиБ проверено';
+      const rate=done/1048576/Math.max(0.001,(performance.now()-started)/1000);
+      details.textContent=(done/1048576).toFixed(1)+' / '+(total/1048576).toFixed(1)+' МиБ проверено · '+rate.toFixed(1)+' МиБ/с';
+        } catch(error) { failure ??= error; }
+      }
     }
+    await Promise.all(Array.from({length:Math.min(4,plan.length)},consume));
+    if (failure) throw failure;
     status.textContent='Обязательные ресурсы готовы';
     button.disabled=false;
     await new Promise(resolve=>button.addEventListener('click',resolve,{once:true}));
