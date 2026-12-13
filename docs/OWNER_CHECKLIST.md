@@ -747,3 +747,7 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [ ] Verify rapid alternating arrow presses, worker failure and stable asset counts; initial build remains synchronous.
 - [ ] WASM editing disabled in this example until a browser-compatible worker is implemented. No browser performance claim.
 - [ ] Cargo check and runtime tests pending.
+
+### Preview undo/redo
+- [ ] Z/Y undo/redo requested doorway offsets; new edits invalidate redo. History includes coalesced requests, not only rendered states. On worker failure history resets to committed offset.
+- [ ] History roundtrip regression and rapid input visual acceptance pending. Native async CI run 49177925383 still in progress at inspection.
