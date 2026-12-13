@@ -7,11 +7,13 @@ export function installAssetFetch(manager, target = globalThis) {
   const adapter = async (input, init) => {
     const request = new Request(input instanceof Request ? input : new URL(input, target.location.href), init);
     const url = new URL(request.url);
+    const scope = /^\/client\/[1-9][0-9]*\//.exec(target.location.pathname || '');
+    const prefix = scope && url.pathname.startsWith(scope[0]+'assets/') ? scope[0]+'assets/' : '/assets/';
     if (request.method !== 'GET' || url.origin !== origin ||
-        !url.pathname.startsWith('/assets/') || url.pathname.startsWith('/assets/distribution/') ||
+        !url.pathname.startsWith(prefix) || url.pathname.startsWith(prefix+'distribution/') ||
         url.search || request.headers.has('Range') || url.pathname.endsWith('.meta'))
       return nativeFetch(input, init);
-    const path = decodeURIComponent(url.pathname.slice('/assets/'.length));
+    const path = decodeURIComponent(url.pathname.slice(prefix.length));
     if (request.signal.aborted) throw request.signal.reason;
     const bytes = await manager.read(path);
     if (request.signal.aborted) throw request.signal.reason;
