@@ -2,6 +2,7 @@ param([switch]$Only)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $server = $null
+$assetTools = $null
 try {
     if (!$env:VITE_DEV_PORT) { $env:VITE_DEV_PORT = '8030' }
     if (!$env:VITE_PUBLIC_PORT) { $env:VITE_PUBLIC_PORT = '443' }
@@ -42,6 +43,11 @@ try {
         Start-Sleep -Milliseconds 500
     }
     if (!$ready) { throw 'Server readiness timeout' }
+    if (!(Get-NetTCPConnection -LocalPort 8031 -State Listen -ErrorAction SilentlyContinue)) {
+        $assetTools = Start-Process -FilePath $node -ArgumentList 'scripts/asset-tools.mjs' -WorkingDirectory (Get-Location).Path -NoNewWindow -PassThru
+    } else {
+        Write-Warning 'Asset Compiler port 8031 is busy; local service not started.'
+    }
     Write-Host "[l2-bevy] Ready: $url (PID $($server.Id))"
     & (Join-Path $PSScriptRoot 'open-client-browser.ps1') -Url $url
     while (!$server.WaitForExit(500)) {}
@@ -50,6 +56,11 @@ try {
     Write-Host "[l2-bevy] ERROR: $_" -ForegroundColor Red
     exit 1
 } finally {
+    if ($null -ne $assetTools) {
+        $assetTools.Refresh()
+        if (!$assetTools.HasExited) { Stop-Process -Id $assetTools.Id -ErrorAction SilentlyContinue }
+        $assetTools.Dispose()
+    }
     if ($null -ne $server) {
         $server.Refresh()
         if (!$server.HasExited) { Stop-Process -Id $server.Id -ErrorAction SilentlyContinue }
