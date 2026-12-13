@@ -9,7 +9,7 @@ self.onmessage = async ({data}) => {
       const bytes = await cache.read(path);
       self.postMessage({id, bytes}, [bytes]);
     } else if (operation === 'status') {
-      self.postMessage({id, status:{version:cache.snapshot.version, assets:cache.snapshot.index.size, opfs:!!cache.directory, ...cache.stats}});
+      self.postMessage({id, status:{version:cache.snapshot.version, assets:cache.snapshot.index.size, opfs:!!cache.directory, ...cache.stats,scheduler:cache.scheduler.status()}});
     } else throw Error('Unknown operation');
   } catch (error) {
     self.postMessage({id, error:String(error.message || error)});
