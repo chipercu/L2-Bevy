@@ -1,13 +1,5 @@
 name: BSP Bevy preview
 on:
-  push:
-    branches: [dev]
-    paths:
-      - 'src/bsp/**'
-      - 'src/bsp_render.rs'
-      - 'src/lib.rs'
-      - 'examples/bsp_preview.rs'
-      - '.github/workflows/bsp-preview.yml'
   workflow_dispatch:
 permissions:
   contents: read
