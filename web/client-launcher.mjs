@@ -1,5 +1,5 @@
 import {openAssetManager} from './asset-manager.mjs';
-export async function launchInstaller() {
+export async function launchInstaller(manifest) {
   const panel=document.createElement('section');
   panel.style.cssText='position:fixed;inset:0;z-index:3000;background:#10151c;color:#eee;display:grid;place-content:center;font:16px system-ui;padding:24px';
   panel.innerHTML='<h1>LINEAGE II</h1><h2>Установка клиента</h2><p></p><progress value="0" max="1" style="width:min(480px,85vw)"></progress><p></p><button disabled>Играть</button>';
@@ -9,7 +9,7 @@ export async function launchInstaller() {
   let manager;
   try {
     status.textContent='Проверка версии и хранилища…';
-    manager=await openAssetManager();
+    manager=await openAssetManager(manifest);
     const info=await manager.status();
     if (!info.opfs) throw Error('Для установки требуется OPFS');
     const plan=await manager.plan();
