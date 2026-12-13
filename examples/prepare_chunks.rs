@@ -29,7 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut parts = fields
         .iter()
-        .map(|h| reference::build_with(h, REFERENCE_ORIGIN, options).ok_or_else(invalid))
+        .map(|h| reference::build_with(h, REFERENCE_ORIGIN, options).map_err(|_| invalid()))
         .collect::<Result<Vec<_>, _>>()?;
     if let Some(mesh) = seam::build_all(&fields, REFERENCE_ORIGIN, options) {
         parts.push(mesh);
