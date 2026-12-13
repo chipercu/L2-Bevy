@@ -21,3 +21,7 @@ jobs:
           node-version: '22'
       - name: Container activation and isolation integration
         run: sh deploy/test-container.sh
+
+      - name: Record tested proxy image digest
+        if: always()
+        run: docker image inspect caddy:2 --format '{{json .RepoDigests}}'

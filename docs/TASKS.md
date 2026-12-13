@@ -118,3 +118,6 @@ LOD and seam update. L toggles conservative CPU LOD0–3. Region trees prune by 
 
 ### M1.SEC — готовность к desktop приёмке
 CI b0965a97 успешен. Серверные и криптографические регрессии проверены в CI; реальный TLS, ACL, Windows, WebGPU и strict CSP остаются открытыми. Сценарий: PRODUCTION_ACCEPTANCE.md. Не переходить через обязательную приёмку без результата владельца.
+
+### M1.SEC — Linux/Docker, актуализация 2026-12-13
+Windows desktop, обязательная Strict CSP, локальный HTTPS и hot deployment приняты владельцем. Linux Docker CI 49159903924 (6fc69edc) успешен: импорт, отказ повреждённого stage и symlink, non-root, RO mounts, hot activation, restart, anti-rollback, Caddy HTTPS smoke. Windows ACL заменён целевой контейнерной изоляцией. Node base закреплён по digest из успешного CI; digest Caddy ещё требуется получить и проверить. Публичный TLS, реальная нагрузка, полноразмерный релиз на Linux и мобильная приёмка остаются открытыми. L2PACK и усиление WASM не считать реализованными. См. LINUX_DEPLOYMENT.md. M1.SEC не закрыт.

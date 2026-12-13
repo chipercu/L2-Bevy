@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 WORKDIR /app
 COPY scripts/serve-production.mjs scripts/activate-production.mjs scripts/verify-production-stage.mjs scripts/production-policy.mjs scripts/static-security.mjs ./scripts/
 COPY web/asset-manifest.mjs web/client-release.mjs web/release-signature.mjs web/release-freshness.mjs web/http-transfer.mjs ./web/
