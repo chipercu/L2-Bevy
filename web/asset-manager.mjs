@@ -35,10 +35,10 @@ export async function openAssetManager() {
     worker.onerror = () => close(Error('Asset worker failed'));
     worker.onmessageerror = () => close(Error('Asset worker message failed'));
     await call('status');
-    return {mode:'worker',plan:()=>call('plan'),install:path=>call('install',path),read:path=>call('read',path),status:()=>call('status'),close};
+    return {mode:'worker',estimate:()=>call('estimate'),plan:()=>call('plan'),install:path=>call('install',path),read:path=>call('read',path),status:()=>call('status'),close};
   } catch {
     close();
     const cache = await AssetCache.open();
-    return {mode:'main',plan:async()=>cache.installationPlan(),install:path=>cache.installOne(path),read:path=>cache.read(path),status:async()=>({version:cache.snapshot.version,assets:cache.snapshot.index.size,opfs:!!cache.directory,...cache.stats,scheduler:cache.scheduler.status()}),close(){}};
+    return {mode:'main',estimate:()=>cache.installationEstimate(),plan:async()=>cache.installationPlan(),install:path=>cache.installOne(path),read:path=>cache.read(path),status:async()=>({version:cache.snapshot.version,assets:cache.snapshot.index.size,opfs:!!cache.directory,...cache.stats,scheduler:cache.scheduler.status()}),close(){}};
   }
 }
