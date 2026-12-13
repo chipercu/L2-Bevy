@@ -7,3 +7,5 @@ pub mod surface;
 pub mod chunk;
 pub mod lod;
 pub mod patch;
+
+pub mod chunk_asset;
