@@ -1,0 +1,18 @@
+name: Rust BSP core
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'src/bsp/**'
+      - '.github/workflows/bsp-rust.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: rustc +1.95.0 --edition=2024 --test src/bsp/mod.rs -o /tmp/bsp-tests
+      - run: /tmp/bsp-tests
