@@ -697,3 +697,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Affine UV and reflection regression passed: https://github.com/chipercu/L2-Bevy/actions/runs/49175759291.
 - [ ] Verify affine composition, terrain-compatible axes and explicit pivot tests.
 - [ ] Legacy MainScale/PostScale, shear and rotation order remain unverified; explicit pivot convention is not a verified UNR decoder.
+
+### Rotator and shear primitives
+- [x] Composition and pivot tests passed: https://github.com/chipercu/L2-Bevy/actions/runs/49175872668.
+- [ ] Candidate UE rotator and explicit scale tests (23a3055).
+- [ ] Explicit shear tests; legacy SheerAxis mapping, rate quantization and MainScale/PostScale composition remain unverified. Do not automatically apply candidate transforms to original brushes.
