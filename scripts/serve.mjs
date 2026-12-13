@@ -37,7 +37,8 @@ function inside(base, file) {
 }
 
 function locate(urlPath) {
-  const rel = decodeURIComponent(urlPath.split('?')[0]);\x0a  if (!rel.startsWith('/') || /[\\\\:\x00-\x1f\x7f]/.test(rel) || rel.split('/').some(part=>part==='..'||part.startsWith('.'))) return null;
+  const rel = decodeURIComponent(urlPath.split('?')[0]);
+  if (!rel.startsWith('/') || /[\\\\:\x00-\x1f\x7f]/.test(rel) || rel.split('/').some(part=>part==='..'||part.startsWith('.'))) return null;
   if (rel === '/assets' || rel.startsWith('/assets/')) {
     const tail = rel.slice('/assets/'.length);
     const file = path.resolve(assets, tail);
