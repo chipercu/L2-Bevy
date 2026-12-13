@@ -11,26 +11,30 @@ pub fn prepare_solid(polygons:Vec<Polygon>,epsilon:f64,budget:usize)->Result<Opt
 /// Experimental boolean operations on caller-validated closed outward-oriented solids.
 /// Does not yet validate manifold topology or repair T-junctions.
 pub fn boolean(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f64,mut budget:usize)->Result<Vec<Polygon>, &'static str>{
+ boolean_with_budget(a,b,op,epsilon,&mut budget)
+}
+/// Share a partition/clipping budget across multiple operations.
+pub fn boolean_with_budget(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f64,budget:&mut usize)->Result<Vec<Polygon>, &'static str>{
  if !epsilon.is_finite() || epsilon<=0.0{return Err("invalid epsilon");}
  if !a.iter().chain(&b).all(|p|p.validate_convex(epsilon)){return Err("invalid input polygon");}
  if a.is_empty() || b.is_empty(){return Ok(match op{Operation::Union=>a.into_iter().chain(b).collect(),Operation::Subtract=>a,Operation::Intersect=>Vec::new()});}
- let mut a=build(a,epsilon,128,&mut budget)?.ok_or("empty A")?;
- let mut b=build(b,epsilon,128,&mut budget)?.ok_or("empty B")?;
+ let mut a=build(a,epsilon,128,budget)?.ok_or("empty A")?;
+ let mut b=build(b,epsilon,128,budget)?.ok_or("empty B")?;
  match op {
  Operation::Union=>{
- a.clip_to(&b,epsilon,&mut budget)?;
- b.clip_to(&a,epsilon,&mut budget)?;
- b.invert();b.clip_to(&a,epsilon,&mut budget)?;b.invert();
+ a.clip_to(&b,epsilon,budget)?;
+ b.clip_to(&a,epsilon,budget)?;
+ b.invert();b.clip_to(&a,epsilon,budget)?;b.invert();
  }
  Operation::Subtract=>{
- a.invert();a.clip_to(&b,epsilon,&mut budget)?;
- b.clip_to(&a,epsilon,&mut budget)?;
- b.invert();b.clip_to(&a,epsilon,&mut budget)?;b.invert();
+ a.invert();a.clip_to(&b,epsilon,budget)?;
+ b.clip_to(&a,epsilon,budget)?;
+ b.invert();b.clip_to(&a,epsilon,budget)?;b.invert();
  }
  Operation::Intersect=>{
- a.invert();b.clip_to(&a,epsilon,&mut budget)?;
- b.invert();a.clip_to(&b,epsilon,&mut budget)?;
- b.clip_to(&a,epsilon,&mut budget)?;
+ a.invert();b.clip_to(&a,epsilon,budget)?;
+ b.invert();a.clip_to(&b,epsilon,budget)?;
+ b.clip_to(&a,epsilon,budget)?;
  }
  }
  let mut out=a.into_polygons();out.extend(b.into_polygons());
