@@ -5,11 +5,19 @@ pub const UNITS_PER_METER: f64 = 100.0;
 pub const REFERENCE_ORIGIN: [f64; 3] = [-81920.0, 147456.0, 0.0];
 
 pub fn ue_to_local(p: [f64; 3], origin: [f64; 3]) -> [f64; 3] {
-    [(p[0] - origin[0]) / UNITS_PER_METER, (p[2] - origin[2]) / UNITS_PER_METER, (p[1] - origin[1]) / UNITS_PER_METER]
+    [
+        (p[0] - origin[0]) / UNITS_PER_METER,
+        (p[2] - origin[2]) / UNITS_PER_METER,
+        (p[1] - origin[1]) / UNITS_PER_METER,
+    ]
 }
 
 pub fn local_to_ue(p: [f64; 3], origin: [f64; 3]) -> [f64; 3] {
-    [p[0] * UNITS_PER_METER + origin[0], p[2] * UNITS_PER_METER + origin[1], p[1] * UNITS_PER_METER + origin[2]]
+    [
+        p[0] * UNITS_PER_METER + origin[0],
+        p[2] * UNITS_PER_METER + origin[1],
+        p[1] * UNITS_PER_METER + origin[2],
+    ]
 }
 
 #[derive(Clone, Copy)]
@@ -41,11 +49,14 @@ pub fn vertex_with(
     let (s, c) = (f64::from(if options.apply_yaw { p.yaw } else { 0 }) * std::f64::consts::TAU
         / 65536.0)
         .sin_cos();
-    ue_to_local([
-        f64::from(p.origin[0]) + c * dx - s * dy,
-        f64::from(p.origin[1]) + s * dx + c * dy,
-        h.height_ue(x, y).expect("valid grid vertex"),
-    ], origin)
+    ue_to_local(
+        [
+            f64::from(p.origin[0]) + c * dx - s * dy,
+            f64::from(p.origin[1]) + s * dx + c * dy,
+            h.height_ue(x, y).expect("valid grid vertex"),
+        ],
+        origin,
+    )
 }
 
 fn triangles(turned: bool) -> [[usize; 3]; 2] {

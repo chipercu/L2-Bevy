@@ -1,5 +1,8 @@
 use bevy::prelude::*;
-use l2_bevy::terrain::{format::Heightfield, reference::{self, GeometryOptions, REFERENCE_ORIGIN}};
+use l2_bevy::terrain::{
+    format::Heightfield,
+    reference::{self, GeometryOptions, REFERENCE_ORIGIN},
+};
 
 #[test]
 fn canonical_roundtrip_and_camera_orientation() {
@@ -15,7 +18,10 @@ fn canonical_roundtrip_and_camera_orientation() {
 #[test]
 fn asymmetric_grid_preserves_source_indices_and_upward_faces() {
     let h = Heightfield::decode(include_bytes!("fixtures/l2h1-v2-default.bin")).unwrap();
-    let options = GeometryOptions { apply_yaw: false, show_hidden: false };
+    let options = GeometryOptions {
+        apply_yaw: false,
+        show_hidden: false,
+    };
     let m = reference::build_with(&h, REFERENCE_ORIGIN, options).unwrap();
     assert!(m.positions[h.width()][2] > m.positions[0][2]);
     assert!(m.positions[1][0] > m.positions[0][0]);

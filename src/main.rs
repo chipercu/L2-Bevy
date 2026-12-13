@@ -9,8 +9,9 @@ mod benchmark;
 mod terrain_material;
 use l2_bevy::terrain::{
     format::Heightfield,
+    patch,
     reference::{self, GeometryOptions, REFERENCE_ORIGIN},
-    patch, seam, surface,
+    seam, surface,
 };
 use terrain_material::TerrainMaterial;
 #[derive(Asset, TypePath)]
@@ -57,12 +58,19 @@ struct TerrainState {
 struct Region;
 const PATCH_CELLS: usize = 64;
 #[derive(Component)]
-struct PatchBounds { min: Vec2, max: Vec2 }
+struct PatchBounds {
+    min: Vec2,
+    max: Vec2,
+}
 impl PatchBounds {
     fn from_mesh(mesh: &reference::ReferenceMesh) -> Self {
         let mut min = Vec2::splat(f32::INFINITY);
         let mut max = Vec2::splat(f32::NEG_INFINITY);
-        for p in &mesh.positions { let v = Vec2::new(p[0], p[2]); min = min.min(v); max = max.max(v); }
+        for p in &mesh.positions {
+            let v = Vec2::new(p[0], p[2]);
+            min = min.min(v);
+            max = max.max(v);
+        }
         Self { min, max }
     }
 }
@@ -193,7 +201,11 @@ fn setup(
         show_hidden: false,
     };
     let (parts, seam_data) = geometry(&fields, options, true);
-    let patch_materials = PatchMaterials((0..fields.len()).map(|i| materials.add(terrain_material::make(&server, i))).collect());
+    let patch_materials = PatchMaterials(
+        (0..fields.len())
+            .map(|i| materials.add(terrain_material::make(&server, i)))
+            .collect(),
+    );
     spawn_patches(&mut commands, &mut meshes, &fields, parts, &patch_materials);
     commands.insert_resource(patch_materials);
     let seam_mesh = seam_data
@@ -247,22 +259,50 @@ fn setup(
         TextColor(Color::WHITE),
     ));
 }
-fn spawn_patches(commands: &mut Commands, meshes: &mut Assets<Mesh>, fields: &[Heightfield], parts: Vec<reference::ReferenceMesh>, materials: &PatchMaterials) {
+fn spawn_patches(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    fields: &[Heightfield],
+    parts: Vec<reference::ReferenceMesh>,
+    materials: &PatchMaterials,
+) {
     for (i, part) in parts.into_iter().enumerate() {
-        let patches = patch::partition(&part, fields[i].width(), fields[i].height(), PATCH_CELLS).expect("reference patch grid");
+        let patches = patch::partition(&part, fields[i].width(), fields[i].height(), PATCH_CELLS)
+            .expect("reference patch grid");
         for p in patches {
             let bounds = PatchBounds::from_mesh(&p.mesh);
-            commands.spawn((Region, bounds, Mesh3d(meshes.add(render_mesh(p.mesh))), MeshMaterial3d(materials.0[i].clone()), Transform::default()));
+            commands.spawn((
+                Region,
+                bounds,
+                Mesh3d(meshes.add(render_mesh(p.mesh))),
+                MeshMaterial3d(materials.0[i].clone()),
+                Transform::default(),
+            ));
         }
     }
 }
-fn patch_visibility(state: Res<TerrainState>, cameras: Query<&Transform, With<Camera3d>>, mut patches: Query<(&PatchBounds, &mut Visibility)>) {
-    let Some(camera) = cameras.iter().next() else { return; };
+fn patch_visibility(
+    state: Res<TerrainState>,
+    cameras: Query<&Transform, With<Camera3d>>,
+    mut patches: Query<(&PatchBounds, &mut Visibility)>,
+) {
+    let Some(camera) = cameras.iter().next() else {
+        return;
+    };
     let p = Vec2::new(camera.translation.x, camera.translation.z);
     for (bounds, mut visibility) in &mut patches {
         let distance = p.distance(p.clamp(bounds.min, bounds.max));
-        let next = if !state.distance_culling || distance <= 300. || (*visibility != Visibility::Hidden && distance <= 380.) { Visibility::Inherited } else { Visibility::Hidden };
-        if *visibility != next { *visibility = next; }
+        let next = if !state.distance_culling
+            || distance <= 300.
+            || (*visibility != Visibility::Hidden && distance <= 380.)
+        {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != next {
+            *visibility = next;
+        }
     }
 }
 fn empty_mesh() -> Mesh {
@@ -315,8 +355,16 @@ fn controls(
     if rebuild || toggle {
         let (parts, seam_data) = geometry(&state.fields, state.options, state.stitch);
         state.seam_data = seam_data;
-        for entity in &regions { commands.entity(entity).despawn(); }
-        spawn_patches(&mut commands, &mut meshes, &state.fields, parts, &patch_materials);
+        for entity in &regions {
+            commands.entity(entity).despawn();
+        }
+        spawn_patches(
+            &mut commands,
+            &mut meshes,
+            &state.fields,
+            parts,
+            &patch_materials,
+        );
         for (m, _, mut vis) in &mut seams {
             *vis = if state.seam_data.is_some() {
                 Visibility::Visible
@@ -351,7 +399,9 @@ fn controls(
             }
         }
     }
-    if keys.just_pressed(KeyCode::F10) { state.distance_culling = !state.distance_culling; }
+    if keys.just_pressed(KeyCode::F10) {
+        state.distance_culling = !state.distance_culling;
+    }
     if keys.just_pressed(KeyCode::F6) {
         state.borders = !state.borders;
     }
