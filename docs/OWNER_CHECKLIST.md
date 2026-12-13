@@ -650,3 +650,10 @@ Splitter commits c72208f, 61706d0. Position-only f64 implementation; assumes ord
 - [ ] Run `cargo test --lib bsp::polygon` and verify both split fragments preserve source surface metadata.
 - [ ] Validate planar convex input, degenerate fragments, texture basis transformation and orientation reversal before CSG integration.
 Commits f403db4, b751ed3. Surface metadata is copied unchanged in source space; UV evaluation and Rust test execution remain pending.
+
+### Remaining BSP core foundations
+- [ ] Compile all BSP modules and add unit tests for affine transforms, UV, triangulation, mesh, collision and bounded tree.
+- [ ] Validate convexity, planarity and closed solids; implement CSG boolean clipping and inversion.
+- [ ] Verify legacy transform composition, texture dimensions/pan and collision flags against source maps.
+- [ ] Integrate CPU mesh with Bevy and streaming; no renderer acceptance yet.
+Commits: fab2490, a9a08d1, 5a6c736, fea5b7a, 66ee941, d5b3e7c, 9c4692f, 1faadc9. Foundations only; Rust compilation not verified.
