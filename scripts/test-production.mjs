@@ -13,11 +13,30 @@ test('production HTTP boundary',async()=>{
   try{
     await fs.mkdir(path.join(root,'assets/distribution'),{recursive:true});
     const releaseVersion='ab'.repeat(32);
-    await fs.writeFile(path.join(root,'assets/distribution/release.signed.json'),JSON.stringify({payload:JSON.stringify({releaseVersion})}));
-    const launch=()=>spawn(process.execPath,[script,root],{env:{...process.env,L2_PRODUCTION_PORT:'0'},stdio:['ignore','pipe','pipe']});
+    const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+    const keyPath=path.join(root,'test-public.der');
+    await fs.writeFile(keyPath,publicKey.export({format:'der',type:'spki'}));
+    const descriptor=path.join(root,'assets/distribution/release.signed.json');
+    const now=Date.now();
+    const envelopeFor=metadata=>{
+      const payload=JSON.stringify(metadata);
+      return {schema:1,payload,signature:sign(null,Buffer.from(payload),privateKey).toString('hex')};
+    };
+    const envelope=envelopeFor({releaseVersion,sequence:1,issuedAt:now,expiresAt:now+60000});
+    await fs.writeFile(descriptor,JSON.stringify(envelope));
+    const launch=()=>spawn(process.execPath,[script,root,keyPath],{env:{...process.env,L2_PRODUCTION_PORT:'0'},stdio:['ignore','pipe','pipe']});
     child=launch();
     assert.notEqual((await once(child,'exit'))[0],0);
     await fs.writeFile(path.join(root,'.production-ready'),JSON.stringify({schema:1,releaseVersion}));
+    for(const invalid of [
+      {...envelope,signature:'00'.repeat(64)},
+      envelopeFor({releaseVersion,sequence:1,issuedAt:now-60000,expiresAt:now-1})
+    ]){
+      await fs.writeFile(descriptor,JSON.stringify(invalid));
+      child=launch();
+      assert.notEqual((await once(child,'exit'))[0],0);
+    }
+    await fs.writeFile(descriptor,JSON.stringify(envelope));
     await fs.writeFile(path.join(root,'index.html'),'production');
     await fs.writeFile(path.join(root,'editor.mjs'),'private editor');
     await fs.symlink(path.join(root,'editor.mjs'),path.join(root,'bootstrap.mjs'));
@@ -42,7 +61,7 @@ test('production HTTP boundary',async()=>{
   }
 });
 
-import {generateKeyPairSync,createHash} from 'node:crypto';
+import {generateKeyPairSync,createHash,sign} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {productionBootstrapFiles} from './production-policy.mjs';
