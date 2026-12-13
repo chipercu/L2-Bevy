@@ -65,9 +65,14 @@ export async function launchInstaller(release) {
       .l2-launcher [data-drawer]{position:fixed;top:0;bottom:0;left:104px;width:min(420px,calc(100% - 104px));border-radius:0;overflow:auto;padding:32px;z-index:5}
       .l2-launcher footer{grid-column:2;padding:16px 32px}
       .l2-launcher [data-status]{min-height:0;margin:0}
+      .l2-launcher .hero{background:linear-gradient(90deg,#0b111aee 0%,#0b111a66 55%,transparent),url('./launcher-aden.svg') center right/cover no-repeat,#182631}
+      .l2-launcher[data-page=downloads] main{align-content:start}
+      .l2-launcher[data-state=ready] [data-transfer]{display:none}
+      .l2-launcher [data-events] p{padding:12px 0;border-bottom:1px solid #ffffff18;color:#c5cbd3}
+      .l2-launcher nav button:disabled,.l2-launcher [data-transfer]:disabled{opacity:.5;cursor:default}
       @media(max-width:760px){.l2-launcher{display:flex;padding:0}.l2-launcher nav{flex-direction:row;flex-wrap:wrap;padding:8px}.l2-launcher nav button{width:auto;flex:1}.l2-launcher main{padding:16px}.l2-launcher .hero{padding:24px;min-height:220px}.l2-launcher .install-card{display:block}.l2-launcher [data-play],.l2-launcher [data-transfer]{margin-top:12px}.l2-launcher [data-drawer]{left:0;width:100%;top:0}.l2-launcher footer{padding:16px}}
     </style>
-    <header><span>L2 · CLIENT LAUNCHER</span><span>Игровой центр</span></header><nav aria-label="Разделы"><button data-nav="home" aria-current="true">Главная</button><button data-nav="downloads">Загрузки</button><button data-nav="events">События</button><button data-nav="settings">Настройки</button><button data-nav="help">Помощь</button></nav><aside data-drawer hidden><h2 data-drawer-title></h2><p data-drawer-text></p><div data-events></div><button data-dismiss>Закрыть</button></aside>
+    <header><span>LINEAGE II · SALVATION</span><span>Игровой центр</span></header><nav aria-label="Разделы"><button data-nav="home" aria-current="true">Главная</button><button data-nav="downloads">Загрузки</button><button data-nav="events">События</button><button data-nav="settings">Настройки</button><button data-nav="help">Помощь</button></nav><aside data-drawer hidden><h2 data-drawer-title></h2><p data-drawer-text></p><div data-events></div><button data-dismiss>Закрыть</button></aside>
     <main>
       <div class="hero"><div class="eyebrow">The world of Aden</div><h1>LINEAGE II</h1><div class="subtitle">SALVATION</div><div class="rule"></div><p class="intro">Возвращение в мир Аден. Подготовьте клиент к путешествию — необходимые ресурсы будут проверены и сохранены на этом устройстве.</p></div>
       <section class="install-card" aria-label="Установка клиента">
@@ -80,7 +85,7 @@ export async function launchInstaller(release) {
         <p data-version></p><p data-estimate style="font-size:11px;color:#a6aeb8">* Предварительная оценка по размеру файлов</p></details>
       </section>
     </main>
-    <footer><span>L2-BEVY · WORLD RECONSTRUCTION</span><span>Экспериментальная сборка</span></footer>`;
+    <footer><span>LINEAGE II · SALVATION</span><span>Версия в разработке</span></footer>`;
   document.body.append(panel);
   const get=name=>panel.querySelector('[data-'+name+']');
   const status=get('status'),details=get('details'),progress=get('total'),button=get('play');
@@ -127,6 +132,7 @@ export async function launchInstaller(release) {
     drawer.hidden=false;
   });
   get('dismiss').onclick=()=>{drawer.hidden=true;selectPage('home');};
+  panel.addEventListener('keydown',event=>{if(event.key==='Escape'&&!drawer.hidden){drawer.hidden=true;selectPage('home');panel.querySelector('[data-nav=home]').focus();}});
   let manager;
   try {
     status.textContent='Проверка версии и хранилища…';
