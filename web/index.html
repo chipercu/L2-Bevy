@@ -32,22 +32,23 @@
 <body>
   <div id="boot">загрузка WASM / WebGPU…</div>
   <script type="module">
-    import init from "./pkg/l2_bevy.js";
+    import { launchInstaller } from "./client-launcher.mjs";
 
     const boot = document.getElementById("boot");
     import { mountEditor } from "./editor.mjs";
     import { installAssetFetch } from "./asset-fetch.mjs";
     import { openAssetManager } from "./asset-manager.mjs";
     import { startupMark } from "./startup.mjs";
-    startupMark("editor_start");
-    mountEditor();
-    startupMark("editor_mounted");
+
     try {
       if (!navigator.gpu) {
         throw new Error("WebGPU недоступен в этом браузере");
       }
       // Opt-in transport experiment; normal startup remains unchanged.
-      if (new URLSearchParams(location.search).get("asset-cache") === "1") {
+      if (new URLSearchParams(location.search).get("launcher") === "1") {
+        globalThis.l2AssetManager = await launchInstaller();
+        installAssetFetch(globalThis.l2AssetManager);
+      } else if (new URLSearchParams(location.search).get("asset-cache") === "1") {
         try {
           startupMark("asset_manifest_start");
           globalThis.l2AssetManager = await openAssetManager();
@@ -58,7 +59,11 @@
           console.warn("[asset-manager] experimental cache unavailable", error);
         }
       }
+      startupMark("editor_start");
+      mountEditor();
+      startupMark("editor_mounted");
       startupMark("wasm_init_start");
+      const {default:init} = await import("./pkg/l2_bevy.js");
       await init();
       startupMark("wasm_init_returned");
       boot.remove();
