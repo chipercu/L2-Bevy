@@ -13,7 +13,7 @@ export async function openAssetManager() {
   }
   function call(operation, path) {
     if (closed) return Promise.reject(Error('Asset worker closed'));
-    if (pending.size >= 8) return Promise.reject(Error('Asset worker queue full'));
+    if (pending.size >= 1024) return Promise.reject(Error('Asset worker queue full'));
     return new Promise((resolve,reject) => {
       const id = ++next;
       const timer = setTimeout(()=>close(Error('Asset worker timeout')),30000);
@@ -39,6 +39,6 @@ export async function openAssetManager() {
   } catch {
     close();
     const cache = await AssetCache.open();
-    return {mode:'main',read:path=>cache.read(path),status:async()=>({version:cache.snapshot.version,assets:cache.snapshot.index.size,opfs:!!cache.directory,...cache.stats}),close(){}};
+    return {mode:'main',read:path=>cache.read(path),status:async()=>({version:cache.snapshot.version,assets:cache.snapshot.index.size,opfs:!!cache.directory,...cache.stats,scheduler:cache.scheduler.status()}),close(){}};
   }
 }
