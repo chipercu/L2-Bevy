@@ -54,3 +54,19 @@ mod tests{
  let mut bad=b;bad[40..48].copy_from_slice(&f64::NAN.to_le_bytes());assert!(decode_geometry(&bad).is_err());
  }
 }
+
+#[cfg(test)]
+#[test]
+fn node_encoder_fixture(){
+ let Some(path)=std::env::var_os("BSP1_FIXTURE") else{return;};
+ let bytes=std::fs::read(path).unwrap();
+ let b=decode_geometry(&bytes).unwrap();
+ assert_eq!(b.len(),2);
+ assert_eq!((b[0].source_ref,b[0].order_index,b[0].raw_operation),(7,0,Some(2)));
+ assert_eq!((b[1].source_ref,b[1].order_index,b[1].raw_operation),(8,3,None));
+ let p=&b[0].polygons[0];
+ assert_eq!(p.surface.material_ref,-9);assert_eq!(p.surface.flags,4);
+ assert_eq!(p.surface.normal,[0.,0.,1.]);assert_eq!(p.surface.texture_u,[1.,0.,0.]);assert_eq!(p.surface.texture_v,[0.,1.,0.]);
+ assert_eq!(p.vertices,vec![[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]]);
+ assert_eq!(b[1].polygons[0].surface.material_ref,-10);
+}
