@@ -9,15 +9,15 @@ export function mountEditor() {
     <nav><button data-tab="performance">Performance</button><button data-tab="terrain">Terrain</button><button data-tab="streaming">Streaming</button></nav>
     <section data-panel="performance">
       <div class="metrics"><strong id="fps">— FPS</strong><span id="frame">— ms</span></div>
-      <canvas id="frame-chart" width="300" height="70"></canvas>
-      <h3>Benchmark</h3><div id="bench-status">Waiting for terrain</div>
+      <canvas id="frame-chart" aria-label="Frame time history in milliseconds"></canvas>
+      <div class="bench-heading"><h3>Benchmark</h3><button id="bench-save" disabled>Export JSON</button></div><div id="bench-status">Waiting for terrain</div>
       <progress id="bench-progress" max="100" value="0"></progress>
       <div class="buttons"><button data-command="overview">Overview (B)</button><button data-command="seam">Seam (N)</button><button data-command="cancel">Stop</button></div>
-      <pre id="bench-report"></pre><button id="bench-save" disabled>Export latest JSON</button>
+      <pre id="bench-report"></pre>
     </section>
     <section data-panel="terrain" hidden>
       <h3>Diagnostics</h3>
-      <div class="buttons"><button data-command="colors">Colors</button><button data-command="yaw">Yaw</button><button data-command="holes">Hidden quads</button><button data-command="borders">Borders</button><button data-command="stitch">Seams</button><button data-command="masks">Masks</button><button data-command="blend">Blend mode</button><button data-command="reset">Reset camera</button></div>
+      <div class="buttons"><button data-command="colors">Colors</button><button data-command="yaw">Yaw</button><button data-command="holes">Hidden quads</button><button data-command="borders">Borders</button><button data-command="stitch">Seams</button><button data-command="masks">Masks</button><button data-command="blend">Blend: Ordered</button><button data-command="reset">Reset camera</button></div>
       <p id="camera"></p><p id="ground"></p>
     </section>
     <section data-panel="streaming" hidden>
@@ -62,8 +62,18 @@ export function mountEditor() {
     #l2-editor .editor-bottom{grid-column:1/-1;grid-row:4}
     #l2-editor details{padding-left:12px} #l2-editor details span{padding-left:12px}
     #l2-editor .inspector > h3{padding:0 12px}
-    #l2-editor .editor-bottom section[data-panel="performance"]:not([hidden]){display:grid;grid-template-columns:minmax(160px,1fr) minmax(200px,2fr);gap:6px 16px;align-items:center}
-    #l2-editor .editor-bottom pre{margin:0}
+    #l2-editor .editor-bottom section[data-panel="performance"]:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 16px;align-items:center}
+    #l2-editor .editor-bottom pre{margin:0;grid-column:1/-1}
+    #l2-editor .editor-bottom .metrics,#l2-editor #frame-chart{grid-column:1/-1}
+    #l2-editor .bench-heading{display:flex;align-items:center;gap:12px}
+    #l2-editor .bench-heading h3{margin:0}
+    #l2-editor #bench-status{font-size:12px}
+    #l2-editor > header{overflow:hidden;padding:4px 10px;justify-content:flex-start}
+    #l2-editor .inspector section .buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+    #l2-editor .inspector section button{min-width:0;overflow-wrap:anywhere}
+    #l2-editor .inspector section p{font-variant-numeric:tabular-nums}
+    #l2-editor .editor-bottom nav{padding:5px 12px}
+    #l2-editor .editor-bottom section{padding:6px 12px}
     #l2-editor #scene{grid-area:2/3;min-width:0;overflow:hidden;border:none;background:#10141c}
     #scene #scene-canvas{display:block;width:100%;height:100%;outline:0}
     #l2-editor.game{display:block}
@@ -93,7 +103,7 @@ export function mountEditor() {
     #l2-editor h3{font-size:13px;margin:12px 0 6px}
     #l2-editor .metrics{display:flex;justify-content:space-between;align-items:center}
     #fps{font-size:24px;color:#a6e2bb}
-    #l2-editor #frame-chart{width:100%;height:70px;background:#111720}
+    #l2-editor #frame-chart{width:100%;height:54px;min-width:0;background:#111720}
     #l2-editor progress{width:100%;accent-color:#70a9d8}
     #l2-editor pre{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.5 monospace}
     #editor-open{position:fixed;right:12px;top:12px;z-index:1000}
@@ -133,6 +143,29 @@ export function mountEditor() {
   const sceneStatus = document.createElement("span");
   header.append(sceneStatus);
   const chart = get("frame-chart"), ctx = chart.getContext("2d");
+  const drawChart = () => {
+    if (!ctx || !chart.getClientRects().length) return;
+    const {width:w,height:h} = chart.getBoundingClientRect();
+    if (!w || !h) return;
+    const dpr = window.devicePixelRatio || 1;
+    const pw = Math.round(w*dpr), ph = Math.round(h*dpr);
+    if(chart.width!==pw || chart.height!==ph) { chart.width=pw; chart.height=ph; }
+    ctx.setTransform(pw/w,0,0,ph/h,0,0);
+    ctx.clearRect(0,0,w,h);
+    const max = Math.max(50,...samples);
+    const plot = w-40;
+    ctx.font="10px system-ui";
+    for(const v of [0,16.67,33.33]) {
+      const y = h-3-v*(h-6)/max;
+      ctx.strokeStyle="#34404e";ctx.lineWidth=1;
+      ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(plot,y);ctx.stroke();
+      ctx.fillStyle="#aab8c8";ctx.fillText(v.toFixed(1),plot+4,Math.max(10,Math.min(h-2,y+3)));
+    }
+    ctx.strokeStyle="#79b8df";ctx.lineWidth=1.5;ctx.beginPath();
+    samples.forEach((v,i)=>{const x=(119-samples.length+1+i)*plot/119,y=h-3-v*(h-6)/max;if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});
+    ctx.stroke();
+  };
+  new ResizeObserver(drawChart).observe(chart);
   window.addEventListener("l2-editor", ({detail:{channel,value}}) => {
     if(channel === "overview" || channel === "seam") {
       results[channel]={timestamp:new Date().toISOString(),browser:navigator.userAgent,report:value.split("\n")};
@@ -145,6 +178,11 @@ export function mountEditor() {
       const button = root.querySelector('[data-command="gpu"]');
       button.dataset.on = value;
       button.textContent = value === "yaw" ? "GPU paused · yaw" : "GPU height (G)";
+    }
+    else if(channel === "blend") {
+      const b = root.querySelector('[data-command="blend"]');
+      b.textContent = value === "ordered" ? "Blend: Ordered" : "Blend: Normalized";
+      b.dataset.on = String(value === "ordered");
     }
     else if(channel === "lod") root.querySelector('[data-command="lod"]').dataset.on=value;
     else if(channel === "status") {
@@ -161,11 +199,9 @@ export function mountEditor() {
       get("camera").textContent="Camera: "+camera;get("ground").textContent="Ground: "+ground;
       ["colors","yaw","holes","borders","stitch"].forEach((key,i)=>root.querySelector('[data-command="'+key+'"]').dataset.on=flags[i]);
       root.querySelector('[data-command="culling"]').dataset.on=culling;
-      samples.push(Number(ms));if(samples.length>120)samples.shift();
-      if(ctx && !chart.closest("[hidden]")) {
-        ctx.clearRect(0,0,300,70);ctx.strokeStyle="#79b8df";ctx.beginPath();
-        samples.forEach((v,i)=>{const x=i*300/119,y=70-Math.min(70,v*70/50);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();
-      }
+      if(Number.isFinite(Number(ms))) samples.push(Number(ms));
+      if(samples.length>120)samples.shift();
+      drawChart();
     }
   });
 }
