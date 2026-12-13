@@ -8,6 +8,8 @@ self.onmessage = async ({data}) => {
     if (operation === 'read') {
       const bytes = await cache.read(path);
       self.postMessage({id, bytes}, [bytes]);
+    } else if (operation === 'estimate') {
+      self.postMessage({id,status:await cache.installationEstimate()});
     } else if (operation === 'plan') {
       self.postMessage({id,status:cache.installationPlan()});
     } else if (operation === 'install') {
