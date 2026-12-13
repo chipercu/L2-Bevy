@@ -30,13 +30,18 @@ fn setup(mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:Res
  commands.spawn((Camera3d::default(),Transform::from_xyz(8.,6.,12.).looking_at(Vec3::new(0.,2.,0.),Vec3::Y)));
  commands.spawn((DirectionalLight{illuminance:12000.,..default()},Transform::from_xyz(4.,8.,6.).looking_at(Vec3::ZERO,Vec3::Y)));
 }
-fn edit(mut commands:Commands,keys:Res<ButtonInput<KeyCode>>,mut state:ResMut<Preview>,old:Query<Entity,With<PreviewMesh>>,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
+fn edit(mut commands:Commands,keys:Res<ButtonInput<KeyCode>>,mut state:ResMut<Preview>,old:Query<(Entity,&Mesh3d,&MeshMaterial3d<StandardMaterial>),With<PreviewMesh>>,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
  let delta=if keys.just_pressed(KeyCode::ArrowLeft){-0.5}else if keys.just_pressed(KeyCode::ArrowRight){0.5}else{return;};
  let next=(state.offset+delta).clamp(-2.5,2.5);
  if next==state.offset{return;}
  match build(next){
  Ok(built)=>{
- for entity in &old{commands.entity(entity).despawn();}
+ // Preview owns these assets exclusively; never remove shared scene assets.
+ for (entity,mesh,material) in &old{
+ commands.entity(entity).despawn();
+ meshes.remove(mesh.0.id());
+ materials.remove(material.0.id());
+ }
  spawn_meshes(&mut commands,&mut meshes,&mut materials,built);
  state.offset=next;
  }
