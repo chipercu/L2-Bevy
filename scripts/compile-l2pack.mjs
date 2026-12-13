@@ -3,10 +3,10 @@ import path from 'node:path';
 import {validateManifest,verifyBytes,sha256} from '../web/asset-manifest.mjs';
 import {encodePack,MAX_PACK_BYTES,MAX_PACK_ENTRIES} from '../web/l2pack.mjs';
 import {fileURLToPath} from 'node:url';
-export async function compilePacks(source,destination,{maxBytes=MAX_PACK_BYTES,smallBytes=256*1024}={}){
+export async function compilePacks(source,destination,{maxBytes=MAX_PACK_BYTES,smallBytes=256*1024,manifest:providedManifest}={}){
  if(!Number.isSafeInteger(maxBytes)||maxBytes<64||maxBytes>MAX_PACK_BYTES||!Number.isSafeInteger(smallBytes)||smallBytes<0)throw Error('Invalid pack limits');
  const root=await fs.realpath(source);
- const manifest=JSON.parse(await fs.readFile(path.join(root,'manifest.json'),'utf8'));
+ const manifest=providedManifest??JSON.parse(await fs.readFile(path.join(root,'manifest.json'),'utf8'));
  const {index,packages}=await validateManifest(manifest);
  const parent=await fs.realpath(path.dirname(path.resolve(destination)));
  const out=path.join(parent,path.basename(destination));
