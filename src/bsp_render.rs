@@ -55,3 +55,35 @@ impl ImportedBrushScene{
  }
  }
 }
+
+#[derive(Component)]
+pub struct RebuiltBspPart{pub material_ref:i32,pub revision:u64}
+#[derive(Default)]
+pub struct RebuiltBspScene{
+ revision:Option<u64>,
+ parts:Vec<(Entity,bevy::prelude::Handle<Mesh>,bevy::prelude::Handle<StandardMaterial>)>,
+}
+impl RebuiltBspScene{
+ pub fn revision(&self)->Option<u64>{self.revision}
+ pub fn apply(&mut self,revision:u64,buffers:&crate::bsp::edit::RebuiltMeshes,commands:&mut Commands,meshes:&mut Assets<Mesh>,materials:&mut Assets<StandardMaterial>)->Result<bool,&'static str>{
+ if self.revision.is_some_and(|old|revision<=old){return Ok(false);}
+ let prepared=buffers.iter().map(|(&id,b)|{
+ let copy=RenderBuffers{positions:b.positions.clone(),normals:b.normals.clone(),uv:b.uv.clone(),indices:b.indices.clone()};
+ Ok((id,to_bevy_mesh(copy,[1.,1.])?))
+ }).collect::<Result<Vec<_>, &'static str>>()?;
+ self.clear(commands,meshes,materials);
+ for (material_ref,m) in prepared{
+ let mesh=meshes.add(m);
+ let material=materials.add(StandardMaterial{base_color:Color::srgb(0.65,0.68,0.72),..Default::default()});
+ let entity=commands.spawn((RebuiltBspPart{material_ref,revision},Mesh3d(mesh.clone()),MeshMaterial3d(material.clone()))).id();
+ self.parts.push((entity,mesh,material));
+ }
+ self.revision=Some(revision);Ok(true)
+ }
+ pub fn clear(&mut self,commands:&mut Commands,meshes:&mut Assets<Mesh>,materials:&mut Assets<StandardMaterial>){
+ for (entity,mesh,material) in self.parts.drain(..){
+ commands.entity(entity).despawn();meshes.remove(mesh.id());materials.remove(material.id());
+ }
+ self.revision=None;
+ }
+}
