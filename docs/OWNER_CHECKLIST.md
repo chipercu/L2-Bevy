@@ -730,3 +730,9 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [ ] Cargo check of examples/bsp_preview.rs via BSP Bevy preview workflow (c252e64).
 - [ ] Owner visual test: cargo run --example bsp_preview; inspect doorway, cut material, winding and lighting. No original assets required.
 - [ ] Preview is standalone, not integrated into terrain viewport. No real UNR import or browser acceptance yet.
+
+### Interactive BSP preview
+- [x] Initial Bevy preview Cargo check passed: https://github.com/chipercu/L2-Bevy/actions/runs/49176836294.
+- [ ] Interactive doorway rebuild (d9f1b2a): left/right arrows move the subtractive brush by 0.5 m, bounded to +/-2.5 m. Failed builds retain prior scene.
+- [ ] Eleven doorway positions tested by new CI command (b0f2145); result pending.
+- [ ] Visual acceptance, asset lifetime profiling, asynchronous rebuild and original map import remain pending.
