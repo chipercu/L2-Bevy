@@ -1,0 +1,17 @@
+import { AssetCache } from './asset-cache.mjs';
+let opening;
+const open = () => opening ??= AssetCache.open().catch(error => { opening = undefined; throw error; });
+self.onmessage = async ({data}) => {
+  const {id, operation, path} = data;
+  try {
+    const cache = await open();
+    if (operation === 'read') {
+      const bytes = await cache.read(path);
+      self.postMessage({id, bytes}, [bytes]);
+    } else if (operation === 'status') {
+      self.postMessage({id, status:{version:cache.snapshot.version, assets:cache.snapshot.index.size, opfs:!!cache.directory, ...cache.stats}});
+    } else throw Error('Unknown operation');
+  } catch (error) {
+    self.postMessage({id, error:String(error.message || error)});
+  }
+};
