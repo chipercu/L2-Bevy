@@ -12,8 +12,8 @@ cleanup() {
 trap cleanup EXIT
 node scripts/create-docker-fixture.mjs "$L2_DATA_DIR"
 chmod 755 "$L2_DATA_DIR"
-sudo chown 1000:1000 "$L2_DATA_DIR/state"
 chmod 755 "$L2_DATA_DIR/state"
+sudo chown 1000:1000 "$L2_DATA_DIR/state"
 mkdir "$L2_DATA_DIR/incoming"
 mv "$L2_DATA_DIR/releases/release-0002" "$L2_DATA_DIR/incoming/"
 sh deploy/import-release.sh release-0002
