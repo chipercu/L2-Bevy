@@ -9,3 +9,6 @@ Z=originZ+(sample-32768)*scaleZ/256. Horizontal local u=(i-w/2)*scaleX, v=(j-h/2
 Rust HeightfieldHeader: version,width,height,flags u16; origin,scale [f32;3]; yaw i32. Heightfield: header,samples Vec<u16>,visibility/edge_turn Option<Vec<u8>>. API sample, height_ue, quad_visible, quad_edge_turned -> Option.
 
 StaticMeshInstance: instance_id:u64, asset_id:AssetId, local_position:[f32;3], rotation:[f32;4], scale:[f32;3], flags:u32. GLB assets shared by handles; placement relative to chunk. Manifest schema and vegetation serialization remain to be finalized.
+
+## Experimental prepared mesh transport L2C1
+12-byte header: ASCII L2C1, LE u32 vertex count, LE u32 index count. Interleaved position3/normal3/UV2 f32 LE, followed by u32 LE triangle indices. Maximum 4225 vertices and 24576 indices; exact length, finite attributes, valid indices. Derived cache only, not canonical height data. Identity, content version, bounds and geometry options must be bound by the future manifest before runtime use.
