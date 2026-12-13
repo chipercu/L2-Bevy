@@ -21,7 +21,12 @@ if(active.sequence!==candidate.sequence||active.releaseVersion!==candidate.relea
 return candidate;
 }
 let current=await loadActive();
-let previous=null;
+const retained=[];
+const retentionLimit=3;
+function pruneRetained(){
+  for(let i=retained.length-1;i>=0;i--)if(Date.now()>=retained[i].expiresAt)retained.splice(i,1);
+  retained.splice(retentionLimit);
+}
 let refreshing=false;
 async function refresh(){
   if(refreshing)return;
@@ -32,8 +37,9 @@ async function refresh(){
     const candidate=await loadActive();
     const latest=JSON.parse(await fs.readFile(path.join(state,'active.json'),'utf8'));
     if(candidate.sequence<=current.sequence||latest.sequence!==candidate.sequence||latest.releaseVersion!==candidate.releaseVersion||await fs.realpath(latest.stage)!==candidate.root)return;
-    previous=current;
+    retained.unshift(current);
     current=candidate;
+    pruneRetained();
     console.log('Production activated sequence',current.sequence);
   }catch(error){console.error('Production refresh rejected:',error.message);}
   finally{refreshing=false;}
@@ -60,8 +66,10 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
   res.setHeader('X-L2-Release-Sequence',String(selected.sequence));
   if(Date.now()>=selected.expiresAt)return end(503);
   if(/^assets\/distribution\/(blobs|releases)\//.test(name)&&!selected.verifiedPaths.has(name)){
-    if(!previous||Date.now()>=previous.expiresAt||!previous.verifiedPaths.has(name))return end(404);
-    selected=previous;
+    pruneRetained();
+    const older=retained.find(snapshot=>snapshot.verifiedPaths.has(name));
+    if(!older)return end(404);
+    selected=older;
     res.setHeader('X-L2-Release-Sequence',String(selected.sequence));
   }
   if(name==='assets/distribution/release.signed.json'){

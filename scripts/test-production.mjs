@@ -139,6 +139,33 @@ test('production HTTP boundary',async()=>{
     }while(Date.now()<deadline);
     assert.equal(html,'production v2');
     assert.equal((await fetch(base,{method:'HEAD'})).headers.get('x-l2-release-sequence'),'2');
+    // A third release with different engine bytes must still serve the first engine.
+    const third=await fs.mkdtemp(path.join(os.tmpdir(),'l2-third-'));
+    try{
+      await fs.cp(next,third,{recursive:true});
+      const thirdEngine=Buffer.from('export default 3');
+      const thirdFiles=files.map((r,i)=>i===0?{name:r.name,bytes:thirdEngine.length,sha256:digest(thirdEngine)}:r);
+      const thirdVersion=digest(JSON.stringify({contentVersion,files:thirdFiles}));
+      const thirdDir=path.join(third,'assets/distribution/releases',thirdVersion);
+      await fs.mkdir(thirdDir,{recursive:true});
+      await fs.writeFile(path.join(thirdDir,files[0].name),thirdEngine);
+      await fs.writeFile(path.join(thirdDir,files[1].name),engine[1]);
+      await fs.writeFile(path.join(third,'.production-ready'),JSON.stringify({schema:1,releaseVersion:thirdVersion}));
+      await fs.writeFile(path.join(third,'assets/distribution/release.signed.json'),JSON.stringify(envelopeFor({...JSON.parse(nextEnvelope.payload),sequence:3,files:thirdFiles,releaseVersion:thirdVersion})));
+      await select({...active,sequence:3,releaseVersion:thirdVersion,stage:await fs.realpath(third)});
+      const until=Date.now()+10000;
+      let sequence;
+      do{
+        sequence=(await fetch(base,{method:'HEAD'})).headers.get('x-l2-release-sequence');
+        if(sequence==='3')break;
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }while(Date.now()<until);
+      assert.equal(sequence,'3');
+      const oldEngine=await fetch(base+'/assets/distribution/releases/'+releaseVersion+'/'+files[0].name);
+      assert.equal(oldEngine.status,200);
+      assert.equal(await oldEngine.text(),engine[0].toString());
+      assert.equal(oldEngine.headers.get('x-l2-release-sequence'),'2');
+    }finally{await fs.rm(third,{recursive:true,force:true});}
     await select(active);
     await new Promise(resolve=>setTimeout(resolve,1200));
     assert.equal(await (await fetch(base)).text(),'production v2');
