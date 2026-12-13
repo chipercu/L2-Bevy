@@ -41,7 +41,13 @@ try {
   if(policy.editor){
     const {mountEditor}=await import("./editor.mjs");
     mountEditor();
+  } else {
+    // Bevy requires the same canvas selector even without the editor shell.
+    const canvas=document.createElement('canvas');
+    canvas.id='scene-canvas';
+    document.body.append(canvas);
   }
+  if(!(document.getElementById('scene-canvas') instanceof HTMLCanvasElement))throw Error('Missing scene canvas before WASM initialization');
   startupMark("editor_mounted");
   startupMark("wasm_init_start");
   if(policy.release && !engine) throw Error("Release engine missing");
