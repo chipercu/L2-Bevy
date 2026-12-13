@@ -9,13 +9,13 @@ import {validateReleaseFreshness} from '../web/release-freshness.mjs';
 import {validateManifest} from '../web/asset-manifest.mjs';
 import {validateRelease} from '../web/client-release.mjs';
 const project=await fs.realpath(fileURLToPath(new URL('../',import.meta.url)));
-if(process.argv.length!==4) throw Error('Usage: node scripts/stage-production.mjs <public-key.der> <new-external-directory>');
+if(process.argv.length!==4 && !(process.argv.length===5&&process.argv[4]==='--production')) throw Error('Usage: node scripts/stage-production.mjs <public-key.der> <new-external-directory>');
 const key=await fs.readFile(process.argv[2]);
 const requested=path.resolve(process.argv[3]);
 const parent=await fs.realpath(path.dirname(requested));
 const dest=path.join(parent,path.basename(requested));
 if(inside(project,dest)||inside(dest,project)) throw Error('Stage directory must be separate from project');
-const distribution=path.join(project,'assets','distribution');
+const distribution=path.join(project,process.argv[4]==='--production'?'target/release-web/distribution':'assets/distribution');
 const envelope=JSON.parse(await fs.readFile(path.join(distribution,'release.signed.json'),'utf8'));
 const release=await verifySignedRelease(envelope,key);
 validateReleaseFreshness(release);
@@ -30,7 +30,7 @@ async function put(name,bytes){
   await fs.writeFile(target,bytes,{flag:'wx'});
 }
 async function verified(name,record){
-  const source=await fs.realpath(path.join(project,name));
+  const source=await fs.realpath(path.join(distribution,name.slice('assets/distribution/'.length)));
   if(!inside(distribution,source)) throw Error('Distribution path escape');
   const bytes=await fs.readFile(source);
   if(bytes.length!==record.bytes||createHash('sha256').update(bytes).digest('hex')!==record.sha256) throw Error('Invalid distribution file: '+name);
