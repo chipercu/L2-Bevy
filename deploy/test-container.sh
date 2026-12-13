@@ -14,6 +14,10 @@ node scripts/create-docker-fixture.mjs "$L2_DATA_DIR"
 chmod 755 "$L2_DATA_DIR"
 sudo chown 1000:1000 "$L2_DATA_DIR/state"
 chmod 755 "$L2_DATA_DIR/state"
+mkdir "$L2_DATA_DIR/incoming"
+mv "$L2_DATA_DIR/releases/release-0002" "$L2_DATA_DIR/incoming/"
+sh deploy/import-release.sh release-0002
+if sh deploy/import-release.sh release-0002; then echo 'Duplicate import accepted' >&2; exit 1; fi
 sh deploy/activate.sh release-0001
 docker compose -f deploy/compose.yaml up -d --no-deps backend
 dc() { docker compose -f deploy/compose.yaml "$@"; }
