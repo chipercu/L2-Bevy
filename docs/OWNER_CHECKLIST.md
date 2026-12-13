@@ -645,3 +645,8 @@ Initial dependency-free f64 plane classification: 08313e7; module wiring: 5e6290
 - [ ] Run `cargo test --lib bsp::split`; verify shared intersection vertices and coplanar classification.
 - [ ] Add convexity/planarity validation, degenerate fragment cleanup and attribute preservation before CSG integration.
 Splitter commits c72208f, 61706d0. Position-only f64 implementation; assumes ordered convex input, no Rust execution confirmed.
+
+### BSP attributed polygons
+- [ ] Run `cargo test --lib bsp::polygon` and verify both split fragments preserve source surface metadata.
+- [ ] Validate planar convex input, degenerate fragments, texture basis transformation and orientation reversal before CSG integration.
+Commits f403db4, b751ed3. Surface metadata is copied unchanged in source space; UV evaluation and Rust test execution remain pending.
