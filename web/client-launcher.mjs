@@ -41,8 +41,13 @@ export async function launchInstaller(release) {
       .l2-launcher[data-state=ready] .state{color:#8ed5b0}
       .l2-launcher[data-state=error] .state,.l2-launcher[data-state=error] [data-status]{color:#ffaaa2}
       @media(max-width:760px){.l2-launcher main{grid-template-columns:1fr;gap:16px;padding:20px 0}.l2-launcher .hero{padding:8px 0}.l2-launcher .intro,.l2-launcher .rule{display:none}.l2-launcher h1{margin:12px 0}.l2-launcher footer{margin-top:20px}}
+      .l2-launcher nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:20px}
+      .l2-launcher nav button,.l2-launcher [data-transfer],.l2-launcher [data-dismiss]{width:auto;min-height:40px;padding:8px 18px;background:#19212d;color:#e8e4da;box-shadow:none;font-size:12px;letter-spacing:.04em}
+      .l2-launcher [data-drawer]{position:absolute;z-index:2;top:130px;left:20px;width:min(380px,calc(100% - 40px));padding:24px;background:#141c27;border:1px solid #a68b5777;box-shadow:0 20px 70px #000b;border-radius:12px}
+      .l2-launcher [hidden]{display:none!important}
+      .l2-launcher details{font-size:11px;color:#a6aeb8;margin-top:16px}
     </style>
-    <header><span>L2 · CLIENT LAUNCHER</span><span>WEBGPU / DEVELOPMENT</span></header>
+    <header><span>L2 · CLIENT LAUNCHER</span><span>Игровой центр</span></header><nav aria-label="Разделы"><button data-nav="home">Главная</button><button data-nav="downloads">Загрузки</button><button data-nav="settings">Настройки</button><button data-nav="help">Помощь</button></nav><aside data-drawer hidden><h2 data-drawer-title></h2><p data-drawer-text></p><button data-dismiss>Закрыть</button></aside>
     <main>
       <div class="hero"><div class="eyebrow">The world of Aden</div><h1>LINEAGE II</h1><div class="subtitle">SALVATION</div><div class="rule"></div><p class="intro">Возвращение в мир Аден. Подготовьте клиент к путешествию — необходимые ресурсы будут проверены и сохранены на этом устройстве.</p></div>
       <section class="install-card" aria-label="Установка клиента">
@@ -51,17 +56,36 @@ export async function launchInstaller(release) {
         <label class="total"><span class="total-head">Общий прогресс <strong data-percent>0%</strong></span><progress data-total value="0" max="1"></progress></label>
         <label>Игровой контент<progress data-content value="0" max="1"></progress></label>
         <label>Движок<progress data-engine value="0" max="1"></progress></label>
-        <p role="status" data-status></p><p data-details></p><button disabled>Играть</button>
-        <p data-version></p><p data-estimate style="font-size:11px;color:#a6aeb8">* Предварительная оценка по размеру файлов</p>
+        <p role="status" data-status></p><button data-play disabled>Играть</button><button data-transfer disabled>Установить</button><details><summary>Подробности</summary><p data-details></p>
+        <p data-version></p><p data-estimate style="font-size:11px;color:#a6aeb8">* Предварительная оценка по размеру файлов</p></details>
       </section>
     </main>
     <footer><span>L2-BEVY · WORLD RECONSTRUCTION</span><span>Экспериментальная сборка</span></footer>`;
   document.body.append(panel);
   const get=name=>panel.querySelector('[data-'+name+']');
-  const status=get('status'),details=get('details'),progress=get('total'),button=panel.querySelector('button');
+  const status=get('status'),details=get('details'),progress=get('total'),button=get('play');
   const contentProgress=get('content'),engineProgress=get('engine');
   const mib=n=>(n/1048576).toFixed(1)+' МиБ';
   engineProgress.parentElement.hidden=!release;
+  const transfer=get('transfer');
+  let paused=true, wake=[];
+  function resume(){paused=false;for(const resolve of wake.splice(0))resolve();}
+  async function waitForTransfer(){while(paused)await new Promise(resolve=>wake.push(resolve));}
+  transfer.addEventListener('click',()=>{
+    if(paused){resume();transfer.textContent='Пауза';get('phase').textContent='Установка';}
+    else {paused=true;transfer.textContent='Продолжить';get('phase').textContent='Пауза';}
+  });
+  const drawer=get('drawer');
+  for(const nav of panel.querySelectorAll('[data-nav]'))nav.addEventListener('click',()=>{
+    const page=nav.dataset.nav;
+    drawer.hidden=true;
+    if(page==='downloads'){transfer.scrollIntoView({block:'nearest'});if(!transfer.hidden)transfer.focus();return;}
+    if(page==='home')return;
+    get('drawer-title').textContent=page==='settings'?'Настройки клиента':'Помощь';
+    get('drawer-text').textContent=page==='settings'?'Игровые настройки появятся здесь после подключения системы настроек клиента.':'При ошибке установки повторите попытку. Сохранённые ресурсы будут проверены повторно.';
+    drawer.hidden=false;
+  });
+  get('dismiss').onclick=()=>{drawer.hidden=true;};
   let manager;
   try {
     status.textContent='Проверка версии и хранилища…';
@@ -84,7 +108,10 @@ export async function launchInstaller(release) {
     get('size').textContent=mib(total);
     get('found').textContent=mib(Math.max(0,total-estimate.missingBytes));
     get('missing').textContent=mib(estimate.missingBytes);
-    get('phase').textContent='Проверка и установка';
+    get('phase').textContent='Готов к установке';
+    status.textContent='Нажмите «Установить», чтобы подготовить клиент';
+    transfer.disabled=false;
+    await waitForTransfer();
     let done=0, cursor=0, failure;
     const started=performance.now();
     function updateProgress() {
@@ -96,12 +123,14 @@ export async function launchInstaller(release) {
     }
     async function consume() {
       while (!failure && cursor<plan.length) {
+        await waitForTransfer();
+        if(failure || cursor>=plan.length) return;
         const record=plan[cursor++];
         try {
-      status.textContent='Проверка и установка: '+record.path;
+      status.textContent='Подготовка игровых ресурсов…';
       await manager.install(record.path);
       done+=record.bytes; contentProgress.value=done; updateProgress();
-        } catch(error) { failure ??= error; }
+        } catch(error) { failure ??= error; resume(); }
       }
     }
     await Promise.all(Array.from({length:Math.min(4,plan.length)},consume));
@@ -110,23 +139,29 @@ export async function launchInstaller(release) {
     if (release) {
       const buffers=[];
       for (const record of release.files) {
-        status.textContent='Проверка движка: '+record.name;
+        await waitForTransfer();
+        status.textContent='Подготовка движка…';
         buffers.push(await installEngineFile(record,new URL(record.name,new URL(release.engineUrl,location.href)),directory));
         done+=record.bytes; engineProgress.value+=record.bytes; updateProgress();
       }
       engine={js:buffers[0],wasm:buffers[1]};
     }
-    status.textContent='Подтверждение установки…';
+    await waitForTransfer();
+    transfer.disabled=true;
+    status.textContent='Завершение установки…';
     await manager.finish();
     panel.dataset.state='ready';
     get('phase').textContent='Готов к запуску';
     get('percent').textContent='100%';
     status.textContent='Обязательные ресурсы готовы';
+    transfer.hidden=true;
     button.disabled=false;
     await new Promise(resolve=>button.addEventListener('click',resolve,{once:true}));
     panel.remove();
     return {manager,engine};
   } catch(error) {
+    resume();
+    transfer.disabled=true;
     manager?.close();
     panel.dataset.state='error';
     get('phase').textContent='Требуется повторная попытка';
