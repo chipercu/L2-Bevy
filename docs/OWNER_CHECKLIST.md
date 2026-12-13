@@ -767,3 +767,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Source binding synthetic CI passed: https://github.com/chipercu/L2-Bevy/actions/runs/49179341081.
 - [ ] Placement module (9efa860, 469b0a5): require explicit per-brush UE world affine, apply terrain axes/origin, reject missing/duplicate placement, preserve source geometry.
 - [ ] Synthetic placement test pending; no legacy transform composition inferred, no CSG or original map acceptance.
+
+### Verified BSP bundle CLI
+- [x] Explicit placement synthetic CI: https://github.com/chipercu/L2-Bevy/actions/runs/49179432598.
+- [ ] Bundle CLI (975a6b2), regression (e490e38): export from existing editable JSON and UNR into new directory, verify source/JSON/geometry; reject overwrite and corruption.
+- [ ] Run real map extraction and bundle verification locally; runtime loader integration pending. Export is not crash-atomic; incomplete directory must not be used.
