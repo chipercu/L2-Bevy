@@ -22,3 +22,5 @@
 Windows IDEA: `L2 - Deploy Production L2PACK` и `L2 - Hot Deploy Production L2PACK` передают явный `-L2Pack` в publisher. Обычные конфигурации сохраняют прежний режим. Для Linux переносится готовый подписанный stage по существующей инструкции LINUX_DEPLOYMENT.md.
 
 Benchmark: поля clientRequests/clientBytes/clientExtraBytes моделируют последовательную установку OPFS только required-only packs; lazy streaming использует blobs. Старые packRequests/packBytes показывают гипотетическую загрузку целых пакетов. partial-launcher моделирует частично прогретый кеш. Это расчёт payload, не замер HTTP overhead, времени или памяти.
+
+HTTP microbenchmark: `node scripts/benchmark-l2pack-http.mjs` запускает временный loopback HTTP/1.1 сервер, сравнивает последовательные GET blobs и одного пакета с SHA-256, 128 x 4096 bytes, 5 ms искусственной задержки на запрос, три раунда с чередованием порядка. JSON содержит фактические requests, payloadBytes и elapsedMs. Не включает OPFS, TLS, HTTP/2, заголовки в подсчёте байтов или реальные ресурсы мира. Не использовать как прогноз производительности production.

@@ -2,7 +2,7 @@ name: L2PACK codec
 on:
   push:
     branches: [dev]
-    paths: ['web/l2pack.mjs','web/asset-cache.mjs','web/asset-scheduler.mjs','scripts/test-l2pack-cache.mjs','web/l2pack-fetch.mjs','scripts/test-l2pack-fetch.mjs','web/l2pack-index.mjs','web/release-signature.mjs','scripts/test-l2pack-index.mjs','web/asset-manifest.mjs','scripts/test-l2pack.mjs','scripts/compile-l2pack.mjs','scripts/test-l2pack-compiler.mjs','scripts/benchmark-l2pack.mjs','scripts/test-l2pack-benchmark.mjs','.github/workflows/l2pack.yml']
+    paths: ['web/l2pack.mjs','web/asset-cache.mjs','web/asset-scheduler.mjs','scripts/test-l2pack-cache.mjs','web/l2pack-fetch.mjs','scripts/test-l2pack-fetch.mjs','web/l2pack-index.mjs','web/release-signature.mjs','scripts/test-l2pack-index.mjs','web/asset-manifest.mjs','scripts/test-l2pack.mjs','scripts/compile-l2pack.mjs','scripts/test-l2pack-compiler.mjs','scripts/benchmark-l2pack.mjs','scripts/benchmark-l2pack-http.mjs','scripts/test-l2pack-http-benchmark.mjs','scripts/test-l2pack-benchmark.mjs','.github/workflows/l2pack.yml']
   workflow_dispatch:
 jobs:
   codec:
@@ -12,4 +12,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test scripts/test-l2pack.mjs scripts/test-l2pack-compiler.mjs scripts/test-l2pack-benchmark.mjs scripts/test-l2pack-index.mjs scripts/test-l2pack-fetch.mjs scripts/test-l2pack-cache.mjs
+      - run: node --test scripts/test-l2pack.mjs scripts/test-l2pack-compiler.mjs scripts/test-l2pack-benchmark.mjs scripts/test-l2pack-index.mjs scripts/test-l2pack-fetch.mjs scripts/test-l2pack-cache.mjs scripts/test-l2pack-http-benchmark.mjs
+      - run: node scripts/benchmark-l2pack-http.mjs
