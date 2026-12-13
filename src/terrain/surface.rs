@@ -33,7 +33,7 @@ pub fn unify(meshes: &mut [ReferenceMesh]) {
             } else {
                 [0., 1., 0.]
             };
-            m.uv[i] = [p[0] / 327.68, -p[2] / 327.68];
+            m.uv[i] = [p[0] / 327.68, p[2] / 327.68];
         }
     }
 }
