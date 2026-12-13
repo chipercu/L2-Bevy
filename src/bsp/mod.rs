@@ -13,3 +13,4 @@ pub mod mesh;
 pub mod collision;
 pub mod tree;
 pub mod csg;
+pub mod repair;
