@@ -18,3 +18,5 @@ Archive audited; Cargo.lock pins Bevy 0.19.1 and wasm-bindgen 0.2.130. Existing 
 
 ## M1.2.6
 Coordinate orientation patch implemented; legacy LH camera is evidence for UE(X,Y,Z) -> Bevy(X,Z,Y). Original assets unchanged. Rust/WASM and visual checks pending on Windows. Legacy EdgeTurn polarity differs from current reference; deliberately unchanged pending independent verification. IntelliJ launch configurations confirmed working by owner.
+
+Пользователь подтвердил визуально: зеркальность исправлена. Полный протокол тестов, стыки, EdgeTurn и мобильная приёмка остаются открытыми.
