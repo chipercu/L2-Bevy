@@ -165,10 +165,28 @@ test('production HTTP boundary',async()=>{
       assert.equal(oldEngine.status,200);
       assert.equal(await oldEngine.text(),engine[0].toString());
       assert.equal(oldEngine.headers.get('x-l2-release-sequence'),'2');
+      await select({...active,sequence:3,releaseVersion:thirdVersion,stage:await fs.realpath(third),history:[nextActive,active]});
+      const exited=once(child,'exit');
+      child.kill();
+      await exited;
+      child=launch();
+      const restartedPort=await new Promise((resolve,reject)=>{
+        let output='';
+        child.stdout.on('data',chunk=>{output+=chunk;const match=output.match(/127\.0\.0\.1:(\d+)/);if(match)resolve(match[1]);});
+        child.once('exit',code=>reject(Error('Restarted server exited '+code)));
+        child.once('error',reject);
+      });
+      const restarted='http://127.0.0.1:'+restartedPort;
+      assert.equal((await fetch(restarted,{method:'HEAD'})).headers.get('x-l2-release-sequence'),'3');
+      const restored=await fetch(restarted+'/assets/distribution/releases/'+releaseVersion+'/'+files[0].name);
+      assert.equal(restored.status,200);
+      assert.equal(await restored.text(),engine[0].toString());
+      assert.equal(restored.headers.get('x-l2-release-sequence'),'2');
+      await select(active);
+      await new Promise(resolve=>setTimeout(resolve,1200));
+      assert.equal((await fetch(restarted,{method:'HEAD'})).headers.get('x-l2-release-sequence'),'3');
     }finally{await fs.rm(third,{recursive:true,force:true});}
-    await select(active);
-    await new Promise(resolve=>setTimeout(resolve,1200));
-    assert.equal(await (await fetch(base)).text(),'production v2');
+
   }finally{
     if(child&&child.exitCode===null){const exited=once(child,'exit');child.kill();await exited;}
     await fs.rm(root,{recursive:true,force:true});
