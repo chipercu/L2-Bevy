@@ -786,3 +786,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] AABB selection CI: https://github.com/chipercu/L2-Bevy/actions/runs/49179861580.
 - [ ] Two-sided triangle picking (90a6ec2), AABB broad phase, nearest surface, explicit triangle budget; synthetic tests pending.
 - [ ] Viewport mouse input, acceleration structure and real map acceptance pending.
+
+### Imported Bevy scene adapter
+- [x] Triangle picking synthetic CI: https://github.com/chipercu/L2-Bevy/actions/runs/49179973436.
+- [ ] Scene adapter (928e112): prepare meshes before ECS replacement, tag source/material references, explicitly own and release diagnostic assets. Compile and runtime acceptance pending; heavy Bevy CI not triggered.
+- [ ] Viewport integration, actual material textures, picking data retention and real map acceptance pending.
