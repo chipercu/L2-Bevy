@@ -26,27 +26,28 @@ if ($OptimizeWasm) {
     if ($LASTEXITCODE -ne 0) { throw 'wasm-opt unavailable' }
 }
 $stamp = "$Profile|$required|$hash|$OptimizeWasm|$optimizer|$features"
-$stampPath = 'web/pkg/.l2-build-stamp'
-if ((Test-Path $stampPath) -and (Test-Path 'web/pkg/l2_bevy.js') -and (Test-Path 'web/pkg/l2_bevy_bg.wasm') -and ((Get-Content $stampPath -Raw).Trim() -eq $stamp)) {
+$pkg = if ($Profile -eq 'release') { 'target/release-web/pkg' } else { 'web/pkg' }
+$stampPath = Join-Path $pkg '.l2-build-stamp'
+if ((Test-Path $stampPath) -and (Test-Path (Join-Path $pkg 'l2_bevy.js')) -and (Test-Path (Join-Path $pkg 'l2_bevy_bg.wasm')) -and ((Get-Content $stampPath -Raw).Trim() -eq $stamp)) {
     Write-Host 'WASM unchanged; skipping wasm-bindgen'
-    Write-Host ('WASM: {0:N2} MiB' -f ((Get-Item web/pkg/l2_bevy_bg.wasm).Length / 1MB))
+    Write-Host ('WASM: {0:N2} MiB' -f ((Get-Item (Join-Path $pkg 'l2_bevy_bg.wasm')).Length / 1MB))
     exit 0
 }
 # Invalidate the stamp before generating outputs; failed builds cannot be marked fresh.
-New-Item -ItemType Directory -Force -Path 'web/pkg' | Out-Null
+New-Item -ItemType Directory -Force -Path $pkg | Out-Null
 Remove-Item $stampPath -ErrorAction SilentlyContinue
 $bindTimer = [Diagnostics.Stopwatch]::StartNew()
-wasm-bindgen --out-dir web/pkg --out-name l2_bevy --target web $wasm
+wasm-bindgen --out-dir $pkg --out-name l2_bevy --target web $wasm
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($OptimizeWasm) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    $before = (Get-Item web/pkg/l2_bevy_bg.wasm).Length
-    wasm-opt -O2 web/pkg/l2_bevy_bg.wasm -o web/pkg/l2_bevy_bg.optimized.wasm
+    $before = (Get-Item (Join-Path $pkg 'l2_bevy_bg.wasm')).Length
+    wasm-opt -O2 (Join-Path $pkg 'l2_bevy_bg.wasm') -o (Join-Path $pkg 'l2_bevy_bg.optimized.wasm')
     if ($LASTEXITCODE -ne 0) { throw 'wasm-opt failed' }
-    Move-Item -Force web/pkg/l2_bevy_bg.optimized.wasm web/pkg/l2_bevy_bg.wasm
-    Write-Host ("wasm-opt: {0:N2} s, {1:N2} -> {2:N2} MiB" -f $timer.Elapsed.TotalSeconds, ($before / 1MB), ((Get-Item web/pkg/l2_bevy_bg.wasm).Length / 1MB))
+    Move-Item -Force (Join-Path $pkg 'l2_bevy_bg.optimized.wasm') (Join-Path $pkg 'l2_bevy_bg.wasm')
+    Write-Host ("wasm-opt: {0:N2} s, {1:N2} -> {2:N2} MiB" -f $timer.Elapsed.TotalSeconds, ($before / 1MB), ((Get-Item (Join-Path $pkg 'l2_bevy_bg.wasm')).Length / 1MB))
 }
 Set-Content -Path $stampPath -Value $stamp -Encoding ASCII
 Write-Host ("wasm-bindgen: {0:N2} s" -f $bindTimer.Elapsed.TotalSeconds)
-Write-Host ("WASM: {0:N2} MiB" -f ((Get-Item web/pkg/l2_bevy_bg.wasm).Length / 1MB))
-Write-Host "Ready: web/pkg ($Profile)"
+Write-Host ("WASM: {0:N2} MiB" -f ((Get-Item (Join-Path $pkg 'l2_bevy_bg.wasm')).Length / 1MB))
+Write-Host "Ready: $pkg ($Profile)"
