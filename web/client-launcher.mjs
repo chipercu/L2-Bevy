@@ -36,6 +36,7 @@ export async function launchInstaller() {
     }
     await Promise.all(Array.from({length:Math.min(4,plan.length)},consume));
     if (failure) throw failure;
+    await manager.finish();
     status.textContent='Обязательные ресурсы готовы';
     button.disabled=false;
     await new Promise(resolve=>button.addEventListener('click',resolve,{once:true}));
