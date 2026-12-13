@@ -53,10 +53,10 @@ fn region_color(region: u32, xy: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, mask_y
 }
 
 @fragment fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let xy = in.world_position.xz * vec2<f32>(100.0,-100.0);
+    let xy = in.world_position.xz * vec2<f32>(100.0,100.0);
     let dx = dpdx(xy);
     let dy = dpdy(xy);
-    let light = 0.45+0.55*max(dot(normalize(in.world_normal),normalize(vec3<f32>(0.4,0.9,0.3))),0.0);
+    let light = 0.45+0.55*max(dot(normalize(in.world_normal),normalize(vec3<f32>(0.4,0.9,-0.3))),0.0);
     if p.debug.x > 0.5 && p.debug.y == 0.0 {
         return vec4<f32>(select(vec3<f32>(0.4,0.63,0.82),vec3<f32>(0.62,0.72,0.4),p.region.z<0.5)*light,1.0);
     }
