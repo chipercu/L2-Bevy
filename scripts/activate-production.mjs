@@ -15,8 +15,11 @@ await fs.mkdir(lock);
 try{
   const release=await verifyProductionStage(stage,key);
   const pointer=path.join(state,'active.json');
+  let floor;
+  try{floor=JSON.parse(await fs.readFile(path.join(state,'accepted.json'),'utf8'));if(!floor||floor.schema!==1||!Number.isSafeInteger(floor.sequence)||floor.sequence<1||!/^[0-9a-f]{64}$/.test(floor.releaseVersion))throw Error('Invalid accepted release state');}catch(error){if(error.code!=='ENOENT')throw error;}
+  if(floor&&release.sequence<=floor.sequence)throw Error('Activation sequence must exceed accepted release');
   let old;
-  try{old=JSON.parse(await fs.readFile(pointer,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}
+  try{old=JSON.parse(await fs.readFile(pointer,'utf8'));if(!old||old.schema!==1||!Number.isSafeInteger(old.sequence)||old.sequence<1)throw Error('Invalid activation state');}catch(error){if(error.code!=='ENOENT')throw error;}
   if(old&&(!Number.isSafeInteger(old.sequence)||release.sequence<=old.sequence)) throw Error('Activation sequence must increase');
   const history=old?[old,...(Array.isArray(old.history)?old.history:[])].slice(0,3).map(({schema,sequence,releaseVersion,stage})=>({schema,sequence,releaseVersion,stage})):[];
   const temp=pointer+'.'+randomUUID()+'.tmp';

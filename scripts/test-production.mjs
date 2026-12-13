@@ -251,6 +251,10 @@ test('production HTTP boundary',async()=>{
         await assert.rejects(exec(process.execPath,[script,state,keyPath],{timeout:10000}),/Invalid accepted release state|Accepted release rollback detected/);
       }
       await fs.writeFile(floorPath,JSON.stringify(floor));
+      await select(active);
+      const activate=fileURLToPath(new URL('./activate-production.mjs',import.meta.url));
+      await assert.rejects(exec(process.execPath,[activate,state,keyPath,next],{timeout:10000}),/Activation sequence must exceed accepted release/);
+      assert.deepEqual(JSON.parse(await fs.readFile(pointer,'utf8')),active);
     }finally{await fs.rm(third,{recursive:true,force:true});}
 
   }finally{
