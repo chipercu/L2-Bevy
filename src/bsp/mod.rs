@@ -16,3 +16,4 @@ pub mod csg;
 pub mod repair;
 pub mod brush;
 pub mod import;
+pub mod placement;
