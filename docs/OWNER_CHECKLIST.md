@@ -692,3 +692,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Welding regression and pipeline compilation passed: https://github.com/chipercu/L2-Bevy/actions/runs/49175358292.
 - [ ] Affine polygon transform (ce19e51): inverse transpose normals and UV gradients, reflected winding, singular rejection; CI pending.
 - [ ] Verify legacy Unreal brush composition, pivots, shear, scale and rotation against original maps; generic affine support does not establish legacy semantics.
+
+### BSP coordinate composition
+- [x] Affine UV and reflection regression passed: https://github.com/chipercu/L2-Bevy/actions/runs/49175759291.
+- [ ] Verify affine composition, terrain-compatible axes and explicit pivot tests.
+- [ ] Legacy MainScale/PostScale, shear and rotation order remain unverified; explicit pivot convention is not a verified UNR decoder.
