@@ -702,3 +702,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Composition and pivot tests passed: https://github.com/chipercu/L2-Bevy/actions/runs/49175872668.
 - [ ] Candidate UE rotator and explicit scale tests (23a3055).
 - [ ] Explicit shear tests; legacy SheerAxis mapping, rate quantization and MainScale/PostScale composition remain unverified. Do not automatically apply candidate transforms to original brushes.
+
+### Editable brush domain model
+- [x] Rotator/scale/shear primitive tests passed: https://github.com/chipercu/L2-Bevy/actions/runs/49176012087.
+- [ ] Brush domain model (99e3ce4, 7a15297): explicit resolved operation and transform, provenance validation; CI and dedicated tests pending.
+- [ ] JSON importer not yet implemented. Preserve raw properties and schema version; no new dependencies without agreement. Legacy CSG order and transforms remain unverified.
