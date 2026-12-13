@@ -46,3 +46,49 @@ test('pack installation, warm cache, corruption fallback and lazy streaming',asy
  await lazy.read(assets[0].path);
  assert.equal(requests.length,1);assert.match(requests[0],/blobs/);
 });
+
+test('partial release update reuses unchanged packs and preserves old snapshot',async()=>{
+ const directory=memoryDirectory(),payloads=new Map(),requests=[];
+ async function release(values){
+  const blobs=values.map(v=>Uint8Array.of(v));
+  const assets=await Promise.all(blobs.map(async(b,i)=>({path:'asset'+i,bytes:b.length,sha256:await sha256(b)})));
+  const contentVersion=await sha256(new TextEncoder().encode(JSON.stringify(assets)));
+  const snapshot=await validateManifest({schema:1,assets,contentVersion});
+  const packs=[];
+  for(let i=0;i<blobs.length;i+=2){
+   const bytes=await encodePack(blobs.slice(i,i+2));
+   const sha=await sha256(bytes);
+   payloads.set(sha+'.l2pack',bytes);
+   packs.push({sha256:sha,bytes:bytes.length,blobs:assets.slice(i,i+2).map(a=>a.sha256).sort()});
+  }
+  for(let i=0;i<assets.length;i++)payloads.set(assets[i].sha256,blobs[i]);
+  const fetcher=async url=>{
+   requests.push(url);
+   const bytes=payloads.get(url.split('/').pop());
+   return bytes?new Response(bytes):new Response(null,{status:404});
+  };
+  const cache=new AssetCache(snapshot,directory,fetcher);
+  cache.packReader=new PackReader({packs},fetcher);
+  return {cache,assets,packs};
+ }
+ async function install(r){
+  for(const a of r.assets)await r.cache.installOne(a.path);
+  await r.cache.finishInstallation();
+ }
+ const old=await release([1,2,3,4]);
+ await install(old);
+ assert.equal(requests.length,2);
+ requests.length=0;
+ const next=await release([1,2,3,5]);
+ assert.equal(old.packs[0].sha256,next.packs[0].sha256);
+ assert.notEqual(old.packs[1].sha256,next.packs[1].sha256);
+ await install(next);
+ assert.equal(requests.length,1);
+ assert.ok(requests[0].endsWith(next.packs[1].sha256+'.l2pack'));
+ assert.equal(next.cache.stats.networkBytes,next.packs[1].bytes);
+ requests.length=0;
+ assert.deepEqual(new Uint8Array(await old.cache.read('asset3')),Uint8Array.of(4));
+ assert.deepEqual(new Uint8Array(await next.cache.read('asset3')),Uint8Array.of(5));
+ assert.equal(requests.length,0);
+ assert.ok(directory.files.has(old.assets[3].sha256));
+});
