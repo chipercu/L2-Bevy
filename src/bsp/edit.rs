@@ -186,3 +186,28 @@ pub mod native{
  }
  }
 }
+
+ /// Worker-side construction from immutable BSP1 bytes and explicit resolved placements.
+ /// Does not build editor previews or require Bevy.
+pub fn rebuild_imported(bytes:&[u8],placements:&[Placement],operations:Vec<(i32,super::csg::Operation)>,origin:[f64;3],epsilon:f64,budget:usize,repair_budget:usize)->Result<RebuiltMeshes,&'static str>{
+ if !epsilon.is_finite()||epsilon<=0.||budget==0{return Err("invalid rebuild limits");}
+ let brushes=super::import::decode_geometry(bytes)?;
+ let axes=Affine::ue_to_local(origin).ok_or("invalid origin")?;
+ let mut map=std::collections::BTreeMap::new();
+ for p in placements{if map.insert(p.source_ref,&p.world).is_some(){return Err("duplicate placement");}}
+ let mut ops=std::collections::BTreeMap::new();
+ for (id,op) in operations{if ops.insert(id,op).is_some(){return Err("duplicate operation");}}
+ let mut entries=Vec::new();
+ for b in &brushes{
+ let transform=map.remove(&b.source_ref).ok_or("missing placement")?.then(&axes).ok_or("invalid transform")?;
+ let operation=ops.remove(&b.source_ref).ok_or("missing operation")?;
+ entries.push((transform,operation));
+ }
+ if !map.is_empty()||!ops.is_empty(){return Err("unused placement or operation");}
+ RebuildSnapshot{brushes:brushes.into(),entries,epsilon,budget}.execute_meshes(repair_budget)
+}
+#[cfg(test)]
+#[test]
+fn imported_worker_rejects_bad_request(){
+ assert!(rebuild_imported(b"BSP1",&[],vec![],[0.;3],1e-8,100,100).is_err());
+}
