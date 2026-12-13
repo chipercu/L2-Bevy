@@ -46,6 +46,23 @@ export class AssetCache {
     }
     return [...unique.values()];
   }
+  async installationEstimate() {
+    const plan = this.installationPlan();
+    let missingBytes = 0;
+    for (const record of plan) {
+      try {
+        const file = await (await this.directory.getFileHandle(record.sha256)).getFile();
+        if (file.size !== record.bytes) missingBytes += record.bytes;
+      } catch { missingBytes += record.bytes; }
+    }
+    let availableBytes = null;
+    try {
+      const {usage, quota} = await navigator.storage.estimate();
+      if (Number.isFinite(usage) && Number.isFinite(quota))
+        availableBytes = Math.max(0, quota-usage);
+    } catch {}
+    return {missingBytes, availableBytes};
+  }
   async installOne(path) {
     if (!this.directory) throw Error('OPFS unavailable');
     const record = this.snapshot.index.get(path);
