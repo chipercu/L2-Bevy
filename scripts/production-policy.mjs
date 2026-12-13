@@ -19,6 +19,7 @@ export function productionPath(url){
     const parts=name.split('/');
     return parts[3]===parts[4].slice(0,2)?name:null;
   }
+  if(/^assets\/distribution\/packs\/[0-9a-f]{64}\.l2pack$/.test(name)) return name;
   if(/^assets\/distribution\/releases\/[0-9a-f]{64}\/(?:l2_bevy\.js|l2_bevy_bg\.wasm|snippets\/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:js|mjs))$/.test(name)) return name;
   return null;
 }

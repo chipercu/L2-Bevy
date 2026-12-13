@@ -1,3 +1,5 @@
+import {validatePackIndex} from '../web/l2pack-index.mjs';
+import {decodePack} from '../web/l2pack.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -22,6 +24,7 @@ validateReleaseFreshness(release);
 if(release.schema!==2) throw Error('Expected schema 2');
 const snapshot=await validateManifest(release.manifest);
 await validateRelease(release,snapshot.version);
+const transport=release.transport===undefined?null:validatePackIndex(release.transport,snapshot);
 await fs.mkdir(dest); // refuse existing directory; never replace live deployment
 async function put(name,bytes){
   if(productionPath('/'+name)!==name) throw Error('Forbidden production file: '+name);
@@ -50,6 +53,12 @@ try{
     if(seen.has(record.sha256)) continue;
     await verified('assets/distribution/blobs/'+record.sha256.slice(0,2)+'/'+record.sha256,record);
     seen.add(record.sha256);
+  }
+  for(const pack of transport?.packs??[]){
+    const name='assets/distribution/packs/'+pack.sha256+'.l2pack';
+    await verified(name,pack);
+    const decoded=await decodePack(await fs.readFile(path.join(dest,name)),pack.sha256);
+    if(JSON.stringify([...decoded.keys()])!==JSON.stringify(pack.blobs))throw Error('Pack membership mismatch');
   }
   for(const record of release.files) await verified('assets/distribution/releases/'+release.releaseVersion+'/'+record.name,record);
   await put('assets/distribution/release.signed.json',Buffer.from(JSON.stringify(envelope)));

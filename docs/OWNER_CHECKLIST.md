@@ -538,3 +538,5 @@ L2PACK codec CI 49160307212, asset CI 49160307083, Docker CI 49160307096: succes
 L2PACK compiler CI 49160459382 success. Добавлена модель benchmark (cold-full, cold-launcher, warm-full, half-cached, sparse-streaming), проверка покрытия и размеров индекса, тест синтетического трафика. CI ожидается. Это модель целых пакетов, не замер сети/памяти; реальные подготовленные ресурсы ещё не измерены. Индекс неподписанный, только offline.
 
 CI 49160569448 и 49160569449 success. Добавлен независимый валидатор transport index, проверка полного покрытия manifest, уникальности, размеров, порядка и тест Ed25519 envelope. CI ожидается. Publisher, production verifier и client-release пока не подключены; валидатор сам подпись не проверяет.
+
+CI 49160820019/49160819970/49160819990 success. Добавлена опциональная проверка transport при staging/activation, allowlist packs, сверка фактического состава с подписанным индексом, Docker imports. Старые descriptor без transport допустимы. Publisher и браузер ещё не подключены; CI ожидается, доставка пакетов отдельно не проверена.
