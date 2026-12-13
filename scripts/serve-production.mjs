@@ -28,8 +28,9 @@ async function acceptFloor(candidate){
   await fs.mkdir(lock);
   try{
     let floor;
-    try{floor=JSON.parse(await fs.readFile(floorPath,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}
-    if(floor&&(floor.schema!==1||!Number.isSafeInteger(floor.sequence)||floor.sequence<1||!/^[0-9a-f]{64}$/.test(floor.releaseVersion)))throw Error('Invalid accepted release state');
+    let exists=true;
+    try{floor=JSON.parse(await fs.readFile(floorPath,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;exists=false;}
+    if(exists&&(!floor||floor.schema!==1||!Number.isSafeInteger(floor.sequence)||floor.sequence<1||!/^[0-9a-f]{64}$/.test(floor.releaseVersion)))throw Error('Invalid accepted release state');
     if(floor&&(candidate.sequence<floor.sequence||(candidate.sequence===floor.sequence&&candidate.releaseVersion!==floor.releaseVersion)))throw Error('Accepted release rollback detected');
     const latest=await readActive();
     if(latest.sequence!==candidate.sequence||latest.releaseVersion!==candidate.releaseVersion||await fs.realpath(latest.stage)!==candidate.root)throw Error('Activation changed during verification');

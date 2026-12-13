@@ -231,6 +231,20 @@ test('production HTTP boundary',async()=>{
       await select(active);
       await new Promise(resolve=>setTimeout(resolve,1200));
       assert.equal((await fetch(restarted,{method:'HEAD'})).headers.get('x-l2-release-sequence'),'3');
+      const floorPath=path.join(state,'accepted.json');
+      const floor={schema:1,sequence:3,releaseVersion:thirdVersion};
+      assert.deepEqual(JSON.parse(await fs.readFile(floorPath,'utf8')),floor);
+      const stopped=once(child,'exit');
+      child.kill();
+      await stopped;
+      await assert.rejects(exec(process.execPath,[script,state,keyPath]),/Accepted release rollback detected/);
+      assert.deepEqual(JSON.parse(await fs.readFile(floorPath,'utf8')),floor);
+      await select({...active,sequence:3,releaseVersion:thirdVersion,stage:await fs.realpath(third)});
+      for(const invalid of [null,{...floor,sequence:0},{...floor,releaseVersion:'00'.repeat(32)}]){
+        await fs.writeFile(floorPath,JSON.stringify(invalid));
+        await assert.rejects(exec(process.execPath,[script,state,keyPath]),/Invalid accepted release state|Accepted release rollback detected/);
+      }
+      await fs.writeFile(floorPath,JSON.stringify(floor));
     }finally{await fs.rm(third,{recursive:true,force:true});}
 
   }finally{
