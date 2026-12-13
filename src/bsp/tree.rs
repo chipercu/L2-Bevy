@@ -25,3 +25,40 @@ impl Node {
         std::mem::swap(&mut self.front,&mut self.back);
     }
 }
+
+impl Node {
+    /// Keep polygons outside an oriented solid. Back leaves represent interior.
+    /// Requires a valid closed, outward-oriented solid tree.
+    pub fn clip_polygons(&self, polygons: Vec<Polygon>, epsilon:f64, budget:&mut usize) -> Result<Vec<Polygon>, &'static str> {
+        self.clip_at(polygons,epsilon,budget,128)
+    }
+    fn clip_at(&self, polygons:Vec<Polygon>, epsilon:f64,budget:&mut usize,depth:usize)->Result<Vec<Polygon>, &'static str>{
+        if polygons.is_empty(){return Ok(polygons);}
+        if depth==0 || *budget<polygons.len(){return Err("BSP clipping budget exceeded");}
+        *budget-=polygons.len();
+        let(mut front,mut back)=(Vec::new(),Vec::new());
+        for p in polygons {
+            match p.split(&self.plane,epsilon).ok_or("invalid clipping polygon")? {
+                PolygonSplit::Front=>front.push(p),
+                PolygonSplit::Back=>back.push(p),
+                PolygonSplit::Coplanar=>{
+                    let n=self.plane.normal();
+                    let dot=(0..3).map(|i|n[i]*p.surface.normal[i]).sum::<f64>();
+                    if !dot.is_finite() || dot==0.0{return Err("invalid coplanar normal");}
+                    if dot>0.0{front.push(p);}else{back.push(p);}
+                }
+                PolygonSplit::Spanning{front:f,back:b}=>{front.push(f);back.push(b);}
+            }
+        }
+        if let Some(n)=&self.front{front=n.clip_at(front,epsilon,budget,depth-1)?;}
+        if let Some(n)=&self.back{front.extend(n.clip_at(back,epsilon,budget,depth-1)?);}
+        Ok(front)
+    }
+    /// Return all boundary fragments, preserving their source attributes.
+    pub fn into_polygons(self)->Vec<Polygon>{
+        let mut out=self.coplanar;
+        if let Some(n)=self.front{out.extend(n.into_polygons());}
+        if let Some(n)=self.back{out.extend(n.into_polygons());}
+        out
+    }
+}
