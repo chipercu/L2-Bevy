@@ -619,3 +619,11 @@ Route policy CI 49166691121 passed. Gateway HTTP hardening (f46cb33): error resp
 HTTPS gateway integration (a9eea0e): Docker proxy test checks 404/409/400/405 and no-store, Allow header, Range ignored with full 200 and matching pack SHA-256. CI pending. curl -k is fixture-only TLS bypass; public certificate validation and actual partial delivery remain open.
 
 Consolidated desktop M1.SEC acceptance gates in [M1.SEC_ACCEPTANCE.md](M1.SEC_ACCEPTANCE.md) (1898a4f). Docker HTTPS CI 49166823849 in progress at review. Independent M1.5 preparation allowed without marking M1.SEC accepted; owner checks remain open.
+
+## M1.5 BSP experimental extraction
+- [ ] Run node legacy/bsp-inspect.mjs against original 17_22.unr from tools/l2-world-extractor; compare with recorded research counts in M1.5_BSP_AUDIT.md. Do not treat previous research as integration acceptance.
+- [ ] Add and run synthetic malformed-input and valid polygon/link fixtures.
+- [ ] Verify short Model links against original map; offset 55 is experimental and limited to 123/37, size 72.
+- [ ] Verify 17_23 separately; unsupported version must fail explicitly.
+- [ ] Preserve Level order, raw CSG tags and transform fields before CSG reconstruction.
+Commits: 840503e (polygon decoder), fbec62d (CLI), f5583b5 (short Model resolver). No original assets or dependencies changed. Full Brush resolver, UI and Rust CSG pending.
