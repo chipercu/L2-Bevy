@@ -18,3 +18,6 @@ This is a design target, not an implemented or accepted feature.
 
 ## Workspace shell v1
 Implemented fixed CSS grid overlay in web/editor.mjs: outliner, inspector, bottom content/performance tabs, top status, transparent center. Existing command and export bridge retained. Outliner and asset paths are static reference placeholders; no selection or asset registry yet. Canvas still renders full window behind panels; true viewport sizing, adjustable docking and persisted layout remain pending. Verify browser input, F2, tabs and benchmark export locally.
+
+## Scene Viewport
+The web window targets #scene-canvas inside the center grid cell. Winit owns backing resolution. F2 keeps the same canvas mounted. Resize using the three separators or arrow keys with a separator focused. Toolbar toggles collapse the panels. The browser stores panel sizes locally under l2-editor-layout-v1. Narrow windows temporarily suppress panels to keep room for the scene. See [owner checks](OWNER_CHECKLIST.md).

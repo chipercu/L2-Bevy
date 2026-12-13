@@ -90,6 +90,7 @@ fn main() {
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "l2-bevy M1.3 patches".into(),
+                    canvas: Some("#scene-canvas".into()),
                     fit_canvas_to_parent: true,
                     prevent_default_event_handling: true,
                     ..default()

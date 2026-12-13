@@ -1,3 +1,5 @@
+import { mountViewport } from "./layout.mjs";
+
 export function mountEditor() {
   const root = document.createElement("aside");
   root.id = "l2-editor";
@@ -45,17 +47,29 @@ export function mountEditor() {
   chooseBottom("performance");
   const style = document.createElement("style");
   style.textContent = `
-    #l2-editor{position:fixed;inset:0;display:grid;grid-template-columns: minmax(130px,16vw) minmax(0,1fr) minmax(220px,23vw);grid-template-rows:40px minmax(0,1fr) minmax(150px,27vh);gap:2px;pointer-events:none;z-index:1000;color:#e5eaf2;font:13px/1.5 system-ui}
+    #l2-editor{position:fixed;inset:0;display:grid;grid-template-columns:var(--left) var(--left-gap) minmax(0,1fr) var(--right-gap) var(--right);grid-template-rows:44px minmax(0,1fr) var(--bottom-gap) var(--bottom);z-index:1000;color:#e5eaf2;font:13px/1.5 system-ui}
     #l2-editor > *{pointer-events:auto;background:#24272c;border:1px solid #42464d;min-height:0;overflow:auto}
     #l2-editor > header{grid-column:1/-1;grid-row:1}
     #l2-editor .outliner{grid-column:1;grid-row:2;padding:8px}
-    #l2-editor .inspector{grid-column:3;grid-row:2}
-    #l2-editor .editor-bottom{grid-column:1/-1;grid-row:3}
+    #l2-editor .inspector{grid-column:5;grid-row:2}
+    #l2-editor .editor-bottom{grid-column:1/-1;grid-row:4}
     #l2-editor details{padding-left:12px} #l2-editor details span{padding-left:12px}
     #l2-editor .inspector > h3{padding:0 12px}
     #l2-editor .editor-bottom section[data-panel="performance"]:not([hidden]){display:grid;grid-template-columns:minmax(160px,1fr) minmax(200px,2fr);gap:6px 16px;align-items:center}
     #l2-editor .editor-bottom pre{margin:0}
-    @media(max-width:700px){#l2-editor{grid-template-columns:0 minmax(0,1fr) minmax(150px,45vw);grid-template-rows:40px minmax(0,1fr) minmax(120px,32vh)}#l2-editor .outliner{display:none}}
+    #l2-editor #scene{grid-area:2/3;min-width:0;overflow:hidden;border:none;background:#10141c}
+    #scene #scene-canvas{display:block;width:100%;height:100%;outline:0}
+    #l2-editor.game{display:block}
+    #l2-editor.game > :not(#scene){display:none}
+    #l2-editor.game #scene{width:100%;height:100%}
+    #l2-editor .grip{cursor:col-resize;touch-action:none;border:none;background:#14181e;user-select:none}
+    #l2-editor .grip:hover,#l2-editor .grip:focus{background:#70a9d8}
+    #l2-editor .left{grid-area:2/2} #l2-editor .right{grid-area:2/4}
+    #l2-editor .bottom{grid-row:3;grid-column:1/-1;cursor:row-resize}
+    #l2-editor > header{padding:4px 10px;gap:6px;white-space:nowrap;justify-content:start}
+    #l2-editor header span:last-child{margin-left:auto;color:#a6e2bb}
+    #l2-editor button[aria-expanded=true]{border-color:#70a9d8}
+    @media(max-width:900px){#l2-editor header span,#l2-editor header strong{display:none}}
     #l2-editor header,#l2-editor nav,#l2-editor section{padding:10px 12px}
     #l2-editor header{display:flex;justify-content:space-between;align-items:center;background:#252e3b}
     #l2-editor nav,.buttons{display:flex;gap:6px;flex-wrap:wrap}
@@ -65,7 +79,7 @@ export function mountEditor() {
     #l2-editor h3{font-size:13px;margin:12px 0 6px}
     #l2-editor .metrics{display:flex;justify-content:space-between;align-items:center}
     #fps{font-size:24px;color:#a6e2bb}
-    #l2-editor canvas{width:100%;height:70px;background:#111720}
+    #l2-editor #frame-chart{width:100%;height:70px;background:#111720}
     #l2-editor progress{width:100%;accent-color:#70a9d8}
     #l2-editor pre{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.5 monospace}
     #editor-open{position:fixed;right:12px;top:12px;z-index:1000}
@@ -77,13 +91,7 @@ export function mountEditor() {
   open.id = "editor-open"; open.textContent = "Editor"; open.hidden = true;
   document.body.append(open);
   const get = id => root.querySelector("#" + id);
-  const toggle = () => { root.hidden = !root.hidden; open.hidden = !root.hidden; };
-  get("editor-hide").onclick = toggle; open.onclick = toggle;
-  window.addEventListener("keydown", e => { if(e.code === "F2" && !e.repeat){e.preventDefault();toggle();} });
-  root.addEventListener("pointerdown", e => e.stopPropagation());
-  root.addEventListener("pointerup", e => e.stopPropagation());
-  root.addEventListener("wheel", e => e.stopPropagation());
-  root.addEventListener("contextmenu", e => e.preventDefault());
+  mountViewport(root, header, open);
   const tabs = [...root.querySelectorAll("[data-tab]")];
   const select = name => {
     for(const t of tabs) t.setAttribute("aria-selected", String(t.dataset.tab === name));
@@ -93,7 +101,7 @@ export function mountEditor() {
   globalThis.l2EditorCommands = [];
   for(const b of root.querySelectorAll("[data-command]")) b.onclick = () => {
     if(globalThis.l2EditorCommands.length < 8) globalThis.l2EditorCommands.push(b.dataset.command);
-    b.blur();
+    get("scene-canvas").focus();
   };
   const results = {overview:null,seam:null};
   for(const kind of Object.keys(results)) {
@@ -116,7 +124,7 @@ export function mountEditor() {
       try {localStorage.setItem("l2-editor-bench-v2-"+channel,JSON.stringify(results[channel]));} catch {}
       refresh(); return;
     }
-    if(root.hidden) return;
+    if(!open.hidden) return;
     if(channel === "status") {
       get("bench-status").textContent=value.replace(/\[[#-]+\]\s*/,"");
       get("bench-progress").value=Number(value.match(/(\d+)%/)?.[1]||0);
