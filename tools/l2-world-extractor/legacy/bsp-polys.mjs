@@ -14,10 +14,11 @@ export function decodePolys(pkg, exp) {
     for(let i=1;more;i++) {
       if(i>4) throw new Error("Invalid compact index");
       const b=byte();
-      if(i===4 && b>15) throw new Error("Compact overflow");
+      if(i===4 && b>16) throw new Error("Compact overflow");
       v+=(b&(i===4?31:127))*2**(6+7*(i-1));
       more=i<4 && (b&128);
     }
+    if(v>2147483647 && !(first&128 && v===2147483648)) throw new Error("Compact overflow");
     return first&128 ? -v : v;
   }
   const vec=()=>[float(),float(),float()];
