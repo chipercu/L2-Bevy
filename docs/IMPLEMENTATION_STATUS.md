@@ -25,3 +25,5 @@ Coordinate orientation patch implemented; legacy LH camera is evidence for UE(X,
 
 ## M1.3 foundation
 Added streaming.rs registry and terrain/patch.rs lossless partition. No viewer integration yet: runtime still renders reference regions. Patch size candidate 64 cells, partial edge patches preserve source grid. Registry budgets are admission checks, not measured GPU memory; scheduler, retry, per-frame spawn enforcement and actual I/O remain pending. Tests added but not executed here. Owner authorized starting before mobile acceptance.
+
+Owner reports successful L2 - Test after IDE autoformat integration. Detailed console output not supplied. M1.3 foundation local test gate passed; viewer integration, EdgeTurn and mobile acceptance remain open.
