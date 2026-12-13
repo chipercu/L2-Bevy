@@ -53,6 +53,7 @@
         const installed = await launchInstaller(release);
         globalThis.l2AssetManager = installed.manager;
         engine = installed.engine;
+        if (release) engineUrl=release.engineUrl;
         installAssetFetch(globalThis.l2AssetManager);
       } else if (new URLSearchParams(location.search).get("asset-cache") === "1") {
         try {
@@ -70,11 +71,9 @@
       startupMark("editor_mounted");
       startupMark("wasm_init_start");
       if (engine) {
-        const url = URL.createObjectURL(new Blob([engine.js],{type:"text/javascript"}));
-        try {
-          const {default:init} = await import(url);
-          await init({module_or_path:engine.wasm});
-        } finally { URL.revokeObjectURL(url); }
+        // Keep a hierarchical module URL for wasm-bindgen relative imports.
+        const {default:init} = await import(engineUrl);
+        await init({module_or_path:engine.wasm});
         engine = null;
       } else {
         const {default:init} = await import(engineUrl);
