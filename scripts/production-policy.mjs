@@ -1,5 +1,5 @@
 // Production serves only staged files, never the development roots.
-const bootstrapFiles=new Set([
+export const productionBootstrapFiles=Object.freeze([
   'index.html','bootstrap.mjs','release-trust.mjs','startup-policy.mjs',
   'release-module-integrity.mjs','release-integrity-probe.mjs',
   'release-signature.mjs','release-freshness.mjs','client-release.mjs',
@@ -8,6 +8,7 @@ const bootstrapFiles=new Set([
   'asset-cache.mjs','asset-worker.mjs','asset-session.mjs',
   'asset-scheduler.mjs','http-transfer.mjs','startup.mjs'
 ]);
+const bootstrapFiles=new Set(productionBootstrapFiles);
 export function productionPath(url){
   const decoded=decodeURIComponent(url.split('?')[0]);
   if(decoded==='/') return 'index.html';
