@@ -1,4 +1,4 @@
-﻿param([ValidateSet('web-dev','release')][string]$Profile = 'release', [switch]$TerrainLow)
+﻿param([ValidateSet('web-dev','release')][string]$Profile = 'release', [switch]$TerrainLow, [switch]$OptimizeWasm)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $env:RUSTFLAGS = '--cfg getrandom_backend="wasm_js"'
@@ -19,7 +19,12 @@ $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
 $wasm = Join-Path $target "wasm32-unknown-unknown/$Profile/l2-bevy.wasm"
 if (!(Test-Path $wasm -PathType Leaf)) { throw "Missing $wasm" }
 $hash = (Get-FileHash $wasm -Algorithm SHA256).Hash
-$stamp = "$Profile|$required|$hash"
+$optimizer = ''
+if ($OptimizeWasm) {
+    $optimizer = (& wasm-opt --version)
+    if ($LASTEXITCODE -ne 0) { throw 'wasm-opt unavailable' }
+}
+$stamp = "$Profile|$required|$hash|$OptimizeWasm|$optimizer"
 $stampPath = 'web/pkg/.l2-build-stamp'
 if ((Test-Path $stampPath) -and (Test-Path 'web/pkg/l2_bevy.js') -and (Test-Path 'web/pkg/l2_bevy_bg.wasm') -and ((Get-Content $stampPath -Raw).Trim() -eq $stamp)) {
     Write-Host 'WASM unchanged; skipping wasm-bindgen'
@@ -32,6 +37,14 @@ Remove-Item $stampPath -ErrorAction SilentlyContinue
 $bindTimer = [Diagnostics.Stopwatch]::StartNew()
 wasm-bindgen --out-dir web/pkg --out-name l2_bevy --target web $wasm
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($OptimizeWasm) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $before = (Get-Item web/pkg/l2_bevy_bg.wasm).Length
+    wasm-opt -O2 web/pkg/l2_bevy_bg.wasm -o web/pkg/l2_bevy_bg.optimized.wasm
+    if ($LASTEXITCODE -ne 0) { throw 'wasm-opt failed' }
+    Move-Item -Force web/pkg/l2_bevy_bg.optimized.wasm web/pkg/l2_bevy_bg.wasm
+    Write-Host ("wasm-opt: {0:N2} s, {1:N2} -> {2:N2} MiB" -f $timer.Elapsed.TotalSeconds, ($before / 1MB), ((Get-Item web/pkg/l2_bevy_bg.wasm).Length / 1MB))
+}
 Set-Content -Path $stampPath -Value $stamp -Encoding ASCII
 Write-Host ("wasm-bindgen: {0:N2} s" -f $bindTimer.Elapsed.TotalSeconds)
 Write-Host ("WASM: {0:N2} MiB" -f ((Get-Item web/pkg/l2_bevy_bg.wasm).Length / 1MB))
