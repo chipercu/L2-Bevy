@@ -657,3 +657,10 @@ Commits f403db4, b751ed3. Surface metadata is copied unchanged in source space; 
 - [ ] Verify legacy transform composition, texture dimensions/pan and collision flags against source maps.
 - [ ] Integrate CPU mesh with Bevy and streaming; no renderer acceptance yet.
 Commits: fab2490, a9a08d1, 5a6c736, fea5b7a, 66ee941, d5b3e7c, 9c4692f, 1faadc9. Foundations only; Rust compilation not verified.
+
+### Experimental CSG boolean operations
+- [x] Standalone Rust core CI before inversion and clipping: https://github.com/chipercu/L2-Bevy/actions/runs/49174491535.
+- [ ] Verify signed volume regression cases for union, subtract and intersect (f1b6625).
+- [ ] Add nested solids, manifold topology, orientation, material provenance and budget tests.
+- [ ] Verify real UNR brush transforms and CSG order; do not treat synthetic volume tests as real-map acceptance.
+Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Boolean input assumes closed outward-oriented solids; topology validation and T-junction repair pending.
