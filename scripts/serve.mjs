@@ -1,7 +1,10 @@
 import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createGzip } from 'node:zlib';
+import { createGzip, createBrotliCompress, constants } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
+import { createHash } from 'node:crypto';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 process.title = 'l2-bevy-server';
@@ -60,6 +63,35 @@ const isolationHeaders = {
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
 
+// Cache only in this server process; a restart or changed source invalidates it.
+const compressed = new Map();
+const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'l2-wasm-'));
+process.on('exit', () => { try { fs.rmSync(cacheDir, { recursive: true, force: true }); } catch {} });
+function accepted(header, name) {
+  return String(header || '').split(',').some(part => {
+    const [encoding, ...params] = part.trim().toLowerCase().split(';');
+    const q = params.map(p => p.trim()).find(p => p.startsWith('q='));
+    return encoding === name && (!q || Number(q.slice(2)) > 0);
+  });
+}
+async function packed(file, stat, encoding) {
+  const key = JSON.stringify([file, stat.size, stat.mtimeMs, stat.ctimeMs, encoding]);
+  if (!compressed.has(key)) {
+    const dest = path.join(cacheDir, createHash('sha256').update(key).digest('hex'));
+    const job = (async () => {
+      const codec = encoding === 'br'
+        ? createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 4 } })
+        : createGzip({ level: 1 });
+      await pipeline(fs.createReadStream(file), codec, fs.createWriteStream(dest));
+      const after = await fs.promises.stat(file);
+      if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) throw Error('WASM changed during compression');
+      return { file: dest, size: (await fs.promises.stat(dest)).size };
+    })();
+    compressed.set(key, job);
+    job.catch(() => { compressed.delete(key); fs.rm(dest, { force: true }, () => {}); });
+  }
+  return compressed.get(key);
+}
 function send(req, res) {
   if (req.method === 'GET' && (req.url === '/favicon.ico' || req.url === '/favicon.png')) {
     res.writeHead(204);
@@ -72,35 +104,35 @@ function send(req, res) {
     res.end();
     return;
   }
-  fs.stat(file, (err, stat) => {
+  fs.stat(file, async (err, stat) => {
     if (err || !stat.isFile()) {
       res.writeHead(404);
       res.end(req.method === 'HEAD' ? undefined : 'not found');
       return;
     }
     const type = types[path.extname(file).toLowerCase()] || 'application/octet-stream';
-    const compress = path.extname(file) === '.wasm' && (req.headers['accept-encoding'] || '').split(',').some(v => v.trim().toLowerCase() === 'gzip');
+    const wasm = path.extname(file) === '.wasm';
+    const header = req.headers['accept-encoding'];
+    let encoding = wasm && accepted(header, 'br') ? 'br' : wasm && accepted(header, 'gzip') ? 'gzip' : null;
+    let payload = { file, size: stat.size };
+    if (encoding) {
+      try { payload = await packed(file, stat, encoding); }
+      catch (e) { console.warn('[l2-bevy] compression fallback:', e.message); encoding = null; }
+    }
+    if (res.destroyed) return;
     res.writeHead(200, {
       'Content-Type': type,
-      ...(compress ? {'Content-Encoding': 'gzip'} : {'Content-Length': stat.size}),
-      ...(path.extname(file) === '.wasm' ? {'Vary': 'Accept-Encoding'} : {}),
+      'Content-Length': payload.size,
+      ...(encoding ? {'Content-Encoding': encoding} : {}),
+      ...(wasm ? {'Vary': 'Accept-Encoding'} : {}),
       'Cache-Control': 'no-cache',
       ...isolationHeaders,
     });
-    if (req.method === 'HEAD') {
-      res.end();
-      return;
-    }
-    const stream = fs.createReadStream(file);
-    stream.on('error', () => {
-      res.destroy();
-    });
-    if (compress) {
-      const gzip = createGzip({ level: 1 });
-      gzip.on('error', () => res.destroy());
-      res.on('close', () => { stream.destroy(); gzip.destroy(); });
-      stream.pipe(gzip).pipe(res);
-    } else stream.pipe(res);
+    if (req.method === 'HEAD') { res.end(); return; }
+    const stream = fs.createReadStream(payload.file);
+    stream.on('error', () => res.destroy());
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
   });
 }
 
