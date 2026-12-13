@@ -781,3 +781,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 ### Brush selection and inspector core
 - [x] Independent preview synthetic CI: https://github.com/chipercu/L2-Bevy/actions/runs/49179731312.
 - [ ] AABB ray selection and inspector statistics (19539a4), regression pending. Nearest bounds only; triangle picking, viewport input and UI pending.
+
+### Triangle picking
+- [x] AABB selection CI: https://github.com/chipercu/L2-Bevy/actions/runs/49179861580.
+- [ ] Two-sided triangle picking (90a6ec2), AABB broad phase, nearest surface, explicit triangle budget; synthetic tests pending.
+- [ ] Viewport mouse input, acceleration structure and real map acceptance pending.
