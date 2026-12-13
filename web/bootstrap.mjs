@@ -1,3 +1,4 @@
+import {installModuleIntegrity,requireModuleIntegritySupport} from './release-module-integrity.mjs';
 import {releaseTrustKey} from './release-trust.mjs';
 import { openRelease } from "./client-release.mjs";
 import { launchInstaller } from "./client-launcher.mjs";
@@ -40,6 +41,10 @@ try {
   startupMark("wasm_init_start");
   if (engine) {
     // Keep a hierarchical module URL for wasm-bindgen relative imports.
+    if(releaseTrustKey!==null){
+      await requireModuleIntegritySupport();
+      installModuleIntegrity(releaseFiles,engineUrl);
+    }
     let init;
     try {({default:init}=await import(engineUrl));}
     catch(error){
