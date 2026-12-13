@@ -66,19 +66,34 @@ impl Editor{
  /// Explicit operations keyed by source reference; never infer legacy CSG enums.
  /// Returns derived local-space geometry without changing editor state.
  pub fn rebuild(&self,operations:Vec<(i32,super::csg::Operation)>,budget:usize)->Result<Vec<super::polygon::Polygon>, &'static str>{
+ self.snapshot(operations,budget)?.execute()
+ }
+ pub fn snapshot(&self,operations:Vec<(i32,super::csg::Operation)>,budget:usize)->Result<RebuildSnapshot,&'static str>{
+ if budget==0{return Err("invalid rebuild budget");}
  let mut ops=std::collections::BTreeMap::new();
  for (id,op) in operations{if ops.insert(id,op).is_some(){return Err("duplicate operation");}}
  let axes=Affine::ue_to_local(self.origin).ok_or("invalid origin")?;
- let mut transforms=Vec::new();
- let mut resolved_ops=Vec::new();
+ let mut entries=Vec::new();
+ let mut remaining=budget;
  for b in &self.brushes{
  let p=self.placements.iter().find(|p|p.source_ref==b.source_ref).ok_or("missing placement")?;
- transforms.push(p.world.then(&axes).ok_or("invalid transform")?);
- resolved_ops.push(ops.remove(&b.source_ref).ok_or("missing operation")?);
+ let transform=p.world.then(&axes).ok_or("invalid transform")?;
+ let operation=ops.remove(&b.source_ref).ok_or("missing operation")?;
+ for polygon in &b.polygons{remaining=remaining.checked_sub(polygon.vertices.len()).ok_or("snapshot budget exceeded")?;}
+ entries.push((Brush{source_ref:b.source_ref,order_index:b.order_index,raw_operation:b.raw_operation,polygons:b.polygons.clone()},transform,operation));
  }
  if !ops.is_empty(){return Err("unused operation");}
- let sequence:Vec<_>=self.brushes.iter().zip(&transforms).zip(resolved_ops).map(|((brush,transform),operation)|super::brush::ResolvedBrush{brush,transform,operation}).collect();
- super::brush::rebuild(&sequence,self.epsilon,budget)
+ Ok(RebuildSnapshot{entries,epsilon:self.epsilon,budget})
+ }
+}
+/// Owned CPU-only input, independent of subsequent editor mutations.
+pub struct RebuildSnapshot{
+ entries:Vec<(Brush,Affine,super::csg::Operation)>,epsilon:f64,budget:usize,
+}
+impl RebuildSnapshot{
+ pub fn execute(self)->Result<Vec<super::polygon::Polygon>, &'static str>{
+ let sequence:Vec<_>=self.entries.iter().map(|(brush,transform,operation)|super::brush::ResolvedBrush{brush,transform,operation:match operation{super::csg::Operation::Union=>super::csg::Operation::Union,super::csg::Operation::Subtract=>super::csg::Operation::Subtract,super::csg::Operation::Intersect=>super::csg::Operation::Intersect}}).collect();
+ super::brush::rebuild(&sequence,self.epsilon,self.budget)
  }
 }
 #[cfg(test)]
@@ -94,7 +109,9 @@ fn edited_rebuild(){
  let mut e=Editor::new(vec![cube(1,0),cube(2,1)],vec![Placement{source_ref:1,world:Affine::scale([1.;3]).unwrap()},Placement{source_ref:2,world:Affine::scale([1.;3]).unwrap()}],[0.;3],1e-8).unwrap();
  let ops=||vec![(1,Operation::Union),(2,Operation::Subtract)];
  assert!(e.rebuild(ops(),100000).unwrap().is_empty());
+ let snapshot=e.snapshot(ops(),100000).unwrap();
  e.translate(2,[0.5,0.,0.]).unwrap();
+ assert!(snapshot.execute().unwrap().is_empty());
  let out=e.rebuild(ops(),100000).unwrap();
  assert!(!out.is_empty());
  assert!(super::mesh::prepare_solid_meshes(&out,1e-8,None,100000).is_ok());
