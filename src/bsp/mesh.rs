@@ -51,3 +51,26 @@ pub fn render_buffers(polygons:&[Polygon],epsilon:f64)->Result<std::collections:
  }
  Ok(groups)
 }
+
+#[cfg(test)]
+mod tests{
+ use super::*;
+ use super::super::polygon::Surface;
+ fn triangle(material_ref:i32)->Polygon{
+ Polygon{vertices:vec![[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],surface:Surface{brush_ref:1,polygon_index:0,material_ref,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}
+ }
+ #[test]
+ fn material_batches_and_offsets(){
+ let groups=render_buffers(&[triangle(-1),triangle(-2),triangle(-1)],1e-8).unwrap();
+ assert_eq!(groups.len(),2);
+ let g=&groups[&-1];
+ assert_eq!(g.positions.len(),8);
+ assert_eq!(g.normals.len(),8);
+ assert_eq!(g.uv.len(),8);
+ assert_eq!(g.indices.len(),18);
+ assert!(g.indices[..9].iter().all(|&i|i<4));
+ assert!(g.indices[9..].iter().all(|&i|(4..8).contains(&i)));
+ assert_eq!(g.normals[0],[0.,0.,1.]);
+ assert_eq!(g.uv[1],[1.,0.]);
+ }
+}
