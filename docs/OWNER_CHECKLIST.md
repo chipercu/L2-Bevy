@@ -669,3 +669,9 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Twelve cube boolean volume scenarios passed CI: https://github.com/chipercu/L2-Bevy/actions/runs/49174848016.
 - [ ] Verify nested solids, material provenance, budget rejection and exact closed edge tests in subsequent CI.
 - [ ] Exact edge validation (46d96cb) is opt-in and not full manifold/self-intersection validation; T-junction repair and real-map acceptance remain pending.
+
+### BSP edge repair
+- [x] Nested solids, material provenance, budget and exact edge tests passed: https://github.com/chipercu/L2-Bevy/actions/runs/49174970428.
+- [ ] Exact T-junction subdivision (2dea7ca, 8dea514): verify CI and closed CSG outputs.
+- [ ] Reconcile collinear repaired boundaries with strict convex validator and triangulation before integration.
+- [ ] Tolerance welding, self-intersection checks and real-map acceptance pending.
