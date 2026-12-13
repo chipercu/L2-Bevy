@@ -49,6 +49,39 @@ impl AssetLoader for HeightLoader {
         &["bin"]
     }
 }
+#[derive(Asset, TypePath)]
+struct PreparedChunk(reference::ReferenceMesh);
+
+#[derive(Default, TypePath)]
+struct PreparedChunkLoader;
+
+impl AssetLoader for PreparedChunkLoader {
+    type Asset = PreparedChunk;
+    type Settings = ();
+    type Error = std::io::Error;
+
+    async fn load(
+        &self,
+        reader: &mut dyn Reader,
+        _: &(),
+        _: &mut LoadContext<'_>,
+    ) -> Result<PreparedChunk, Self::Error> {
+        // The largest legal L2C1 payload is 233356 bytes.
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        l2_bevy::terrain::chunk_asset::decode(&bytes)
+            .map(PreparedChunk)
+            .ok_or_else(|| std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Invalid L2C1 chunk",
+            ))
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &["l2c"]
+    }
+}
+
 #[derive(Resource)]
 struct Pending([Handle<HeightAsset>; 2]);
 #[derive(Component)]
@@ -103,6 +136,8 @@ fn main() {
         .init_resource::<benchmark::Benchmark>()
         .init_asset::<HeightAsset>()
         .init_asset_loader::<HeightLoader>()
+        .init_asset::<PreparedChunk>()
+        .init_asset_loader::<PreparedChunkLoader>()
         .add_systems(Startup, request_heightfields)
         .add_systems(Update, setup.run_if(resource_exists::<Pending>))
         .add_systems(
