@@ -78,3 +78,7 @@ G меняет источник высоты вершины на textureLoad и�
 
 ## Приёмка владельцем — 2026-12-13
 Владелец сообщил: «прошелся по чек листу , все работает». Текущие desktop-функции M1.3 и эксперимент GPU height прошли пользовательскую проверку по его сообщению. Точная проверенная ревизия, подробные логи и численные результаты не предоставлены. Мобильная приёмка, независимый HTTP-стриминг, универсальная топология стыков и полноценный GPU CDLOD остаются открытыми.
+
+## M1.3 · Prepared chunk transport foundation
+- [ ] Run L2 - Test; new chunk_asset roundtrip/corruption test must pass for both reference regions.
+Codec only: no HTTP requests or runtime switch yet. [Codec · b15b791](https://github.com/chipercu/L2-Bevy/commit/b15b79144c8c1b082189966141f9d062d48d99ed). Local compilation not executed by this agent.
