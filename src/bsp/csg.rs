@@ -82,3 +82,24 @@ mod tests {
  }
  }
 }
+
+/// Conservative topology check for already welded input, not split CSG output.
+/// Exact matching intentionally rejects T-junctions and unwelded seams.
+pub fn validate_closed_edges(polygons:&[Polygon],epsilon:f64)->bool {
+ use std::collections::BTreeMap;
+ if polygons.is_empty(){return false;}
+ let key=|v:[f64;3]|v.map(|x|if x==0.0{0}else{x.to_bits()});
+ let mut edges=BTreeMap::<([u64;3],[u64;3]),(usize,usize)>::new();
+ for p in polygons {
+  if !p.validate_convex(epsilon){return false;}
+  for i in 0..p.vertices.len(){
+   let a=key(p.vertices[i]);let b=key(p.vertices[(i+1)%p.vertices.len()]);
+   if a==b{return false;}
+   let (k,forward)=if a<b{((a,b),true)}else{((b,a),false)};
+   let counts=edges.entry(k).or_default();
+   if forward{counts.0+=1;}else{counts.1+=1;}
+   if counts.0>1 || counts.1>1{return false;}
+  }
+ }
+ edges.values().all(|&(a,b)|a==1 && b==1)
+}
