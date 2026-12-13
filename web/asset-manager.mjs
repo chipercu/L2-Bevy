@@ -1,12 +1,11 @@
+import {readHttp} from './http-transfer.mjs';
 import { acquireStorageSession } from './asset-session.mjs';
 import { AssetCache } from './asset-cache.mjs';
 import { validateManifest } from './asset-manifest.mjs';
 export async function openAssetManager(manifest) {
   const fetcher=globalThis.fetch.bind(globalThis);
   if (!manifest) {
-    const response=await fetcher('/assets/distribution/manifest.json',{cache:'no-store'});
-    if (!response.ok) throw Error('Manifest HTTP '+response.status);
-    manifest=await response.json();
+    manifest=await readHttp('/assets/distribution/manifest.json',{fetcher,kind:'Manifest',json:true});
   }
   await validateManifest(manifest);
   const session=await acquireStorageSession();
