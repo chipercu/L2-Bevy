@@ -1,3 +1,4 @@
+import {verifySignedRelease} from './release-signature.mjs';
 import {readHttp} from './http-transfer.mjs';
 import {sha256, validateManifest, verifyBytes} from './asset-manifest.mjs';
 export async function validateRelease(value,contentVersion) {
@@ -24,8 +25,10 @@ export async function resolveRelease(contentVersion) {
   return validateRelease(await readHttp('/assets/distribution/release.json',{kind:'Release',json:true}),contentVersion);
 }
 
-export async function openRelease({includePrevious=false,fetcher=globalThis.fetch.bind(globalThis)}={}) {
-  const release=await readHttp('/assets/distribution/release.json',{kind:'Release',json:true,fetcher});
+export async function openRelease({includePrevious=false,fetcher=globalThis.fetch.bind(globalThis),requireSignature=false,publicKey=null}={}) {
+  const signed=requireSignature||publicKey!==null;
+  const value=await readHttp('/assets/distribution/'+(signed?'release.signed.json':'release.json'),{kind:'Release',json:true,fetcher});
+  const release=signed?await verifySignedRelease(value,publicKey):value;
   if (release.schema!==2) throw Error('Republish client release with --release');
   const snapshot=await validateManifest(release.manifest);
   const engineUrl=await validateRelease(release,snapshot.version);
