@@ -8,7 +8,7 @@ export function startupPanel(panel) {
     schema: 1, timestamp: new Date().toISOString(), browser: navigator.userAgent,
     marks_ms: {...marks},
     navigation: performance.getEntriesByType('navigation').map(e => ({type:e.type, duration:e.duration})),
-    resources: performance.getEntriesByType('resource').filter(e => /\\.wasm(?:$|\\?)|\\/assets\\//.test(e.name)).map(e => ({
+    resources: performance.getEntriesByType('resource').filter(e => { const p = new URL(e.name).pathname; return p.endsWith('.wasm') || p.startsWith('/assets/'); }).map(e => ({
       path: new URL(e.name).pathname, start_ms:e.startTime, duration_ms:e.duration,
       transfer_bytes:e.transferSize, encoded_bytes:e.encodedBodySize, decoded_bytes:e.decodedBodySize
     }))
