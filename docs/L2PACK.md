@@ -13,3 +13,6 @@
 4. Ограниченный fetch/worker и OPFS integration, fallback на blobs.
 5. Сравнение холодного/тёплого запуска, памяти и числа запросов.
 Лимиты предварительные, корректировать по измерениям. Range и компрессия не входят в v1. Не менять текущий production transport до тестов и приёмки.
+
+## Offline benchmark
+После compile-l2pack выполнить `node scripts/benchmark-l2pack.mjs <distribution>/manifest.json <output>/transport.experimental.json`. JSON сравнивает отдельные blobs и полные пакеты для пяти сценариев. Частичный кеш и sparse выборка детерминированы по digest, не отражают реальный маршрут камеры. Не измеряет задержки, память, HTTP/2 multiplexing или повторные попытки.
