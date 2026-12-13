@@ -1,3 +1,4 @@
+import {readHttp} from './http-transfer.mjs';
 import {sha256, validateManifest, verifyBytes} from './asset-manifest.mjs';
 export async function validateRelease(value,contentVersion) {
   const hex=/^[0-9a-f]{64}$/;
@@ -15,15 +16,11 @@ export async function validateRelease(value,contentVersion) {
   return '/assets/distribution/releases/'+digest+'/l2_bevy.js';
 }
 export async function resolveRelease(contentVersion) {
-  const response=await fetch('/assets/distribution/release.json',{cache:'no-store'});
-  if (!response.ok) throw Error('Release HTTP '+response.status);
-  return validateRelease(await response.json(),contentVersion);
+  return validateRelease(await readHttp('/assets/distribution/release.json',{kind:'Release',json:true}),contentVersion);
 }
 
 export async function openRelease({includePrevious=false}={}) {
-  const response=await fetch('/assets/distribution/release.json',{cache:'no-store'});
-  if (!response.ok) throw Error('Release HTTP '+response.status);
-  const release=await response.json();
+  const release=await readHttp('/assets/distribution/release.json',{kind:'Release',json:true});
   if (release.schema!==2) throw Error('Republish client release with --release');
   const snapshot=await validateManifest(release.manifest);
   const engineUrl=await validateRelease(release,snapshot.version);
@@ -57,9 +54,7 @@ export async function installEngineFile(record,url,directory,fetcher=globalThis.
     const file=await (await directory.getFileHandle(record.sha256)).getFile();
     return await verifyBytes(record,await file.arrayBuffer());
   } catch { /* Missing or damaged: repair from immutable release. */ }
-  const response=await fetcher(url,{cache:'no-store'});
-  if (!response.ok) throw Error('Engine HTTP '+response.status);
-  const bytes=await verifyBytes(record,await response.arrayBuffer());
+  const bytes=await verifyBytes(record,await readHttp(url,{fetcher,kind:'Engine',timeoutMs:180000}));
   const handle=await directory.getFileHandle(record.sha256,{create:true});
   const writer=await handle.createWritable();
   try {await writer.write(bytes);await writer.close();}
