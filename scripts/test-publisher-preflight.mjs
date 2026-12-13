@@ -30,8 +30,14 @@ test('production preflight rejects invalid engine without changing existing dist
    assert.equal(await fs.readFile(path.join(out,'manifest.json'),'utf8'),'previous manifest');
    assert.deepEqual((await fs.readdir(out)).sort(),['manifest.json','release.signed.json']);
   }
+  const lock=path.join(path.dirname(out),'.publish.lock');
+  await fs.writeFile(lock,'existing publisher');
+  await reject(/EEXIST/);
+  assert.equal(await fs.readFile(lock,'utf8'),'existing publisher');
+  await fs.unlink(lock);
   await fs.writeFile(wasm,Buffer.from([0]));
   await reject(/Invalid WASM/);
+  await assert.rejects(fs.access(lock),{code:'ENOENT'});
   await fs.writeFile(wasm,Buffer.concat([header,Buffer.from([0,5,4]),Buffer.from('name')]));
   await reject(/Production WASM audit failed/);
   await fs.writeFile(wasm,header);
