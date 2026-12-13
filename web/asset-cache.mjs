@@ -6,7 +6,7 @@ export class AssetCache {
     this.directory = directory;
     this.fetcher = fetcher;
     this.pending = new Map();
-    this.stats = {hits:0, misses:0, networkBytes:0, storageErrors:0};
+    this.stats = {hits:0, misses:0, networkBytes:0, storageErrors:0, cacheBytesRead:0, cacheBytesWritten:0, quotaErrors:0};
   }
   static async open() {
     const response = await fetch(base+'manifest.json', {cache:'no-store'});
@@ -56,6 +56,7 @@ export class AssetCache {
         if (file.size !== record.bytes) throw Error('Cached size mismatch');
         const bytes = await verifyBytes(record, await file.arrayBuffer());
         this.stats.hits++;
+        this.stats.cacheBytesRead += bytes.byteLength;
         return bytes;
       } catch (e) { if (e.name !== 'NotFoundError') this.stats.storageErrors++; }
     }
@@ -72,7 +73,9 @@ export class AssetCache {
         writer = await handle.createWritable();
         await writer.write(bytes);
         await writer.close();
-      } catch {
+        this.stats.cacheBytesWritten += bytes.byteLength;
+      } catch (error) {
+        if (error.name === 'QuotaExceededError') this.stats.quotaErrors++;
         this.stats.storageErrors++;
         if (writer) await writer.abort().catch(()=>{});
       }
