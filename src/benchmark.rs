@@ -9,6 +9,7 @@ const SAMPLES: usize = 240;
 pub struct Benchmark {
     run: Option<Run>,
     pub report: String,
+    status: String,
 }
 
 struct Run {
@@ -20,6 +21,32 @@ struct Run {
     enabled: bool,
     debug: Vec4,
     size: UVec2,
+}
+
+impl Benchmark {
+    pub fn status(&self) -> String {
+        if let Some(run) = &self.run {
+            let total = MODES.len() * (WARMUP + SAMPLES);
+            let done = run.mode * (WARMUP + SAMPLES) + run.frames;
+            let percent = done * 100 / total;
+            let filled = percent / 5;
+            let phase = if run.frames < WARMUP {
+                format!("Warmup {}/{}", run.frames, WARMUP)
+            } else {
+                format!("Sampling {}/{}", run.samples.len(), SAMPLES)
+            };
+            format!(
+                "BENCHMARK RUNNING | {} | Mode {}/{}: {}\n[{}{}] {}% | {} | Esc: cancel",
+                if run.near { "N / seam" } else { "B / overview" },
+                run.mode + 1, MODES.len(), MODES[run.mode],
+                "#".repeat(filled), "-".repeat(20 - filled), percent, phase
+            )
+        } else if self.status.is_empty() {
+            "BENCHMARK READY | B: overview | N: seam".into()
+        } else {
+            self.status.clone()
+        }
+    }
 }
 
 pub fn idle(bench: Res<Benchmark>) -> bool {
@@ -62,7 +89,7 @@ pub fn update(
             return;
         };
         if !images.contains(&mat.diffuse) || !images.contains(&mat.weights) {
-            bench.report = "Benchmark: waiting for textures. Press B after loading.".into();
+            bench.status = "BENCHMARK NOT STARTED | Waiting for textures; retry B/N".into();
             return;
         }
         let debug = mat.params.debug;
@@ -78,6 +105,7 @@ pub fn update(
             state.distance_culling,
             super::terrain_material::ANISOTROPY
         );
+        bench.status.clear();
         bench.run = Some(Run {
             near,
             mode: 0,
@@ -99,9 +127,18 @@ pub fn update(
         }
         return;
     }
-    let Benchmark { run, report } = &mut *bench;
+    let Benchmark { run, report, status } = &mut *bench;
     let current = run.as_mut().unwrap();
-    let interrupted = !window.focused || current.size != size;
+    let reason = if keys.just_pressed(KeyCode::Escape) {
+        Some("cancelled by user")
+    } else if !window.focused {
+        Some("window lost focus")
+    } else if current.size != size {
+        Some("resolution changed")
+    } else {
+        None
+    };
+    let interrupted = reason.is_some();
     if !interrupted {
         current.frames += 1;
         if current.frames > WARMUP {
@@ -129,9 +166,12 @@ pub fn update(
             return;
         }
     } else {
-        report.push_str("\nInterrupted by focus or resolution change");
+        *status = format!("BENCHMARK INTERRUPTED | {} | Retry B/N", reason.unwrap());
+        report.push_str("\nInterrupted: ");
+        report.push_str(reason.unwrap());
     }
     if !interrupted {
+        *status = "BENCHMARK COMPLETE | 100% | Download benchmark-latest.json".into();
         let kind = if current.near { "seam" } else { "overview" };
         info!("L2_BENCHMARK_COMPLETE|{kind}|{}", report.replace('\n', "|"));
     }
