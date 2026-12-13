@@ -431,3 +431,6 @@ Backend поддерживает /client/<sequence>/index.html, модули з�
 
 ### M1.SEC — проверка соответствия nonce
 HTTP fixture теперь содержит настоящий тег bootstrap. Проверяется совпадение nonce заголовка и HTML, длина ответа и сохранение проверенного шаблона после изменения файла на диске. CI предыдущего 5b7feb90 на момент работы ещё выполнялся; новый тест также ожидает CI. CSP script-src остаётся report-only до браузерной проверки.
+
+### M1.SEC — экспериментальная обязательная CSP JavaScript
+5b7feb90 и 694efb2b прошли CI. L2_PRODUCTION_STRICT_CSP=1 включает script-src с nonce и wasm-unsafe-eval для HTML, запрещает inline event handlers. По умолчанию сохраняется базовая CSP. HTTP fixture проверяет обязательный заголовок; реальный браузер ещё не проверен. Инструкция в PRODUCTION_ACCEPTANCE.md. CI нового коммита ожидается.

@@ -25,3 +25,6 @@ game.example.com {
 - Не включать полную CSP до проверки динамических importmap; базовая политика уже запрещает object, base, frame ancestors и form actions.
 
 Мобильная приёмка отложена. Полная согласованность загрузчика при переключении и автоматическое аварийное восстановление не гарантируются.
+
+## Экспериментальная обязательная CSP JavaScript
+В PowerShell перед запуском Production: `$env:L2_PRODUCTION_STRICT_CSP = '1'`. Открыть корневой URL через TLS, проверить холодный и повторный запуск, import-map integrity probe, загрузку WASM, worker и отсутствие ошибок CSP в DevTools. Проверить активацию нового релиза при открытом загрузчике. Для возврата к базовой политике: `Remove-Item Env:L2_PRODUCTION_STRICT_CSP` и перезапустить backend. Не включать постоянно до успешной браузерной приёмки. Не добавлять unsafe-inline или unsafe-eval в script-src для обхода ошибок.

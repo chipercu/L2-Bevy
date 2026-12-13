@@ -111,6 +111,9 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
       // Only decorate the verified bootstrap tag, never arbitrary markup.
       bytes=Buffer.from(html.replace('<script type="module" src="./bootstrap.mjs">','<script type="module" nonce="'+nonce+'" src="./bootstrap.mjs">'));
       res.setHeader('Content-Security-Policy-Report-Only',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'nonce-"+nonce+"'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+      if(process.env.L2_PRODUCTION_STRICT_CSP==='1'){
+        res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; script-src 'self' 'wasm-unsafe-eval' 'nonce-"+nonce+"'; script-src-attr 'none'");
+      }
     }
     res.writeHead(200,{'Content-Type':types[path.extname(name)]||'application/octet-stream','Content-Length':bytes.length,'Cache-Control':'no-store'});
     return res.end(req.method==='HEAD'?undefined:bytes);
