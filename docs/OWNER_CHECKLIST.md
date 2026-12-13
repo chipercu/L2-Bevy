@@ -528,3 +528,5 @@ Docker CI 49159787961 (2ea3a227): success. Подтверждены импорт
 
 ### M1.SEC — Linux/Docker, актуализация 2026-12-13
 Windows desktop, обязательная Strict CSP, локальный HTTPS и hot deployment приняты владельцем. Linux Docker CI 49159903924 (6fc69edc) успешен: импорт, отказ повреждённого stage и symlink, non-root, RO mounts, hot activation, restart, anti-rollback, Caddy HTTPS smoke. Windows ACL заменён целевой контейнерной изоляцией. Node base закреплён по digest из успешного CI; digest Caddy ещё требуется получить и проверить. Публичный TLS, реальная нагрузка, полноразмерный релиз на Linux и мобильная приёмка остаются открытыми. L2PACK и усиление WASM не считать реализованными. См. LINUX_DEPLOYMENT.md. M1.SEC не закрыт.
+
+CI 49160035914 (b77bf4c6) success. Caddy закреплён по digest из этого CI; повторный CI ожидается. Добавлен проект docs/L2PACK.md: транспорт без DRM, совместимость с blob/OPFS, лимиты предварительные. Codec и интеграция пока отсутствуют.
