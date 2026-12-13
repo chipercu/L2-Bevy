@@ -69,7 +69,7 @@
 ## M1.3 — streaming foundation
 - [x] Implement backend-independent registry, generation checks and admission budgets.
 - [x] Implement lossless source-cell mesh partition and regression tests.
-- [ ] Compile/test foundation locally.
+- [x] Compile/test foundation locally (owner reports L2 - Test passed).
 - [ ] Integrate patches with viewer, bounded spawn/evict and camera selection.
 - [ ] Implement HTTP chunk assets, LOD, neighbor stitching and diagnostics.
 Mobile acceptance deferred by owner, not waived. EdgeTurn investigation remains open; retain current reference topology.
