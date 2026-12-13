@@ -99,7 +99,7 @@ pub fn validate_closed_edges(polygons:&[Polygon],epsilon:f64)->bool {
  let key=|v:[f64;3]|v.map(|x|if x==0.0{0}else{x.to_bits()});
  let mut edges=BTreeMap::<([u64;3],[u64;3]),(usize,usize)>::new();
  for p in polygons {
-  if !p.validate_convex(epsilon){return false;}
+  if !p.validate_boundary(epsilon,true){return false;}
   for i in 0..p.vertices.len(){
    let a=key(p.vertices[i]);let b=key(p.vertices[(i+1)%p.vertices.len()]);
    if a==b{return false;}
