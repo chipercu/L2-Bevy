@@ -1,6 +1,6 @@
 # L2PACK v1 — проект формата
 
-Статус: проект, не интегрирован. Цель: уменьшить число HTTP запросов для небольших ресурсов, сохранив проверку SHA-256, дедупликацию OPFS и ленивый стриминг. Не шифрование и не DRM: браузер получает открытые байты.
+Статус: интегрирован в opt-in Production L2PACK; локальная cold/warm/hot приёмка 28/28 по OWNER_CHECKLIST. Частичное обновление в браузере ещё не принято. Цель: уменьшить число HTTP запросов для небольших ресурсов, сохранив проверку SHA-256, дедупликацию OPFS и ленивый стриминг. Не шифрование и не DRM: браузер получает открытые байты.
 
 ## Контракт
 Существующие manifest schema 1/2 и логические packages остаются неизменными до отдельной миграции. L2PACK — физический транспорт, не замена логическим пакетам Launcher. Индекс транспорта должен быть связан с подписанным descriptor; неподписанный индекс не является доверенным.
@@ -30,3 +30,7 @@ HTTP microbenchmark: `node scripts/benchmark-l2pack-http.mjs` запускает
 Parallel HTTP CI 49163775655: median sequential 736.257 ms, parallel(6) 165.462 ms, pack 16.297 ms (10.15x vs parallel). Synthetic loopback only.
 
 Compiler prioritizes required packages before optional packages, including shared digest aliases. Schema 1 uses the same world/prepared-v1/ exclusion as installationPlan. Package boundaries remain separate; this does not guarantee stable grouping after insertions or deletions.
+
+Oversized logical groups now split recursively by digest prefix. Unaffected sibling buckets retain their identity; crossing split/merge thresholds can change several packs. Codec and Docker CI 49165480920/49165481122 passed.
+
+Incremental update model: `node scripts/benchmark-l2pack.mjs new-manifest.json transport.experimental.json old-manifest.json`. The release-update-launcher scenario assumes all previous required digests remain cached, no optional downloads, no eviction or retries. Reports new required payload and full-pack overhead; not actual browser traffic. New regression CI pending.
