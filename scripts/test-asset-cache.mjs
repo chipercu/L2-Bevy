@@ -286,3 +286,39 @@ test('worker resource error does not trigger global fallback',async()=>{
     assert.equal(manager.mode,'worker');
   } finally {manager.close();}
 });
+
+import {promises as fs} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+test('publisher retains previous distinct release across A B B C',async()=>{
+  const root=await fs.mkdtemp(path.join(tmpdir(),'l2-publish-test-'));
+  try {
+    for(const dir of ['scripts','assets/world','web/pkg']) await fs.mkdir(path.join(root,dir),{recursive:true});
+    await fs.copyFile(new URL('./publish-assets.mjs',import.meta.url),path.join(root,'scripts/publish-assets.mjs'));
+    await fs.writeFile(path.join(root,'web/pkg/l2_bevy.js'),'fixture js');
+    await fs.writeFile(path.join(root,'web/pkg/l2_bevy_bg.wasm'),'fixture wasm');
+    const source=path.join(root,'assets/world/test.bin');
+    const output=path.join(root,'assets/distribution');
+    async function publish(value){
+      await fs.writeFile(source,value);
+      await promisify(execFile)(process.execPath,[path.join(root,'scripts/publish-assets.mjs'),'--release']);
+      const release=JSON.parse(await fs.readFile(path.join(output,'release.json'),'utf8'));
+      await openRelease({includePrevious:true,fetcher:async()=>new Response(JSON.stringify(release))});
+      assert.equal(await fs.readFile(source,'utf8'),value);
+      return release;
+    }
+    const a=await publish('A'),b=await publish('B'),repeat=await publish('B'),c=await publish('C');
+    assert.equal(a.previous,undefined);
+    assert.equal(b.previous.releaseVersion,a.releaseVersion);
+    assert.deepEqual(repeat,b);
+    assert.equal(c.previous.releaseVersion,b.releaseVersion);
+    assert.equal(c.previous.previous,undefined);
+    for(const release of [a,b,c]){
+      const asset=release.manifest.assets[0];
+      assert.equal(await sha256(await fs.readFile(path.join(output,'blobs',asset.sha256.slice(0,2),asset.sha256))),asset.sha256);
+      for(const file of release.files) assert.equal(await sha256(await fs.readFile(path.join(output,'releases',release.releaseVersion,file.name))),file.sha256);
+    }
+  } finally {await fs.rm(root,{recursive:true,force:true});}
+});
