@@ -1,13 +1,15 @@
 import { AssetCache } from './asset-cache.mjs';
 import { validateManifest } from './asset-manifest.mjs';
-export async function openAssetManager() {
+export async function openAssetManager(manifest) {
   const fetcher=globalThis.fetch.bind(globalThis);
-  const response=await fetcher('/assets/distribution/manifest.json',{cache:'no-store'});
-  if (!response.ok) throw Error('Manifest HTTP '+response.status);
-  const manifest=await response.json();
+  if (!manifest) {
+    const response=await fetcher('/assets/distribution/manifest.json',{cache:'no-store'});
+    if (!response.ok) throw Error('Manifest HTTP '+response.status);
+    manifest=await response.json();
+  }
   await validateManifest(manifest);
   let worker, fallback, failed=false, closed=false, next=0, recoveries=0;
-  const pending=new Map(), verified=new Set();
+  const pending=new Map();
   function fail(reason) {
     failed=true;
     worker?.terminate();
