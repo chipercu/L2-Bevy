@@ -53,31 +53,32 @@ test('signed publication stages only verified files and rejects corruption',asyn
   const source=fileURLToPath(new URL('../',import.meta.url));
   try{
     await fs.mkdir(path.join(project,'scripts'),{recursive:true});
-    await fs.mkdir(path.join(project,'web/pkg'),{recursive:true});
+    await fs.mkdir(path.join(project,'target/release-web/pkg'),{recursive:true});
     await fs.mkdir(path.join(project,'assets/world'),{recursive:true});
     for(const name of ['publish-assets.mjs','stage-production.mjs','production-policy.mjs','static-security.mjs','release-signature.mjs'])
       await fs.copyFile(path.join(source,'scripts',name),path.join(project,'scripts',name));
     for(const name of productionBootstrapFiles)
       await fs.copyFile(path.join(source,'web',name),path.join(project,'web',name));
     await fs.writeFile(path.join(project,'web/editor.mjs'),'excluded');
-    await fs.writeFile(path.join(project,'web/pkg/l2_bevy.js'),'export default function(){}');
-    await fs.writeFile(path.join(project,'web/pkg/l2_bevy_bg.wasm'),Buffer.from([0,97,115,109,1,0,0,0]));
+    await fs.writeFile(path.join(project,'target/release-web/pkg/l2_bevy.js'),'export default function(){}');
+    await fs.writeFile(path.join(project,'target/release-web/pkg/l2_bevy_bg.wasm'),Buffer.from([0,97,115,109,1,0,0,0]));
     const asset=Buffer.from('fixture terrain');
     await fs.writeFile(path.join(project,'assets/world/height.bin'),asset);
     const {privateKey,publicKey}=generateKeyPairSync('ed25519');
     const priv=path.join(temp,'private.pem'),pub=path.join(temp,'public.der');
     await fs.writeFile(priv,privateKey.export({format:'pem',type:'pkcs8'}));
     await fs.writeFile(pub,publicKey.export({format:'der',type:'spki'}));
-    await exec(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:priv,L2_RELEASE_SEQUENCE:'1'}});
-    const stage=dest=>exec(process.execPath,[path.join(project,'scripts/stage-production.mjs'),pub,dest]);
+    await exec(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:priv,L2_RELEASE_SEQUENCE:'1'}});
+    const stage=dest=>exec(process.execPath,[path.join(project,'scripts/stage-production.mjs'),pub,dest,'--production']);
     const dest=path.join(temp,'production');
     await stage(dest);
+    await assert.rejects(fs.access(path.join(project,'assets/distribution')));
     assert.match(await fs.readFile(path.join(dest,'release-trust.mjs'),'utf8'),/productionMode = true/);
     await fs.access(path.join(dest,'.production-ready'));
     for(const name of ['editor.mjs','pkg','assets/world','assets/distribution/release.json']) await assert.rejects(fs.access(path.join(dest,name)));
     await assert.rejects(stage(dest));
     const hash=createHash('sha256').update(asset).digest('hex');
-    await fs.writeFile(path.join(project,'assets/distribution/blobs',hash.slice(0,2),hash),'corrupt');
+    await fs.writeFile(path.join(project,'target/release-web/distribution/blobs',hash.slice(0,2),hash),'corrupt');
     const broken=path.join(temp,'broken');
     await assert.rejects(stage(broken),/Invalid distribution file/);
     await assert.rejects(fs.access(path.join(broken,'.production-ready')));
