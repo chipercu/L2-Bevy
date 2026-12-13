@@ -26,8 +26,11 @@ export async function requireModuleIntegritySupport(){
   good.searchParams.set('case','good');
   bad.searchParams.set('case','bad');
   const source='export const integrityProbe = true;\n';
-  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source)));
-  const sri='sha256-'+btoa(String.fromCharCode(...digest));
+  // Windows Git checkouts may use CRLF. Accept only the two known probe byte sequences.
+  const sri=(await Promise.all([source,source.replace(/\n/g,'\r\n')].map(async text=>{
+    const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text)));
+    return 'sha256-'+btoa(String.fromCharCode(...digest));
+  }))).join(' ');
   const map=document.createElement('script');
   map.type='importmap';
   map.nonce=document.querySelector('script[type="module"][src$="bootstrap.mjs"]')?.nonce||'';
