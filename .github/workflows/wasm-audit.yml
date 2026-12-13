@@ -2,7 +2,7 @@ name: WASM metadata audit
 on:
   push:
     branches: [dev]
-    paths: ['scripts/audit-wasm.mjs','scripts/test-audit-wasm.mjs','scripts/build-web.ps1','.github/workflows/wasm-audit.yml']
+    paths: ['scripts/audit-wasm.mjs','scripts/test-audit-wasm.mjs','scripts/build-web.ps1','scripts/publish-assets.mjs','scripts/production-policy.mjs','scripts/test-publisher-preflight.mjs','.github/workflows/wasm-audit.yml']
   workflow_dispatch:
 jobs:
   audit:
@@ -12,4 +12,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test scripts/test-audit-wasm.mjs
+      - run: node --test scripts/test-audit-wasm.mjs scripts/test-publisher-preflight.mjs
