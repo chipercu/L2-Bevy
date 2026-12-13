@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {generateKeyPairSync,sign,verify} from 'node:crypto';
+import {generateKeyPairSync,sign,verify,createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 const scripts=path.dirname(fileURLToPath(import.meta.url));
 test('production preflight rejects invalid engine without changing existing distribution',async()=>{
@@ -72,8 +72,8 @@ test('production preflight rejects invalid engine without changing existing dist
   const {productionBootstrapFiles}=await import('./production-policy.mjs');
   await fs.mkdir(path.join(project,'web'));
   for(const name of productionBootstrapFiles)await fs.writeFile(path.join(project,'web',name),'fixture');
-  function publish(sequence){
-   return spawnSync(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:key,L2_RELEASE_SEQUENCE:String(sequence)},encoding:'utf8'});
+  function publish(sequence,extra=[]){
+   return spawnSync(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production',...extra],{env:{...process.env,L2_RELEASE_SIGNING_KEY:key,L2_RELEASE_SEQUENCE:String(sequence)},encoding:'utf8'});
   }
   const success=publish(2);
   assert.equal(success.status,0,success.stderr);
@@ -92,6 +92,26 @@ test('production preflight rejects invalid engine without changing existing dist
    assert.equal(await fs.readFile(path.join(out,'manifest.json'),'utf8'),manifest);
    assert.equal(await fs.readFile(path.join(out,'release.json'),'utf8'),release);
   }
+  // Exercise the real pack compiler and index validator against the fixture assets.
+  await fs.copyFile(path.join(scripts,'compile-l2pack.mjs'),path.join(project,'scripts','compile-l2pack.mjs'));
+  for(const name of ['asset-manifest.mjs','l2pack.mjs','l2pack-index.mjs'])
+   await fs.copyFile(path.join(scripts,'../web',name),path.join(project,'web',name));
+  await fs.writeFile(path.join(project,'web','l2pack-fetch.mjs'),'fixture');
+  await fs.writeFile(path.join(project,'assets','new.json'),'{"changed":true}');
+  const packed=publish(3,['--l2pack']);
+  assert.equal(packed.status,0,packed.stderr);
+  const packEnvelope=JSON.parse(await fs.readFile(path.join(out,'release.signed.json'),'utf8'));
+  assert.ok(verify(null,Buffer.from(packEnvelope.payload),publicKey,Buffer.from(packEnvelope.signature,'hex')));
+  const packRelease=JSON.parse(packEnvelope.payload);
+  assert.equal(packRelease.sequence,3);
+  assert.notEqual(packRelease.contentVersion,descriptor.contentVersion);
+  assert.ok(packRelease.transport.packs.length>0);
+  for(const pack of packRelease.transport.packs){
+   const bytes=await fs.readFile(path.join(out,'packs',pack.sha256+'.l2pack'));
+   assert.equal(bytes.length,pack.bytes);
+   assert.equal(createHash('sha256').update(bytes).digest('hex'),pack.sha256);
+  }
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(out,'manifest.json'),'utf8')),packRelease.manifest);
   await assert.rejects(fs.access(lock),{code:'ENOENT'});
  }finally{await fs.rm(base,{recursive:true,force:true});}
 });
