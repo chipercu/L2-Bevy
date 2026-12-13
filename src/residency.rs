@@ -354,3 +354,55 @@ mod tests {
         }
     }
 }
+
+impl Residency {
+    pub fn report(&self) -> String {
+        use std::fmt::Write;
+        let (cpu, gpu) = self.registry.usage();
+        let triangles: usize = self.roots.values().map(|r| r.triangles).sum();
+        let count = |state| {
+            self.registry
+                .entries()
+                .values()
+                .filter(|e| e.state == state)
+                .count()
+        };
+        let mut report = format!(
+            "Wanted {} · Queue {} · Failed {}|Building {} · Ready {} · Limit {}|Mesh CPU {} KiB · GPU ≈ {} KiB|Last frame {} / {} KiB|{} triangles · Evicted {}|Cancelled {} · {}",
+            self.wanted.len(),
+            count(ChunkState::Requested),
+            count(ChunkState::Failed),
+            self.jobs.len(),
+            self.ready.len(),
+            self.settings.max_concurrent_loads,
+            cpu.div_ceil(1024),
+            gpu.div_ceil(1024),
+            self.uploaded.div_ceil(1024),
+            UPLOAD_LIMIT / 1024,
+            triangles,
+            self.evicted,
+            self.cancelled,
+            if self.settled() { "Stable" } else { "Updating" }
+        );
+        for id in self.catalog.keys() {
+            let e = self.registry.entries().get(id).copied().unwrap_or_default();
+            let lod = e.current_lod.map_or_else(|| "-".into(), |n| n.to_string());
+            let triangles = self.roots.get(id).map_or(0, |r| r.triangles);
+            let _ = write!(
+                report,
+                "\n{}_{},{},{},{:?},{},{},{},{},{}",
+                id.region[0],
+                id.region[1],
+                id.x,
+                id.y,
+                e.state,
+                lod,
+                e.desired_lod,
+                e.generation,
+                triangles,
+                e.gpu_bytes.div_ceil(1024)
+            );
+        }
+        report
+    }
+}

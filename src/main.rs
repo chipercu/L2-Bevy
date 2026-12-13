@@ -482,6 +482,7 @@ fn hud(
         gap = gap.max((p[0] - q[0]).hypot(p[2] - q[2]));
         dz += (p[1] - q[1]).abs();
     }
+    editor::publish("streaming", &patches.report());
     editor::publish("status", &bench.status());
     editor::publish("report", &bench.report);
     editor::publish(

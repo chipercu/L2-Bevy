@@ -1,3 +1,4 @@
+import { streamingInspector } from "./streaming.mjs";
 import { mountViewport } from "./layout.mjs";
 
 export function mountEditor() {
@@ -19,7 +20,13 @@ export function mountEditor() {
       <div class="buttons"><button data-command="colors">Colors</button><button data-command="yaw">Yaw</button><button data-command="holes">Hidden quads</button><button data-command="borders">Borders</button><button data-command="stitch">Seams</button><button data-command="masks">Masks</button><button data-command="blend">Blend mode</button><button data-command="reset">Reset camera</button></div>
       <p id="camera"></p><p id="ground"></p>
     </section>
-    <section data-panel="streaming" hidden><h3>Terrain patches</h3><strong id="patches">—</strong><p id="culling"></p><button data-command="culling">Toggle distance culling</button><p>Visibility only; meshes remain resident.</p></section>
+    <section data-panel="streaming" hidden>
+      <h3>Resident terrain</h3><strong id="patches">—</strong><p id="culling"></p>
+      <div class="buttons"><button data-command="culling">Streaming (F10)</button></div>
+      <pre></pre><output></output><div class="chunk-maps"></div>
+      <p>· Unloaded · R Requested · L Loading · C CPU ready · F Failed · L0–L3 Resident</p>
+      <small>Mesh payload estimates exclude heightfields, source normals, seams, textures and driver overhead.</small>
+    </section>
   `;
   const header = root.querySelector("header");
   header.insertAdjacentHTML("beforeend", '<span class="editor-title">Scene workspace</span>');
@@ -76,6 +83,13 @@ export function mountEditor() {
     #l2-editor button,#editor-open{background:#303d50;color:#eef3fa;border:1px solid #53637a;border-radius:4px;padding:5px 9px;cursor:pointer;font:inherit}
     #l2-editor button:disabled{opacity:.45;cursor:default}
     #l2-editor button[data-on="true"],#l2-editor button[aria-selected="true"]{background:#285b69}
+    #l2-editor .chunk-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:3px}
+    #l2-editor .chunk-grid button{padding:5px 0;font:12px monospace;background:#574325}
+    #l2-editor button[data-state=Resident]{background:#205649}
+    #l2-editor button[data-state=Unloaded]{background:#191f28}
+    #l2-editor button[data-state=Failed]{background:#912e38}
+    #l2-editor button[aria-pressed=true]{outline:2px solid #85ccf7}
+    #l2-editor output{display:block;white-space:pre-line;font:12px/1.5 monospace;color:#abd9ff}
     #l2-editor h3{font-size:13px;margin:12px 0 6px}
     #l2-editor .metrics{display:flex;justify-content:space-between;align-items:center}
     #fps{font-size:24px;color:#a6e2bb}
@@ -114,6 +128,7 @@ export function mountEditor() {
     const url = URL.createObjectURL(new Blob([JSON.stringify({schema:2,...results},null,2)+"\n"],{type:"application/json"}));
     const a=document.createElement("a"); a.href=url; a.download="benchmark-latest.json"; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
+  const inspect = streamingInspector(right.querySelector('[data-panel="streaming"]'));
   const samples = [];
   const sceneStatus = document.createElement("span");
   header.append(sceneStatus);
@@ -125,7 +140,8 @@ export function mountEditor() {
       refresh(); return;
     }
     if(!open.hidden) return;
-    if(channel === "status") {
+    if(channel === "streaming") inspect(value);
+    else if(channel === "status") {
       get("bench-status").textContent=value.replace(/\[[#-]+\]\s*/,"");
       get("bench-progress").value=Number(value.match(/(\d+)%/)?.[1]||0);
       const running=value.includes("BENCHMARK RUNNING");
@@ -135,7 +151,7 @@ export function mountEditor() {
       const [fps,ms,on,total,culling,camera,ground,...flags]=value.split("|");
       sceneStatus.textContent=fps+" FPS · "+on+"/"+total+" patches";
       get("fps").textContent=fps+" FPS";get("frame").textContent=ms+" ms";
-      get("patches").textContent=on+" / "+total;get("culling").textContent="Distance culling: "+culling;
+      get("patches").textContent=on+" / "+total;get("culling").textContent=culling === "true" ? "Enter 300 m · Exit 380 m" : "All chunks requested";
       get("camera").textContent="Camera: "+camera;get("ground").textContent="Ground: "+ground;
       ["colors","yaw","holes","borders","stitch"].forEach((key,i)=>root.querySelector('[data-command="'+key+'"]').dataset.on=flags[i]);
       root.querySelector('[data-command="culling"]').dataset.on=culling;
