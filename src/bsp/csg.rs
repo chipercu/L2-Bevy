@@ -53,6 +53,26 @@ mod tests {
  sum/6.
  }
  #[test]
+ fn nested_solids_and_material_provenance(){
+ let outer=cube(0.);
+ let mut inner=cube(0.);
+ for p in &mut inner {
+   p.surface.brush_ref=2;
+   p.surface.material_ref=-2;
+   for v in &mut p.vertices {for x in v {*x=0.25+*x*0.5;}}
+ }
+ for (op,want) in [(Operation::Union,1.),(Operation::Subtract,0.875),(Operation::Intersect,0.125)]{
+   let out=boolean(outer.clone(),inner.clone(),op,1e-8,100000).unwrap();
+   assert!((volume(&out)-want).abs()<1e-8,"{op:?}: {}",volume(&out));
+   assert!(out.iter().all(|p|matches!((p.surface.brush_ref,p.surface.material_ref),(1,-1)|(2,-2))));
+   if op==Operation::Subtract {assert!(out.iter().any(|p|p.surface.brush_ref==2));}
+ }
+ }
+ #[test]
+ fn rejects_exhausted_budget(){
+ assert!(boolean(cube(0.),cube(0.5),Operation::Union,1e-8,1).is_err());
+ }
+ #[test]
  fn cube_booleans(){
  for (x,expected) in [(0.5,[1.5,0.5,0.5]),(2.,[2.,1.,0.]),(0.,[1.,0.,1.]),(1.,[2.,1.,0.])] {
  for (op,want) in [Operation::Union,Operation::Subtract,Operation::Intersect].into_iter().zip(expected){
