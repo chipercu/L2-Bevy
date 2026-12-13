@@ -15,7 +15,7 @@ use l2_bevy::{
         reference::{GeometryOptions, ReferenceMesh},
     },
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 const UPLOAD_LIMIT: u64 = 256 * 1024;
 const EVICT_LIMIT: usize = 4;
@@ -53,6 +53,7 @@ pub(super) struct Residency {
     jobs: BTreeMap<ChunkId, Build>,
     ready: BTreeMap<ChunkId, Ready>,
     downloads: BTreeMap<ChunkId, Download>,
+    unavailable: BTreeSet<(ChunkId, u8)>,
     http_ok: u64,
     http_fallback: u64,
     http_bytes: u64,
@@ -235,7 +236,8 @@ impl Residency {
             let (region, tile) = self.catalog[&id];
             // Pilot: verify the derived cache against canonical geometry until
             // source identity is bound by a validated manifest.
-            let expected = tile.mesh(&state.fields[region], &self.normals[region], state.options);
+            let field = &state.fields[region];
+            let expected = lod::simplify(tile.mesh(field, &self.normals[region], state.options), tile, field, job.lod);
             let mesh = if let Some(asset) = assets.get(&job.handle) {
                 let m = &asset.0;
                 self.http_bytes += chunk::bytes(m) + 12;
@@ -252,11 +254,13 @@ impl Residency {
                         indices: m.indices.clone(),
                     }
                 } else {
+                    self.unavailable.insert((id, job.lod));
                     self.http_fallback += 1;
                     expected
                 }
             } else {
-                self.http_fallback += 1;
+                self.unavailable.insert((id, job.lod));
+                    self.http_fallback += 1;
                 expected
             };
             if self.roots.contains_key(&id)
@@ -308,17 +312,18 @@ impl Residency {
                 && state.stitch
                 && !state.options.apply_yaw
                 && !state.options.show_hidden
-                && e.desired_lod == 0
+                && !self.unavailable.contains(&(id, e.desired_lod))
             {
+                let suffix = if e.desired_lod == 0 { String::new() } else { format!("_lod{}", e.desired_lod) };
                 let path = format!(
-                    "world/prepared-v1/{}_{}/{}_{}.l2c",
-                    id.region[0], id.region[1], id.x, id.y
+                    "world/prepared-v1/{}_{}/{}_{}{}.l2c",
+                    id.region[0], id.region[1], id.x, id.y, suffix
                 );
                 self.downloads.insert(
                     id,
                     Download {
                         generation: e.generation,
-                        lod: 0,
+                        lod: e.desired_lod,
                         handle: server.load(path),
                         started: now,
                     },
