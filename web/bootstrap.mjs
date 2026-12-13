@@ -1,10 +1,10 @@
 import {installModuleIntegrity,requireModuleIntegritySupport} from './release-module-integrity.mjs';
-import {releaseTrustKey} from './release-trust.mjs';
+import {startupPolicy} from './startup-policy.mjs';
+import {releaseTrustKey,productionMode} from './release-trust.mjs';
 import { openRelease } from "./client-release.mjs";
 import { launchInstaller } from "./client-launcher.mjs";
 
 const boot = document.getElementById("boot");
-import { mountEditor } from "./editor.mjs";
 import { installAssetFetch } from "./asset-fetch.mjs";
 import { openAssetManager } from "./asset-manager.mjs";
 import { startupMark } from "./startup.mjs";
@@ -16,15 +16,15 @@ try {
   let engineUrl = "./pkg/l2_bevy.js";
   let engine = null;
   let releaseFiles = [];
-  // Opt-in transport experiment; normal startup remains unchanged.
-  if (new URLSearchParams(location.search).get("launcher") === "1") {
-    const release = new URLSearchParams(location.search).get("release") === "1" ? await openRelease({publicKey:releaseTrustKey}) : null;
+  const policy=startupPolicy(location.search,releaseTrustKey,productionMode);
+  if (policy.launcher) {
+    const release = policy.release ? await openRelease({publicKey:releaseTrustKey}) : null;
     const installed = await launchInstaller(release);
     globalThis.l2AssetManager = installed.manager;
     engine = installed.engine;
     if (release) {engineUrl=release.engineUrl;releaseFiles=release.files;}
     installAssetFetch(globalThis.l2AssetManager);
-  } else if (new URLSearchParams(location.search).get("asset-cache") === "1") {
+  } else if (policy.cache) {
     try {
       startupMark("asset_manifest_start");
       globalThis.l2AssetManager = await openAssetManager();
@@ -36,9 +36,13 @@ try {
     }
   }
   startupMark("editor_start");
-  mountEditor();
+  if(policy.editor){
+    const {mountEditor}=await import("./editor.mjs");
+    mountEditor();
+  }
   startupMark("editor_mounted");
   startupMark("wasm_init_start");
+  if(policy.release && !engine) throw Error("Release engine missing");
   if (engine) {
     // Keep a hierarchical module URL for wasm-bindgen relative imports.
     if(releaseTrustKey!==null){
