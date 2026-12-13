@@ -38,10 +38,11 @@ export class AssetCache {
     return cache;
   }
   installationPlan() {
-    // Prototype: all published non-streamed assets are required.
+    // Schema 1 retains the original prototype policy.
+    const required = this.snapshot.packages ? new Set(this.snapshot.packages.filter(p=>p.required).flatMap(p=>p.paths)) : null;
     const unique = new Map();
     for (const record of this.snapshot.index.values()) {
-      if (record.path.startsWith('world/prepared-v1/')) continue;
+      if (required ? !required.has(record.path) : record.path.startsWith('world/prepared-v1/')) continue;
       if (!unique.has(record.sha256)) unique.set(record.sha256, record);
     }
     return [...unique.values()];
