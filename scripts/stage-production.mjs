@@ -51,6 +51,7 @@ try{
   }
   for(const record of release.files) await verified('assets/distribution/releases/'+release.releaseVersion+'/'+record.name,record);
   await put('assets/distribution/release.signed.json',Buffer.from(JSON.stringify(envelope)));
+  await fs.writeFile(path.join(dest,'.production-ready'),JSON.stringify({schema:1,releaseVersion:release.releaseVersion}),{flag:'wx'});
   console.log('Staged verified release',release.releaseVersion,'in',dest);
 }catch(error){
   console.error('Incomplete staging directory; do not deploy:',dest);
