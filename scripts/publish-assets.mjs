@@ -25,6 +25,9 @@ async function* walk(dir) {
     else if (entry.isFile() && /\.(bin|l2c|ktx2|wgsl|glb|json)$/i.test(entry.name)) yield file;
   }
 }
+const signingKeyPath=process.env.L2_RELEASE_SIGNING_KEY;
+if(signingKeyPath && !process.argv.includes('--release')) throw Error('Signing requires --release');
+const signingKey=signingKeyPath ? await fs.readFile(signingKeyPath) : null;
 const assets = [];
 for await (const file of walk(root)) {
   const bytes = await fs.readFile(file);
@@ -85,6 +88,11 @@ if (process.argv.includes('--release')) {
   if (previous?.schema===2) {
     const {schema,releaseVersion,contentVersion,files,manifest}=previous;
     descriptor.previous={schema,releaseVersion,contentVersion,files,manifest};
+  }
+  if(signingKey){
+    const {signRelease}=await import('./release-signature.mjs');
+    const envelope=signRelease(descriptor,signingKey);
+    await atomicWrite(path.join(output,'release.signed.json'),JSON.stringify(envelope)+'\n');
   }
   await atomicWrite(path.join(output,'release.json'),JSON.stringify(descriptor,null,2)+'\n');
   console.log('Published client release',releaseVersion);
