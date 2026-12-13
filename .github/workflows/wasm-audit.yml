@@ -1,0 +1,15 @@
+name: WASM metadata audit
+on:
+  push:
+    branches: [dev]
+    paths: ['scripts/audit-wasm.mjs','scripts/test-audit-wasm.mjs','scripts/build-web.ps1','.github/workflows/wasm-audit.yml']
+  workflow_dispatch:
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test scripts/test-audit-wasm.mjs
