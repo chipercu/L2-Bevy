@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {generateKeyPairSync,sign} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+const scripts=path.dirname(fileURLToPath(import.meta.url));
+test('production preflight rejects invalid engine without changing existing distribution',async()=>{
+ const base=await fs.mkdtemp(path.join(os.tmpdir(),'l2-preflight-'));
+ try{
+  const project=path.join(base,'project'),pkg=path.join(project,'target/release-web/pkg'),out=path.join(project,'target/release-web/distribution');
+  for(const dir of [pkg,out,path.join(project,'assets'),path.join(project,'scripts')])await fs.mkdir(dir,{recursive:true});
+  for(const name of ['publish-assets.mjs','audit-wasm.mjs','production-policy.mjs'])await fs.copyFile(path.join(scripts,name),path.join(project,'scripts',name));
+  const {privateKey}=generateKeyPairSync('ed25519'),key=path.join(base,'key.pem');
+  await fs.writeFile(key,privateKey.export({format:'pem',type:'pkcs8'}));
+  const payload=JSON.stringify({sequence:1});
+  const envelope=JSON.stringify({schema:1,payload,signature:sign(null,Buffer.from(payload),privateKey).toString('hex')});
+  await fs.writeFile(path.join(out,'release.signed.json'),envelope);
+  await fs.writeFile(path.join(out,'manifest.json'),'previous manifest');
+  await fs.writeFile(path.join(project,'assets','new.json'),'{}');
+  const wasm=path.join(pkg,'l2_bevy_bg.wasm'),js=path.join(pkg,'l2_bevy.js');
+  const header=Buffer.from([0,97,115,109,1,0,0,0]);
+  async function reject(pattern){
+   const run=spawnSync(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:key,L2_RELEASE_SEQUENCE:'2'},encoding:'utf8'});
+   assert.notEqual(run.status,0);
+   assert.match(run.stderr,pattern);
+   assert.equal(await fs.readFile(path.join(out,'release.signed.json'),'utf8'),envelope);
+   assert.equal(await fs.readFile(path.join(out,'manifest.json'),'utf8'),'previous manifest');
+   assert.deepEqual((await fs.readdir(out)).sort(),['manifest.json','release.signed.json']);
+  }
+  await fs.writeFile(wasm,Buffer.from([0]));
+  await reject(/Invalid WASM/);
+  await fs.writeFile(wasm,Buffer.concat([header,Buffer.from([0,5,4]),Buffer.from('name')]));
+  await reject(/Production WASM audit failed/);
+  await fs.writeFile(wasm,header);
+  await reject(/ENOENT/);
+  await fs.writeFile(js,'export {};');
+  await fs.mkdir(path.join(pkg,'snippets'));
+  await fs.writeFile(path.join(pkg,'snippets','debug.js.map'),'{}');
+  await reject(/Unexpected production engine file/);
+ }finally{await fs.rm(base,{recursive:true,force:true});}
+});
