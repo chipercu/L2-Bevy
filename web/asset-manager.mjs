@@ -1,44 +1,77 @@
 import { AssetCache } from './asset-cache.mjs';
-// Explicit experimental API; does not intercept unrelated browser requests.
+import { validateManifest } from './asset-manifest.mjs';
 export async function openAssetManager() {
-  let worker;
-  const pending = new Map();
-  let next = 0;
-  let closed = false;
-  function close(reason = Error('Asset worker closed')) {
-    closed = true;
+  const fetcher=globalThis.fetch.bind(globalThis);
+  const response=await fetcher('/assets/distribution/manifest.json',{cache:'no-store'});
+  if (!response.ok) throw Error('Manifest HTTP '+response.status);
+  const manifest=await response.json();
+  await validateManifest(manifest);
+  let worker, fallback, failed=false, closed=false, next=0, recoveries=0;
+  const pending=new Map(), verified=new Set();
+  function fail(reason) {
+    failed=true;
     worker?.terminate();
-    for (const p of pending.values()) { clearTimeout(p.timer); p.reject(reason); }
+    for (const p of pending.values()) {clearTimeout(p.timer);p.reject(reason);}
     pending.clear();
   }
-  function call(operation, path) {
-    if (closed) return Promise.reject(Error('Asset worker closed'));
-    if (pending.size >= 1024) return Promise.reject(Error('Asset worker queue full'));
-    return new Promise((resolve,reject) => {
-      const id = ++next;
-      const timer = setTimeout(()=>close(Error('Asset worker timeout')),30000);
+  function rpc(operation,path) {
+    if (closed || failed) return Promise.reject(Error('Worker unavailable'));
+    if (pending.size>=1024) return Promise.reject(Error('Asset backlog full'));
+    return new Promise((resolve,reject)=>{
+      const id=++next;
+      const timer=setTimeout(()=>fail(Error('Asset worker timeout')),120000);
       pending.set(id,{resolve,reject,timer});
-      try { worker.postMessage({id,operation,path}); }
-      catch (error) { close(error); }
+      try {worker.postMessage({id,operation,path,...(operation==='init'?{manifest}:{})});}
+      catch(error){fail(error);}
     });
   }
   try {
-    worker = new Worker(new URL('./asset-worker.mjs',import.meta.url),{type:'module'});
-    worker.onmessage = ({data}) => {
-      const p = pending.get(data.id);
+    worker=new Worker(new URL('./asset-worker.mjs',import.meta.url),{type:'module'});
+    worker.onmessage=({data})=>{
+      const p=pending.get(data.id);
       if (!p) return;
-      pending.delete(data.id);
-      clearTimeout(p.timer);
+      pending.delete(data.id);clearTimeout(p.timer);
       if (data.error) p.reject(Error(data.error));
-      else p.resolve(data.bytes ?? data.status);
+      else p.resolve(data.bytes??data.status);
     };
-    worker.onerror = () => close(Error('Asset worker failed'));
-    worker.onmessageerror = () => close(Error('Asset worker message failed'));
-    await call('status');
-    return {mode:'worker',finish:()=>call('finish'),estimate:()=>call('estimate'),plan:()=>call('plan'),install:path=>call('install',path),read:path=>call('read',path),status:()=>call('status'),close};
-  } catch {
-    close();
-    const cache = await AssetCache.open();
-    return {mode:'main',finish:()=>cache.finishInstallation(),estimate:()=>cache.installationEstimate(),plan:async()=>cache.installationPlan(),install:path=>cache.installOne(path),read:path=>cache.read(path),status:async()=>({version:cache.snapshot.version,assets:cache.snapshot.index.size,opfs:!!cache.directory,...cache.stats,scheduler:cache.scheduler.status()}),close(){}};
+    worker.onerror=()=>fail(Error('Asset worker failed'));
+    worker.onmessageerror=()=>fail(Error('Asset worker message failed'));
+    await rpc('init');
+  } catch(error){fail(error);}
+  async function main() {
+    if (closed) throw Error('Asset manager closed');
+    if (!fallback) {
+      recoveries++;
+      fallback=AssetCache.open(manifest,fetcher);
+    }
+    return fallback;
   }
+  async function call(operation,path) {
+    if (closed) throw Error('Asset manager closed');
+    if (!failed) {
+      try {return await rpc(operation,path);}
+      catch(error){if (!failed || closed) throw error;}
+    }
+    const cache=await main();
+    switch(operation) {
+      case 'read':return cache.read(path);
+      case 'install':return cache.installOne(path);
+      case 'plan':return cache.installationPlan();
+      case 'estimate':return cache.installationEstimate();
+      case 'finish':
+        for (const record of cache.installationPlan()) {
+          if (!cache.installed.has(record.sha256)) await cache.installOne(record.path);
+        }
+        return cache.finishInstallation();
+      case 'status':return {version:cache.snapshot.version,assets:cache.snapshot.index.size,opfs:!!cache.directory,...cache.stats,scheduler:cache.scheduler.status()};
+      default:throw Error('Unknown operation');
+    }
+  }
+  return {
+    get mode(){return failed?'main':'worker';},
+    read:path=>call('read',path),install:path=>call('install',path),
+    plan:()=>call('plan'),estimate:()=>call('estimate'),finish:()=>call('finish'),
+    status:async()=>({...await call('status'),mode:failed?'main':'worker',recoveries}),
+    close(){closed=true;fail(Error('Asset manager closed'));fallback?.then(cache=>cache.scheduler.close(),()=>{});}
+  };
 }
