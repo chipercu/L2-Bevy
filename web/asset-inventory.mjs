@@ -1,3 +1,4 @@
+import {tryExclusiveStorage} from './asset-session.mjs';
 import {openRelease} from './client-release.mjs';
 const digest=/^[0-9a-f]{64}$/;
 export async function scanInventory(root, retained=null) {
@@ -39,4 +40,8 @@ export async function previewMaintenance() {
   }
   const inventory=await scanInventory(await navigator.storage.getDirectory(),retained);
   return {contentVersion:release.manifest.contentVersion,engineUrl:release.engineUrl,previousContentVersion:release.previous?.manifest.contentVersion??null,previousEngineUrl:release.previous?.engineUrl??null,inventory,advisoryOnly:true};
+}
+
+export async function exclusiveMaintenancePreview() {
+  return tryExclusiveStorage(previewMaintenance);
 }
