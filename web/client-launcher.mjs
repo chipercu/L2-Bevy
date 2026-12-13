@@ -1,3 +1,4 @@
+import {createTransferGate} from './launcher-transfer.mjs';
 import {openAssetManager} from './asset-manager.mjs';
 import {engineStorage,estimateEngine,installEngineFile} from './client-release.mjs';
 export async function launchInstaller(release) {
@@ -93,12 +94,10 @@ export async function launchInstaller(release) {
   const mib=n=>(n/1048576).toFixed(1)+' МиБ';
   engineProgress.parentElement.hidden=!release;
   const transfer=get('transfer');
-  let paused=true, wake=[];
-  function resume(){paused=false;for(const resolve of wake.splice(0))resolve();}
-  async function waitForTransfer(){while(paused)await new Promise(resolve=>wake.push(resolve));}
+  const gate=createTransferGate();
   transfer.addEventListener('click',()=>{
-    if(paused){logEvent('Установка запущена или продолжена');resume();transfer.textContent='Пауза';get('phase').textContent='Установка';}
-    else {logEvent('Установка приостановлена');paused=true;transfer.textContent='Продолжить';get('phase').textContent='Пауза';}
+    if(gate.paused){logEvent('Установка запущена или продолжена');gate.resume();transfer.textContent='Пауза';get('phase').textContent='Установка';}
+    else {logEvent('Установка приостановлена');gate.pause();transfer.textContent='Продолжить';get('phase').textContent='Пауза';}
   });
   const drawer=get('drawer');
   panel.dataset.page='home';
@@ -155,11 +154,11 @@ export async function launchInstaller(release) {
     get('size').textContent=mib(total);
     get('found').textContent=mib(Math.max(0,total-estimate.missingBytes));
     get('missing').textContent=mib(estimate.missingBytes);
-    get('phase').textContent='Готов к установке';
+    get('phase').textContent=estimate.missingBytes===0?'Готов к проверке':'Готов к установке';
     status.textContent='Нажмите «Установить», чтобы подготовить клиент';
     transfer.disabled=false;
     if(estimate.missingBytes===0){transfer.textContent='Проверить файлы';status.textContent='Файлы найдены. Проверьте клиент перед запуском.';}
-    await waitForTransfer();
+    await gate.wait();
     let done=0, cursor=0, failure;
     const started=performance.now();
     function updateProgress() {
@@ -171,14 +170,14 @@ export async function launchInstaller(release) {
     }
     async function consume() {
       while (!failure && cursor<plan.length) {
-        await waitForTransfer();
+        await gate.wait();
         if(failure || cursor>=plan.length) return;
         const record=plan[cursor++];
         try {
       status.textContent='Подготовка игровых ресурсов…';
       await manager.install(record.path);
       done+=record.bytes; contentProgress.value=done; updateProgress();
-        } catch(error) { failure ??= error; resume(); }
+        } catch(error) { failure ??= error; gate.resume(); }
       }
     }
     await Promise.all(Array.from({length:Math.min(4,plan.length)},consume));
@@ -187,7 +186,7 @@ export async function launchInstaller(release) {
     if (release) {
       const buffers=[];
       for (const record of release.files) {
-        await waitForTransfer();
+        await gate.wait();
         status.textContent='Подготовка движка…';
         const bytes=await installEngineFile(record,new URL(record.name,new URL(release.engineUrl,location.href)),directory);
         if(record.name==='l2_bevy_bg.wasm')buffers[1]=bytes;
@@ -195,7 +194,7 @@ export async function launchInstaller(release) {
       }
       engine={wasm:buffers[1]};
     }
-    await waitForTransfer();
+    await gate.wait();
     transfer.disabled=true;
     status.textContent='Завершение установки…';
     await manager.finish();
@@ -210,7 +209,7 @@ export async function launchInstaller(release) {
     panel.remove();
     return {manager,engine};
   } catch(error) {
-    resume();
+    gate.resume();
     transfer.disabled=true;
     manager?.close();
     logEvent('Ошибка подготовки клиента');
@@ -220,6 +219,7 @@ export async function launchInstaller(release) {
     drawer.hidden=true;
     status.textContent='Не удалось подготовить клиент. Повторите попытку.';
     details.textContent=String(error.message);
+    details.parentElement.open=true;
     button.textContent='Повторить';
     button.disabled=false;
     button.addEventListener('click',()=>location.reload(),{once:true});
