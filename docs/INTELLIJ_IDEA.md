@@ -1,0 +1,17 @@
+# IntelliJ IDEA workflow
+
+Open the repository root and use the shared configurations in .run/ (Shell Script plugin required). Windows PowerShell, Cargo, wasm-bindgen and Node.js must be available as before. Existing BAT files remain supported.
+
+| Configuration | Action |
+| --- | --- |
+| L2 - Run Client | Incremental web-dev build, HTTPS server and browser |
+| L2 - Run Only | Serve existing WASM without rebuilding |
+| L2 - Check | WASM cargo check |
+| L2 - Test | Existing full test script |
+| L2 - Release | Optimized WASM build only |
+
+Use Run Client for normal development; no separate Check is required. Stop before restarting. The IDE runner keeps PowerShell alive and starts Node in the same console; its finally block stops only its own server. IDE forced termination may bypass cleanup; verify port 8030 is released on your installation. Never kill unrelated processes automatically.
+
+Existing VITE_* environment variables, certificate location, public domain and ports are preserved. No certificates are stored in the repository. If the Windows PowerShell path differs, adjust the interpreter locally. The Shell Script plugin must recognize the shared XML configurations; if absent, enable it and reopen the project.
+
+Local acceptance: pull dev, select Check and run; select Run Client, verify browser and console, Stop, then Run Only and verify the port can be reused. Release and full Test are optional for ordinary edits. Windows/IDE execution has not yet been verified.
