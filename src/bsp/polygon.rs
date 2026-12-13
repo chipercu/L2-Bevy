@@ -25,6 +25,36 @@ pub enum PolygonSplit {
 }
 
 impl Polygon {
+    /// Conservative validation of a strictly convex, ordered planar polygon.
+    pub fn validate_convex(&self, epsilon: f64) -> bool {
+        let v = &self.vertices;
+        if v.len() < 3 || !epsilon.is_finite() || epsilon <= 0.0 { return false; }
+        let Some(plane) = Plane::from_point_normal(v[0], self.surface.normal) else { return false; };
+        if !v.iter().all(|&p| plane.classify(p, epsilon) == Some(super::plane::Side::Coplanar)) { return false; }
+        let n = self.surface.normal;
+        let len = n[0].hypot(n[1]).hypot(n[2]);
+        let n = n.map(|x| x / len);
+        let mut sign = 0.0_f64;
+        for i in 0..v.len() {
+            let a = v[i];
+            let b = v[(i+1)%v.len()];
+            let e: [f64;3] = std::array::from_fn(|k| b[k]-a[k]);
+            let length = e[0].hypot(e[1]).hypot(e[2]);
+            if !length.is_finite() || length <= epsilon { return false; }
+            let e = e.map(|x| x/length);
+            for j in 0..v.len() {
+                if j == i || j == (i+1)%v.len() { continue; }
+                let d: [f64;3] = std::array::from_fn(|k| v[j][k]-a[k]);
+                let c = [e[1]*d[2]-e[2]*d[1],e[2]*d[0]-e[0]*d[2],e[0]*d[1]-e[1]*d[0]];
+                let side = (0..3).map(|k| c[k]*n[k]).sum::<f64>();
+                if !side.is_finite() || side.abs() <= epsilon { return false; }
+                if sign == 0.0 { sign = side.signum(); }
+                if side.signum() != sign { return false; }
+            }
+        }
+        true
+    }
+
     /// Input must be ordered, planar and convex. Metadata remains in source space.
     pub fn split(&self, plane: &Plane, epsilon: f64) -> Option<PolygonSplit> {
         Some(match split_convex(&self.vertices, plane, epsilon)? {
