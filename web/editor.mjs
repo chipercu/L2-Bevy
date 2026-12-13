@@ -22,7 +22,7 @@ export function mountEditor() {
     </section>
     <section data-panel="streaming" hidden>
       <h3>Resident terrain</h3><strong id="patches">—</strong><p id="culling"></p>
-      <div class="buttons"><button data-command="culling">Streaming (F10)</button><button data-command="lod">Auto LOD (L)</button></div>
+      <div class="buttons"><button data-command="culling">Streaming (F10)</button><button data-command="lod">Auto LOD (L)</button><button data-command="gpu">GPU height (G)</button></div>
       <pre></pre><output></output><div class="chunk-maps"></div>
       <p>· Unloaded · R Requested · L Loading · C CPU ready · F Failed · L0–L3 Resident</p>
       <small>Mesh payload estimates exclude heightfields, source normals, seams, textures and driver overhead.</small>
@@ -141,6 +141,11 @@ export function mountEditor() {
     }
     if(!open.hidden) return;
     if(channel === "streaming") inspect(value);
+    else if(channel === "gpu") {
+      const button = root.querySelector('[data-command="gpu"]');
+      button.dataset.on = value;
+      button.textContent = value === "yaw" ? "GPU paused · yaw" : "GPU height (G)";
+    }
     else if(channel === "lod") root.querySelector('[data-command="lod"]').dataset.on=value;
     else if(channel === "status") {
       get("bench-status").textContent=value.replace(/\[[#-]+\]\s*/,"");

@@ -100,7 +100,7 @@ pub fn update(
         }
         let debug = mat.params.debug;
         bench.report = format!(
-            "{} {}x{} | yaw={} holes={} stitch={} ordered={} | distance_culling={} lod={} | {}x AF | 60 warmup + 240 frames/mode",
+            "{} {}x{} | yaw={} holes={} stitch={} ordered={} | distance_culling={} lod={} gpu_height={} | {}x AF | 60 warmup + 240 frames/mode",
             if near { "seam" } else { "overview" },
             size.x,
             size.y,
@@ -110,6 +110,7 @@ pub fn update(
             state.ordered,
             state.distance_culling,
             state.adaptive_lod,
+            state.gpu_active(),
             super::terrain_material::ANISOTROPY
         );
         bench.status.clear();

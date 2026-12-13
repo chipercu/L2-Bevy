@@ -265,7 +265,7 @@ impl Residency {
             } else {
                 let entity = commands
                     .spawn((
-                        Region,
+                        Region(i),
                         bevy::camera::primitives::Aabb::from_min_max(
                             tile.min.into(),
                             tile.max.into(),
@@ -357,6 +357,7 @@ mod tests {
                 seam_data,
                 distance_culling: true,
                 adaptive_lod: true,
+                gpu: false,
             })
             .add_systems(Update, update);
         let camera = app

@@ -33,3 +33,6 @@ Keep immutable query sources and unified normals for the two reference regions. 
 
 ## ADR 034 — Conservative CPU LOD
 Use a region quadtree for XZ range search with full-resolution min/max bounds. L selects distance LOD with hysteresis. Keep chunks containing hidden cells at reference detail. Coarse blocks preserve each outer source edge using boundary fans so all four levels share a perimeter even during asynchronous swaps. Keep shared normals and query geometry independent of LOD. Thresholds are provisional. Screen-space error, morphing and GPU CDLOD remain open.
+
+## ADR 035 — Isolated R16Uint vertex experiment
+Use G to opt into a separate material on terrain chunks. Preserve the reference material, fragment shader, CPU topology, bounds, normals, UVs and seam renderer. Yaw diagnostics force the original material. Release experimental handles on disable. First compare fidelity before changing vertex layout or reusing grids. No claim of memory or speed improvement.

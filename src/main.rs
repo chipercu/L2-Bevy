@@ -7,6 +7,7 @@ use bevy::{
 };
 mod benchmark;
 mod editor;
+mod gpu_terrain;
 mod residency;
 use residency::Residency;
 use std::sync::Arc;
@@ -64,9 +65,15 @@ struct TerrainState {
     seam_data: Option<reference::ReferenceMesh>,
     distance_culling: bool,
     adaptive_lod: bool,
+    gpu: bool,
 }
 #[derive(Component)]
-struct Region;
+struct Region(usize);
+impl TerrainState {
+    fn gpu_active(&self) -> bool {
+        self.gpu && !self.options.apply_yaw
+    }
+}
 #[derive(Resource)]
 struct PatchMaterials(Vec<Handle<TerrainMaterial>>, Handle<TerrainMaterial>);
 #[derive(Component)]
@@ -91,6 +98,7 @@ fn main() {
             }),
             FreeCameraPlugin,
             MaterialPlugin::<TerrainMaterial>::default(),
+            MaterialPlugin::<gpu_terrain::HeightMaterial>::default(),
         ))
         .init_resource::<benchmark::Benchmark>()
         .init_asset::<HeightAsset>()
@@ -104,6 +112,7 @@ fn main() {
                 benchmark::update,
                 controls.run_if(benchmark::idle),
                 residency::update,
+                gpu_terrain::sync,
                 seam_visibility,
                 hud,
                 borders,
@@ -222,6 +231,7 @@ fn setup(
         seam_data,
         distance_culling: false,
         adaptive_lod: false,
+        gpu: false,
     });
     for (pos, lux) in [
         (Vec3::new(12., 28., -8.), 10000.),
@@ -306,6 +316,7 @@ fn editor_input(mut keys: ResMut<ButtonInput<KeyCode>>, mut previous: Local<Opti
         "reset" => KeyCode::F8,
         "masks" => KeyCode::F9,
         "culling" => KeyCode::F10,
+        "gpu" => KeyCode::KeyG,
         "lod" => KeyCode::KeyL,
         "blend" => KeyCode::KeyO,
         _ => return,
@@ -384,6 +395,9 @@ fn controls(
             mat.params.debug.y = (mat.params.debug.y + 1.) % 10.;
         }
     }
+    if keys.just_pressed(KeyCode::KeyG) {
+        state.gpu = !state.gpu;
+    }
     if keys.just_pressed(KeyCode::KeyL) {
         state.adaptive_lod = !state.adaptive_lod;
     }
@@ -443,6 +457,16 @@ fn hud(
         gap = gap.max((p[0] - q[0]).hypot(p[2] - q[2]));
         dz += (p[1] - q[1]).abs();
     }
+    editor::publish(
+        "gpu",
+        if state.gpu_active() {
+            "true"
+        } else if state.gpu {
+            "yaw"
+        } else {
+            "false"
+        },
+    );
     editor::publish("lod", if state.adaptive_lod { "true" } else { "false" });
     editor::publish("streaming", &patches.report());
     editor::publish("status", &bench.status());
@@ -474,7 +498,7 @@ fn hud(
             Visibility::Hidden
         };
         **text = format!(
-            "M1.3 patches | F10 streaming | L adaptive LOD | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nResident patches: {}/{} | streaming: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
+            "M1.3 patches | F10 streaming | L adaptive LOD | G GPU height | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nResident patches: {}/{} | streaming: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
             if state.ordered {
                 "ordered (hypothesis)"
             } else {
