@@ -10,7 +10,7 @@ mod terrain_material;
 use l2_bevy::terrain::{
     format::Heightfield,
     reference::{self, GeometryOptions, REFERENCE_ORIGIN},
-    seam, surface,
+    patch, seam, surface,
 };
 use terrain_material::TerrainMaterial;
 #[derive(Asset, TypePath)]
@@ -51,9 +51,23 @@ struct TerrainState {
     borders: bool,
     stitch: bool,
     seam_data: Option<reference::ReferenceMesh>,
+    distance_culling: bool,
 }
 #[derive(Component)]
-struct Region(usize);
+struct Region;
+const PATCH_CELLS: usize = 64;
+#[derive(Component)]
+struct PatchBounds { min: Vec2, max: Vec2 }
+impl PatchBounds {
+    fn from_mesh(mesh: &reference::ReferenceMesh) -> Self {
+        let mut min = Vec2::splat(f32::INFINITY);
+        let mut max = Vec2::splat(f32::NEG_INFINITY);
+        for p in &mesh.positions { let v = Vec2::new(p[0], p[2]); min = min.min(v); max = max.max(v); }
+        Self { min, max }
+    }
+}
+#[derive(Resource)]
+struct PatchMaterials(Vec<Handle<TerrainMaterial>>);
 #[derive(Component)]
 struct Hud;
 #[derive(Component)]
@@ -66,7 +80,7 @@ fn main() {
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "l2-bevy M1.2.6".into(),
+                    title: "l2-bevy M1.3 patches".into(),
                     fit_canvas_to_parent: true,
                     prevent_default_event_handling: true,
                     ..default()
@@ -86,6 +100,7 @@ fn main() {
             (
                 benchmark::update,
                 controls.run_if(benchmark::idle),
+                patch_visibility,
                 hud,
                 borders,
             )
@@ -178,14 +193,9 @@ fn setup(
         show_hidden: false,
     };
     let (parts, seam_data) = geometry(&fields, options, true);
-    for (i, part) in parts.into_iter().enumerate() {
-        commands.spawn((
-            Region(i),
-            Mesh3d(meshes.add(render_mesh(part))),
-            MeshMaterial3d(materials.add(terrain_material::make(&server, i))),
-            Transform::default(),
-        ));
-    }
+    let patch_materials = PatchMaterials((0..fields.len()).map(|i| materials.add(terrain_material::make(&server, i))).collect());
+    spawn_patches(&mut commands, &mut meshes, &fields, parts, &patch_materials);
+    commands.insert_resource(patch_materials);
     let seam_mesh = seam_data
         .as_ref()
         .map(|m| render_mesh(m.clone()))
@@ -205,6 +215,7 @@ fn setup(
         borders: false,
         stitch: true,
         seam_data,
+        distance_culling: false,
     });
     for (pos, lux) in [
         (Vec3::new(12., 28., -8.), 10000.),
@@ -236,6 +247,24 @@ fn setup(
         TextColor(Color::WHITE),
     ));
 }
+fn spawn_patches(commands: &mut Commands, meshes: &mut Assets<Mesh>, fields: &[Heightfield], parts: Vec<reference::ReferenceMesh>, materials: &PatchMaterials) {
+    for (i, part) in parts.into_iter().enumerate() {
+        let patches = patch::partition(&part, fields[i].width(), fields[i].height(), PATCH_CELLS).expect("reference patch grid");
+        for p in patches {
+            let bounds = PatchBounds::from_mesh(&p.mesh);
+            commands.spawn((Region, bounds, Mesh3d(meshes.add(render_mesh(p.mesh))), MeshMaterial3d(materials.0[i].clone()), Transform::default()));
+        }
+    }
+}
+fn patch_visibility(state: Res<TerrainState>, cameras: Query<&Transform, With<Camera3d>>, mut patches: Query<(&PatchBounds, &mut Visibility)>) {
+    let Some(camera) = cameras.iter().next() else { return; };
+    let p = Vec2::new(camera.translation.x, camera.translation.z);
+    for (bounds, mut visibility) in &mut patches {
+        let distance = p.distance(p.clamp(bounds.min, bounds.max));
+        let next = if !state.distance_culling || distance <= 300. || (*visibility != Visibility::Hidden && distance <= 380.) { Visibility::Inherited } else { Visibility::Hidden };
+        if *visibility != next { *visibility = next; }
+    }
+}
 fn empty_mesh() -> Mesh {
     render_mesh(reference::ReferenceMesh {
         positions: vec![],
@@ -247,7 +276,9 @@ fn empty_mesh() -> Mesh {
 fn controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<TerrainState>,
-    regions: Query<(&Region, &Mesh3d, &MeshMaterial3d<TerrainMaterial>)>,
+    mut commands: Commands,
+    regions: Query<Entity, With<Region>>,
+    patch_materials: Res<PatchMaterials>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
     mut cameras: Query<&mut Transform, With<Camera3d>>,
@@ -264,8 +295,8 @@ fn controls(
     }
     if keys.just_pressed(KeyCode::F3) {
         state.colors = !state.colors;
-        for (_, _, m) in &regions {
-            if let Some(mut mat) = materials.get_mut(&m.0) {
+        for m in &patch_materials.0 {
+            if let Some(mut mat) = materials.get_mut(m) {
                 mat.params.debug.x = if state.colors { 1. } else { 0. };
             }
         }
@@ -284,11 +315,8 @@ fn controls(
     if rebuild || toggle {
         let (parts, seam_data) = geometry(&state.fields, state.options, state.stitch);
         state.seam_data = seam_data;
-        for (r, m, _) in &regions {
-            if let Some(mut old) = meshes.get_mut(&m.0) {
-                *old = render_mesh(parts[r.0].clone());
-            }
-        }
+        for entity in &regions { commands.entity(entity).despawn(); }
+        spawn_patches(&mut commands, &mut meshes, &state.fields, parts, &patch_materials);
         for (m, _, mut vis) in &mut seams {
             *vis = if state.seam_data.is_some() {
                 Visibility::Visible
@@ -323,6 +351,7 @@ fn controls(
             }
         }
     }
+    if keys.just_pressed(KeyCode::F10) { state.distance_culling = !state.distance_culling; }
     if keys.just_pressed(KeyCode::F6) {
         state.borders = !state.borders;
     }
@@ -339,6 +368,7 @@ fn hud(
     cameras: Query<&Transform, With<Camera3d>>,
     mut labels: Query<(&mut Text, &mut Visibility), With<Hud>>,
     mut elapsed: Local<f32>,
+    patches: Query<&Visibility, With<Region>>,
 ) {
     *elapsed += time.delta_secs();
     if *elapsed < 0.25 && !state.is_changed() {
@@ -382,7 +412,7 @@ fn hud(
             Visibility::Hidden
         };
         **text = format!(
-            "M1.2.6 | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
+            "M1.3 patches | F10 distance culling | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nPatches enabled: {}/{} | distance culling: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
             if state.ordered {
                 "ordered (hypothesis)"
             } else {
@@ -398,6 +428,9 @@ fn hud(
             p.z as f64 * 100. + REFERENCE_ORIGIN[1],
             p.y as f64 * 100.,
             height,
+            patches.iter().filter(|v| **v != Visibility::Hidden).count(),
+            patches.iter().count(),
+            state.distance_culling,
             state.seam_data.as_ref().map_or(0, |m| m.indices.len() / 3),
             gap,
             dz / n as f64,
