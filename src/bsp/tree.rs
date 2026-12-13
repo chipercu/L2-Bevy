@@ -62,3 +62,12 @@ impl Node {
         out
     }
 }
+
+impl Node {
+    pub fn clip_to(&mut self, other:&Node,epsilon:f64,budget:&mut usize)->Result<(), &'static str>{
+        self.coplanar=other.clip_polygons(std::mem::take(&mut self.coplanar),epsilon,budget)?;
+        if let Some(n)=&mut self.front{n.clip_to(other,epsilon,budget)?;}
+        if let Some(n)=&mut self.back{n.clip_to(other,epsilon,budget)?;}
+        Ok(())
+    }
+}
