@@ -707,3 +707,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Rotator/scale/shear primitive tests passed: https://github.com/chipercu/L2-Bevy/actions/runs/49176012087.
 - [ ] Brush domain model (99e3ce4, 7a15297): explicit resolved operation and transform, provenance validation; CI and dedicated tests pending.
 - [ ] JSON importer not yet implemented. Preserve raw properties and schema version; no new dependencies without agreement. Legacy CSG order and transforms remain unverified.
+
+### Ordered brush rebuild
+- [x] Brush module compilation: https://github.com/chipercu/L2-Bevy/actions/runs/49176096826.
+- [ ] Ordered rebuild and edited brush mesh regression pending CI.
+- [ ] Per-stage budget only; intermediate topology and global resource limits need further validation. No automatic legacy operation or transform interpretation. JSON importer remains pending.
