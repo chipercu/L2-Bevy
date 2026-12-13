@@ -46,8 +46,28 @@ export async function launchInstaller(release) {
       .l2-launcher [data-drawer]{position:absolute;z-index:2;top:130px;left:20px;width:min(380px,calc(100% - 40px));padding:24px;background:#141c27;border:1px solid #a68b5777;box-shadow:0 20px 70px #000b;border-radius:12px}
       .l2-launcher [hidden]{display:none!important}
       .l2-launcher details{font-size:11px;color:#a6aeb8;margin-top:16px}
+      .l2-launcher{padding:0;display:grid;grid-template-columns:104px minmax(0,1fr);grid-template-rows:auto 1fr auto;background:radial-gradient(ellipse at 70% 12%,#65706b55,transparent 55%),linear-gradient(135deg,#263945,#101923 60%,#171a20)}
+      .l2-launcher header{grid-column:2;padding:22px 32px;border-bottom:1px solid #d2b37a33;background:#0b111aaa}
+      .l2-launcher nav{grid-column:1;grid-row:1/4;display:flex;flex-direction:column;flex-wrap:nowrap;gap:4px;margin:0;padding:24px 8px;background:#0b111aee;border-right:1px solid #d2b37a33}
+      .l2-launcher nav button{width:100%;padding:12px 4px;margin:0;border:0;border-radius:4px;background:transparent;letter-spacing:0;text-transform:none}
+      .l2-launcher nav button[aria-current=true]{background:#d2b37a20;color:#e5c98e}
+      .l2-launcher main{grid-column:2;width:100%;max-width:1280px;padding:32px;grid-template-columns:minmax(0,1fr);gap:20px;align-self:stretch}
+      .l2-launcher .hero{min-height:300px;display:flex;flex-direction:column;justify-content:center;padding:40px;border:1px solid #d2b37a33;background:linear-gradient(90deg,#0b111aee,transparent),radial-gradient(ellipse at 80% 30%,#a28c6055,transparent 60%);border-radius:8px}
+      .l2-launcher .install-card{padding:20px 24px;border-radius:8px;display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,240px);gap:8px 24px;align-items:center}
+      .l2-launcher .install-card h2{margin:0}
+      .l2-launcher .install-card .total,.l2-launcher .install-card [data-status]{grid-column:1}
+      .l2-launcher [data-play]{grid-column:2;grid-row:1/3;margin:0}
+      .l2-launcher [data-transfer]{grid-column:2;grid-row:3/5;margin:0}
+      .l2-launcher .metrics,.l2-launcher .install-card label:not(.total),.l2-launcher .install-card details{display:none}
+      .l2-launcher[data-page=downloads] .metrics{display:grid;grid-column:1/-1}
+      .l2-launcher[data-page=downloads] .install-card label:not(.total),.l2-launcher[data-page=downloads] .install-card details{display:block;grid-column:1/-1}
+      .l2-launcher[data-page=downloads] .hero{display:none}
+      .l2-launcher [data-drawer]{position:fixed;top:0;bottom:0;left:104px;width:min(420px,calc(100% - 104px));border-radius:0;overflow:auto;padding:32px;z-index:5}
+      .l2-launcher footer{grid-column:2;padding:16px 32px}
+      .l2-launcher [data-status]{min-height:0;margin:0}
+      @media(max-width:760px){.l2-launcher{display:flex;padding:0}.l2-launcher nav{flex-direction:row;flex-wrap:wrap;padding:8px}.l2-launcher nav button{width:auto;flex:1}.l2-launcher main{padding:16px}.l2-launcher .hero{padding:24px;min-height:220px}.l2-launcher .install-card{display:block}.l2-launcher [data-play],.l2-launcher [data-transfer]{margin-top:12px}.l2-launcher [data-drawer]{left:0;width:100%;top:0}.l2-launcher footer{padding:16px}}
     </style>
-    <header><span>L2 · CLIENT LAUNCHER</span><span>Игровой центр</span></header><nav aria-label="Разделы"><button data-nav="home">Главная</button><button data-nav="downloads">Загрузки</button><button data-nav="settings">Настройки</button><button data-nav="help">Помощь</button></nav><aside data-drawer hidden><h2 data-drawer-title></h2><p data-drawer-text></p><button data-dismiss>Закрыть</button></aside>
+    <header><span>L2 · CLIENT LAUNCHER</span><span>Игровой центр</span></header><nav aria-label="Разделы"><button data-nav="home" aria-current="true">Главная</button><button data-nav="downloads">Загрузки</button><button data-nav="events">События</button><button data-nav="settings">Настройки</button><button data-nav="help">Помощь</button></nav><aside data-drawer hidden><h2 data-drawer-title></h2><p data-drawer-text></p><div data-events></div><button data-dismiss>Закрыть</button></aside>
     <main>
       <div class="hero"><div class="eyebrow">The world of Aden</div><h1>LINEAGE II</h1><div class="subtitle">SALVATION</div><div class="rule"></div><p class="intro">Возвращение в мир Аден. Подготовьте клиент к путешествию — необходимые ресурсы будут проверены и сохранены на этом устройстве.</p></div>
       <section class="install-card" aria-label="Установка клиента">
@@ -72,20 +92,31 @@ export async function launchInstaller(release) {
   function resume(){paused=false;for(const resolve of wake.splice(0))resolve();}
   async function waitForTransfer(){while(paused)await new Promise(resolve=>wake.push(resolve));}
   transfer.addEventListener('click',()=>{
-    if(paused){resume();transfer.textContent='Пауза';get('phase').textContent='Установка';}
-    else {paused=true;transfer.textContent='Продолжить';get('phase').textContent='Пауза';}
+    if(paused){logEvent('Установка запущена или продолжена');resume();transfer.textContent='Пауза';get('phase').textContent='Установка';}
+    else {logEvent('Установка приостановлена');paused=true;transfer.textContent='Продолжить';get('phase').textContent='Пауза';}
   });
   const drawer=get('drawer');
+  panel.dataset.page='home';
+  const events=[];
+  function logEvent(message){events.unshift({message,time:new Date().toLocaleTimeString('ru-RU')});}
+  logEvent('Игровой центр открыт');
+  function selectPage(page){
+    panel.dataset.page=page;
+    for(const item of panel.querySelectorAll('[data-nav]'))item.setAttribute('aria-current',String(item.dataset.nav===page));
+  }
   for(const nav of panel.querySelectorAll('[data-nav]'))nav.addEventListener('click',()=>{
     const page=nav.dataset.nav;
     drawer.hidden=true;
-    if(page==='downloads'){transfer.scrollIntoView({block:'nearest'});if(!transfer.hidden)transfer.focus();return;}
+    selectPage(page);
+    get('events').replaceChildren();
+    if(page==='downloads')return;
+    if(page==='events'){get('drawer-title').textContent='События';get('drawer-text').textContent='История текущего сеанса';for(const event of events){const p=document.createElement('p');p.textContent=event.time+' · '+event.message;get('events').append(p);}drawer.hidden=false;return;}
     if(page==='home')return;
     get('drawer-title').textContent=page==='settings'?'Настройки клиента':'Помощь';
     get('drawer-text').textContent=page==='settings'?'Игровые настройки появятся здесь после подключения системы настроек клиента.':'При ошибке установки повторите попытку. Сохранённые ресурсы будут проверены повторно.';
     drawer.hidden=false;
   });
-  get('dismiss').onclick=()=>{drawer.hidden=true;};
+  get('dismiss').onclick=()=>{drawer.hidden=true;selectPage('home');};
   let manager;
   try {
     status.textContent='Проверка версии и хранилища…';
@@ -111,6 +142,7 @@ export async function launchInstaller(release) {
     get('phase').textContent='Готов к установке';
     status.textContent='Нажмите «Установить», чтобы подготовить клиент';
     transfer.disabled=false;
+    if(estimate.missingBytes===0){transfer.textContent='Проверить файлы';status.textContent='Файлы найдены. Проверьте клиент перед запуском.';}
     await waitForTransfer();
     let done=0, cursor=0, failure;
     const started=performance.now();
@@ -150,6 +182,7 @@ export async function launchInstaller(release) {
     transfer.disabled=true;
     status.textContent='Завершение установки…';
     await manager.finish();
+    logEvent('Клиент готов к запуску');
     panel.dataset.state='ready';
     get('phase').textContent='Готов к запуску';
     get('percent').textContent='100%';
@@ -163,9 +196,11 @@ export async function launchInstaller(release) {
     resume();
     transfer.disabled=true;
     manager?.close();
+    logEvent('Ошибка подготовки клиента');
     panel.dataset.state='error';
     get('phase').textContent='Требуется повторная попытка';
-    status.textContent='Ошибка установки: '+error.message;
+    status.textContent='Не удалось подготовить клиент. Повторите попытку.';
+    details.textContent=String(error.message);
     button.textContent='Повторить';
     button.disabled=false;
     button.addEventListener('click',()=>location.reload(),{once:true});
