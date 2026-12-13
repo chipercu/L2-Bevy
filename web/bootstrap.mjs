@@ -1,3 +1,4 @@
+import {releaseTrustKey} from './release-trust.mjs';
 import { openRelease } from "./client-release.mjs";
 import { launchInstaller } from "./client-launcher.mjs";
 
@@ -16,7 +17,7 @@ try {
   let releaseFiles = [];
   // Opt-in transport experiment; normal startup remains unchanged.
   if (new URLSearchParams(location.search).get("launcher") === "1") {
-    const release = new URLSearchParams(location.search).get("release") === "1" ? await openRelease() : null;
+    const release = new URLSearchParams(location.search).get("release") === "1" ? await openRelease({publicKey:releaseTrustKey}) : null;
     const installed = await launchInstaller(release);
     globalThis.l2AssetManager = installed.manager;
     engine = installed.engine;
