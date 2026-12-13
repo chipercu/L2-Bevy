@@ -69,6 +69,14 @@ mod tests {
  }
  }
  #[test]
+ fn closed_edges_reject_missing_duplicate_and_flipped_faces(){
+ let p=cube(0.);
+ assert!(validate_closed_edges(&p,1e-8));
+ let mut q=p.clone();q.pop();assert!(!validate_closed_edges(&q,1e-8));
+ let mut q=p.clone();q.push(p[0].clone());assert!(!validate_closed_edges(&q,1e-8));
+ let mut q=p.clone();q[0].flip();assert!(!validate_closed_edges(&q,1e-8));
+ }
+ #[test]
  fn rejects_exhausted_budget(){
  assert!(boolean(cube(0.),cube(0.5),Operation::Union,1e-8,1).is_err());
  }
