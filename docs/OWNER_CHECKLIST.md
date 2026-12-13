@@ -777,3 +777,7 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Bundle CLI synthetic CI passed: https://github.com/chipercu/L2-Bevy/actions/runs/49179606754.
 - [ ] Independent brush render batches and local AABB (d9ec038, 86a5e65); synthetic two-brush regression pending.
 - [ ] Bevy scene adapter, selection, original map visual validation pending. No CSG, collision or legacy flags applied in diagnostic preview.
+
+### Brush selection and inspector core
+- [x] Independent preview synthetic CI: https://github.com/chipercu/L2-Bevy/actions/runs/49179731312.
+- [ ] AABB ray selection and inspector statistics (19539a4), regression pending. Nearest bounds only; triangle picking, viewport input and UI pending.
