@@ -7,7 +7,7 @@ fn cuboid(lo:[f64;3],hi:[f64;3],id:i32)->Vec<Polygon>{
  faces.into_iter().enumerate().map(|(i,(ids,normal))|Polygon{vertices:ids.map(|j|v[j]).to_vec(),surface:Surface{brush_ref:id,polygon_index:i as u32,material_ref:-id,flags:0,base:[0.;3],normal,texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}).collect()
 }
 #[derive(Resource)]
-struct Preview { offset:f64 }
+struct Preview { offset:f64, requested:f64, pending:Option<(f64,std::sync::Mutex<std::sync::mpsc::Receiver<Result<Vec<(i32,Mesh)>, &'static str>>>)> }
 #[derive(Component)]
 struct PreviewMesh;
 fn build(offset:f64)->Result<Vec<(i32,Mesh)>, &'static str>{
@@ -26,15 +26,22 @@ fn spawn_meshes(commands:&mut Commands,meshes:&mut Assets<Mesh>,materials:&mut A
 }
 fn setup(mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
  spawn_meshes(&mut commands,&mut meshes,&mut materials,build(0.).expect("initial BSP"));
- commands.insert_resource(Preview{offset:0.});
+ commands.insert_resource(Preview{offset:0.,requested:0.,pending:None});
  commands.spawn((Camera3d::default(),Transform::from_xyz(8.,6.,12.).looking_at(Vec3::new(0.,2.,0.),Vec3::Y)));
  commands.spawn((DirectionalLight{illuminance:12000.,..default()},Transform::from_xyz(4.,8.,6.).looking_at(Vec3::ZERO,Vec3::Y)));
 }
 fn edit(mut commands:Commands,keys:Res<ButtonInput<KeyCode>>,mut state:ResMut<Preview>,old:Query<(Entity,&Mesh3d,&MeshMaterial3d<StandardMaterial>),With<PreviewMesh>>,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
- let delta=if keys.just_pressed(KeyCode::ArrowLeft){-0.5}else if keys.just_pressed(KeyCode::ArrowRight){0.5}else{return;};
- let next=(state.offset+delta).clamp(-2.5,2.5);
- if next==state.offset{return;}
- match build(next){
+ let delta=if keys.just_pressed(KeyCode::ArrowLeft){-0.5}else if keys.just_pressed(KeyCode::ArrowRight){0.5}else{0.};
+ state.requested=(state.requested+delta).clamp(-2.5,2.5);
+ let completed=state.pending.as_mut().and_then(|(target,rx)|match rx.get_mut().unwrap().try_recv(){
+ Ok(result)=>Some((*target,result)),
+ Err(std::sync::mpsc::TryRecvError::Disconnected)=>Some((*target,Err("worker disconnected"))),
+ Err(std::sync::mpsc::TryRecvError::Empty)=>None,
+ });
+ if let Some((next,result))=completed{
+ state.pending=None;
+ if next==state.requested{
+ match result{
  Ok(built)=>{
  // Preview owns these assets exclusively; never remove shared scene assets.
  for (entity,mesh,material) in &old{
@@ -45,7 +52,22 @@ fn edit(mut commands:Commands,keys:Res<ButtonInput<KeyCode>>,mut state:ResMut<Pr
  spawn_meshes(&mut commands,&mut meshes,&mut materials,built);
  state.offset=next;
  }
- Err(e)=>warn!("BSP rebuild rejected: {e}"),
+ Err(e)=>{warn!("BSP rebuild rejected: {e}");state.requested=state.offset;}
+ }
+ }
+ }
+ if state.pending.is_none() && state.requested!=state.offset{
+ let target=state.requested;
+ #[cfg(not(target_arch="wasm32"))]
+ {
+ let (tx,rx)=std::sync::mpsc::channel();
+ match std::thread::Builder::new().name("bsp-preview".into()).spawn(move ||{let _=tx.send(build(target));}){
+ Ok(_)=>state.pending=Some((target,std::sync::Mutex::new(rx))),
+ Err(e)=>{warn!("BSP worker start failed: {e}");state.requested=state.offset;}
+ }
+ }
+ #[cfg(target_arch="wasm32")]
+ {warn!("Native preview worker unavailable on WASM");state.requested=state.offset;}
  }
 }
 fn main(){App::new().add_plugins(DefaultPlugins).add_systems(Startup,setup).add_systems(Update,edit).run();}
