@@ -33,6 +33,10 @@ impl Polygon {
 
     /// Conservative validation of a strictly convex, ordered planar polygon.
     pub fn validate_convex(&self, epsilon: f64) -> bool {
+        self.validate_boundary(epsilon, false)
+    }
+
+    pub fn validate_boundary(&self, epsilon:f64, allow_collinear:bool)->bool {
         let v = &self.vertices;
         if v.len() < 3 || !epsilon.is_finite() || epsilon <= 0.0 { return false; }
         let Some(plane) = Plane::from_point_normal(v[0], self.surface.normal) else { return false; };
@@ -53,12 +57,13 @@ impl Polygon {
                 let d: [f64;3] = std::array::from_fn(|k| v[j][k]-a[k]);
                 let c = [e[1]*d[2]-e[2]*d[1],e[2]*d[0]-e[0]*d[2],e[0]*d[1]-e[1]*d[0]];
                 let side = (0..3).map(|k| c[k]*n[k]).sum::<f64>();
-                if !side.is_finite() || side.abs() <= epsilon { return false; }
+                if !side.is_finite() { return false; }
+                if side.abs() <= epsilon { if allow_collinear { continue; } else { return false; } }
                 if sign == 0.0 { sign = side.signum(); }
                 if side.signum() != sign { return false; }
             }
         }
-        true
+        sign != 0.0
     }
 
     /// Input must be ordered, planar and convex. Metadata remains in source space.
