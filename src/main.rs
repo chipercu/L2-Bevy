@@ -1,6 +1,6 @@
 //! M1.3 terrain viewer; source heightfields remain unchanged.
 use bevy::{
-    asset::{AssetLoader, LoadContext, LoadState, RenderAssetUsages, io::Reader},
+    asset::{AssetMetaCheck, AssetPlugin, AssetLoader, LoadContext, LoadState, RenderAssetUsages, io::Reader},
     camera_controller::free_camera::{FreeCamera, FreeCameraPlugin},
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
@@ -118,7 +118,10 @@ fn camera_start() -> Transform {
 fn main() {
     App::new()
         .add_plugins((
-            DefaultPlugins.set(WindowPlugin {
+            DefaultPlugins.set(AssetPlugin {
+                meta_check: AssetMetaCheck::Never,
+                ..default()
+            }).set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "l2-bevy M1.3 patches".into(),
                     canvas: Some("#scene-canvas".into()),
