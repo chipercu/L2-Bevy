@@ -37,3 +37,28 @@ pub fn boolean(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f64,mut budget
  if op!=Operation::Union{for p in &mut out{p.flip();}}
  Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+ use super::*;
+ use super::super::polygon::Surface;
+ fn cube(x:f64)->Vec<Polygon>{
+ let v=[[x,0.,0.],[x+1.,0.,0.],[x+1.,1.,0.],[x,1.,0.],[x,0.,1.],[x+1.,0.,1.],[x+1.,1.,1.],[x,1.,1.]];
+ let faces=[([0,3,2,1],[0.,0.,-1.]),([4,5,6,7],[0.,0.,1.]),([0,1,5,4],[0.,-1.,0.]),([3,7,6,2],[0.,1.,0.]),([0,4,7,3],[-1.,0.,0.]),([1,2,6,5],[1.,0.,0.])];
+ faces.into_iter().enumerate().map(|(i,(ids,normal))|Polygon{vertices:ids.map(|j|v[j]).to_vec(),surface:Surface{brush_ref:1,polygon_index:i as u32,material_ref:-1,flags:0,base:[0.;3],normal,texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}).collect()
+ }
+ fn volume(ps:&[Polygon])->f64{
+ let mut sum=0.;
+ for p in ps {let a=p.vertices[0];for w in p.vertices[1..].windows(2){let b=w[0];let c=w[1];sum+=a[0]*(b[1]*c[2]-b[2]*c[1])+a[1]*(b[2]*c[0]-b[0]*c[2])+a[2]*(b[0]*c[1]-b[1]*c[0]);}}
+ sum/6.
+ }
+ #[test]
+ fn cube_booleans(){
+ for (x,expected) in [(0.5,[1.5,0.5,0.5]),(2.,[2.,1.,0.]),(0.,[1.,0.,1.]),(1.,[2.,1.,0.])] {
+ for (op,want) in [Operation::Union,Operation::Subtract,Operation::Intersect].into_iter().zip(expected){
+ let out=boolean(cube(0.),cube(x),op,1e-8,100000).unwrap();
+ assert!((volume(&out)-want).abs()<1e-8,"{op:?} x={x}: {}",volume(&out));
+ }
+ }
+ }
+}
