@@ -25,7 +25,9 @@ if ($OptimizeWasm) {
     $optimizer = (& wasm-opt --version)
     if ($LASTEXITCODE -ne 0) { throw 'wasm-opt unavailable' }
 }
-$stamp = "$Profile|$required|$hash|$OptimizeWasm|$optimizer|$features"
+# Release-only bindgen policy; preserve development diagnostics.
+$bindgenPolicy = if ($Profile -eq 'release') { 'release-strip-debug-v1' } else { 'dev-default' }
+$stamp = "$Profile|$required|$hash|$OptimizeWasm|$optimizer|$features|$bindgenPolicy"
 $pkg = if ($Profile -eq 'release') { 'target/release-web/pkg' } else { 'web/pkg' }
 $stampPath = Join-Path $pkg '.l2-build-stamp'
 if ((Test-Path $stampPath) -and (Test-Path (Join-Path $pkg 'l2_bevy.js')) -and (Test-Path (Join-Path $pkg 'l2_bevy_bg.wasm')) -and ((Get-Content $stampPath -Raw).Trim() -eq $stamp)) {
@@ -37,7 +39,10 @@ if ((Test-Path $stampPath) -and (Test-Path (Join-Path $pkg 'l2_bevy.js')) -and (
 New-Item -ItemType Directory -Force -Path $pkg | Out-Null
 Remove-Item $stampPath -ErrorAction SilentlyContinue
 $bindTimer = [Diagnostics.Stopwatch]::StartNew()
-wasm-bindgen --out-dir $pkg --out-name l2_bevy --target web $wasm
+$bindgenArgs = @('--out-dir', $pkg, '--out-name', 'l2_bevy', '--target', 'web')
+if ($Profile -eq 'release') { $bindgenArgs += @('--remove-name-section', '--remove-producers-section') }
+$bindgenArgs += $wasm
+& wasm-bindgen @bindgenArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($OptimizeWasm) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
