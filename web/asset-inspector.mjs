@@ -17,7 +17,7 @@ export function assetInspector(panel) {
       report={schema:1,timestamp:new Date().toISOString(),status,storage,inventory};
       const requests=status?status.hits+status.misses:0;
       output.textContent=[
-        'Mode: '+(status?.mode??'disabled'),
+        'Mode: '+(status?.mode??'disabled')+' · storage session lock: '+(status?.storageProtected??'—'),
         'Version: '+(status?.version??'—'),
         'Assets: '+(status?.assets??'—')+' · OPFS: '+(status?.opfs??'—'),
         'Hits / misses: '+(status?.hits??'—')+' / '+(status?.misses??'—')+' · hit rate: '+(requests?(100*status.hits/requests).toFixed(1)+'%':'—'),
