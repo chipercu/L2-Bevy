@@ -8,6 +8,7 @@ on:
       - 'scripts/publish-assets.mjs'
       - 'scripts/serve.mjs'
       - 'scripts/static-security.mjs'
+      - 'scripts/release-signature.mjs'
       - '.github/workflows/asset-tests.yml'
   workflow_dispatch:
 permissions:
