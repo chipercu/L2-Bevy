@@ -17,7 +17,7 @@ export function locateStatic(url,root,assets){
   const base=asset?assets:root;
   const tail=asset?rel.slice('/assets'.length):rel==='/'?'/index.html':rel;
   const file=path.resolve(base,'.'+tail);
-  return inside(base,file)&&!sensitivePath(file)?{base,file}:null;
+  return inside(base,file)&&!sensitivePath(path.relative(base,file))?{base,file}:null;
 }
 export async function resolveStatic(target){
   const [base,file]=await Promise.all([fs.realpath(target.base),fs.realpath(target.file)]);
