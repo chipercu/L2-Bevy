@@ -1,0 +1,45 @@
+use super::polygon::Polygon;
+/// Subdivide edges at existing vertices. Does not move vertices or alter UV basis.
+/// Exact collinearity only; tolerance-based welding is a separate operation.
+pub fn subdivide_edges(polygons:&[Polygon],mut budget:usize)->Result<Vec<Polygon>, &'static str>{
+ let points:Vec<_>=polygons.iter().flat_map(|p|p.vertices.iter().copied()).collect();
+ if !points.iter().flatten().all(|x|x.is_finite()){return Err("nonfinite vertex");}
+ let mut out=Vec::new();
+ for p in polygons{
+  if p.vertices.len()<3{return Err("invalid polygon");}
+  let mut q=p.clone();q.vertices.clear();
+  for i in 0..p.vertices.len(){
+   let a=p.vertices[i];let b=p.vertices[(i+1)%p.vertices.len()];
+   let e:[f64;3]=std::array::from_fn(|k|b[k]-a[k]);
+   let axis=(0..3).max_by(|&i,&j|e[i].abs().total_cmp(&e[j].abs())).unwrap();
+   if e[axis]==0. || !e.iter().all(|x|x.is_finite()){return Err("invalid edge");}
+   if budget<points.len(){return Err("repair budget exceeded");}budget-=points.len();
+   let mut cuts=Vec::new();
+   for &v in &points{
+    let t=(v[axis]-a[axis])/e[axis];
+    if t>0. && t<1. && (0..3).all(|k|a[k]+t*e[k]==v[k]){cuts.push((t,v));}
+   }
+   cuts.sort_by(|a,b|a.0.total_cmp(&b.0));cuts.dedup_by(|a,b|a.1==b.1);
+   q.vertices.push(a);q.vertices.extend(cuts.into_iter().map(|(_,v)|v));
+  }
+  out.push(q);
+ }
+ Ok(out)
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ use super::super::polygon::Surface;
+ fn poly(vertices:Vec<[f64;3]>)->Polygon{Polygon{vertices,surface:Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}}
+ #[test]
+ fn inserts_existing_midpoint_without_moving_geometry(){
+ let a=poly(vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]]);
+ let b=poly(vec![[1.,0.,0.],[0.,-1.,0.],[2.,-1.,0.]]);
+ let input=vec![a.clone(),b];
+ let out=subdivide_edges(&input,1000).unwrap();
+ assert_eq!(out[0].vertices,vec![[0.,0.,0.],[1.,0.,0.],[2.,0.,0.],[0.,2.,0.]]);
+ assert_eq!(out[0].surface,a.surface);
+ assert_eq!(subdivide_edges(&out,1000).unwrap(),out);
+ assert!(subdivide_edges(&input,0).is_err());
+ }
+}
