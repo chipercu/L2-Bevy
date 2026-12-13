@@ -453,3 +453,12 @@ test('signed freshness rejects expired releases and rollback across discoveries'
   await assert.rejects(rememberRelease({...release,releaseVersion:'b'},options),/rollback/);
   await rememberRelease({...release,sequence:3,releaseVersion:'b'},options);
 });
+
+import {moduleIntegrity} from '../web/release-module-integrity.mjs';
+test('module integrity maps engine and snippets to exact hierarchical URLs',()=>{
+  const digest='ab'.repeat(32),base='https://example.test/assets/distribution/releases/fixture/';
+  const files=['l2_bevy.js','l2_bevy_bg.wasm','snippets/example/inline0.js'].map(name=>({name,sha256:digest}));
+  const sri='sha256-'+Buffer.from(digest,'hex').toString('base64');
+  assert.deepEqual(moduleIntegrity(files,base+'l2_bevy.js',base),{[base+'l2_bevy.js']:sri,[base+'snippets/example/inline0.js']:sri});
+  assert.throws(()=>moduleIntegrity(files.slice(1),base+'l2_bevy.js',base),/Missing engine/);
+});
