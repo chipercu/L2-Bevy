@@ -15,3 +15,13 @@ pub fn build(mut polygons:Vec<Polygon>,epsilon:f64,depth:usize,budget:&mut usize
  }}
  Ok(Some(Box::new(Node{plane,coplanar,front:build(front,epsilon,depth-1,budget)?,back:build(back,epsilon,depth-1,budget)?})))
 }
+
+impl Node {
+    pub fn invert(&mut self) {
+        self.plane = self.plane.flipped();
+        for p in &mut self.coplanar { p.flip(); }
+        if let Some(n)=&mut self.front { n.invert(); }
+        if let Some(n)=&mut self.back { n.invert(); }
+        std::mem::swap(&mut self.front,&mut self.back);
+    }
+}
