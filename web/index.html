@@ -32,6 +32,7 @@
 <body>
   <div id="boot">загрузка WASM / WebGPU…</div>
   <script type="module">
+    import { resolveRelease } from "./client-release.mjs";
     import { launchInstaller } from "./client-launcher.mjs";
 
     const boot = document.getElementById("boot");
@@ -44,9 +45,13 @@
       if (!navigator.gpu) {
         throw new Error("WebGPU недоступен в этом браузере");
       }
+      let engineUrl = "./pkg/l2_bevy.js";
       // Opt-in transport experiment; normal startup remains unchanged.
       if (new URLSearchParams(location.search).get("launcher") === "1") {
         globalThis.l2AssetManager = await launchInstaller();
+        if (new URLSearchParams(location.search).get("release") === "1") {
+          engineUrl = await resolveRelease((await globalThis.l2AssetManager.status()).version);
+        }
         installAssetFetch(globalThis.l2AssetManager);
       } else if (new URLSearchParams(location.search).get("asset-cache") === "1") {
         try {
@@ -63,7 +68,7 @@
       mountEditor();
       startupMark("editor_mounted");
       startupMark("wasm_init_start");
-      const {default:init} = await import("./pkg/l2_bevy.js");
+      const {default:init} = await import(engineUrl);
       await init();
       startupMark("wasm_init_returned");
       boot.remove();
