@@ -22,13 +22,14 @@ test('production preflight rejects invalid engine without changing existing dist
   await fs.writeFile(path.join(project,'assets','new.json'),'{}');
   const wasm=path.join(pkg,'l2_bevy_bg.wasm'),js=path.join(pkg,'l2_bevy.js');
   const header=Buffer.from([0,97,115,109,1,0,0,0]);
-  async function reject(pattern){
+  async function reject(pattern,late=false){
    const run=spawnSync(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:key,L2_RELEASE_SEQUENCE:'2'},encoding:'utf8'});
    assert.notEqual(run.status,0);
    assert.match(run.stderr,pattern);
    assert.equal(await fs.readFile(path.join(out,'release.signed.json'),'utf8'),envelope);
    assert.equal(await fs.readFile(path.join(out,'manifest.json'),'utf8'),'previous manifest');
-   assert.deepEqual((await fs.readdir(out)).sort(),['manifest.json','release.signed.json']);
+   if(!late)assert.deepEqual((await fs.readdir(out)).sort(),['manifest.json','release.signed.json']);
+   await assert.rejects(fs.access(path.join(out,'release.json')),{code:'ENOENT'});
   }
   const lock=path.join(path.dirname(out),'.publish.lock');
   await fs.writeFile(lock,'existing publisher');
@@ -61,6 +62,12 @@ test('production preflight rejects invalid engine without changing existing dist
    await fs.rm(js);
    await fs.symlink(external,js);
    await reject(/Unexpected production engine link/);
+   await fs.unlink(js);
+   await fs.writeFile(js,'export {};');
   }
+  // Valid engine reaches late bootstrap preparation, but index.html is absent.
+  await reject(/ENOENT.*index\.html/,true);
+  await assert.rejects(fs.access(lock),{code:'ENOENT'});
+  assert.ok((await fs.readdir(out)).includes('releases'));
  }finally{await fs.rm(base,{recursive:true,force:true});}
 });
