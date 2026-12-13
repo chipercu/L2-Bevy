@@ -7,5 +7,5 @@ if (Test-Path -LiteralPath $env:L2_PRODUCTION_STAGE) { throw 'Choose a new produ
 if (!(Test-Path 'target/release-web/pkg/.l2-build-stamp' -PathType Leaf)) { throw 'Build Release first' }
 & node scripts/publish-assets.mjs --release --production
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& node scripts/stage-production.mjs $env:L2_RELEASE_PUBLIC_KEY $env:L2_PRODUCTION_STAGE
+& node scripts/stage-production.mjs $env:L2_RELEASE_PUBLIC_KEY $env:L2_PRODUCTION_STAGE --production
 exit $LASTEXITCODE
