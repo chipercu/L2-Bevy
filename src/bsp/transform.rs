@@ -107,3 +107,32 @@ mod pivot_tests{
  assert_eq!(a.point([2.,3.,4.]),Some([12.,23.,34.]));
  }
 }
+
+impl Affine {
+ /// Candidate UE rotator convention, 65536 units per turn.
+ /// Real legacy brush composition must be verified separately.
+ pub fn ue_rotator(pitch:i32,yaw:i32,roll:i32)->Self{
+ let angle=|v:i32| (v.rem_euclid(65536) as f64)*std::f64::consts::TAU/65536.;
+ let (sp,cp)=angle(pitch).sin_cos();
+ let (sy,cy)=angle(yaw).sin_cos();
+ let (sr,cr)=angle(roll).sin_cos();
+ Self{linear:[[cp*cy,sr*sp*cy-cr*sy,-(cr*sp*cy+sr*sy)],[cp*sy,sr*sp*sy+cr*cy,cy*sr-cr*sp*sy],[sp,-sr*cp,cr*cp]],translation:[0.;3]}
+ }
+ pub fn scale(s:Vertex)->Option<Self>{
+ if !s.iter().all(|x|x.is_finite() && *x!=0.){return None;}
+ Some(Self{linear:[[s[0],0.,0.],[0.,s[1],0.],[0.,0.,s[2]]],translation:[0.;3]})
+ }
+}
+#[cfg(test)]
+mod rotator_tests{
+ use super::*;
+ #[test]
+ fn candidate_quarter_turns(){
+ for (r,want) in [(Affine::ue_rotator(0,16384,0),[0.,1.,0.]),(Affine::ue_rotator(16384,0,0),[0.,0.,1.]),(Affine::ue_rotator(0,65536,0),[1.,0.,0.])]{
+ let v=r.point([1.,0.,0.]).unwrap();
+ for i in 0..3{assert!((v[i]-want[i]).abs()<1e-10);}
+ assert!((r.determinant()-1.).abs()<1e-10);
+ }
+ assert!(Affine::scale([1.,0.,1.]).is_none());
+ }
+}
