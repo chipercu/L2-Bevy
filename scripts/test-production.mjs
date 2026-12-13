@@ -154,6 +154,12 @@ test('production HTTP boundary',async()=>{
     assert.equal((await fetch(base,{method:'POST'})).status,405);
     assert.equal((await fetch(base,{method:'HEAD'})).status,200);
     await fs.cp(root,next,{recursive:true});
+    const blobUrl=base+'/assets/distribution/blobs/'+assets[0].sha256.slice(0,2)+'/'+assets[0].sha256;
+    assert.equal(await (await fetch(blobUrl)).text(),asset.toString());
+    await fs.writeFile(blob,Buffer.alloc(asset.length));
+    assert.equal((await fetch(blobUrl)).status,503);
+    assert.equal((await fetch(blobUrl,{method:'HEAD'})).status,503);
+    await fs.writeFile(blob,asset);
     const nextHtml=Buffer.from('production v2');
     const nextBootstrap=bootstrap.map(r=>r.name==='index.html'?{name:r.name,bytes:nextHtml.length,sha256:digest(nextHtml)}:r);
     const nextEnvelope=envelopeFor({...JSON.parse(envelope.payload),bootstrap:nextBootstrap,sequence:2});

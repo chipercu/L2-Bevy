@@ -1,13 +1,12 @@
 import {randomBytes} from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs/promises';
-import {createReadStream} from 'node:fs';
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {productionPath} from './production-policy.mjs';
 import {inside} from './static-security.mjs';
 import {fileURLToPath} from 'node:url';
-import {verifyProductionStage} from './verify-production-stage.mjs';
+import {verifyProductionStage,sameFileStat} from './verify-production-stage.mjs';
 if(process.argv.length!==4) throw Error('Usage: node scripts/serve-production.mjs <external-state-directory> <public-key.der>');
 const state=await fs.realpath(process.argv[2]);
 const project=await fs.realpath(fileURLToPath(new URL('../',import.meta.url)));
@@ -145,11 +144,14 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
   try{
     const file=await fs.realpath(path.join(root,name));
     if(!inside(root,file)||file!==path.join(root,name))return end(404);
-    const stat=await fs.stat(file);
-    if(!stat.isFile())return end(404);
-    res.writeHead(200,{'Content-Type':types[path.extname(name)]||'application/octet-stream','Content-Length':stat.size,'Cache-Control':'no-cache'});
-    if(req.method==='HEAD')return res.end();
-    await pipeline(createReadStream(file),res);
+    const handle=await fs.open(file,'r');
+    try{
+      const stat=await handle.stat({bigint:true});
+      if(!sameFileStat(selected.verifiedStats.get(name),stat))return end(503);
+      res.writeHead(200,{'Content-Type':types[path.extname(name)]||'application/octet-stream','Content-Length':String(stat.size),'Cache-Control':'no-cache'});
+      if(req.method==='HEAD')return res.end();
+      await pipeline(handle.createReadStream({autoClose:false}),res);
+    }finally{await handle.close();}
   }catch{if(!res.headersSent&&!res.destroyed)end(404);else res.destroy();}
 });
 const refreshTimer=setInterval(()=>void refresh(),1000);
