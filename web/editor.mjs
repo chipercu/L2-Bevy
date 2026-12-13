@@ -1,3 +1,4 @@
+import { assetInspector } from "./asset-inspector.mjs";
 import { startupPanel } from "./startup.mjs";
 import { streamingInspector } from "./streaming.mjs";
 import { mountViewport } from "./layout.mjs";
@@ -42,7 +43,7 @@ export function mountEditor() {
   right.append(nav, root.querySelector('[data-panel="terrain"]'), root.querySelector('[data-panel="streaming"]'));
   const bottom = document.createElement("aside");
   bottom.className = "editor-bottom";
-  bottom.innerHTML = '<nav><button data-bottom="assets">Content Browser</button><button data-bottom="performance">Performance</button><button data-bottom="compiler">Asset Compiler</button><button data-bottom="startup">Startup</button></nav><section id="asset-browser"><strong>Assets / World / Regions</strong><p>17_22 / height.bin</p><p>17_23 / height.bin</p><small>Reference asset paths. Registry and previews pending.</small></section>';
+  bottom.innerHTML = '<nav><button data-bottom="assets">Content Browser</button><button data-bottom="performance">Performance</button><button data-bottom="compiler">Asset Compiler</button><button data-bottom="startup">Startup</button><button data-bottom="manager">Asset Manager</button></nav><section id="asset-browser"><strong>Assets / World / Regions</strong><p>17_22 / height.bin</p><p>17_23 / height.bin</p><small>Reference asset paths. Registry and previews pending.</small></section>';
   const compiler = document.createElement("section");
   compiler.hidden = true;
   compiler.innerHTML = '<h3>Asset Compiler</h3><p>Подготовка ресурсов выполняется локальным сервисом на компьютере разработчика.</p><a href="http://127.0.0.1:8031/" target="_blank" rel="noopener noreferrer" style="color:#abd9ff">Открыть компилятор ресурсов</a><p><small>Запускается вместе с L2 - Run Client / Run Only. После подготовки чанков перезагрузите сцену.</small></p>';
@@ -51,6 +52,10 @@ export function mountEditor() {
   startup.hidden = true;
   bottom.append(startup);
   startupPanel(startup);
+  const managerPanel = document.createElement("section");
+  managerPanel.hidden = true;
+  bottom.append(managerPanel);
+  const refreshManager = assetInspector(managerPanel);
   bottom.append(root.querySelector('[data-panel="performance"]'));
   root.append(left,right,bottom);
   const bottomTabs = [...bottom.querySelectorAll("[data-bottom]")];
@@ -58,6 +63,8 @@ export function mountEditor() {
     bottomTabs.forEach(b => b.setAttribute("aria-selected", String(b.dataset.bottom === name)));
     compiler.hidden = name !== "compiler";
     startup.hidden = name !== "startup";
+    managerPanel.hidden = name !== "manager";
+    if (!managerPanel.hidden) refreshManager();
     bottom.querySelector("#asset-browser").hidden = name !== "assets";
     bottom.querySelector('[data-panel="performance"]').hidden = name !== "performance";
   };
