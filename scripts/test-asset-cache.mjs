@@ -165,3 +165,16 @@ test('queue timeout never cancels active job or executes expired job',async()=>{
   assert.equal(await scheduler.run(1,()=>8),8);
   assert.equal(ran,false);
 });
+
+test('HTTP timeout aborts transfer and permits retry',async()=>{
+  let calls=0;
+  const cache=new AssetCache(await validateManifest(await manifest([record])),null,async(url,{signal})=>{
+    if (++calls>1) return new Response(bytes);
+    return new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+  });
+  cache.httpTimeoutMs=20;
+  await assert.rejects(cache.read(record.path),/HTTP timeout/);
+  assert.equal(cache.stats.httpTimeouts,1);
+  assert.deepEqual(new Uint8Array(await cache.read(record.path)),bytes);
+  assert.equal(calls,2);
+});
