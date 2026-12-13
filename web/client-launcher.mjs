@@ -65,7 +65,7 @@ export async function launchInstaller(release) {
       .l2-launcher [data-drawer]{position:fixed;top:0;bottom:0;left:104px;width:min(420px,calc(100% - 104px));border-radius:0;overflow:auto;padding:32px;z-index:5}
       .l2-launcher footer{grid-column:2;padding:16px 32px}
       .l2-launcher [data-status]{min-height:0;margin:0}
-      .l2-launcher .hero{background:linear-gradient(90deg,#0b111aee 0%,#0b111a66 55%,transparent),url('./launcher-aden.svg') center right/cover no-repeat,#182631}
+      .l2-launcher .hero{background:linear-gradient(90deg,#0b111aee 0%,#0b111a66 55%,transparent),url('/launcher-aden.svg') center right/cover no-repeat,#182631}
       .l2-launcher[data-page=downloads] main{align-content:start}
       .l2-launcher[data-state=ready] [data-transfer]{display:none}
       .l2-launcher [data-events] p{padding:12px 0;border-bottom:1px solid #ffffff18;color:#c5cbd3}
@@ -124,7 +124,7 @@ export async function launchInstaller(release) {
     drawer.hidden=true;
     selectPage(page);
     get('events').replaceChildren();
-    if(page==='downloads')return;
+    if(page==='downloads'){get('details').parentElement.open=panel.dataset.state==='error';return;}
     if(page==='events'){get('drawer-title').textContent='События';get('drawer-text').textContent='Последние события клиента';renderEvents();drawer.hidden=false;return;}
     if(page==='home')return;
     get('drawer-title').textContent=page==='settings'?'Настройки клиента':'Помощь';
