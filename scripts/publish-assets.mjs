@@ -5,7 +5,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../assets');
-const output = path.join(root, 'distribution');
+const production=process.argv.includes('--production');
+const output = production ? path.resolve(root,'../target/release-web/distribution') : path.join(root,'distribution');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 async function atomicWrite(file, bytes) {
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -20,7 +21,7 @@ async function* walk(dir) {
   entries.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   for (const entry of entries) {
     const file = path.join(dir, entry.name);
-    if (file === output || entry.isSymbolicLink()) continue;
+    if (file === path.join(root,'distribution') || entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) yield* walk(file);
     else if (entry.isFile() && /\.(bin|l2c|ktx2|wgsl|glb|json)$/i.test(entry.name)) yield file;
   }
