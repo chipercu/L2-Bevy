@@ -190,6 +190,12 @@ test('signed publication stages only verified files and rejects corruption',asyn
     await exec(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:priv,L2_RELEASE_SEQUENCE:'2'}});
     const next=path.join(temp,'next');
     await stage(next);
+    const nextHtml=path.join(next,'index.html');
+    const originalHtml=await fs.readFile(nextHtml);
+    await fs.writeFile(nextHtml,Buffer.alloc(originalHtml.length));
+    await assert.rejects(activate(next),/Invalid production file/);
+    assert.equal(await fs.readFile(pointer,'utf8'),first);
+    await fs.writeFile(nextHtml,originalHtml);
     await activate(next);
     assert.equal(JSON.parse(await fs.readFile(pointer,'utf8')).sequence,2);
     await assert.rejects(activate(dest),/Activation sequence must increase/);

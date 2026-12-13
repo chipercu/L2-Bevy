@@ -1,16 +1,12 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
-import {createHash} from 'node:crypto';
-import {validateManifest} from '../web/asset-manifest.mjs';
-import {validateRelease} from '../web/client-release.mjs';
 import {createReadStream} from 'node:fs';
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
-import {productionPath,validateBootstrapRecords} from './production-policy.mjs';
+import {productionPath} from './production-policy.mjs';
 import {inside} from './static-security.mjs';
 import {fileURLToPath} from 'node:url';
-import {verifySignedRelease} from '../web/release-signature.mjs';
-import {validateReleaseFreshness} from '../web/release-freshness.mjs';
+import {verifyProductionStage} from './verify-production-stage.mjs';
 if(process.argv.length!==4) throw Error('Usage: node scripts/serve-production.mjs <external-state-directory> <public-key.der>');
 const state=await fs.realpath(process.argv[2]);
 const project=await fs.realpath(fileURLToPath(new URL('../',import.meta.url)));
@@ -20,34 +16,9 @@ const active=JSON.parse(await fs.readFile(path.join(state,'active.json'),'utf8')
 if(active.schema!==1||!Number.isSafeInteger(active.sequence)||active.sequence<1||typeof active.releaseVersion!=='string'||typeof active.stage!=='string'||!path.isAbsolute(active.stage)) throw Error('Invalid activation state');
 const root=await fs.realpath(active.stage);
 if([root,state].some(dir=>inside(project,dir)||inside(dir,project))||inside(root,state)||inside(state,root)) throw Error('Production root must be isolated');
-const ready=JSON.parse(await fs.readFile(path.join(root,'.production-ready'),'utf8'));
-const envelope=JSON.parse(await fs.readFile(path.join(root,'assets/distribution/release.signed.json'),'utf8'));
-const release=await verifySignedRelease(envelope,key);
-validateReleaseFreshness(release);
-if(active.sequence!==release.sequence||active.releaseVersion!==release.releaseVersion) throw Error('Active release mismatch');
-if(ready.schema!==1||!/^[0-9a-f]{64}$/.test(ready.releaseVersion)||release.releaseVersion!==ready.releaseVersion) throw Error('Incomplete production stage');
-if(release.schema!==2) throw Error('Expected schema 2');
-const snapshot=await validateManifest(release.manifest);
-await validateRelease(release,snapshot.version);
-const verifiedPaths=new Set();
-async function verifyFile(name,record){
-  if(productionPath('/'+name)!==name) throw Error('Forbidden production file: '+name);
-  if(verifiedPaths.has(name)) return;
-  const target=path.join(root,name);
-  const real=await fs.realpath(target);
-  if(real!==target||!inside(root,real)) throw Error('Invalid production path: '+name);
-  const stat=await fs.stat(real);
-  if(!stat.isFile()||stat.size!==record.bytes) throw Error('Invalid production file: '+name);
-  const hash=createHash('sha256');
-  let bytes=0;
-  for await(const chunk of createReadStream(real)){hash.update(chunk);bytes+=chunk.length;}
-  if(bytes!==record.bytes||hash.digest('hex')!==record.sha256) throw Error('Invalid production file: '+name);
-  verifiedPaths.add(name);
-}
-for(const record of validateBootstrapRecords(release.bootstrap)) await verifyFile(record.name,record);
-for(const record of snapshot.index.values()) await verifyFile('assets/distribution/blobs/'+record.sha256.slice(0,2)+'/'+record.sha256,record);
-for(const record of release.files) await verifyFile('assets/distribution/releases/'+release.releaseVersion+'/'+record.name,record);
-return {root,verifiedPaths,sequence:release.sequence,releaseVersion:release.releaseVersion,expiresAt:release.expiresAt};
+const candidate=await verifyProductionStage(root,key);
+if(active.sequence!==candidate.sequence||active.releaseVersion!==candidate.releaseVersion) throw Error('Active release mismatch');
+return candidate;
 }
 let current=await loadActive();
 let previous=null;
