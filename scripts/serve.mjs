@@ -26,6 +26,7 @@ const types = {
   '.css': 'text/css; charset=utf-8',
   '.bin': 'application/octet-stream',
   '.png': 'image/png',
+  '.svg': 'image/svg+xml',
   '.ktx2': 'application/octet-stream',
 };
 
@@ -36,7 +37,7 @@ function inside(base, file) {
 }
 
 function locate(urlPath) {
-  const rel = decodeURIComponent(urlPath.split('?')[0]);
+  const rel = decodeURIComponent(urlPath.split('?')[0]);\x0a  if (!rel.startsWith('/') || /[\\\\:\x00-\x1f\x7f]/.test(rel) || rel.split('/').some(part=>part==='..'||part.startsWith('.'))) return null;
   if (rel === '/assets' || rel.startsWith('/assets/')) {
     const tail = rel.slice('/assets/'.length);
     const file = path.resolve(assets, tail);
@@ -58,6 +59,10 @@ function readCert(name) {
 
 /** Как у l2-client: COOP/COEP на случай SharedArrayBuffer / workers. */
 const isolationHeaders = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Strict-Transport-Security': 'max-age=86400',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Embedder-Policy': 'require-corp',
   'Cross-Origin-Resource-Policy': 'same-origin',
@@ -93,17 +98,27 @@ async function packed(file, stat, encoding) {
   return compressed.get(key);
 }
 function send(req, res) {
+  for(const [name,value] of Object.entries(isolationHeaders)) res.setHeader(name,value);
+  if (!['GET','HEAD'].includes(req.method)) {res.writeHead(405,{'Allow':'GET, HEAD'});res.end();return;}
+  if ((req.url||'').length>8192) {res.writeHead(414);res.end();return;}
   if (req.method === 'GET' && (req.url === '/favicon.ico' || req.url === '/favicon.png')) {
     res.writeHead(204);
     res.end();
     return;
   }
-  const file = locate(req.url || '/');
+  let file;
+  try {file=locate(req.url || '/');} catch {res.writeHead(400);res.end();return;}
   if (!file) {
     res.writeHead(403);
     res.end();
     return;
   }
+  const base=file.startsWith(assets+path.sep)?assets:root;
+  try {
+    const realBase=fs.realpathSync(base), realFile=fs.realpathSync(file);
+    if(!inside(realBase,realFile)){res.writeHead(403);res.end();return;}
+    file=realFile;
+  } catch {res.writeHead(404);res.end();return;}
   fs.stat(file, async (err, stat) => {
     if (err || !stat.isFile()) {
       res.writeHead(404);
