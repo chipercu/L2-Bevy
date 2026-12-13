@@ -815,3 +815,10 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Snapshot isolation CI: https://github.com/chipercu/L2-Bevy/actions/runs/49180562723.
 - [ ] d510ded: Arc-backed immutable source brushes, owned transforms/operations, native single-flight worker, nonblocking polling, seam repair, closed-boundary validation and material batches; integration regression pending.
 - [ ] Native worker cannot forcibly cancel a running thread; timeout recovery, browser transport and ECS application pending.
+
+### Native editor vertical slice / browser worker entry
+- [x] Native async core CI: https://github.com/chipercu/L2-Bevy/actions/runs/49180935447.
+- [ ] cde3e05: revision-aware ECS replacement, prepare before clearing, exclusive asset cleanup, empty result clears scene.
+- [ ] 378fef45: native synthetic editor example; `cargo run --locked --example bsp_editor`; select 1/2 or click diagnostic brush surfaces, arrows translate, Z/Y undo/redo. Compile/runtime unverified; heavy CI intentionally not started. Picking uses uncut brush surfaces, not final CSG.
+- [ ] 294f8f45: CPU-only BSP1 worker entry, explicit placements/operations, no editor preview creation; malformed input regression pending.
+- [ ] Browser transport requires separate worker-safe WASM entry/build (main client initializes Bevy canvas); do not initialize main engine inside Worker. Main terrain viewport, real map, gizmos and persistent edits remain open.
