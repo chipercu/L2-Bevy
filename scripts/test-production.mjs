@@ -132,6 +132,12 @@ test('production HTTP boundary',async()=>{
     const response=await fetch(base);
     assert.equal(response.status,200);
     assert.equal(response.headers.get('x-l2-release-sequence'),'1');
+    const identity=digest(JSON.stringify([await fs.realpath(state),(await fs.readFile(keyPath)).toString('hex')]));
+    assert.equal(response.headers.get('x-l2-backend-identity'),identity);
+    await assert.rejects(exec(process.execPath,[script,state,keyPath],{env:{...process.env,L2_BACKEND_OWNER_PID:'0'},timeout:10000}),/Invalid backend owner PID/);
+    await assert.rejects(exec(process.execPath,[script,state,keyPath],{env:{...process.env,L2_PRODUCTION_PORT:port,L2_BACKEND_OWNER_PID:String(process.pid)},timeout:10000}),/Production port already occupied/);
+    assert.equal((await fetch(base,{method:'HEAD'})).headers.get('x-l2-backend-identity'),identity);
+
     assert.equal((await fetch(base,{headers:{'X-L2-Expected-Sequence':'1'}})).status,200);
     assert.equal((await fetch(base,{headers:{'X-L2-Expected-Sequence':'2'}})).status,409);
     assert.equal((await fetch(base,{headers:{'X-L2-Expected-Sequence':'invalid'}})).status,400);
