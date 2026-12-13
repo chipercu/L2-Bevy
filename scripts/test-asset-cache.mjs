@@ -475,3 +475,11 @@ test('production startup cannot be downgraded by URL parameters',()=>{
   assert.deepEqual(startupPolicy('?launcher=1&release=1',null),{launcher:true,release:true,cache:false,editor:true});
   assert.deepEqual(startupPolicy('?asset-cache=1',null),{launcher:false,release:false,cache:true,editor:true});
 });
+
+import {productionPath} from './production-policy.mjs';
+test('production allowlist excludes development and raw assets',()=>{
+  const hash='ab'.repeat(32),base='/assets/distribution/';
+  for(const url of ['/editor.mjs','/pkg/l2_bevy.js','/assets/world/height.bin',base+'release.json',base+'manifest.json','/.env','/scripts/serve.mjs',base+'blobs/ff/'+hash,base+'releases/'+hash+'/snippets/../secret.js']) assert.equal(productionPath(url),null,url);
+  assert.equal(productionPath('/'),'index.html');
+  for(const url of ['/bootstrap.mjs',base+'release.signed.json',base+'blobs/ab/'+hash,base+'releases/'+hash+'/l2_bevy.js',base+'releases/'+hash+'/snippets/example/inline0.js']) assert.equal(productionPath(url),url.slice(1));
+});
