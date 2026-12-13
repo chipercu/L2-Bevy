@@ -1,0 +1,14 @@
+**
+!scripts/
+!scripts/serve-production.mjs
+!scripts/activate-production.mjs
+!scripts/verify-production-stage.mjs
+!scripts/production-policy.mjs
+!scripts/static-security.mjs
+!web/
+!web/asset-manifest.mjs
+!web/client-release.mjs
+!web/release-signature.mjs
+!web/release-freshness.mjs
+!deploy/
+!deploy/Dockerfile

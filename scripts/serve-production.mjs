@@ -178,4 +178,6 @@ server.on('error',error=>{
   process.exitCode=1;
   clearInterval(refreshTimer);
 });
-server.listen(port,'127.0.0.1',()=>console.log('Production backend: http://127.0.0.1:'+server.address().port+' (TLS reverse proxy required)'));
+const host=process.env.L2_PRODUCTION_BIND??'127.0.0.1';
+if(!['127.0.0.1','0.0.0.0'].includes(host))throw Error('Invalid production bind address');
+server.listen(port,host,()=>console.log('Production backend: http://'+host+':'+server.address().port+' (TLS reverse proxy required)'));

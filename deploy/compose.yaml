@@ -1,0 +1,42 @@
+services:
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    restart: unless-stopped
+    volumes:
+      - ${L2_DATA_DIR:?Set L2_DATA_DIR}/releases:/data/releases:ro
+      - ${L2_DATA_DIR:?Set L2_DATA_DIR}/trust/public.der:/data/trust/public.der:ro
+      - ${L2_DATA_DIR:?Set L2_DATA_DIR}/state:/data/state:rw
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8032/',{method:'HEAD'}).then(r=>{if(!r.ok||!r.headers.get('x-l2-release-sequence'))process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 3
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      L2_DOMAIN: ${L2_DOMAIN:?Set L2_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [private, public]
+networks:
+  private:
+    internal: true
+  public: {}
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,3 @@
+{$L2_DOMAIN} {
+	reverse_proxy backend:8032
+}

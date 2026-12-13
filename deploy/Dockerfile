@@ -1,0 +1,9 @@
+FROM node:22-bookworm-slim
+WORKDIR /app
+COPY scripts/serve-production.mjs scripts/activate-production.mjs scripts/verify-production-stage.mjs scripts/production-policy.mjs scripts/static-security.mjs ./scripts/
+COPY web/asset-manifest.mjs web/client-release.mjs web/release-signature.mjs web/release-freshness.mjs ./web/
+USER 1000:1000
+ENV L2_PRODUCTION_BIND=0.0.0.0
+EXPOSE 8032
+ENTRYPOINT ["node"]
+CMD ["scripts/serve-production.mjs","/data/state","/data/trust/public.der"]
