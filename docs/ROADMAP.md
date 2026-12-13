@@ -1,0 +1,25 @@
+# Roadmap
+
+| Этап | Результат |
+|---|---|
+| M1.0 | Аудит данных, форматов, toolchain и WebGPU |
+| M1.1 | World Core, координаты, asset loading |
+| M1.2 | Reference Terrain Engine |
+| M1.3 | Terrain Streaming и LOD |
+| M1.4 | GPU Terrain Rendering |
+| M1.5 | Static Mesh Rendering |
+| M1.6 | GPU Vegetation Engine |
+| M1.7 | PBR материалы и освещение |
+| M1.8 | Оптимизация WebGPU/WASM |
+| M1.9 | Приёмка World Viewer |
+| M2 | Персонажи и скелетные анимации |
+| M3 | Подключение существующего L2-сервера |
+| M4 | Игровые механики |
+| M5 | UI |
+| M6 | Advanced Graphics |
+| M7 | Полноценный открытый мир |
+
+M1 — автономный просмотр одного и нескольких соседних регионов. Сеть, бой, NPC, полноценная geodata, продвинутая вода и погода вне M1. Первоначальная оценка 8–10 недель была сделана до расширения растительности; требуется переоценка.
+
+## Уточнение M1–M7 (обязательное)
+M1.0 mobile WebGPU spike; M1.1 capabilities; M1.2 mobile reference terrain; M1.3 quadtree/HeightPyramid и memory budgets; M1.4 GPU CDLOD; M1.5 static LOD; M1.6 authentic vegetation + basic impostors; M1.7 mobile PBR; M1.8 adaptive quality/dynamic resolution; M1.9 Android/iOS acceptance. M2 animation budgets, M3 reconnect, M4 mass combat, M5 touch/UI/PWA, M6 advanced impostors/wind. См. MOBILE_RENDERING.md. Процедурное изменение оригинального мира вне scope.

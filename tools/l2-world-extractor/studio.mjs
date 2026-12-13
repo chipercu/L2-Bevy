@@ -1,0 +1,14 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {load} from './settings.mjs';
+export function registry(){const output=load()?.output;if(!output)return [];try{return JSON.parse(fs.readFileSync(path.join(output,'texture-registry.json'),'utf8'));}catch(e){if(e.code==='ENOENT')return [];throw e;}}
+export function preview(index){const output=load()?.output;const entry=registry()[index];if(!output||!entry?.preview)throw Error('Preview unavailable');const root=fs.realpathSync(path.join(output,'source','Textures'));const file=fs.realpathSync(path.resolve(output,entry.preview));const rel=path.relative(root,file);if(!rel||rel.startsWith('..')||path.isAbsolute(rel)||path.extname(file).toLowerCase()!=='.png')throw Error('Invalid preview path');return fs.readFileSync(file);}
+
+import os from 'node:os';
+import {inventory} from './extract.mjs';
+import {decodeHeightBin,sampleToBabylonY} from './legacy/height-bin.mjs';
+export function packages(){const client=load()?.client;if(!client)return [];return inventory(client).map(f=>({name:path.basename(f),directory:path.basename(path.dirname(f)),type:path.extname(f).slice(1).toUpperCase(),bytes:fs.statSync(f).size})).sort((a,b)=>a.name.localeCompare(b.name));}
+export function regions(){const output=load()?.output;if(!output)return [];const root=path.join(output,'source','Maps');if(!fs.existsSync(root))return [];return fs.readdirSync(root,{withFileTypes:true}).filter(e=>e.isDirectory()&&/^\d+_\d+$/.test(e.name)&&fs.existsSync(path.join(root,e.name,'height.bin'))).map(e=>e.name).sort();}
+export function terrain(region){if(!regions().includes(region))throw Error('Region unavailable');const root=fs.realpathSync(path.join(load().output,'source','Maps'));const dir=fs.realpathSync(path.join(root,region));if(path.dirname(dir)!==root)throw Error('Invalid region');function read(name){const file=fs.realpathSync(path.join(dir,name));if(path.dirname(file)!==dir)throw Error('Invalid file');if(fs.statSync(file).size>16*1024**2)throw Error('File too large');return fs.readFileSync(file);}const h=decodeHeightBin(read('height.bin'));const {samples,visibility,edgeTurn,...meta}=h;let min=Infinity,max=-Infinity;for(const s of samples){const z=sampleToBabylonY(s,h.originZ,h.scaleZ);min=Math.min(min,z);max=Math.max(max,z);}const json=n=>{try{return JSON.parse(read(n))}catch(e){if(e.code==='ENOENT')return [];throw e;}};return {...meta,min,max,samples:Array.from(samples),layers:json('terrain-layers.json'),bindings:json('texture-bindings.json')};}
+let lastCpu=process.cpuUsage(),lastTime=process.hrtime.bigint();
+export function metrics(){const now=process.hrtime.bigint(),cpu=process.cpuUsage(),elapsed=Number(now-lastTime)/1000;const percent=elapsed>0?100*((cpu.user-lastCpu.user)+(cpu.system-lastCpu.system))/elapsed:0;lastCpu=cpu;lastTime=now;return {rss:process.memoryUsage.rss(),cpuCorePercent:percent,totalRam:os.totalmem(),freeRam:os.freemem(),logical:os.availableParallelism()};}

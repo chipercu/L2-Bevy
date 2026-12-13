@@ -1,0 +1,32 @@
+﻿param([ValidateSet('web-dev','release')][string]$Profile = 'release', [switch]$TerrainLow)
+$ErrorActionPreference = 'Stop'
+Set-Location (Split-Path $PSScriptRoot -Parent)
+$env:RUSTFLAGS = '--cfg getrandom_backend="wasm_js"'
+$lock = Get-Content Cargo.lock -Raw
+$m = [regex]::Match($lock, '(?m)^name = "wasm-bindgen"\r?\nversion = "([^"\r\n]+)"')
+if (!$m.Success) { throw 'wasm-bindgen missing from Cargo.lock' }
+$required = $m.Groups[1].Value
+$actual = & wasm-bindgen --version
+if ($LASTEXITCODE -ne 0 -or "$actual".Trim() -ne "wasm-bindgen $required") { throw "Install: cargo install wasm-bindgen-cli --version $required --locked --force" }
+# Always let Cargo check freshness, including dependencies and build scripts.
+Write-Host "Building $Profile (Cargo incremental cache)"
+$features = if ($TerrainLow) { 'webgpu,terrain-low' } else { 'webgpu' }
+cargo build --locked --profile $Profile --target wasm32-unknown-unknown --features $features
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+$wasm = Join-Path $target "wasm32-unknown-unknown/$Profile/l2-bevy.wasm"
+if (!(Test-Path $wasm -PathType Leaf)) { throw "Missing $wasm" }
+$hash = (Get-FileHash $wasm -Algorithm SHA256).Hash
+$stamp = "$Profile|$required|$hash"
+$stampPath = 'web/pkg/.l2-build-stamp'
+if ((Test-Path $stampPath) -and (Test-Path 'web/pkg/l2_bevy.js') -and (Test-Path 'web/pkg/l2_bevy_bg.wasm') -and ((Get-Content $stampPath -Raw).Trim() -eq $stamp)) {
+    Write-Host 'WASM unchanged; skipping wasm-bindgen'
+    exit 0
+}
+# Invalidate the stamp before generating outputs; failed builds cannot be marked fresh.
+New-Item -ItemType Directory -Force -Path 'web/pkg' | Out-Null
+Remove-Item $stampPath -ErrorAction SilentlyContinue
+wasm-bindgen --out-dir web/pkg --out-name l2_bevy --target web $wasm
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Set-Content -Path $stampPath -Value $stamp -Encoding ASCII
+Write-Host "Ready: web/pkg ($Profile)"

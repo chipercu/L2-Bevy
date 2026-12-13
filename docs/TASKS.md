@@ -1,0 +1,59 @@
+﻿# Задачи проекта
+
+## M1.2.5 — текущая итерация
+
+- [x] Подготовить KTX2, исходные diffuse mips, линейные маски и профиль фильтрации.
+- [x] Добавить сравнение полной/условной выборки, материала без текстур, масок и числа активных слоёв.
+- [x] Соединить материалы 17_22 и 17_23 на геометрии стыка.
+- [x] Проверить Rust, WASM, WGSL и кадры браузера на двух фиксированных камерах.
+- [ ] Сверить дорогу, UV масок и режим наложения с тем же ракурсом Salvation.
+- [ ] Провести приёмку на реальных Android/iOS и пользовательской тестовой сцене. После приёмки вернуться к M1.3.
+
+## Базовые задачи
+
+- [x] Inspect supplied Cargo.toml.
+- [x] Inspect height.bin v1 header and samples.
+- [x] Inspect height-bin.mjs v2 contract and height formula.
+- [x] Inspect grass.rs instancing and shader.
+- [x] Verify actual repo, Cargo.lock, toolchain and native/WASM build.
+- [x] Obtain real v2 fixture and adjacent regions.
+- [ ] Obtain original geometry/placement reference.
+- [ ] Confirm yaw, Inverted, EdgeTurn, axis/units and region borders.
+- [x] Implement v2 decoder and tests; no guessed v1 conversion.
+- [x] Implement reference mapping, external asset loader, terrain meshes and height queries.
+- [ ] Validate canonical coordinate conventions against Salvation.
+- [x] Verify browser rendering of first region.
+- [ ] Implement chunk streaming and LOD transitions.
+- [ ] Prototype GPU terrain and compare reference.
+- [ ] Implement GLB placement and validate original coordinates.
+- [ ] Audit grass placement and instance upload callers; baseline profile.
+- [ ] Port GrassBatch to Bevy, persistent chunk buffers and CPU culling.
+- [ ] Implement GPU culling/indirect prototype, density/geometry LOD and fallback.
+- [ ] Optimize alpha/overdraw and wind; profile.
+- [ ] Expand reference terrain lighting to the M1.7 PBR profile.
+- [ ] Run browser stress/acceptance tests and record results.
+
+Открытые вопросы включают семантику исходной геометрии и материалов, размещение травы и мобильные замеры.
+
+## Iteration 01
+- [x] Inspect actual archive and lockfile (Bevy 0.19.1, wasm-bindgen 0.2.130).
+- [x] Implement v2 decoder and exporter-generated synthetic fixtures.
+- [x] Compile and run Rust tests including both real regions.
+
+## Новые обязательные задачи (не реализованы)
+- [ ] M1.0 Android/iOS WebGPU smoke test, согласовать устройства.
+- [ ] M1.1 capability detection и понятная диагностика unsupported/device loss.
+- [ ] M1.2 проверить первый оригинальный регион на смартфоне.
+- [ ] M1.3 quadtree, offline HeightPyramid/min-max, seams/skirts и общие memory/upload budgets.
+- [ ] M1.4 CDLOD с reference comparison и fallback.
+- [ ] M1.5 static mesh LOD.
+- [ ] M1.6 аудит оригинальных species/placements/grass layers; registry и fallback original.
+- [ ] M1.6 GrassSurfaceMap только из оригинальных данных; scatter fidelity test.
+- [ ] M1.6 basic tree impostors, hysteresis, Original/Enhanced toggle; no random tree removal.
+- [ ] M1.6 mobile overdraw, KTX2, alpha coverage, direct vs compute benchmark.
+- [ ] M1.7 mobile PBR/shadow profiles.
+- [ ] M1.8 adaptive quality, dynamic resolution, background/resume/device loss.
+- [ ] M1.9 Android/iOS/desktop 30–60 min stress, thermal/memory/frame percentiles, fidelity.
+- [ ] M2 animation budgets; M3 reconnect; M4 crowd/combat; M5 touch/responsive UI/PWA.
+Ближайшая приёмка описана в разделе M1.2.5.
+

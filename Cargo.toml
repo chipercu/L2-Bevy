@@ -1,0 +1,39 @@
+[package]
+name = "l2-bevy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+description = "Клон клиента Lineage II на Bevy (WebGPU / WASM), новый пайплайн рендера"
+
+[dependencies]
+# 0.20+ требует rustc 1.97; workspace/toolchain здесь — 1.95.
+bevy = { version = "0.19", features = ["free_camera"] }
+
+[features]
+default = []
+terrain-low = []
+# Сборка под браузер: только WebGPU (без WebGL2).
+webgpu = ["bevy/webgpu"]
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+# Fast browser iteration; release remains unchanged.
+[profile.web-dev]
+inherits = "release"
+opt-level = 1
+lto = false
+codegen-units = 16
+incremental = true
+
+[profile.web-dev.package."*"]
+opt-level = 3

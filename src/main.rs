@@ -1,0 +1,433 @@
+//! M1.2.5 diagnostic viewer; source heightfields remain unchanged.
+use bevy::{
+    asset::{AssetLoader, LoadContext, LoadState, RenderAssetUsages, io::Reader},
+    camera_controller::free_camera::{FreeCamera, FreeCameraPlugin},
+    mesh::{Indices, PrimitiveTopology},
+    prelude::*,
+};
+mod benchmark;
+mod terrain_material;
+use l2_bevy::terrain::{
+    format::Heightfield,
+    reference::{self, GeometryOptions, REFERENCE_ORIGIN},
+    seam, surface,
+};
+use terrain_material::TerrainMaterial;
+#[derive(Asset, TypePath)]
+struct HeightAsset(Heightfield);
+#[derive(Default, TypePath)]
+struct HeightLoader;
+impl AssetLoader for HeightLoader {
+    type Asset = HeightAsset;
+    type Settings = ();
+    type Error = std::io::Error;
+    async fn load(
+        &self,
+        reader: &mut dyn Reader,
+        _: &(),
+        _: &mut LoadContext<'_>,
+    ) -> Result<HeightAsset, Self::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        Heightfield::decode(&bytes)
+            .map(HeightAsset)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+    fn extensions(&self) -> &[&str] {
+        &["bin"]
+    }
+}
+#[derive(Resource)]
+struct Pending([Handle<HeightAsset>; 2]);
+#[derive(Component)]
+struct LoadingLabel;
+#[derive(Resource)]
+struct TerrainState {
+    fields: [Heightfield; 2],
+    options: GeometryOptions,
+    colors: bool,
+    ordered: bool,
+    visible: bool,
+    borders: bool,
+    stitch: bool,
+    seam_data: Option<reference::ReferenceMesh>,
+}
+#[derive(Component)]
+struct Region(usize);
+#[derive(Component)]
+struct Hud;
+#[derive(Component)]
+struct Seam;
+fn camera_start() -> Transform {
+    Transform::from_xyz(260., 240., 220.).looking_at(Vec3::new(0., 0., -150.), Vec3::Y)
+}
+fn main() {
+    App::new()
+        .add_plugins((
+            DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "l2-bevy M1.2.5".into(),
+                    fit_canvas_to_parent: true,
+                    prevent_default_event_handling: true,
+                    ..default()
+                }),
+                ..default()
+            }),
+            FreeCameraPlugin,
+            MaterialPlugin::<TerrainMaterial>::default(),
+        ))
+        .init_resource::<benchmark::Benchmark>()
+        .init_asset::<HeightAsset>()
+        .init_asset_loader::<HeightLoader>()
+        .add_systems(Startup, request_heightfields)
+        .add_systems(Update, setup.run_if(resource_exists::<Pending>))
+        .add_systems(
+            Update,
+            (
+                benchmark::update,
+                controls.run_if(benchmark::idle),
+                hud,
+                borders,
+            )
+                .chain()
+                .run_if(resource_exists::<TerrainState>),
+        )
+        .run();
+}
+fn geometry(
+    fields: &[Heightfield],
+    options: GeometryOptions,
+    stitch: bool,
+) -> (
+    Vec<reference::ReferenceMesh>,
+    Option<reference::ReferenceMesh>,
+) {
+    let mut parts: Vec<_> = fields
+        .iter()
+        .map(|h| reference::build_with(h, REFERENCE_ORIGIN, options).expect("reference grid"))
+        .collect();
+    let has_seam = if stitch {
+        if let Some(m) = seam::build_all(fields, REFERENCE_ORIGIN, options) {
+            parts.push(m);
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    surface::unify(&mut parts);
+    let seam = if has_seam { parts.pop() } else { None };
+    (parts, seam)
+}
+fn render_mesh(d: reference::ReferenceMesh) -> Mesh {
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, d.positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, d.normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, d.uv)
+    .with_inserted_indices(Indices::U32(d.indices))
+}
+fn request_heightfields(mut commands: Commands, server: Res<AssetServer>) {
+    commands.insert_resource(Pending([
+        server.load("world/regions/17_22/height.bin"),
+        server.load("world/regions/17_23/height.bin"),
+    ]));
+    commands.spawn((Camera2d, LoadingLabel));
+    commands.spawn((
+        LoadingLabel,
+        Text::new("Loading terrain assets..."),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(12.),
+            left: Val::Px(12.),
+            ..default()
+        },
+    ));
+}
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<TerrainMaterial>>,
+    pending: Res<Pending>,
+    assets: Res<Assets<HeightAsset>>,
+    server: Res<AssetServer>,
+    mut labels: Query<&mut Text, With<LoadingLabel>>,
+    loading: Query<Entity, With<LoadingLabel>>,
+) {
+    for handle in &pending.0 {
+        if let Some(LoadState::Failed(e)) = server.get_load_state(handle.id()) {
+            for mut text in &mut labels {
+                **text = format!("Terrain load failed: {e}");
+            }
+            return;
+        }
+    }
+    let (Some(a), Some(b)) = (assets.get(&pending.0[0]), assets.get(&pending.0[1])) else {
+        return;
+    };
+    let fields = [a.0.clone(), b.0.clone()];
+    for entity in &loading {
+        commands.entity(entity).despawn();
+    }
+    commands.remove_resource::<Pending>();
+    let options = GeometryOptions {
+        apply_yaw: false,
+        show_hidden: false,
+    };
+    let (parts, seam_data) = geometry(&fields, options, true);
+    for (i, part) in parts.into_iter().enumerate() {
+        commands.spawn((
+            Region(i),
+            Mesh3d(meshes.add(render_mesh(part))),
+            MeshMaterial3d(materials.add(terrain_material::make(&server, i))),
+            Transform::default(),
+        ));
+    }
+    let seam_mesh = seam_data
+        .as_ref()
+        .map(|m| render_mesh(m.clone()))
+        .unwrap_or_else(empty_mesh);
+    commands.spawn((
+        Seam,
+        Mesh3d(meshes.add(seam_mesh)),
+        MeshMaterial3d(materials.add(terrain_material::make(&server, 2))),
+        Transform::default(),
+    ));
+    commands.insert_resource(TerrainState {
+        fields,
+        options,
+        colors: false,
+        ordered: false,
+        visible: true,
+        borders: false,
+        stitch: true,
+        seam_data,
+    });
+    for (pos, lux) in [
+        (Vec3::new(12., 28., 8.), 10000.),
+        (Vec3::new(-15., 20., -12.), 2000.),
+    ] {
+        commands.spawn((
+            DirectionalLight {
+                illuminance: lux,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_translation(pos).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+    }
+    commands.spawn((Camera3d::default(), camera_start(), FreeCamera::default()));
+    commands.spawn((
+        Hud,
+        Text::new("Terrain diagnostics"),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(12.),
+            left: Val::Px(12.),
+            ..default()
+        },
+        TextFont {
+            font_size: FontSize::Px(14.),
+            ..default()
+        },
+        TextColor(Color::WHITE),
+    ));
+}
+fn empty_mesh() -> Mesh {
+    render_mesh(reference::ReferenceMesh {
+        positions: vec![],
+        normals: vec![],
+        uv: vec![],
+        indices: vec![],
+    })
+}
+fn controls(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut state: ResMut<TerrainState>,
+    regions: Query<(&Region, &Mesh3d, &MeshMaterial3d<TerrainMaterial>)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<TerrainMaterial>>,
+    mut cameras: Query<&mut Transform, With<Camera3d>>,
+    mut seams: Query<(&Mesh3d, &MeshMaterial3d<TerrainMaterial>, &mut Visibility), With<Seam>>,
+) {
+    if keys.just_pressed(KeyCode::KeyO) {
+        state.ordered = !state.ordered;
+        for (_, mat) in materials.iter_mut() {
+            mat.params.debug.w = if state.ordered { 1. } else { 0. };
+        }
+    }
+    if keys.just_pressed(KeyCode::F1) {
+        state.visible = !state.visible;
+    }
+    if keys.just_pressed(KeyCode::F3) {
+        state.colors = !state.colors;
+        for (_, _, m) in &regions {
+            if let Some(mut mat) = materials.get_mut(&m.0) {
+                mat.params.debug.x = if state.colors { 1. } else { 0. };
+            }
+        }
+    }
+    let rebuild = keys.just_pressed(KeyCode::F4) || keys.just_pressed(KeyCode::F5);
+    if keys.just_pressed(KeyCode::F4) {
+        state.options.apply_yaw = !state.options.apply_yaw;
+    }
+    if keys.just_pressed(KeyCode::F5) {
+        state.options.show_hidden = !state.options.show_hidden;
+    }
+    let toggle = keys.just_pressed(KeyCode::F7);
+    if toggle {
+        state.stitch = !state.stitch;
+    }
+    if rebuild || toggle {
+        let (parts, seam_data) = geometry(&state.fields, state.options, state.stitch);
+        state.seam_data = seam_data;
+        for (r, m, _) in &regions {
+            if let Some(mut old) = meshes.get_mut(&m.0) {
+                *old = render_mesh(parts[r.0].clone());
+            }
+        }
+        for (m, _, mut vis) in &mut seams {
+            *vis = if state.seam_data.is_some() {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+            if let Some(mut old) = meshes.get_mut(&m.0) {
+                *old = state
+                    .seam_data
+                    .as_ref()
+                    .map(|m| render_mesh(m.clone()))
+                    .unwrap_or_else(empty_mesh);
+            }
+        }
+    }
+    if keys.just_pressed(KeyCode::F3) {
+        for (_, m, _) in &mut seams {
+            if let Some(mut mat) = materials.get_mut(&m.0) {
+                mat.params.debug.x = if state.colors { 1. } else { 0. };
+            }
+        }
+    }
+    if keys.just_pressed(KeyCode::F9) {
+        for (_, _, m) in &regions {
+            if let Some(mut mat) = materials.get_mut(&m.0) {
+                mat.params.debug.y = (mat.params.debug.y + 1.) % 10.;
+            }
+        }
+        for (_, m, _) in &mut seams {
+            if let Some(mut mat) = materials.get_mut(&m.0) {
+                mat.params.debug.y = (mat.params.debug.y + 1.) % 10.;
+            }
+        }
+    }
+    if keys.just_pressed(KeyCode::F6) {
+        state.borders = !state.borders;
+    }
+    if keys.just_pressed(KeyCode::F8) {
+        for mut t in &mut cameras {
+            *t = camera_start();
+        }
+    }
+}
+fn hud(
+    bench: Res<benchmark::Benchmark>,
+    state: Res<TerrainState>,
+    time: Res<Time>,
+    cameras: Query<&Transform, With<Camera3d>>,
+    mut labels: Query<(&mut Text, &mut Visibility), With<Hud>>,
+    mut elapsed: Local<f32>,
+) {
+    *elapsed += time.delta_secs();
+    if *elapsed < 0.25 && !state.is_changed() {
+        return;
+    }
+    *elapsed = 0.;
+    let Some(t) = cameras.iter().next() else {
+        return;
+    };
+    let p = t.translation;
+    let height = state
+        .fields
+        .iter()
+        .enumerate()
+        .find_map(|(i, h)| {
+            reference::height_at_with(h, REFERENCE_ORIGIN, p.x as f64, p.z as f64, state.options)
+                .map(|v| format!("17_{}: {:.2} m", 22 + i, v))
+        })
+        .or_else(|| {
+            state
+                .seam_data
+                .as_ref()
+                .and_then(|m| seam::height_at(m, p.x as f64, p.z as f64))
+                .map(|v| format!("seam: {:.2} m", v))
+        })
+        .unwrap_or_else(|| "outside / hole".into());
+    let (a, b) = (&state.fields[0], &state.fields[1]);
+    let mut gap = 0f64;
+    let mut dz = 0f64;
+    let n = a.width().min(b.width());
+    for x in 0..n {
+        let p = reference::vertex_with(a, x, a.height() - 1, REFERENCE_ORIGIN, state.options);
+        let q = reference::vertex_with(b, x, 0, REFERENCE_ORIGIN, state.options);
+        gap = gap.max((p[0] - q[0]).hypot(p[2] - q[2]));
+        dz += (p[1] - q[1]).abs();
+    }
+    for (mut text, mut vis) in &mut labels {
+        *vis = if state.visible {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        **text = format!(
+            "M1.2.5 | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
+            if state.ordered {
+                "ordered (hypothesis)"
+            } else {
+                "normalized"
+            },
+            state.options.apply_yaw,
+            state.options.show_hidden,
+            time.delta_secs() * 1000.,
+            p.x,
+            p.y,
+            p.z,
+            p.x as f64 * 100. + REFERENCE_ORIGIN[0],
+            -p.z as f64 * 100. + REFERENCE_ORIGIN[1],
+            p.y as f64 * 100.,
+            height,
+            state.seam_data.as_ref().map_or(0, |m| m.indices.len() / 3),
+            gap,
+            dz / n as f64,
+            bench.report
+        );
+    }
+}
+fn borders(state: Res<TerrainState>, mut gizmos: Gizmos) {
+    if !state.borders {
+        return;
+    }
+    for (i, h) in state.fields.iter().enumerate() {
+        let w = h.width() - 1;
+        let n = h.height() - 1;
+        let c = if i == 0 {
+            Color::srgb(1., 0.7, 0.1)
+        } else {
+            Color::srgb(0.1, 0.8, 1.)
+        };
+        let point = |x, y| {
+            let p = reference::vertex_with(h, x, y, REFERENCE_ORIGIN, state.options);
+            Vec3::new(p[0] as f32, p[1] as f32 + 0.15, p[2] as f32)
+        };
+        for x in 0..w {
+            gizmos.line(point(x, 0), point(x + 1, 0), c);
+            gizmos.line(point(x, n), point(x + 1, n), c);
+        }
+        for y in 0..n {
+            gizmos.line(point(0, y), point(0, y + 1), c);
+            gizmos.line(point(w, y), point(w, y + 1), c);
+        }
+    }
+}

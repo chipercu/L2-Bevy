@@ -1,0 +1,23 @@
+# ADR register
+
+Accepted project direction: 001 WebGPU/WASM first; 002 existing L2 server; 003 original terrain geometry. User requested inclusion of GPU vegetation in plan. Other entries are proposed design decisions, not tested or individually approved.
+
+004 GLB static assets; 005 offline pipeline; 006 independent world format; 007 chunk streaming; 008 floating origin; 009 terrain backend adapter; 010 future WSS gateway if needed; 011 canonical L2 coords; 012 workspace later, single crate initially; 013 vegetation subsystem; 014 reuse grass.rs; 015 no entity per tuft; 016 shared streaming; 017 compute culling/indirect with fallback; 018 geometry+density LOD; 019 deterministic scatter; 020 persistent instance buffers; 021 authored+procedural vegetation; 022 independent quality settings. L2H1 v2 preferred over v1 pending real fixture and semantics. Reference mesh before GPU optimization.
+
+## Decoder validation policy (provisional)
+L2H1 v2 only; reject unknown flags and trailing bytes, cap encoded region at 64 MiB, use checked arithmetic before allocation. Preserve raw Inverted and EdgeTurn semantics without guessing geometry. Synthetic fixtures generated with supplied JS exporter. Integration tests also exercise both real reference regions.
+
+## ADR 023–030 — согласованные направления, реализация ожидается
+023 Original World Visual Fidelity: исходные виды/placements/слои канонические; заменяет произвольный authored+procedural подход ADR-021.
+024 Mobile-First WebGPU: Android/iOS/desktop обязательные цели.
+025 Adaptive Rendering Quality: capability + profiling, direct fallback.
+026 Dynamic Resolution Scaling: 3D отдельно от UI.
+027 Explicit Resource Budgets: общие лимиты CPU/GPU/streaming.
+028 Authentic Vegetation LOD: базовые impostors M1.6, без случайного удаления деревьев.
+029 Single Cross-Platform Client: единая кодовая база, без обязательного WebGL backend.
+030 Mandatory Mobile Performance Testing: реальные устройства с первого региона и M1.9.
+Численные бюджеты, модели устройств и конкретные API предварительные; тестов нет.
+
+## M1.2.5 — материал reference terrain
+
+В рамках ADR 023–025 для двух тестовых регионов используем массивы KTX2 RGBA8 с Zstandard. Diffuse проходит sRGB-декодирование на GPU, маски содержат линейные коэффициенты. Оба профиля сохраняют все слои. Полоса стыка интерполирует два материала только между исходными граничными рядами. Нормализация M1.2.4 остаётся базовой формулой до сверки с Salvation. Переключатель O включает экспериментальное послойное наложение. Выбор формата для стриминга мира остаётся задачей последующих этапов.

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>l2-bevy</title>
+<style>
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #0a0f1e;
+    color: #e7eef8;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  #boot {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    padding: 10px 14px;
+    background: #101828ee;
+    border: 1px solid #4895f455;
+    border-radius: 10px;
+    font: 13px/1.45 ui-sans-serif, system-ui, sans-serif;
+  }
+</style>
+<body>
+  <div id="boot">загрузка WASM / WebGPU…</div>
+  <script type="module">
+    import init from "./pkg/l2_bevy.js";
+
+    const boot = document.getElementById("boot");
+    try {
+      if (!navigator.gpu) {
+        throw new Error("WebGPU недоступен в этом браузере");
+      }
+      await init();
+      boot.remove();
+    } catch (err) {
+      console.error(err);
+      boot.textContent = "ошибка: " + (err && err.message ? err.message : String(err));
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+/target/
+/web/pkg/
+.DS_Store
+*.pdb
+.idea/
+.vscode/
+/data/
+
+/start-extractor.bat — ярлык.lnk

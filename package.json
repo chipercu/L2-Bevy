@@ -1,0 +1,10 @@
+{
+  "name": "l2-bevy",
+  "private": true,
+  "scripts": {
+    "build": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-web.ps1",
+    "build:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-web.ps1",
+    "dev": "node scripts/serve.mjs",
+    "serve": "node scripts/serve.mjs"
+  }
+}
