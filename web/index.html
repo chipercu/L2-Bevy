@@ -46,11 +46,13 @@
         throw new Error("WebGPU недоступен в этом браузере");
       }
       let engineUrl = "./pkg/l2_bevy.js";
+      let engine = null;
       // Opt-in transport experiment; normal startup remains unchanged.
       if (new URLSearchParams(location.search).get("launcher") === "1") {
         const release = new URLSearchParams(location.search).get("release") === "1" ? await openRelease() : null;
-        if (release) engineUrl = release.engineUrl;
-        globalThis.l2AssetManager = await launchInstaller(release?.manifest);
+        const installed = await launchInstaller(release);
+        globalThis.l2AssetManager = installed.manager;
+        engine = installed.engine;
         installAssetFetch(globalThis.l2AssetManager);
       } else if (new URLSearchParams(location.search).get("asset-cache") === "1") {
         try {
@@ -67,8 +69,17 @@
       mountEditor();
       startupMark("editor_mounted");
       startupMark("wasm_init_start");
-      const {default:init} = await import(engineUrl);
-      await init();
+      if (engine) {
+        const url = URL.createObjectURL(new Blob([engine.js],{type:"text/javascript"}));
+        try {
+          const {default:init} = await import(url);
+          await init({module_or_path:engine.wasm});
+        } finally { URL.revokeObjectURL(url); }
+        engine = null;
+      } else {
+        const {default:init} = await import(engineUrl);
+        await init();
+      }
       startupMark("wasm_init_returned");
       boot.remove();
     } catch (err) {
