@@ -810,3 +810,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Scheduler synthetic CI: https://github.com/chipercu/L2-Bevy/actions/runs/49180456125.
 - [ ] Owned CPU snapshot (4cedd8c): captures polygons, resolved transforms and operations; input vertex budget before cloning each brush; regression verifies snapshot unaffected by subsequent translation.
 - [ ] Snapshot currently copies geometry synchronously; shared immutable geometry and worker transport pending. No WASM runtime acceptance.
+
+### Native asynchronous rebuild pipeline
+- [x] Snapshot isolation CI: https://github.com/chipercu/L2-Bevy/actions/runs/49180562723.
+- [ ] d510ded: Arc-backed immutable source brushes, owned transforms/operations, native single-flight worker, nonblocking polling, seam repair, closed-boundary validation and material batches; integration regression pending.
+- [ ] Native worker cannot forcibly cancel a running thread; timeout recovery, browser transport and ECS application pending.
