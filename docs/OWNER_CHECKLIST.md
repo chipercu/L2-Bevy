@@ -757,3 +757,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [ ] Synthetic decoder truncation/nonfinite/trailing-byte regression; isolated Rust CI pending.
 - [ ] Cross-language fixture, source hash binding, original map export and explicit transform resolution pending. JSON remains authoritative for original actor properties.
 - [ ] Heavy Bevy workflow manual only (59e7750).
+
+### BSP1 cross-language and source binding
+- [x] Synthetic Node encoder to Rust decoder CI: https://github.com/chipercu/L2-Bevy/actions/runs/49179231537.
+- [ ] Source/JSON/geometry SHA-256 binding (3123fd7), mutation tests (807f6b9); CI pending. Binding is consistency metadata, not authentication.
+- [ ] Integrate binding into export/import CLI; real UNR validation and transforms pending.
