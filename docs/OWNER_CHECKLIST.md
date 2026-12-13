@@ -687,3 +687,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Repaired union mesh regression passed: https://github.com/chipercu/L2-Bevy/actions/runs/49175255993.
 - [ ] Welding regression (1b82d5e) and prepare_solid_meshes integration tests pending.
 - [ ] Pipeline rejects open boundaries; welding opt-in; no automatic deletion of degenerate source faces. Full manifold and self-intersection validation pending.
+
+### BSP affine transforms
+- [x] Welding regression and pipeline compilation passed: https://github.com/chipercu/L2-Bevy/actions/runs/49175358292.
+- [ ] Affine polygon transform (ce19e51): inverse transpose normals and UV gradients, reflected winding, singular rejection; CI pending.
+- [ ] Verify legacy Unreal brush composition, pivots, shear, scale and rotation against original maps; generic affine support does not establish legacy semantics.
