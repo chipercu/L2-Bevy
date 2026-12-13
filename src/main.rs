@@ -416,9 +416,9 @@ fn hud(
     state: Res<TerrainState>,
     time: Res<Time>,
     cameras: Query<&Transform, With<Camera3d>>,
-    mut labels: Query<(&mut Text, &mut Visibility), With<Hud>>,
+    mut labels: Query<(&mut Text, &mut Visibility), (With<Hud>, Without<Region>)>,
     mut elapsed: Local<f32>,
-    patches: Query<&Visibility, With<Region>>,
+    patches: Query<&Visibility, (With<Region>, Without<Hud>)>,
 ) {
     *elapsed += time.delta_secs();
     if *elapsed < 0.25 && !state.is_changed() {
