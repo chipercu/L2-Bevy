@@ -115,3 +115,14 @@ test('installation receipt requires all mandatory blobs to be verified',async()=
   assert.equal(receipt.version,snapshot.version);
   assert.equal(receipt.assets,1);
 });
+
+import {validateRelease} from '../web/client-release.mjs';
+test('release binds engine files to content version',async()=>{
+  const contentVersion='a'.repeat(64);
+  const files=['l2_bevy.js','l2_bevy_bg.wasm'].map(name=>({name,bytes:5,sha256:record.sha256}));
+  const releaseVersion=await sha256(new TextEncoder().encode(JSON.stringify({contentVersion,files})));
+  const release={schema:1,releaseVersion,contentVersion,files};
+  assert.equal(await validateRelease(release,contentVersion),'/assets/distribution/releases/'+releaseVersion+'/l2_bevy.js');
+  await assert.rejects(validateRelease(release,'b'.repeat(64)));
+  await assert.rejects(validateRelease({...release,files:[{...files[0],bytes:6},files[1]]},contentVersion));
+});
