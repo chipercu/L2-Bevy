@@ -115,3 +115,6 @@ LOD and seam update. L toggles conservative CPU LOD0–3. Region trees prune by 
 
 ### M1.SEC — текущий статус реализации
 Реализованы подписанные релизы, проверка файлов, изоляция production, атомарная активация, история и версионированный bootstrap. CI 694efb2b успешен. Экспериментальная обязательная CSP JavaScript доступна через L2_PRODUCTION_STRICT_CSP=1; браузерная приёмка и итоговый аудит открыты. См. PRODUCTION_ACCEPTANCE.md и OWNER_CHECKLIST.md. Не считать M1.SEC принятым.
+
+### M1.SEC — готовность к desktop приёмке
+CI b0965a97 успешен. Серверные и криптографические регрессии проверены в CI; реальный TLS, ACL, Windows, WebGPU и strict CSP остаются открытыми. Сценарий: PRODUCTION_ACCEPTANCE.md. Не переходить через обязательную приёмку без результата владельца.
