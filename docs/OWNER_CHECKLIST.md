@@ -791,3 +791,7 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Triangle picking synthetic CI: https://github.com/chipercu/L2-Bevy/actions/runs/49179973436.
 - [ ] Scene adapter (928e112): prepare meshes before ECS replacement, tag source/material references, explicitly own and release diagnostic assets. Compile and runtime acceptance pending; heavy Bevy CI not triggered.
 - [ ] Viewport integration, actual material textures, picking data retention and real map acceptance pending.
+
+### Imported brush editing and history
+- [ ] Editor core (0ccfd33, ef6bf11): local-meter translation, per-brush preview rebuild, transactional rejection, bounded 256-edit undo/redo; synthetic regression pending.
+- [ ] Rotation/scale, gizmos, persistent overlays, CSG rebuild and Bevy viewport wiring pending. Original geometry immutable through editor API.
