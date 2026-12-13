@@ -675,3 +675,10 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [ ] Exact T-junction subdivision (2dea7ca, 8dea514): verify CI and closed CSG outputs.
 - [ ] Reconcile collinear repaired boundaries with strict convex validator and triangulation before integration.
 - [ ] Tolerance welding, self-intersection checks and real-map acceptance pending.
+
+### Repaired BSP mesh pipeline
+- [x] Exact edge repair CI: https://github.com/chipercu/L2-Bevy/actions/runs/49175040498.
+- [x] Boundary validation and mesh integration compile and existing tests pass: https://github.com/chipercu/L2-Bevy/actions/runs/49175171938.
+- [ ] End-to-end repaired union mesh test (3ca2aa8).
+- [ ] Conservative welding: test displacement, deterministic input order, budget and invalid polygon rejection. Not automatically applied; source data unchanged.
+- [ ] Full topology, UV correctness and real-map acceptance remain pending.
