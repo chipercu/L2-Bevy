@@ -41,6 +41,17 @@ if(signingKeyPath){
 if(process.argv.includes('--production')&&(!signingKey||!process.argv.includes('--release'))) throw Error('Production requires signed --release');
 const sequence=Number(process.env.L2_RELEASE_SEQUENCE);
 if(signingKey&&(!Number.isSafeInteger(sequence)||sequence<1)) throw Error('Set positive L2_RELEASE_SEQUENCE for signed publication');
+if(production){
+  const {createPublicKey,verify}=await import('node:crypto');
+  let old;
+  try {old=JSON.parse(await fs.readFile(path.join(output,'release.signed.json'),'utf8'));}
+  catch(error){if(error.code!=='ENOENT')throw error;}
+  if(old){
+    if(old.schema!==1||typeof old.payload!=='string'||typeof old.signature!=='string'||!/^[0-9a-f]{128}$/.test(old.signature)||!verify(null,Buffer.from(old.payload),createPublicKey(signingKey),Buffer.from(old.signature,'hex'))) throw Error('Previous production signature invalid');
+    const previous=JSON.parse(old.payload);
+    if(!Number.isSafeInteger(previous.sequence)||sequence<=previous.sequence) throw Error('Production sequence must increase');
+  }
+}
 const assets = [];
 for await (const file of walk(root)) {
   const bytes = await fs.readFile(file);
