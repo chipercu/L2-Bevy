@@ -4,3 +4,12 @@ pub mod plane;
 pub mod split;
 
 pub mod polygon;
+
+pub mod vertex;
+pub mod transform;
+pub mod material;
+pub mod triangulation;
+pub mod mesh;
+pub mod collision;
+pub mod tree;
+pub mod csg;
