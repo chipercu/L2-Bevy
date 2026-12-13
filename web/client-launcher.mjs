@@ -57,8 +57,10 @@ export async function launchInstaller(release) {
       .l2-launcher .install-card{padding:20px 24px;border-radius:8px;display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,240px);gap:8px 24px;align-items:center}
       .l2-launcher .install-card h2{margin:0}
       .l2-launcher .install-card .total,.l2-launcher .install-card [data-status]{grid-column:1}
-      .l2-launcher [data-play]{grid-column:2;grid-row:1/3;margin:0}
-      .l2-launcher [data-transfer]{grid-column:2;grid-row:3/5;margin:0}
+      .l2-launcher [data-play],.l2-launcher [data-transfer]{grid-column:2;grid-row:1/3;margin:0}
+      .l2-launcher [data-transfer]{width:100%;min-height:54px;background:linear-gradient(110deg,#b38a4e,#e5c98e);color:#17130d;font-weight:700}
+      .l2-launcher [data-transfer]:disabled{background:#252d37;color:#89929e}
+
       .l2-launcher .metrics,.l2-launcher .install-card label:not(.total),.l2-launcher .install-card details{display:none}
       .l2-launcher[data-page=downloads] .metrics{display:grid;grid-column:1/-1}
       .l2-launcher[data-page=downloads] .install-card label:not(.total),.l2-launcher[data-page=downloads] .install-card details{display:block;grid-column:1/-1}
@@ -82,7 +84,7 @@ export async function launchInstaller(release) {
         <label class="total"><span class="total-head">Общий прогресс <strong data-percent>0%</strong></span><progress data-total value="0" max="1"></progress></label>
         <label>Игровой контент<progress data-content value="0" max="1"></progress></label>
         <label>Движок<progress data-engine value="0" max="1"></progress></label>
-        <p role="status" data-status></p><button data-play disabled>Играть</button><button data-transfer disabled>Установить</button><details><summary>Подробности</summary><p data-details></p>
+        <p role="status" data-status></p><button data-play hidden disabled>Играть</button><button data-transfer disabled>Установить</button><details><summary>Подробности</summary><p data-details></p>
         <p data-version></p><p data-estimate style="font-size:11px;color:#a6aeb8">* Предварительная оценка по размеру файлов</p></details>
       </section>
     </main>
@@ -97,7 +99,7 @@ export async function launchInstaller(release) {
   const gate=createTransferGate();
   transfer.addEventListener('click',()=>{
     if(gate.paused){logEvent('Установка запущена или продолжена');gate.resume();transfer.textContent='Пауза';get('phase').textContent='Установка';}
-    else {logEvent('Установка приостановлена');gate.pause();transfer.textContent='Продолжить';get('phase').textContent='Пауза';}
+    else {logEvent('Установка приостановлена');gate.pause();transfer.textContent='Продолжить';get('phase').textContent='Пауза';status.textContent='Текущие операции завершатся, новые ожидают продолжения.';}
   });
   const drawer=get('drawer');
   panel.dataset.page='home';
@@ -204,6 +206,7 @@ export async function launchInstaller(release) {
     get('percent').textContent='100%';
     status.textContent='Обязательные ресурсы готовы';
     transfer.hidden=true;
+    button.hidden=false;
     button.disabled=false;
     await new Promise(resolve=>button.addEventListener('click',resolve,{once:true}));
     panel.remove();
@@ -211,6 +214,7 @@ export async function launchInstaller(release) {
   } catch(error) {
     gate.resume();
     transfer.disabled=true;
+    transfer.hidden=true;
     manager?.close();
     logEvent('Ошибка подготовки клиента');
     panel.dataset.state='error';
