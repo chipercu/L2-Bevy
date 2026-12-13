@@ -136,3 +136,27 @@ mod rotator_tests{
  assert!(Affine::scale([1.,0.,1.]).is_none());
  }
 }
+
+impl Affine {
+ /// Explicit shear: output[target] += rate * input[source].
+ /// Does not interpret Unreal SheerAxis enum or legacy rate quantization.
+ pub fn shear(target:usize,source:usize,rate:f64)->Option<Self>{
+ if target>=3 || source>=3 || target==source || !rate.is_finite(){return None;}
+ let mut a=Self::scale([1.;3])?;
+ a.linear[target][source]=rate;
+ Some(a)
+ }
+}
+#[cfg(test)]
+mod shear_tests{
+ use super::*;
+ #[test]
+ fn explicit_shear_and_scale(){
+ let s=Affine::shear(0,1,0.5).unwrap();
+ assert_eq!(s.point([1.,2.,3.]),Some([2.,2.,3.]));
+ assert_eq!(s.determinant(),1.);
+ assert_eq!(s.then(&Affine::scale([2.,3.,4.]).unwrap()).unwrap().point([1.,2.,3.]),Some([4.,6.,12.]));
+ assert!(Affine::shear(0,0,1.).is_none());
+ assert!(Affine::shear(3,0,1.).is_none());
+ }
+}
