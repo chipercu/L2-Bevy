@@ -31,7 +31,7 @@ try {
         $server.Refresh()
         if ($server.HasExited) { throw "Server exited: $($server.ExitCode)" }
         $listener = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Where-Object OwningProcess -eq $server.Id
-        if ($listener) { Write-Host "[l2-bevy] Ready: $url"; Start-Process $url; exit 0 }
+        if ($listener) { Write-Host "[l2-bevy] Ready: $url"; & (Join-Path $PSScriptRoot 'open-client-browser.ps1') -Url $url; exit 0 }
         Start-Sleep -Seconds 1
     }
     throw "Server readiness timeout. Check server window (PID $($server.Id))."
