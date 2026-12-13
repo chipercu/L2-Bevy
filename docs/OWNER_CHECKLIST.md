@@ -736,3 +736,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [ ] Interactive doorway rebuild (d9f1b2a): left/right arrows move the subtractive brush by 0.5 m, bounded to +/-2.5 m. Failed builds retain prior scene.
 - [ ] Eleven doorway positions tested by new CI command (b0f2145); result pending.
 - [ ] Visual acceptance, asset lifetime profiling, asynchronous rebuild and original map import remain pending.
+
+### Preview asset lifetime
+- [ ] Explicitly remove exclusively owned preview mesh/material assets after successful rebuild; verify repeated edits do not increase asset counts.
+- [ ] Previous doorway regression CI still running at inspection: https://github.com/chipercu/L2-Bevy/actions/runs/49177601645.
+- [ ] No asynchronous rebuild yet; shared production materials must not use this exclusive removal policy.
