@@ -37,6 +37,7 @@ if(signingKeyPath){
   const {createPrivateKey}=await import('node:crypto');
   if(createPrivateKey(signingKey).asymmetricKeyType!=='ed25519') throw Error('Expected Ed25519 signing key');
 }
+if(process.argv.includes('--production')&&(!signingKey||!process.argv.includes('--release'))) throw Error('Production requires signed --release');
 const sequence=Number(process.env.L2_RELEASE_SEQUENCE);
 if(signingKey&&(!Number.isSafeInteger(sequence)||sequence<1)) throw Error('Set positive L2_RELEASE_SEQUENCE for signed publication');
 const assets = [];
@@ -68,7 +69,7 @@ console.log('Published', assets.length, 'assets; version', contentVersion);
 
  // Optional release publication after building the client.
 if (process.argv.includes('--release')) {
-  const pkg = path.resolve(root,'../web/pkg');
+  const pkg = path.resolve(root,process.argv.includes('--production')?'../target/release-web/pkg':'../web/pkg');
   const files = [];
   const names=['l2_bevy.js','l2_bevy_bg.wasm'];
   async function collect(dir) {
