@@ -37,3 +37,29 @@ test('transport isolates snapshot reads and preserves unrelated requests',async(
   restore();
   assert.equal(target.fetch,native);
 });
+
+test('version changes reuse unchanged blobs and isolate old snapshots',async()=>{
+  const files=new Map();
+  const directory={async getFileHandle(key,options){
+    if (!files.has(key) && !options?.create) throw Object.assign(Error('missing'),{name:'NotFoundError'});
+    return {async getFile(){return new Blob([files.get(key)]);},async createWritable(){
+      let staged;return {async write(data){staged=data.slice(0);},async close(){files.set(key,staged);},async abort(){}};
+    }};
+  }};
+  const changed=new TextEncoder().encode('world');
+  const next={...record,sha256:await sha256(changed)};
+  const shared={...record,path:'world/shared.bin'};
+  let calls=0;
+  const fetcher=async url=>{calls++;return new Response(url.endsWith(next.sha256)?changed:bytes);};
+  const old=new AssetCache(await validateManifest(await manifest([record,shared])),directory,fetcher);
+  const fresh=new AssetCache(await validateManifest(await manifest([next,shared])),directory,fetcher);
+  await old.read(record.path);
+  assert.equal(new TextDecoder().decode(await fresh.read(shared.path)),'hello');
+  assert.equal(new TextDecoder().decode(await fresh.read(next.path)),'world');
+  assert.equal(new TextDecoder().decode(await old.read(record.path)),'hello');
+  assert.equal(calls,2);
+  files.set(next.sha256,bytes.buffer.slice(0));
+  assert.equal(new TextDecoder().decode(await fresh.read(next.path)),'world');
+  assert.equal(calls,3);
+  assert.equal(fresh.stats.storageErrors,1);
+});
