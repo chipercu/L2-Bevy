@@ -751,3 +751,9 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 ### Preview undo/redo
 - [ ] Z/Y undo/redo requested doorway offsets; new edits invalidate redo. History includes coalesced requests, not only rendered states. On worker failure history resets to committed offset.
 - [ ] History roundtrip regression and rapid input visual acceptance pending. Native async CI run 49177925383 still in progress at inspection.
+
+### BSP1 geometry interchange
+- [ ] Node encoder cd91a8c and Rust decoder fa63a36 / 7b445ff: raw source coordinates and operation tags, bounded input, no automatic transform or CSG interpretation.
+- [ ] Synthetic decoder truncation/nonfinite/trailing-byte regression; isolated Rust CI pending.
+- [ ] Cross-language fixture, source hash binding, original map export and explicit transform resolution pending. JSON remains authoritative for original actor properties.
+- [ ] Heavy Bevy workflow manual only (59e7750).
