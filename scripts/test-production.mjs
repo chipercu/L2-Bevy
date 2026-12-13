@@ -1,3 +1,4 @@
+import {openRelease} from '../web/client-release.mjs';
 import {get as httpGet} from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -46,6 +47,25 @@ test('production HTTP boundary',async()=>{
     }
     const envelope=envelopeFor({bootstrap,schema:2,manifest,contentVersion,files,releaseVersion,sequence:1,issuedAt:now,expiresAt:now+60000});
     await fs.writeFile(descriptor,JSON.stringify(envelope));
+    const descriptorUrl='https://example.invalid/client/1/assets/distribution/release.signed.json';
+    let writes=0;
+    const options={
+      publicKey:publicKey.export({format:'der',type:'spki'}),
+      descriptorUrl,
+      fetcher:async url=>{
+        assert.equal(String(url),descriptorUrl);
+        return new Response(JSON.stringify(envelope),{headers:{'Content-Type':'application/json'}});
+      },
+      rollbackOptions:{
+        storage:{getItem:()=>null,setItem:()=>{writes++;}},
+        locks:{request:async(_name,_options,callback)=>callback()}
+      }
+    };
+    await assert.rejects(openRelease({...options,expectedSequence:2}),/Signed release sequence mismatch/);
+    assert.equal(writes,0);
+    const opened=await openRelease({...options,expectedSequence:1});
+    assert.equal(opened.engineUrl,'/assets/distribution/releases/'+releaseVersion+'/l2_bevy.js');
+    assert.equal(writes,1);
     const pointer=path.join(state,'active.json');
     const active={schema:1,sequence:1,releaseVersion,stage:await fs.realpath(root)};
     await fs.writeFile(pointer,JSON.stringify(active));
