@@ -87,7 +87,7 @@ pub fn update(
         });
         controller.enabled = false;
         *camera = if near {
-            Transform::from_xyz(65., -15., -135.).looking_at(Vec3::new(40., -36., -172.), Vec3::Y)
+            Transform::from_xyz(65., -15., 135.).looking_at(Vec3::new(40., -36., 172.), Vec3::Y)
         } else {
             camera_start()
         };
