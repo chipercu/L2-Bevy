@@ -41,6 +41,14 @@ if(signingKeyPath){
 if(process.argv.includes('--production')&&(!signingKey||!process.argv.includes('--release'))) throw Error('Production requires signed --release');
 const sequence=Number(process.env.L2_RELEASE_SEQUENCE);
 if(signingKey&&(!Number.isSafeInteger(sequence)||sequence<1)) throw Error('Set positive L2_RELEASE_SEQUENCE for signed publication');
+// Serialize production publishers before reading the previous sequence.
+let publicationLock;
+const lockPath=path.join(path.dirname(output),'.publish.lock');
+if(production){
+  await fs.mkdir(path.dirname(output),{recursive:true});
+  publicationLock=await fs.open(lockPath,'wx');
+}
+try {
 if(production){
   const {createPublicKey,verify}=await import('node:crypto');
   let old;
@@ -179,4 +187,11 @@ if (process.argv.includes('--release')) {
   // The signed descriptor is the production visibility boundary.
   if(envelope)await atomicWrite(path.join(output,'release.signed.json'),JSON.stringify(envelope)+'\n');
   console.log('Published client release',releaseVersion);
+}
+
+} finally {
+  if(publicationLock){
+    await publicationLock.close();
+    await fs.unlink(lockPath);
+  }
 }
