@@ -45,7 +45,7 @@ pub fn make(server: &AssetServer, region: usize) -> TerrainMaterial {
     TerrainMaterial {
         params: Params {
             region: Vec4::new(-81920., 147456., region as f32, 0.),
-            debug: Vec4::ZERO,
+            debug: Vec4::W,
             mapping,
             slices: [
                 UVec4::new(0, 1, 2, 3),
