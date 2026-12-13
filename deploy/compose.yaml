@@ -26,8 +26,8 @@ services:
     environment:
       L2_DOMAIN: ${L2_DOMAIN:?Set L2_DOMAIN}
     ports:
-      - "80:80"
-      - "443:443"
+      - "${L2_HTTP_BIND:-80}:80"
+      - "${L2_HTTPS_BIND:-443}:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

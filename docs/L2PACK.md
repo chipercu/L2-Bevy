@@ -26,3 +26,5 @@ Benchmark: поля clientRequests/clientBytes/clientExtraBytes моделиру
 HTTP microbenchmark: `node scripts/benchmark-l2pack-http.mjs` запускает временный loopback HTTP/1.1 сервер, сравнивает последовательные GET blobs и одного пакета с SHA-256, 128 x 4096 bytes, 5 ms искусственной задержки на запрос, три раунда с чередованием порядка. JSON содержит фактические requests, payloadBytes и elapsedMs. Не включает OPFS, TLS, HTTP/2, заголовки в подсчёте байтов или реальные ресурсы мира. Не использовать как прогноз производительности production.
 
 Первый HTTP microbenchmark CI 49163650765: sequential blobs 792.856/731.343/727.954 ms, pack 14.532/19.710/10.891 ms; медианы 731.343 и 14.532 ms (50.3x), 128 vs 1 GET, 524288 vs 530448 payload bytes. Не production benchmark. Следующая версия добавляет parallel-blobs (6 workers по умолчанию), циклический порядок трёх режимов; результаты ожидаются.
+
+Parallel HTTP CI 49163775655: median sequential 736.257 ms, parallel(6) 165.462 ms, pack 16.297 ms (10.15x vs parallel). Synthetic loopback only.
