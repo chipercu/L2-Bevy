@@ -68,12 +68,20 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
   if(!['GET','HEAD'].includes(req.method)){res.setHeader('Allow','GET, HEAD');return end(405);}
   if((req.url||'').length>8192)return end(414);
   let name;
-  try{name=productionPath(req.url||'/');}catch{return end(400);}
+  const versioned=/^\/client\/([1-9][0-9]*)(\/.*)$/.exec(req.url||'/');
+  if(versioned&&!Number.isSafeInteger(Number(versioned[1])))return end(400);
+  try{name=productionPath(versioned?versioned[2]:req.url||'/');}catch{return end(400);}
   // Version assertions fail closed rather than silently mixing bootstrap releases.
   const expected=req.headers['x-l2-expected-sequence'];
   if(expected!==undefined&&(!/^[1-9][0-9]*$/.test(expected)||!Number.isSafeInteger(Number(expected))))return end(400);
   if(!name)return end(404);
   let selected=current;
+  if(versioned){
+    pruneRetained();
+    selected=[current,...retained].find(snapshot=>snapshot.sequence===Number(versioned[1]));
+    if(!selected)return end(404);
+    if(!selected.bootstrapBytes.has(name)&&name!=='assets/distribution/release.signed.json')return end(404);
+  }
   res.setHeader('X-L2-Release-Sequence',String(selected.sequence));
   if(Date.now()>=selected.expiresAt)return end(503);
   if(/^assets\/distribution\/(blobs|releases)\//.test(name)&&!selected.verifiedPaths.has(name)){

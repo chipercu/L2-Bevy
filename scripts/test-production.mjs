@@ -141,6 +141,11 @@ test('production HTTP boundary',async()=>{
       await new Promise(resolve=>setTimeout(resolve,100));
     }while(Date.now()<deadline);
     assert.equal(html,'production v2');
+    assert.equal(await (await fetch(base+'/client/1/index.html')).text(),'production');
+    assert.equal(await (await fetch(base+'/client/2/index.html')).text(),'production v2');
+    assert.deepEqual(await (await fetch(base+'/client/1/assets/distribution/release.signed.json')).json(),envelope);
+    assert.equal((await fetch(base+'/client/999/index.html')).status,404);
+    assert.equal((await fetch(base+'/client/1/editor.mjs')).status,404);
     assert.equal((await fetch(base,{headers:{'X-L2-Expected-Sequence':'1'}})).status,409);
     assert.equal((await fetch(base,{method:'HEAD'})).headers.get('x-l2-release-sequence'),'2');
     // A third release with different engine bytes must still serve the first engine.
