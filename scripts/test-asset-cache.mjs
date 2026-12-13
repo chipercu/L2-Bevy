@@ -419,3 +419,21 @@ test('signed discovery never falls back to unsigned release',async()=>{
   assert.equal(calls,2);
   await assert.rejects(openRelease({requireSignature:true,fetcher:async()=>new Response('',{status:404})}));
 });
+
+test('local key generator refuses project paths and existing private keys',async()=>{
+  const root=await fs.mkdtemp(path.join(tmpdir(),'l2-key-test-'));
+  try{
+    const project=path.join(root,'project'),scripts=path.join(project,'scripts'),external=path.join(root,'keys');
+    await fs.mkdir(scripts,{recursive:true});
+    for(const name of ['generate-release-key.mjs','static-security.mjs']) await fs.copyFile(new URL('./'+name,import.meta.url),path.join(scripts,name));
+    const run=dir=>promisify(execFile)(process.execPath,[path.join(scripts,'generate-release-key.mjs'),dir]);
+    await assert.rejects(run(path.join(project,'web','keys')));
+    await run(external);
+    const privateFile=path.join(external,'release-private.pem');
+    const before=await fs.readFile(privateFile);
+    const publicKey=await fs.readFile(path.join(external,'release-public.der'));
+    assert.deepEqual(await verifySignedRelease(signRelease({fixture:true},before),publicKey),{fixture:true});
+    await assert.rejects(run(external));
+    assert.deepEqual(await fs.readFile(privateFile),before);
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+});
