@@ -99,6 +99,11 @@ test('production HTTP boundary',async()=>{
     assert.equal(response.status,200);
     assert.equal(await response.text(),'production');
     assert.equal(response.headers.get('x-content-type-options'),'nosniff');
+    await fs.writeFile(descriptor,'corrupt after startup');
+    const pinned=await fetch(base+'/assets/distribution/release.signed.json');
+    assert.deepEqual(await pinned.json(),envelope);
+    assert.equal(pinned.headers.get('cache-control'),'no-store');
+    await fs.writeFile(descriptor,JSON.stringify(envelope));
     for(const url of ['/editor.mjs','/.production-ready','/assets/distribution/release.json','/pkg/l2_bevy.js']) assert.equal((await fetch(base+url)).status,404,url);
     assert.equal((await fetch(base,{method:'POST'})).status,405);
     assert.equal((await fetch(base,{method:'HEAD'})).status,200);

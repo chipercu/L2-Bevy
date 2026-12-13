@@ -61,6 +61,11 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
     if(!previous||Date.now()>=previous.expiresAt||!previous.verifiedPaths.has(name))return end(404);
     selected=previous;
   }
+  if(name==='assets/distribution/release.signed.json'){
+    const bytes=selected.descriptorBytes;
+    res.writeHead(200,{'Content-Type':types['.json'],'Content-Length':bytes.length,'Cache-Control':'no-store'});
+    return res.end(req.method==='HEAD'?undefined:bytes);
+  }
   const {root}=selected;
   try{
     const file=await fs.realpath(path.join(root,name));
