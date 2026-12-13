@@ -17,3 +17,22 @@ export function installModuleIntegrity(files,engineUrl){
   script.textContent=JSON.stringify({integrity});
   document.head.append(script);
 }
+
+export async function requireModuleIntegritySupport(){
+  const probe=new URL('./release-integrity-probe.mjs',import.meta.url);
+  probe.searchParams.set('probe',crypto.randomUUID());
+  const good=new URL(probe),bad=new URL(probe);
+  good.searchParams.set('case','good');
+  bad.searchParams.set('case','bad');
+  const source='export const integrityProbe = true;\n';
+  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source)));
+  const sri='sha256-'+btoa(String.fromCharCode(...digest));
+  const map=document.createElement('script');
+  map.type='importmap';
+  map.textContent=JSON.stringify({integrity:{[good.href]:sri,[bad.href]:'sha256-'+btoa(String.fromCharCode(...new Uint8Array(32)))}});
+  document.head.append(map);
+  if((await import(good.href)).integrityProbe!==true) throw Error('Module integrity probe failed');
+  let rejected=false;
+  try{await import(bad.href);}catch{rejected=true;}
+  if(!rejected) throw Error('Browser does not enforce module integrity');
+}
