@@ -1,3 +1,4 @@
+import { AssetScheduler } from './asset-scheduler.mjs';
 import { validateManifest, verifyBytes } from './asset-manifest.mjs';
 const base = '/assets/distribution/';
 export class AssetCache {
@@ -6,6 +7,7 @@ export class AssetCache {
     this.directory = directory;
     this.fetcher = fetcher;
     this.pending = new Map();
+    this.scheduler = new AssetScheduler();
     this.stats = {hits:0, misses:0, networkBytes:0, storageErrors:0, cacheBytesRead:0, cacheBytesWritten:0, quotaErrors:0};
   }
   static async open() {
@@ -40,7 +42,7 @@ export class AssetCache {
     if (!record) throw Error('Asset not in snapshot: '+path);
     const key = record.sha256;
     if (!this.pending.has(key)) {
-      const job = this.load(record);
+      const job = this.scheduler.run(record.bytes, () => this.load(record));
       this.pending.set(key,job);
       job.then(()=>this.pending.delete(key),()=>this.pending.delete(key));
     }
