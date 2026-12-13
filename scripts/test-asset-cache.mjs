@@ -178,3 +178,11 @@ test('HTTP timeout aborts transfer and permits retry',async()=>{
   assert.deepEqual(new Uint8Array(await cache.read(record.path)),bytes);
   assert.equal(calls,2);
 });
+
+import {readHttp} from '../web/http-transfer.mjs';
+test('bootstrap deadline includes response body',async()=>{
+  await assert.rejects(readHttp('/manifest',{json:true,timeoutMs:20,kind:'Manifest',fetcher:async(url,{signal})=>({
+    ok:true,json:()=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
+  })}),/Manifest HTTP timeout/);
+  assert.deepEqual(await readHttp('/manifest',{json:true,fetcher:async()=>new Response('{"ok":true}')}),{ok:true});
+});
