@@ -130,6 +130,7 @@ test('production HTTP boundary',async()=>{
     assert.equal(await response.text(),'production');
     assert.equal(response.headers.get('x-content-type-options'),'nosniff');
     assert.match(response.headers.get('content-security-policy'),/object-src 'none'/);
+    for(const directive of ["connect-src 'self'","worker-src 'self'","img-src 'self' data: blob:","frame-src 'none'"])assert.ok(response.headers.get('content-security-policy').includes(directive),directive);
     assert.match(response.headers.get('content-security-policy-report-only'),/wasm-unsafe-eval/);
     await fs.writeFile(path.join(root,'index.html'),'corrupt after startup');
     assert.equal(await (await fetch(base)).text(),'production');
