@@ -4,7 +4,7 @@ import {validateManifest} from '../web/asset-manifest.mjs';
 import {validateRelease} from '../web/client-release.mjs';
 import {createReadStream} from 'node:fs';
 import path from 'node:path';
-import {productionPath,validateBootstrapRecords} from './production-policy.mjs';
+import {productionPath,validateBootstrapRecords,productionTrustBytes} from './production-policy.mjs';
 import {inside} from './static-security.mjs';
 import {verifySignedRelease} from '../web/release-signature.mjs';
 import {validateReleaseFreshness} from '../web/release-freshness.mjs';
@@ -52,6 +52,7 @@ for(const record of validateBootstrapRecords(release.bootstrap)){
   await verifyFile(record.name,record);
   const bytes=await fs.readFile(path.join(root,record.name));
   if(bytes.length!==record.bytes||createHash('sha256').update(bytes).digest('hex')!==record.sha256)throw Error('Invalid bootstrap file: '+record.name);
+  if(record.name==='release-trust.mjs'&&!bytes.equals(productionTrustBytes(key)))throw Error('Production bootstrap trust key mismatch');
   bootstrapBytes.set(record.name,bytes);
 }
 for(const record of snapshot.index.values()) await verifyFile('assets/distribution/blobs/'+record.sha256.slice(0,2)+'/'+record.sha256,record);

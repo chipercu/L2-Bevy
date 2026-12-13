@@ -42,7 +42,7 @@ test('production HTTP boundary',async()=>{
     const htmlTemplate='production<script type="module" src="./bootstrap.mjs"></script>';
     const bootstrap=[];
     for(const name of productionBootstrapFiles){
-      const bytes=Buffer.from(name==='index.html'?htmlTemplate:'fixture '+name);
+      const bytes=name==='release-trust.mjs'?productionTrustBytes(publicKey.export({format:'der',type:'spki'})):Buffer.from(name==='index.html'?htmlTemplate:'fixture '+name);
       await fs.writeFile(path.join(root,name),bytes);
       bootstrap.push({name,bytes:bytes.length,sha256:digest(bytes)});
     }
@@ -82,6 +82,13 @@ test('production HTTP boundary',async()=>{
       child=launch();
       assert.notEqual((await once(child,'exit'))[0],0);
     }
+    const trustPath=path.join(root,'release-trust.mjs');
+    const trustOriginal=await fs.readFile(trustPath);
+    const wrongTrust=productionTrustBytes(generateKeyPairSync('ed25519').publicKey.export({format:'der',type:'spki'}));
+    await fs.writeFile(trustPath,wrongTrust);
+    await fs.writeFile(descriptor,JSON.stringify(envelopeFor({...JSON.parse(envelope.payload),bootstrap:bootstrap.map(r=>r.name==='release-trust.mjs'?{name:r.name,bytes:wrongTrust.length,sha256:digest(wrongTrust)}:r)})));
+    await assert.rejects(exec(process.execPath,[script,state,keyPath],{timeout:10000}),/Production bootstrap trust key mismatch/);
+    await fs.writeFile(trustPath,trustOriginal);
     await fs.writeFile(descriptor,JSON.stringify(envelope));
     for(const invalid of [{...active,sequence:2},{...active,releaseVersion:'cd'.repeat(32)},{...active,schema:2}]){
       await fs.writeFile(pointer,JSON.stringify(invalid));
@@ -268,7 +275,7 @@ test('production HTTP boundary',async()=>{
 import {generateKeyPairSync,createHash,sign} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {productionBootstrapFiles} from './production-policy.mjs';
+import {productionBootstrapFiles,productionTrustBytes} from './production-policy.mjs';
 const exec=promisify(execFile);
 test('signed publication stages only verified files and rejects corruption',async()=>{
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),'l2-stage-'));
