@@ -22,3 +22,6 @@ Coordinate orientation patch implemented; legacy LH camera is evidence for UE(X,
 Пользователь подтвердил визуально: зеркальность исправлена. Полный протокол тестов, стыки, EdgeTurn и мобильная приёмка остаются открытыми.
 
 Пользователь подтвердил успешную локальную проверку L2 - Test, стыков и материалов после исправления ориентации. Подробный лог не предоставлен. EdgeTurn и мобильная приёмка остаются открытыми.
+
+## M1.3 foundation
+Added streaming.rs registry and terrain/patch.rs lossless partition. No viewer integration yet: runtime still renders reference regions. Patch size candidate 64 cells, partial edge patches preserve source grid. Registry budgets are admission checks, not measured GPU memory; scheduler, retry, per-frame spawn enforcement and actual I/O remain pending. Tests added but not executed here. Owner authorized starting before mobile acceptance.
