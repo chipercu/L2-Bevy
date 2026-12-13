@@ -795,3 +795,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 ### Imported brush editing and history
 - [ ] Editor core (0ccfd33, ef6bf11): local-meter translation, per-brush preview rebuild, transactional rejection, bounded 256-edit undo/redo; synthetic regression pending.
 - [ ] Rotation/scale, gizmos, persistent overlays, CSG rebuild and Bevy viewport wiring pending. Original geometry immutable through editor API.
+
+### Edited imported BSP rebuild
+- [x] Editor translation/history synthetic CI: https://github.com/chipercu/L2-Bevy/actions/runs/49180227035.
+- [ ] Editor rebuild (2df72e0): explicit per-brush CSG operations, current placements, local coordinates, shared budget; synthetic subtraction/edit/undo regression pending.
+- [ ] Legacy operation/order verification, real map acceptance, worker and viewport integration pending. Rebuild returns derived polygons, not automatic scene replacement.
