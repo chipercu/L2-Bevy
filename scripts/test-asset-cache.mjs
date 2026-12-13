@@ -150,3 +150,18 @@ test('engine installation reuses verified bytes and repairs corruption',async()=
   stored=undefined;
   await assert.rejects(installEngineFile(record,'/engine',directory,async()=>new Response('wrong')),/integrity/);
 });
+
+test('queue timeout never cancels active job or executes expired job',async()=>{
+  const scheduler=new AssetScheduler({concurrency:1,queueTimeoutMs:20});
+  let release,ran=false;
+  const active=scheduler.run(1,()=>new Promise(resolve=>{release=resolve;}));
+  const queued=scheduler.run(1,()=>{ran=true;});
+  await assert.rejects(queued,/queue timeout/);
+  assert.equal(scheduler.status().active,1);
+  assert.equal(scheduler.status().queueTimeouts,1);
+  assert.equal(scheduler.status().queued,0);
+  release(7);
+  assert.equal(await active,7);
+  assert.equal(await scheduler.run(1,()=>8),8);
+  assert.equal(ran,false);
+});
