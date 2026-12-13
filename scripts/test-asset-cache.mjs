@@ -325,3 +325,35 @@ test('publisher retains previous distinct release across A B B C',async()=>{
     }
   } finally {await fs.rm(root,{recursive:true,force:true});}
 });
+
+import {createTransferGate} from '../web/launcher-transfer.mjs';
+test('launcher gate requires manual start and resumes all waiting consumers',async()=>{
+  const gate=createTransferGate();
+  let count=0;
+  const jobs=Array.from({length:4},async()=>{await gate.wait();count++;});
+  await Promise.resolve();
+  assert.equal(count,0);
+  gate.resume();
+  await Promise.all(jobs);
+  assert.equal(count,4);
+  gate.pause();
+  const next=gate.wait().then(()=>count++);
+  await Promise.resolve();
+  assert.equal(count,4);
+  gate.resume();
+  await next;
+  assert.equal(count,5);
+});
+test('launcher gate respects immediate pause after resume',async()=>{
+  const gate=createTransferGate();
+  let passed=false;
+  const job=gate.wait().then(()=>{passed=true;});
+  gate.resume();
+  gate.pause();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(passed,false);
+  gate.resume();
+  await job;
+  assert.equal(passed,true);
+});
