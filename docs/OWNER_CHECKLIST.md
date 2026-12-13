@@ -712,3 +712,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] Brush module compilation: https://github.com/chipercu/L2-Bevy/actions/runs/49176096826.
 - [ ] Ordered rebuild and edited brush mesh regression pending CI.
 - [ ] Per-stage budget only; intermediate topology and global resource limits need further validation. No automatic legacy operation or transform interpretation. JSON importer remains pending.
+
+### Shared rebuild budget
+- [x] Ordered brush rebuild regression passed: https://github.com/chipercu/L2-Bevy/actions/runs/49176305893.
+- [ ] Shared partition/clipping budget and input vertex accounting (e67a974, a2c1d92): CI pending.
+- [ ] Budget is not a wall-clock or memory bound; quadratic polygon validation and final repair need separate limits. Real map acceptance pending.
