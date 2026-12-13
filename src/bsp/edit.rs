@@ -2,13 +2,13 @@ use super::{brush::Brush,placement::Placement,transform::Affine,preview::{BrushP
 #[derive(Clone,Copy)]
 struct Edit{index:usize,before:[f64;3],after:[f64;3]}
 pub struct Editor{
- brushes:Vec<Brush>,placements:Vec<Placement>,origin:[f64;3],epsilon:f64,
+ brushes:std::sync::Arc<[Brush]>,placements:Vec<Placement>,origin:[f64;3],epsilon:f64,
  previews:Vec<BrushPreview>,past:Vec<Edit>,future:Vec<Edit>,
 }
 impl Editor{
  pub fn new(brushes:Vec<Brush>,placements:Vec<Placement>,origin:[f64;3],epsilon:f64)->Result<Self,&'static str>{
  let previews=prepare_preview(&brushes,&placements,origin,epsilon)?;
- Ok(Self{brushes,placements,origin,epsilon,previews,past:Vec::new(),future:Vec::new()})
+ Ok(Self{brushes:brushes.into(),placements,origin,epsilon,previews,past:Vec::new(),future:Vec::new()})
  }
  pub fn previews(&self)->&[BrushPreview]{&self.previews}
  pub fn brushes(&self)->&[Brush]{&self.brushes}
@@ -75,24 +75,24 @@ impl Editor{
  let axes=Affine::ue_to_local(self.origin).ok_or("invalid origin")?;
  let mut entries=Vec::new();
  let mut remaining=budget;
- for b in &self.brushes{
+ for b in self.brushes.iter(){
  let p=self.placements.iter().find(|p|p.source_ref==b.source_ref).ok_or("missing placement")?;
  let transform=p.world.then(&axes).ok_or("invalid transform")?;
  let operation=ops.remove(&b.source_ref).ok_or("missing operation")?;
  for polygon in &b.polygons{remaining=remaining.checked_sub(polygon.vertices.len()).ok_or("snapshot budget exceeded")?;}
- entries.push((Brush{source_ref:b.source_ref,order_index:b.order_index,raw_operation:b.raw_operation,polygons:b.polygons.clone()},transform,operation));
+ entries.push((transform,operation));
  }
  if !ops.is_empty(){return Err("unused operation");}
- Ok(RebuildSnapshot{entries,epsilon:self.epsilon,budget})
+ Ok(RebuildSnapshot{brushes:self.brushes.clone(),entries,epsilon:self.epsilon,budget})
  }
 }
 /// Owned CPU-only input, independent of subsequent editor mutations.
 pub struct RebuildSnapshot{
- entries:Vec<(Brush,Affine,super::csg::Operation)>,epsilon:f64,budget:usize,
+ brushes:std::sync::Arc<[Brush]>,entries:Vec<(Affine,super::csg::Operation)>,epsilon:f64,budget:usize,
 }
 impl RebuildSnapshot{
  pub fn execute(self)->Result<Vec<super::polygon::Polygon>, &'static str>{
- let sequence:Vec<_>=self.entries.iter().map(|(brush,transform,operation)|super::brush::ResolvedBrush{brush,transform,operation:match operation{super::csg::Operation::Union=>super::csg::Operation::Union,super::csg::Operation::Subtract=>super::csg::Operation::Subtract,super::csg::Operation::Intersect=>super::csg::Operation::Intersect}}).collect();
+ let sequence:Vec<_>=self.brushes.iter().zip(&self.entries).map(|(brush,(transform,operation))|super::brush::ResolvedBrush{brush,transform,operation:match operation{super::csg::Operation::Union=>super::csg::Operation::Union,super::csg::Operation::Subtract=>super::csg::Operation::Subtract,super::csg::Operation::Intersect=>super::csg::Operation::Intersect}}).collect();
  super::brush::rebuild(&sequence,self.epsilon,self.budget)
  }
 }
@@ -112,6 +112,14 @@ fn edited_rebuild(){
  let snapshot=e.snapshot(ops(),100000).unwrap();
  e.translate(2,[0.5,0.,0.]).unwrap();
  assert!(snapshot.execute().unwrap().is_empty());
+ #[cfg(not(target_arch="wasm32"))]
+ {
+ let mut worker=native::Worker::default();
+ let id=worker.submit(e.snapshot(ops(),100000).unwrap(),100000).unwrap();
+ let deadline=std::time::Instant::now()+std::time::Duration::from_secs(5);
+ while worker.busy(){worker.poll();assert!(std::time::Instant::now()<deadline);std::thread::sleep(std::time::Duration::from_millis(1));}
+ let (revision,meshes)=worker.committed().unwrap();assert_eq!(revision,id);assert!(!meshes.is_empty());
+ }
  let out=e.rebuild(ops(),100000).unwrap();
  assert!(!out.is_empty());
  assert!(super::mesh::prepare_solid_meshes(&out,1e-8,None,100000).is_ok());
@@ -119,4 +127,62 @@ fn edited_rebuild(){
  assert!(e.rebuild(ops(),1).is_err());
  e.undo().unwrap();
  assert!(e.rebuild(ops(),100000).unwrap().is_empty());
+}
+
+pub type RebuiltMeshes=std::collections::BTreeMap<i32,super::mesh::RenderBuffers>;
+impl RebuildSnapshot{
+ /// CSG, seam repair, closed-boundary validation and material batching off the render thread.
+ pub fn execute_meshes(self,repair_budget:usize)->Result<RebuiltMeshes,&'static str>{
+ let epsilon=self.epsilon;
+ let polygons=self.execute()?;
+ if polygons.is_empty(){return Ok(Default::default());}
+ let repaired=super::repair::subdivide_edges(&polygons,repair_budget)?;
+ if !super::csg::validate_closed_edges(&repaired,epsilon){return Err("open rebuilt boundary");}
+ super::mesh::render_buffers(&repaired,epsilon)
+ }
+}
+#[cfg(not(target_arch="wasm32"))]
+pub mod native{
+ use super::*;
+ use super::super::scheduler::{Scheduler,Completion};
+ use std::sync::mpsc::{self,Receiver,TryRecvError};
+ type ResultMeshes=Result<RebuiltMeshes,&'static str>;
+ pub struct Worker{
+ scheduler:Scheduler<(RebuildSnapshot,usize),RebuiltMeshes>,
+ active:Option<(u64,Receiver<ResultMeshes>)>,
+ pub last_error:Option<&'static str>,
+ }
+ impl Default for Worker{
+ fn default()->Self{Self{scheduler:Default::default(),active:None,last_error:None}}
+ }
+ impl Worker{
+ pub fn submit(&mut self,snapshot:RebuildSnapshot,repair_budget:usize)->Result<u64,&'static str>{
+ self.scheduler.submit((snapshot,repair_budget))
+ }
+ pub fn busy(&self)->bool{self.scheduler.busy()}
+ pub fn committed(&self)->Option<(u64,&RebuiltMeshes)>{self.scheduler.committed()}
+ /// Nonblocking polling. At most one native thread is active per worker.
+ pub fn poll(&mut self)->Option<Completion>{
+ let done=self.active.as_ref().and_then(|(id,rx)|match rx.try_recv(){
+ Ok(r)=>Some((*id,r)),Err(TryRecvError::Disconnected)=>Some((*id,Err("worker disconnected"))),Err(TryRecvError::Empty)=>None});
+ let mut event=None;
+ if let Some((id,result))=done{
+ self.active=None;
+ let error=result.as_ref().err().copied();
+ let status=self.scheduler.complete(id,result);
+ match status{Completion::Applied=>self.last_error=None,Completion::Failed=>self.last_error=error,_=>{}}
+ event=Some(status);
+ }
+ if self.active.is_none(){
+ if let Some((id,(snapshot,budget)))=self.scheduler.dispatch(){
+ let (tx,rx)=mpsc::channel();
+ match std::thread::Builder::new().name("bsp-rebuild".into()).spawn(move||{let _=tx.send(snapshot.execute_meshes(budget));}){
+ Ok(_)=>self.active=Some((id,rx)),
+ Err(_)=>{self.last_error=Some("worker spawn failed");event=Some(self.scheduler.complete(id,Err::<RebuiltMeshes,_>("worker spawn failed")));}
+ }
+ }
+ }
+ event
+ }
+ }
 }
