@@ -80,6 +80,13 @@ mod tests {
                 flags: 16, base: [0.;3], normal: [0.,0.,1.],
                 texture_u: [1.,0.,0.], texture_v: [0.,1.,0.] },
         };
+        assert!(p.validate_convex(1e-8));
+        let mut invalid = p.clone();
+        invalid.vertices.swap(1,2);
+        assert!(!invalid.validate_convex(1e-8));
+        invalid = p.clone();
+        invalid.vertices[1][2] = 1.;
+        assert!(!invalid.validate_convex(1e-8));
         let plane = Plane::from_point_normal([0.;3],[1.,0.,0.]).unwrap();
         let PolygonSplit::Spanning { front, back } = p.split(&plane,1e-8).unwrap() else { panic!("expected split") };
         assert_eq!(front.surface,p.surface);
