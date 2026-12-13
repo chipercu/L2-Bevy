@@ -2,6 +2,20 @@
 //! Canonical L2H1 heightfields remain the source of truth.
 use super::reference::ReferenceMesh;
 
+/// Non-cryptographic fingerprint for detecting accidental cache changes.
+pub fn fingerprint(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325u64, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    })
+}
+
+#[test]
+fn fingerprint_vectors() {
+    assert_eq!(fingerprint(b""), 0xcbf29ce484222325);
+    assert_eq!(fingerprint(b"hello"), 0xa430d84680aabd0b);
+    assert_ne!(fingerprint(b"hello"), fingerprint(b"Hello"));
+}
+
 const MAGIC: &[u8; 4] = b"L2C1";
 const HEADER: usize = 12;
 const MAX_VERTICES: usize = 65 * 65;
