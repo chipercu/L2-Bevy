@@ -20,8 +20,16 @@ try {
     # Resolve against the existing lock, without cargo update.
     cargo tree --offline --target wasm32-unknown-unknown --features webgpu -e features | Set-Content -Encoding UTF8 (Join-Path $out 'minimal-features.txt')
     if ($LASTEXITCODE -ne 0) { throw 'Minimal feature resolution failed' }
-    cargo check --locked --offline --profile web-dev --target wasm32-unknown-unknown --features webgpu 2>&1 | Tee-Object -FilePath (Join-Path $out 'minimal-check.txt')
-    if ($LASTEXITCODE -ne 0) { throw 'Minimal WASM check failed' }
+    # Windows PowerShell treats redirected native stderr as ErrorRecord.
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        cargo check --locked --offline --profile web-dev --target wasm32-unknown-unknown --features webgpu 2>&1 | ForEach-Object { $_.ToString() } | Tee-Object -FilePath (Join-Path $out 'minimal-check.txt')
+        $cargoExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    if ($cargoExit -ne 0) { throw "Minimal WASM check failed (exit $cargoExit)" }
     Copy-Item Cargo.toml (Join-Path $out 'minimal-Cargo.toml')
     Copy-Item Cargo.lock (Join-Path $out 'minimal-Cargo.lock')
     Write-Host "Candidate validated; reports: $out"
