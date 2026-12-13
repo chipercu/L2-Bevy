@@ -263,3 +263,104 @@ mod tests {
         assert!(r.begin_spawn(id(1), b, 20, &s));
     }
 }
+
+/// Resolve a near-first working set. Missing candidates are outside the search tree.
+/// Radius hysteresis retains live work only, never a previously evicted chunk.
+pub fn working_set(
+    mut candidates: Vec<(ChunkId, f32)>,
+    registry: &ChunkRegistry,
+    radii: Option<(f32, f32)>,
+) -> Vec<(ChunkId, f32)> {
+    candidates.retain(|(id, d)| {
+        d.is_finite()
+            && radii.is_none_or(|(enter, exit)| {
+                *d <= enter || (*d <= exit && registry.entries.contains_key(id))
+            })
+    });
+    candidates.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    candidates
+}
+
+impl ChunkRegistry {
+    /// A LOD replacement keeps the old render allocation until the swap.
+    /// Both generations must fit in the transient budget.
+    pub fn replace_mesh(
+        &mut self,
+        id: ChunkId,
+        generation: u64,
+        lod: u8,
+        bytes: u64,
+        settings: &StreamingSettings,
+    ) -> bool {
+        let (cpu, gpu) = self.usage();
+        if bytes > settings.max_cpu_cache_bytes.saturating_sub(cpu)
+            || bytes > settings.max_estimated_gpu_bytes.saturating_sub(gpu)
+        {
+            return false;
+        }
+        let Some(entry) = self.entries.get_mut(&id) else {
+            return false;
+        };
+        if entry.generation != generation
+            || entry.state != ChunkState::Resident
+            || entry.desired_lod != lod
+        {
+            return false;
+        }
+        entry.current_lod = Some(lod);
+        entry.cpu_bytes = bytes;
+        entry.gpu_bytes = bytes;
+        true
+    }
+}
+
+#[cfg(test)]
+mod residency_tests {
+    use super::*;
+    fn chunk(x: i32) -> ChunkId {
+        ChunkId {
+            region: [17, 22],
+            x,
+            y: 0,
+        }
+    }
+
+    #[test]
+    fn hysteresis_and_priority_after_teleport() {
+        let mut r = ChunkRegistry::default();
+        let a = chunk(-1);
+        let b = chunk(1);
+        let g = r.request(a, 0, 0).unwrap();
+        let radii = Some((300., 380.));
+        assert_eq!(
+            working_set(vec![(a, 350.), (b, 350.)], &r, radii),
+            [(a, 350.)]
+        );
+        assert_eq!(working_set(vec![(a, 200.), (b, 30.)], &r, radii)[0].0, b);
+        assert!(working_set(vec![(a, 381.)], &r, radii).is_empty());
+        assert_eq!(r.evict(a), Some(g));
+        assert!(r.finish_evict(a, g));
+        assert!(working_set(vec![(a, 350.)], &r, radii).is_empty());
+        assert_eq!(working_set(vec![(a, 999.)], &r, None).len(), 1);
+    }
+
+    #[test]
+    fn replacement_is_atomic_and_budgeted() {
+        let mut r = ChunkRegistry::default();
+        let a = chunk(0);
+        let s = StreamingSettings {
+            max_estimated_gpu_bytes: 150,
+            ..Default::default()
+        };
+        let g = r.request(a, 0, 1).unwrap();
+        assert!(r.begin_load(a, g, &s) && r.loaded(a, g, 100, &s));
+        assert!(r.begin_spawn(a, g, 100, &s) && r.resident(a, g, 0));
+        r.request(a, 1, 2);
+        assert!(!r.replace_mesh(a, g, 1, 51, &s));
+        assert!(!r.replace_mesh(a, g, 2, 40, &s));
+        assert!(!r.replace_mesh(a, g + 1, 1, 40, &s));
+        assert_eq!(r.usage(), (100, 100));
+        assert!(r.replace_mesh(a, g, 1, 40, &s));
+        assert_eq!(r.usage(), (40, 40));
+    }
+}

@@ -4,4 +4,5 @@ pub mod seam;
 
 pub mod surface;
 
+pub mod chunk;
 pub mod patch;

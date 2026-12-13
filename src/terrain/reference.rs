@@ -68,6 +68,26 @@ fn triangles(turned: bool) -> [[usize; 3]; 2] {
     }
 }
 
+pub(super) fn append_cell(
+    indices: &mut Vec<u32>,
+    h: &Heightfield,
+    x: usize,
+    y: usize,
+    a: usize,
+    w: usize,
+) {
+    let reverse = (h.header().scale[0].is_sign_negative()
+        != h.header().scale[1].is_sign_negative())
+        != h.inverted();
+    let corners = [a, a + 1, a + w, a + w + 1];
+    for mut t in triangles(h.quad_edge_turned(x, y).unwrap()) {
+        if !reverse {
+            t.swap(1, 2);
+        }
+        indices.extend(t.map(|i| corners[i] as u32));
+    }
+}
+
 #[derive(Clone)]
 pub struct ReferenceMesh {
     pub positions: Vec<[f32; 3]>,
@@ -101,22 +121,14 @@ pub fn build_with(
             m.uv.push([x as f32 / (w - 1) as f32, y as f32 / (n - 1) as f32]);
         }
     }
-    let reverse = (h.header().scale[0].is_sign_negative()
-        != h.header().scale[1].is_sign_negative())
-        != h.inverted();
     for y in 0..n - 1 {
         for x in 0..w - 1 {
             if !options.show_hidden && !h.quad_visible(x, y).unwrap() {
                 continue;
             }
-            let a = y * w + x;
-            let corners = [a, a + 1, a + w, a + w + 1];
-            for mut t in triangles(h.quad_edge_turned(x, y).unwrap()) {
-                if !reverse {
-                    t.swap(1, 2);
-                }
-                let ids = t.map(|i| corners[i]);
-                m.indices.extend(ids.map(|i| i as u32));
+            append_cell(&mut m.indices, h, x, y, y * w + x, w);
+            for t in m.indices[m.indices.len() - 6..].chunks_exact(3) {
+                let ids = [t[0], t[1], t[2]].map(|i| i as usize);
                 let [a, b, c] = ids.map(|i| m.positions[i]);
                 let u = std::array::from_fn::<_, 3, _>(|i| b[i] - a[i]);
                 let v = std::array::from_fn::<_, 3, _>(|i| c[i] - a[i]);
