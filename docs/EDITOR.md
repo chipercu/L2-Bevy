@@ -15,3 +15,6 @@ Owner direction: evolve the temporary floating diagnostics panel into a Unity/Un
 Keep browser DOM shell separate from Rust editor logic and Bevy runtime. Reuse existing editor bridge and benchmark export. Do not load every asset for thumbnails; use lazy previews and virtualized lists. Editor UI is optional in game mode; original world data remains immutable, edits stored separately. Build workspace shell alongside M1.3, then integrate real streaming diagnostics and asset registry as available. Mobile game view must not depend on desktop editor layout.
 
 This is a design target, not an implemented or accepted feature.
+
+## Workspace shell v1
+Implemented fixed CSS grid overlay in web/editor.mjs: outliner, inspector, bottom content/performance tabs, top status, transparent center. Existing command and export bridge retained. Outliner and asset paths are static reference placeholders; no selection or asset registry yet. Canvas still renders full window behind panels; true viewport sizing, adjustable docking and persisted layout remain pending. Verify browser input, F2, tabs and benchmark export locally.
