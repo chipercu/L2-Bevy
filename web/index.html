@@ -36,6 +36,7 @@
 
     const boot = document.getElementById("boot");
     import { mountEditor } from "./editor.mjs";
+    import { installAssetFetch } from "./asset-fetch.mjs";
     import { openAssetManager } from "./asset-manager.mjs";
     import { startupMark } from "./startup.mjs";
     startupMark("editor_start");
@@ -45,12 +46,13 @@
       if (!navigator.gpu) {
         throw new Error("WebGPU недоступен в этом браузере");
       }
-      // Opt-in smoke test until the Bevy reader is integrated.
+      // Opt-in transport experiment; normal startup remains unchanged.
       if (new URLSearchParams(location.search).get("asset-cache") === "1") {
         try {
           startupMark("asset_manifest_start");
           globalThis.l2AssetManager = await openAssetManager();
           console.info("[asset-manager]", await globalThis.l2AssetManager.status());
+          installAssetFetch(globalThis.l2AssetManager);
           startupMark("asset_manifest_ready");
         } catch (error) {
           console.warn("[asset-manager] experimental cache unavailable", error);
