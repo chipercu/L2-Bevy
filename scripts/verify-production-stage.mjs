@@ -51,7 +51,7 @@ async function verifyFile(name,record){
   verifiedStats.set(name,after);
   verifiedPaths.add(name);
 }
-for(const record of validateBootstrapRecords(release.bootstrap)){
+for(const record of validateBootstrapRecords(release.bootstrap,!!transport)){
   await verifyFile(record.name,record);
   const bytes=await fs.readFile(path.join(root,record.name));
   if(bytes.length!==record.bytes||createHash('sha256').update(bytes).digest('hex')!==record.sha256)throw Error('Invalid bootstrap file: '+record.name);

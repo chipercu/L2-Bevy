@@ -40,7 +40,7 @@ async function verified(name,record){
   await put(name,bytes);
 }
 try{
-  for(const record of validateBootstrapRecords(release.bootstrap)){
+  for(const record of validateBootstrapRecords(release.bootstrap,!!transport)){
     const {name}=record;
     const bytes=name==='release-trust.mjs'
       ? productionTrustBytes(key)

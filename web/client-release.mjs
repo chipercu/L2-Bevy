@@ -35,6 +35,11 @@ export async function openRelease({includePrevious=false,fetcher=globalThis.fetc
   if(expectedSequence!==null&&(!signed||release.sequence!==expectedSequence))throw Error('Signed release sequence mismatch');
   const snapshot=await validateManifest(release.manifest);
   const engineUrl=await validateRelease(release,snapshot.version);
+  let transport=null;
+  if(signed&&release.transport!==undefined){
+    const {validatePackIndex}=await import('./l2pack-index.mjs');
+    transport=validatePackIndex(release.transport,snapshot);
+  }
   let previous=null;
   if (includePrevious && release.previous !== undefined) {
     const old=release.previous;
@@ -44,7 +49,7 @@ export async function openRelease({includePrevious=false,fetcher=globalThis.fetc
     previous={manifest:old.manifest,engineUrl:oldUrl,files:old.files};
   }
   if(signed) await rememberRelease(release,rollbackOptions);
-  return {manifest:release.manifest,engineUrl,files:release.files,previous};
+  return {manifest:release.manifest,engineUrl,files:release.files,previous,...(transport?{transport}:{})};
 }
 
 export async function engineStorage() {

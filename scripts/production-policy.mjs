@@ -8,7 +8,8 @@ export const productionBootstrapFiles=Object.freeze([
   'asset-cache.mjs','asset-worker.mjs','asset-session.mjs',
   'asset-scheduler.mjs','http-transfer.mjs','startup.mjs'
 ]);
-const bootstrapFiles=new Set(productionBootstrapFiles);
+export const packBootstrapFiles=Object.freeze(['l2pack.mjs','l2pack-index.mjs','l2pack-fetch.mjs']);
+const bootstrapFiles=new Set([...productionBootstrapFiles,...packBootstrapFiles]);
 export function productionPath(url){
   const decoded=decodeURIComponent(url.split('?')[0]);
   if(decoded==='/') return 'index.html';
@@ -27,9 +28,10 @@ export function productionPath(url){
 export function productionTrustBytes(key){
   return Buffer.from('export const productionMode = true;\nexport const releaseTrustKey = Uint8Array.from(['+Array.from(key).join(',')+']);\n');
 }
-export function validateBootstrapRecords(records){
-  if(!Array.isArray(records)||records.length!==productionBootstrapFiles.length) throw Error('Missing signed bootstrap records');
-  for(const [i,name] of productionBootstrapFiles.entries()){
+export function validateBootstrapRecords(records,withPacks=false){
+  const expected=withPacks?[...productionBootstrapFiles,...packBootstrapFiles]:productionBootstrapFiles;
+  if(!Array.isArray(records)||records.length!==expected.length) throw Error('Missing signed bootstrap records');
+  for(const [i,name] of expected.entries()){
     const r=records[i];
     if(r?.name!==name||!Number.isSafeInteger(r.bytes)||r.bytes<0||typeof r.sha256!=='string'||!/^[0-9a-f]{64}$/.test(r.sha256)) throw Error('Invalid bootstrap record: '+name);
   }

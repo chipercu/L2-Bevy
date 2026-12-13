@@ -137,7 +137,7 @@ export async function launchInstaller(release) {
   let manager;
   try {
     status.textContent='Проверка версии и хранилища…';
-    manager=await openAssetManager(release?.manifest);
+    manager=await openAssetManager(release?.manifest,{transport:release?.transport??null});
     const info=await manager.status();
     get('version').textContent='Контент: '+info.version.slice(0,12)+(release?' · Релиз: '+release.engineUrl.split('/').at(-2).slice(0,12):' · Движок вне установщика');
     if (!info.opfs) throw Error('Для установки требуется OPFS');

@@ -122,11 +122,11 @@ if (process.argv.includes('--release')) {
     }finally{await fs.rm(temp,{recursive:true,force:true});}
   }
   if(production){
-    const {productionBootstrapFiles,productionTrustBytes}=await import('./production-policy.mjs');
+    const {productionBootstrapFiles,packBootstrapFiles,productionTrustBytes}=await import('./production-policy.mjs');
     const {createPublicKey}=await import('node:crypto');
     const key=createPublicKey(signingKey).export({format:'der',type:'spki'});
     descriptor.bootstrap=[];
-    for(const name of productionBootstrapFiles){
+    for(const name of [...productionBootstrapFiles,...(descriptor.transport?packBootstrapFiles:[])]){
       const bytes=name==='release-trust.mjs'?productionTrustBytes(key):await fs.readFile(path.join(root,'../web',name));
       descriptor.bootstrap.push({name,bytes:bytes.length,sha256:hash(bytes)});
     }

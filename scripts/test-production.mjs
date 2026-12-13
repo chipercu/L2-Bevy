@@ -294,7 +294,7 @@ test('signed publication stages only verified files and rejects corruption',asyn
     await fs.mkdir(path.join(project,'assets/world'),{recursive:true});
     for(const name of ['compile-l2pack.mjs','publish-assets.mjs','stage-production.mjs','production-policy.mjs','static-security.mjs','release-signature.mjs'])
       await fs.copyFile(path.join(source,'scripts',name),path.join(project,'scripts',name));
-    for(const name of [...productionBootstrapFiles,'l2pack.mjs','l2pack-index.mjs'])
+    for(const name of [...productionBootstrapFiles,'l2pack.mjs','l2pack-index.mjs','l2pack-fetch.mjs'])
       await fs.copyFile(path.join(source,'web',name),path.join(project,'web',name));
     await fs.writeFile(path.join(project,'web/editor.mjs'),'excluded');
     await fs.writeFile(path.join(project,'target/release-web/pkg/l2_bevy.js'),'export default function(){}');
