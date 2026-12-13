@@ -724,3 +724,9 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [ ] Bevy mesh adapter (8dae17d, 5e533ac): full Cargo check required; standalone BSP rustc CI does not compile adapter.
 - [ ] Verify texture dimensions, pan and UV conventions on original assets; local coordinate conversion is caller responsibility.
 - [ ] Synthetic scene visual acceptance and real UNR import remain pending.
+
+### BSP synthetic preview
+- [x] Material batching regression passed: https://github.com/chipercu/L2-Bevy/actions/runs/49176684099.
+- [ ] Cargo check of examples/bsp_preview.rs via BSP Bevy preview workflow (c252e64).
+- [ ] Owner visual test: cargo run --example bsp_preview; inspect doorway, cut material, winding and lighting. No original assets required.
+- [ ] Preview is standalone, not integrated into terrain viewport. No real UNR import or browser acceptance yet.
