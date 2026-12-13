@@ -62,6 +62,6 @@
 - [x] Correct handedness in reference geometry, seams, materials, HUD and benchmark cameras.
 - [x] Add coordinate regression tests.
 - [x] User confirmed the mirrored world orientation is corrected.
-- [ ] Record full Rust/WASM test results and verify seams/material alignment.
+- [x] User reports successful L2 - Test and seam/material visual checks (console log not supplied).
 - [ ] Investigate EdgeTurn convention difference against original UNR.
 - [ ] Complete remaining M1.2.5 visual/mobile acceptance before M1.3.
