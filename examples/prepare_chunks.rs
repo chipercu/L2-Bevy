@@ -4,7 +4,7 @@ use l2_bevy::terrain::{
     chunk_asset,
     format::Heightfield,
     reference::{self, GeometryOptions, REFERENCE_ORIGIN},
-    seam, surface,
+    lod, seam, surface,
 };
 use std::{fs, io, path::Path};
 
@@ -43,25 +43,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("Preparing region {region}...");
         fs::create_dir_all(output.join(region))?;
         for tile in Window::catalog(field, options) {
-            let mesh = tile.mesh(field, &parts[i].normals, options);
+            for level in 0..=3u8 {
+            let mesh = lod::simplify(tile.mesh(field, &parts[i].normals, options), tile, field, level);
             let bytes = chunk_asset::encode(&mesh).ok_or_else(invalid)?;
             let x = tile.x / CELLS;
             let y = tile.y / CELLS;
-            let path = format!("{region}/{x}_{y}.l2c");
+            let path = if level == 0 { format!("{region}/{x}_{y}.l2c") } else { format!("{region}/{x}_{y}_lod{level}.l2c") };
             fs::write(output.join(&path), &bytes)?;
             records.push(format!(
-                r#"{{"region":"{region}","x":{x},"y":{y},"path":"{path}","bytes":{},"triangles":{}}}"#,
+                r#"{{"region":"{region}","x":{x},"y":{y},"lod":{level},"path":"{path}","bytes":{},"triangles":{}}}"#,
                 bytes.len(), mesh.indices.len()/3
             ));
+            }
         }
     }
     let manifest = format!(
-        "{{\"schema\":1,\"yaw\":false,\"hidden\":false,\"stitch\":true,\"lod\":0,\"chunks\":[\n{}\n]}}\n",
+        "{{\"schema\":2,\"yaw\":false,\"hidden\":false,\"stitch\":true,\"lods\":[0,1,2,3],\"chunks\":[\n{}\n]}}\n",
         records.join(",\n")
     );
     fs::write(output.join("manifest.json"), manifest)?;
     println!(
-        "Prepared {} chunks in {} ({:.2} s)",
+        "Prepared {} chunk variants in {} ({:.2} s)",
         records.len(),
         output.display(),
         started.elapsed().as_secs_f64()
