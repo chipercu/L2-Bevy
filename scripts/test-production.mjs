@@ -54,6 +54,7 @@ test('signed publication stages only verified files and rejects corruption',asyn
   try{
     await fs.mkdir(path.join(project,'scripts'),{recursive:true});
     await fs.mkdir(path.join(project,'target/release-web/pkg'),{recursive:true});
+    await fs.mkdir(path.join(project,'web'),{recursive:true});
     await fs.mkdir(path.join(project,'assets/world'),{recursive:true});
     for(const name of ['publish-assets.mjs','stage-production.mjs','production-policy.mjs','static-security.mjs','release-signature.mjs'])
       await fs.copyFile(path.join(source,'scripts',name),path.join(project,'scripts',name));
