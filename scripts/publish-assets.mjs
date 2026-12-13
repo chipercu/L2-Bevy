@@ -27,7 +27,16 @@ async function* walk(dir) {
 }
 const signingKeyPath=process.env.L2_RELEASE_SIGNING_KEY;
 if(signingKeyPath && !process.argv.includes('--release')) throw Error('Signing requires --release');
-const signingKey=signingKeyPath ? await fs.readFile(signingKeyPath) : null;
+let signingKey=null;
+if(signingKeyPath){
+  const keyFile=await fs.realpath(signingKeyPath);
+  const project=await fs.realpath(path.dirname(root));
+  const relative=path.relative(project,keyFile);
+  if(relative===''||(!path.isAbsolute(relative)&&relative!=='..'&&!relative.startsWith('..'+path.sep))) throw Error('Signing key must be outside project');
+  signingKey=await fs.readFile(keyFile);
+  const {createPrivateKey}=await import('node:crypto');
+  if(createPrivateKey(signingKey).asymmetricKeyType!=='ed25519') throw Error('Expected Ed25519 signing key');
+}
 const assets = [];
 for await (const file of walk(root)) {
   const bytes = await fs.readFile(file);
