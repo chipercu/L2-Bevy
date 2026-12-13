@@ -2,7 +2,7 @@
 
 Ветка `dev`, исходная точка [aa1950f](https://github.com/chipercu/L2-Bevy/commit/aa1950f5980ca36e75965501c5b5799b134bd247). Галочки ставит владелец после проверки конкретной ревизии. Для воспроизведения записать SHA, браузер, GPU, DPR, размер canvas и профиль. Мобильная приёмка отложена.
 
-## Scene Viewport
+## Область просмотра сцены (Scene Viewport)
 
 - [ ] Запустить L2 - Test, затем L2 - Run Client с пересборкой. В центре видна вся сцена без растяжения. В DevTools сверить физические размеры #scene-canvas с CSS × DPR.
 - [ ] Потянуть все три границы, свернуть панели, обновить страницу, проверить Reset layout. Повторить с другим масштабом браузера.
@@ -13,7 +13,7 @@
 
 [Scene Viewport · fda2ec9](https://github.com/chipercu/L2-Bevy/commit/fda2ec9c8165f2bb40ba62f8263b0299a8467fad)
 
-## Chunk Residency
+## Резидентность чанков
 
 - [ ] Сравнить стартовый ракурс и края обоих регионов при F3/F5/F6 с исходной версией. Особое внимание последним полосам по 63 клетки.
 - [ ] F10, полёт далеко за границы мира и обратно. Проверить исчезновение и повторную загрузку мешей, отсутствие дубликатов, сохранение Ground и отсутствие дрожания на границе радиуса.
@@ -32,7 +32,7 @@
 
 [Асинхронный runtime · 00d3302](https://github.com/chipercu/L2-Bevy/commit/00d33027332d2d9bf191f7440840e2a4827dcf9b)
 
-## Streaming Inspector
+## Инспектор стриминга
 
 - [ ] Выбрать Streaming, щёлкнуть ячейку, проверить ID, поколение, целевой и текущий LOD, треугольники и KiB. После полёта за пределы радиуса и возврата поколение должно измениться.
 - [ ] Сверить Resident с картой при Stable. При F10 за пределами мира дождаться 0 мешей и 0 КиБ. Очередь должна опустеть. Повторить 20 раз, записать тренд памяти браузера.
@@ -40,7 +40,7 @@
 
 [Streaming Inspector · 96733e7](https://github.com/chipercu/L2-Bevy/commit/96733e72671019e77898b220a0ae57fe1161db5b)
 
-## Quadtree и LOD
+## Дерево квадрантов и уровни детализации (LOD)
 
 - [ ] Сначала выключить F10 и Auto LOD. Сравнить B/N с LOD0, затем включить L и повторить. Для сравнения сохранить одинаковый размер сцены, параметры материала и положение камеры.
 - [ ] Проверить переходы вокруг 100/200/300 м от XZ-границы чанка, запас 12 м. Ground в одной точке должен совпадать при переключении L. Оценить скачки силуэта и освещения.
@@ -68,7 +68,7 @@
 
 [Привязка стыка и границы мешей · daeef57](https://github.com/chipercu/L2-Bevy/commit/daeef57036be4575a9eda176b8ccfa13c7ca8d36)
 
-## M1.4 · эксперимент GPU height
+## M1.4 · экспериментальное вычисление высот на GPU
 
 - [ ] Выключить L, F10 и yaw. Снять одинаковые кадры до G, после G и снова после G. Проверить вершины на стыках, силуэты, отверстия, F3/F5/F7/F9, затем повторить с L и F10.
 - [ ] Включить G, затем F4. Должно появиться GPU paused · yaw. Вернуть ориентацию и проверить восстановление GPU. При проблемах вернуться к CPU клавишей G.
@@ -77,26 +77,30 @@
 G меняет источник высоты вершины на textureLoad из R16Uint. Топология, нормали и стык остаются эталонными на LOD0, дальние уровни используют CPU LOD. Текущий прототип сохраняет полные CPU-меши и добавляет 2 × 128 КиБ сырых высот для двух регионов. Переиспользуемые сетки и GPU CDLOD ещё не реализованы.
 
 ## Приёмка владельцем — 2026-12-13
-Владелец сообщил: «прошелся по чек листу , все работает». Текущие desktop-функции M1.3 и эксперимент GPU height прошли пользовательскую проверку по его сообщению. Точная проверенная ревизия, подробные логи и численные результаты не предоставлены. Мобильная приёмка, независимый HTTP-стриминг, универсальная топология стыков и полноценный GPU CDLOD остаются открытыми.
+Владелец сообщил: «прошелся по чек листу , все работает». Текущие функции настольной версии M1.3 и эксперимент вычисления высот на GPU прошли пользовательскую проверку по его сообщению. Точная проверенная ревизия, подробные логи и численные результаты не предоставлены. Мобильная приёмка, независимый HTTP-стриминг, универсальная топология стыков и полноценный GPU CDLOD остаются открытыми.
 
-## M1.3 · Prepared chunk transport foundation
-- [ ] Run L2 - Test; new chunk_asset roundtrip/corruption test must pass for both reference regions.
-Codec only: no HTTP requests or runtime switch yet. [Codec · b15b791](https://github.com/chipercu/L2-Bevy/commit/b15b79144c8c1b082189966141f9d062d48d99ed). Local compilation not executed by this agent.
+## M1.3 · Основа передачи подготовленных чанков
+- [ ] Запустить L2 - Test. Новый тест модуля chunk_asset на обратимость кодирования и обнаружение повреждений должен пройти для обоих эталонных регионов.
 
-## Editor polish / ordered blend default
-- [ ] Restart client: Ordered blend active by default, O toggles both ways, GPU mode matches CPU.
-- [ ] Performance graph sharp at browser zoom and after resizing dock; frame time guides 16.7/33.3 ms; benchmark/export still work.
-- [ ] Inspector two-column controls and compact header usable at narrow panel widths.
-Commits 9fc26e9, 97b38ca, 09e0045. Ordered is owner visual preference, not verified original engine semantics. Graph remains periodic frame samples, not full per-frame telemetry. Browser and Rust checks pending.
+На данном этапе добавлен только кодек, без HTTP-запросов и переключения рабочего механизма загрузки. [Кодек · b15b791](https://github.com/chipercu/L2-Bevy/commit/b15b79144c8c1b082189966141f9d062d48d99ed). Локальная компиляция агентом не выполнялась.
 
-## M1.3 · Offline prepared chunks and loader
-- [ ] Run `cargo run --locked --example prepare_chunks` from repository root; inspect assets/world/prepared-v1/manifest.json and generated L2C1 files.
-- [ ] Run L2 - Test and verify existing viewer startup.
-Exporter fe15cce; loader registration 0030d14. Exporter is limited to two reference regions, LOD0, yaw off, hidden off, stitch on. Files are derived and not yet generated by agent. Loader is registered but not requested by residency. Manifest lacks source content hashes; validate before switching runtime. No compilation or HTTP test performed here.
+## Улучшение редактора и режим смешивания по умолчанию
+- [ ] Перезапустить клиент: режим Ordered активен по умолчанию, клавиша O переключает оба режима, результат GPU совпадает с CPU.
+- [ ] Проверить чёткость графика при масштабировании браузера и изменении размера нижней панели, наличие отметок 16,7 и 33,3 мс, работу тестов производительности и экспорта.
+- [ ] Проверить удобство двух столбцов кнопок инспектора и компактной верхней панели при небольшой ширине.
 
-## M1.3 · Prepared asset residency pilot
-- [ ] Generate prepared files with `cargo run --locked --example prepare_chunks`, run L2 - Test and client.
-- [ ] Enable F10 streaming, disable auto LOD (L), keep seams on, yaw and hidden quads off. Inspect HTTP OK counters and browser Network .l2c requests.
-- [ ] Temporarily rename generated prepared-v1 directory, reload, verify CPU fallback and no missing terrain. Restore directory afterwards.
-- [ ] Fly away during requests, return and check no stale chunks; test LOD toggles and GPU mode.
-Commits 3225e44, b3da285. Pilot verifies every downloaded mesh against CPU-generated canonical mesh; not a performance optimization yet. Missing assets may produce browser 404s; timeout uses Bevy elapsed time. Dropping handles does not guarantee transport cancellation. Counters track decoded payloads, not actual network transfer. Source heightfields remain resident. Compilation/browser checks pending.
+Коммиты 9fc26e9, 97b38ca, 09e0045. Режим Ordered выбран по визуальной оценке владельца; соответствие оригинальному движку не подтверждено. График показывает периодические замеры, а не телеметрию каждого кадра. Проверки в браузере и сборка Rust ещё не выполнены.
+
+## M1.3 · Офлайн-подготовка чанков и загрузчик
+- [ ] Выполнить `cargo run --locked --example prepare_chunks` из корня репозитория; проверить assets/world/prepared-v1/manifest.json и созданные файлы L2C1.
+- [ ] Запустить L2 - Test и проверить запуск существующего клиента.
+
+Генератор — fe15cce; регистрация загрузчика — 0030d14. Генератор ограничен двумя эталонными регионами, LOD0, отключённым поворотом и скрытыми ячейками, включённой стыковкой. Производные файлы агентом ещё не созданы. На этом этапе загрузчик зарегистрирован, но система резидентности ещё не запрашивает файлы. Манифест не содержит контрольных хешей исходных данных; перед переключением рабочего механизма нужна проверка. Компиляция и HTTP-тест не выполнялись.
+
+## M1.3 · Экспериментальная загрузка подготовленных чанков
+- [ ] Создать подготовленные файлы командой `cargo run --locked --example prepare_chunks`, запустить L2 - Test и клиент.
+- [ ] Включить стриминг клавишей F10, отключить автоматический LOD клавишей L, оставить стыковку включённой, поворот и отображение скрытых ячеек выключенными. Проверить счётчик HTTP OK и запросы .l2c во вкладке Network инструментов разработчика браузера.
+- [ ] Временно переименовать каталог подготовленных файлов prepared-v1, перезагрузить клиент, проверить резервную генерацию на CPU и отсутствие пропавшего рельефа. После проверки восстановить имя каталога.
+- [ ] Улететь во время запросов, вернуться и проверить отсутствие устаревших чанков; проверить переключение LOD и режим GPU.
+
+Коммиты 3225e44, b3da285. Эксперимент сверяет каждый загруженный меш с эталонным мешем, созданным на CPU; оптимизация производительности пока не достигнута. Отсутствующие файлы могут вызывать ошибки 404 в браузере; тайм-аут использует время Bevy. Освобождение дескрипторов не гарантирует отмену сетевой передачи. Счётчики учитывают декодированные данные, а не фактический сетевой трафик. Исходные поля высот остаются в памяти. Компиляция и браузерные проверки ещё не выполнены.
