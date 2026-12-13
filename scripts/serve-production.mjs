@@ -21,8 +21,29 @@ const candidate=await verifyProductionStage(root,key);
 if(active.sequence!==candidate.sequence||active.releaseVersion!==candidate.releaseVersion) throw Error('Active release mismatch');
 return candidate;
 }
+const floorPath=path.join(state,'accepted.json');
+async function acceptFloor(candidate){
+  // Share the activation lock to serialize state writers.
+  const lock=path.join(state,'activation.lock');
+  await fs.mkdir(lock);
+  try{
+    let floor;
+    try{floor=JSON.parse(await fs.readFile(floorPath,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}
+    if(floor&&(floor.schema!==1||!Number.isSafeInteger(floor.sequence)||floor.sequence<1||!/^[0-9a-f]{64}$/.test(floor.releaseVersion)))throw Error('Invalid accepted release state');
+    if(floor&&(candidate.sequence<floor.sequence||(candidate.sequence===floor.sequence&&candidate.releaseVersion!==floor.releaseVersion)))throw Error('Accepted release rollback detected');
+    const latest=await readActive();
+    if(latest.sequence!==candidate.sequence||latest.releaseVersion!==candidate.releaseVersion||await fs.realpath(latest.stage)!==candidate.root)throw Error('Activation changed during verification');
+    if(floor?.sequence===candidate.sequence)return;
+    const temp=floorPath+'.'+randomBytes(16).toString('hex')+'.tmp';
+    try{
+      await fs.writeFile(temp,JSON.stringify({schema:1,sequence:candidate.sequence,releaseVersion:candidate.releaseVersion}),{flag:'wx'});
+      await fs.rename(temp,floorPath);
+    }finally{await fs.rm(temp,{force:true});}
+  }finally{await fs.rmdir(lock);}
+}
 const initial=await readActive();
 let current=await loadActive(initial);
+await acceptFloor(current);
 const retained=[];
 const retentionLimit=3;
 for(const entry of (Array.isArray(initial.history)?initial.history:[]).slice(0,retentionLimit)){
@@ -46,6 +67,7 @@ async function refresh(){
     const candidate=await loadActive(active);
     const latest=JSON.parse(await fs.readFile(path.join(state,'active.json'),'utf8'));
     if(candidate.sequence<=current.sequence||latest.sequence!==candidate.sequence||latest.releaseVersion!==candidate.releaseVersion||await fs.realpath(latest.stage)!==candidate.root)return;
+    await acceptFloor(candidate);
     retained.unshift(current);
     current=candidate;
     pruneRetained();
