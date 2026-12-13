@@ -9,7 +9,10 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
 }
 
-impl Plane {
+impl Plane { 
+    pub fn flipped(self) -> Self { Self { normal: self.normal.map(|x| -x), distance: -self.distance } }
+    pub fn normal(&self) -> [f64;3] { self.normal }
+
     pub fn from_point_normal(point: [f64; 3], normal: [f64; 3]) -> Option<Self> {
         if !point.iter().chain(normal.iter()).all(|v| v.is_finite()) { return None; }
         let length = normal[0].hypot(normal[1]).hypot(normal[2]);
