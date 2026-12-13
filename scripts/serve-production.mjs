@@ -69,6 +69,9 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
   if((req.url||'').length>8192)return end(414);
   let name;
   try{name=productionPath(req.url||'/');}catch{return end(400);}
+  // Version assertions fail closed rather than silently mixing bootstrap releases.
+  const expected=req.headers['x-l2-expected-sequence'];
+  if(expected!==undefined&&(!/^[1-9][0-9]*$/.test(expected)||!Number.isSafeInteger(Number(expected))))return end(400);
   if(!name)return end(404);
   let selected=current;
   res.setHeader('X-L2-Release-Sequence',String(selected.sequence));
@@ -80,6 +83,7 @@ const server=http.createServer({requestTimeout:30000,headersTimeout:10000,maxHea
     selected=older;
     res.setHeader('X-L2-Release-Sequence',String(selected.sequence));
   }
+  if(expected!==undefined&&Number(expected)!==selected.sequence)return end(409);
   if(name==='assets/distribution/release.signed.json'){
     const bytes=selected.descriptorBytes;
     res.writeHead(200,{'Content-Type':types['.json'],'Content-Length':bytes.length,'Cache-Control':'no-store'});

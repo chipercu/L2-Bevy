@@ -98,6 +98,9 @@ test('production HTTP boundary',async()=>{
     const response=await fetch(base);
     assert.equal(response.status,200);
     assert.equal(response.headers.get('x-l2-release-sequence'),'1');
+    assert.equal((await fetch(base,{headers:{'X-L2-Expected-Sequence':'1'}})).status,200);
+    assert.equal((await fetch(base,{headers:{'X-L2-Expected-Sequence':'2'}})).status,409);
+    assert.equal((await fetch(base,{headers:{'X-L2-Expected-Sequence':'invalid'}})).status,400);
     assert.equal(await response.text(),'production');
     assert.equal(response.headers.get('x-content-type-options'),'nosniff');
     assert.match(response.headers.get('content-security-policy'),/object-src 'none'/);
@@ -138,6 +141,7 @@ test('production HTTP boundary',async()=>{
       await new Promise(resolve=>setTimeout(resolve,100));
     }while(Date.now()<deadline);
     assert.equal(html,'production v2');
+    assert.equal((await fetch(base,{headers:{'X-L2-Expected-Sequence':'1'}})).status,409);
     assert.equal((await fetch(base,{method:'HEAD'})).headers.get('x-l2-release-sequence'),'2');
     // A third release with different engine bytes must still serve the first engine.
     const third=await fs.mkdtemp(path.join(os.tmpdir(),'l2-third-'));
