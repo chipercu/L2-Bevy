@@ -23,7 +23,12 @@ export async function compilePacks(source,destination,{maxBytes=MAX_PACK_BYTES,s
    packs.push({sha256:digest,bytes:bytes.length,blobs:group.map(x=>x.digest).sort()});
    group=[];size=16;
  }
- const groups=packages??[{id:'all',paths:[...index.keys()]}];
+ // Match AssetCache.installationPlan, including legacy schema 1.
+ // Required aliases must claim shared digests before optional packages.
+ const groups=packages
+   ? [...packages.filter(p=>p.required),...packages.filter(p=>!p.required)]
+   : [{paths:[...index.keys()].filter(n=>!n.startsWith('world/prepared-v1/'))},
+      {paths:[...index.keys()].filter(n=>n.startsWith('world/prepared-v1/'))}];
  for(const pkg of groups){
    for(const name of [...pkg.paths].sort()){
      const record=index.get(name),digest=record.sha256;

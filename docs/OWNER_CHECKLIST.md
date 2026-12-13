@@ -577,3 +577,5 @@ Benchmark CI 49163360053 и Docker 49163360018 success. Добавлен син�
 HTTP benchmark CI 49163650765 success, 10/10 tests. Медиана sequential 731.343 ms vs pack 14.532 ms, 128 vs 1 GET, 524288 vs 530448 payload bytes. Добавлено сравнение с 6 параллельными GET workers и ротацией порядка. CI ожидается. Не считать ускорение 50.3x реальным браузерным результатом.
 
 Parallel benchmark CI 49163775655 success: медианы sequential 736.257 ms, parallel(6) 165.462 ms, pack 16.297 ms. Docker CI 49163775664 failure: host 443 already in use, запуск proxy не состоялся. Исправление: уникальный compose project, динамические loopback ports в smoke test, production defaults 80/443 сохранены. Повторный CI ожидается.
+
+Docker CI 49163936973 success после изоляции портов. Компилятор L2PACK теперь обрабатывает обязательные группы раньше опциональных, включая общие digest; schema 1 разделена по политике Launcher. Добавлен тест обеих схем. CI ожидается. Стабильность при вставке/удалении ресурсов ещё не гарантирована.

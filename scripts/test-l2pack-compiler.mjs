@@ -28,3 +28,27 @@ test('offline compiler deduplicates and preserves source',async()=>{
  assert.equal(await fs.readFile(path.join(source,'manifest.json'),'utf8'),original);
  }finally{await fs.rm(base,{recursive:true,force:true});}
 });
+
+test('required aliases claim shared blobs before optional groups in both schemas',async()=>{
+ const base=await fs.mkdtemp(path.join(os.tmpdir(),'l2pack-priority-'));
+ try{
+  const source=path.join(base,'distribution');await fs.mkdir(source);
+  const assets=[];
+  for(const [name,value] of [['world/prepared-v1/a','shared'],['world/prepared-v1/b','optional'],['core/a','shared'],['core/b','required']]){
+   const bytes=Buffer.from(value),digest=await sha256(bytes),file=path.join(source,'blobs',digest.slice(0,2),digest);
+   await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,bytes);
+   assets.push({path:name,bytes:bytes.length,sha256:digest});
+  }
+  const packages=[{id:'optional',required:false,paths:assets.slice(0,2).map(a=>a.path)},{id:'core',required:true,paths:assets.slice(2).map(a=>a.path)}];
+  for(const schema of [1,2]){
+   const body=schema===1?assets:{assets,packages};
+   const manifest={schema,assets,...(schema===2?{packages}:{}),contentVersion:await sha256(Buffer.from(JSON.stringify(body)))};
+   await fs.writeFile(path.join(source,'manifest.json'),JSON.stringify(manifest));
+   const report=await compilePacks(source,path.join(base,'out'+schema));
+   assert.equal(report.packs.length,2);
+   assert.deepEqual(report.packs[0].blobs,assets.slice(2).map(a=>a.sha256).sort());
+   assert.deepEqual(report.packs[1].blobs,[assets[1].sha256]);
+   assert.equal(report.metrics.uniqueBlobs,3);
+  }
+ }finally{await fs.rm(base,{recursive:true,force:true});}
+});

@@ -28,3 +28,5 @@ HTTP microbenchmark: `node scripts/benchmark-l2pack-http.mjs` запускает
 Первый HTTP microbenchmark CI 49163650765: sequential blobs 792.856/731.343/727.954 ms, pack 14.532/19.710/10.891 ms; медианы 731.343 и 14.532 ms (50.3x), 128 vs 1 GET, 524288 vs 530448 payload bytes. Не production benchmark. Следующая версия добавляет parallel-blobs (6 workers по умолчанию), циклический порядок трёх режимов; результаты ожидаются.
 
 Parallel HTTP CI 49163775655: median sequential 736.257 ms, parallel(6) 165.462 ms, pack 16.297 ms (10.15x vs parallel). Synthetic loopback only.
+
+Compiler prioritizes required packages before optional packages, including shared digest aliases. Schema 1 uses the same world/prepared-v1/ exclusion as installationPlan. Package boundaries remain separate; this does not guarantee stable grouping after insertions or deletions.
