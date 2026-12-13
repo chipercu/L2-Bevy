@@ -25,3 +25,5 @@ L2 - Build Release (также прежний L2 - Release) пишет target/re
 Создать отдельный внешний каталог состояния и задать L2_PRODUCTION_STATE. После Publish Release выполнить L2 - Activate Production с теми же L2_PRODUCTION_STAGE и L2_RELEASE_PUBLIC_KEY. Затем перезапустить L2 - Run Production, который читает active.json. Активация не останавливает работающий сервер. Номер должен строго увеличиваться. Защитить каталог состояния и релизов правами ОС.
 
 Production Run также требует L2_RELEASE_PUBLIC_KEY: сервер проверяет подпись и срок действия дескриптора до открытия порта. Использовать доверенный внешний публичный ключ, а не ключ из каталога публикации.
+
+Сервер читает active.json самостоятельно: ручной запуск теперь node scripts/serve-production.mjs <external-state-directory> <public-key.der>. Номер и идентификатор активной версии должны совпадать с подписанным дескриптором.

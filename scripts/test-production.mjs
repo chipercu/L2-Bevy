@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 const script=fileURLToPath(new URL('./serve-production.mjs',import.meta.url));
 test('production HTTP boundary',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'l2-prod-'));
+  const state=await fs.mkdtemp(path.join(os.tmpdir(),'l2-state-'));
   let child;
   try{
     await fs.mkdir(path.join(root,'assets/distribution'),{recursive:true});
@@ -24,7 +25,10 @@ test('production HTTP boundary',async()=>{
     };
     const envelope=envelopeFor({releaseVersion,sequence:1,issuedAt:now,expiresAt:now+60000});
     await fs.writeFile(descriptor,JSON.stringify(envelope));
-    const launch=()=>spawn(process.execPath,[script,root,keyPath],{env:{...process.env,L2_PRODUCTION_PORT:'0'},stdio:['ignore','pipe','pipe']});
+    const pointer=path.join(state,'active.json');
+    const active={schema:1,sequence:1,releaseVersion,stage:await fs.realpath(root)};
+    await fs.writeFile(pointer,JSON.stringify(active));
+    const launch=()=>spawn(process.execPath,[script,state,keyPath],{env:{...process.env,L2_PRODUCTION_PORT:'0'},stdio:['ignore','pipe','pipe']});
     child=launch();
     assert.notEqual((await once(child,'exit'))[0],0);
     await fs.writeFile(path.join(root,'.production-ready'),JSON.stringify({schema:1,releaseVersion}));
@@ -37,6 +41,12 @@ test('production HTTP boundary',async()=>{
       assert.notEqual((await once(child,'exit'))[0],0);
     }
     await fs.writeFile(descriptor,JSON.stringify(envelope));
+    for(const invalid of [{...active,sequence:2},{...active,releaseVersion:'cd'.repeat(32)},{...active,schema:2}]){
+      await fs.writeFile(pointer,JSON.stringify(invalid));
+      child=launch();
+      assert.notEqual((await once(child,'exit'))[0],0);
+    }
+    await fs.writeFile(pointer,JSON.stringify(active));
     await fs.writeFile(path.join(root,'index.html'),'production');
     await fs.writeFile(path.join(root,'editor.mjs'),'private editor');
     await fs.symlink(path.join(root,'editor.mjs'),path.join(root,'bootstrap.mjs'));
@@ -58,6 +68,7 @@ test('production HTTP boundary',async()=>{
   }finally{
     if(child&&child.exitCode===null){const exited=once(child,'exit');child.kill();await exited;}
     await fs.rm(root,{recursive:true,force:true});
+    await fs.rm(state,{recursive:true,force:true});
   }
 });
 
