@@ -75,3 +75,5 @@
 Mobile acceptance deferred by owner, not waived. EdgeTurn investigation remains open; retain current reference topology.
 
 M1.3 viewer patch integration: 64-cell patches, shared per-region materials, preserve unified normals and separate seam. F10 optional horizontal AABB distance visibility (300m enter / 380m exit), disabled by default; HUD counts enabled patches, not actual GPU draws. All region data and meshes remain resident; no HTTP chunk streaming or LOD yet. Local compile and visual checks pending. Verify F3/F4/F5/F7/F9, B/N, F10 and height queries. Mobile acceptance deferred.
+
+M1.3 follow-up: owner screenshot shows isolated seam during distance culling. Seam segmented for current two Z-adjacent regions; visibility follows enabled adjacent patches. Browser benchmark export retains latest completed B/N reports in localStorage, downloads benchmark-latest.json via button. Save/replace at docs/benchmarks/benchmark-latest.json and commit to dev; no append-only history. Browser console marker bridge and seam visibility require local runtime validation. No dependency changes.
