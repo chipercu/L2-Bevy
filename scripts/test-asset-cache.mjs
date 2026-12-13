@@ -357,3 +357,25 @@ test('launcher gate respects immediate pause after resume',async()=>{
   await job;
   assert.equal(passed,true);
 });
+
+import {locateStatic,resolveStatic} from './static-security.mjs';
+test('static server rejects unsafe paths and preserves valid asset URLs',async()=>{
+  const p=await import('node:path');
+  const root=p.resolve('web'),assets=p.resolve('assets');
+  assert.equal(locateStatic('/',root,assets).file,p.join(root,'index.html'));
+  assert.equal(locateStatic('/assets/world/a.bin?v=1',root,assets).file,p.join(assets,'world/a.bin'));
+  for(const url of ['/../secret','/%2e%2e/secret','/.env','/assets/.git/config','/a%5cb','/a%00b','/a:b','/a%20','/a.']) assert.equal(locateStatic(url,root,assets),null,url);
+  assert.throws(()=>locateStatic('/%zz',root,assets));
+});
+test('static server rejects symlink escaping public root',async()=>{
+  const fs=await import('node:fs/promises'),p=await import('node:path'),os=await import('node:os');
+  const tmp=await fs.mkdtemp(p.join(os.tmpdir(),'l2-security-'));
+  try{
+    const root=p.join(tmp,'web');await fs.mkdir(root);
+    const secret=p.join(tmp,'secret');await fs.writeFile(secret,'fixture');
+    await fs.symlink(secret,p.join(root,'link'));
+    assert.equal(await resolveStatic(locateStatic('/link',root,root)),null);
+    await fs.writeFile(p.join(root,'index.html'),'fixture');
+    assert.equal(await resolveStatic(locateStatic('/',root,root)),await fs.realpath(p.join(root,'index.html')));
+  }finally{await fs.rm(tmp,{recursive:true,force:true});}
+});
