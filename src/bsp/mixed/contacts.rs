@@ -229,6 +229,11 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  }
  eprintln!("V48 shared encoding: distinct point aliases {aliases}, max relative edge error {max_edge_error:e}");
  eprintln!("V47 shared high-low candidate: vertices {}, max error {split_error:e}, collapsed or flipped {split_bad}",decoded.len());
+ // V49/V50: deterministic diagnostic binary round trip, independent of renderer.
+ let bytes=encode_indexed(&vertices,&triangles)?;
+ let (round_positions,round_triangles)=decode_indexed(&bytes,vertices.len(),triangles.len())?;
+ if round_positions!=vertices||round_triangles!=triangles{return Err("indexed round trip mismatch");}
+ eprintln!("V50 indexed f64 round trip: bytes {}, vertices {}, triangles {}",bytes.len(),round_positions.len(),round_triangles.len());
  // Check the precision used by the renderer and typical collision backends.
  let mut collapsed=0usize;
  let mut by_owner=BTreeMap::new();
@@ -277,9 +282,38 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  eprintln!("V39 indexed triangles: vertices {}, triangles {}",vertices.len(),triangles.len());
  Ok((vertices,triangles))
 }
+// Internal diagnostic format: magic, counts, little-endian f64 positions and u32 indices.
+fn encode_indexed(v:&[[f64;3]],t:&[[usize;3]])->Result<Vec<u8>,&'static str>{
+ let mut b=b"BSPIDX01".to_vec();
+ for n in [v.len(),t.len()]{b.extend(u32::try_from(n).map_err(|_|"indexed count overflow")?.to_le_bytes());}
+ for p in v{for x in p{if !x.is_finite(){return Err("nonfinite indexed position");}b.extend(x.to_le_bytes());}}
+ for tri in t{for &i in tri{if i>=v.len(){return Err("indexed range");}b.extend(u32::try_from(i).map_err(|_|"indexed index overflow")?.to_le_bytes());}}
+ Ok(b)
+}
+fn decode_indexed(b:&[u8],max_v:usize,max_t:usize)->Result<(Vec<[f64;3]>,Vec<[usize;3]>),&'static str>{
+ if b.len()<16||&b[..8]!=b"BSPIDX01"{return Err("indexed header");}
+ let nv=u32::from_le_bytes(b[8..12].try_into().unwrap()) as usize;
+ let nt=u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize;
+ if nv>max_v||nt>max_t{return Err("indexed budget");}
+ let end=nv.checked_mul(24).and_then(|n|n.checked_add(16)).ok_or("indexed size")?;
+ let size=nt.checked_mul(12).and_then(|n|n.checked_add(end)).ok_or("indexed size")?;
+ if size!=b.len(){return Err("indexed length");}
+ let mut v=Vec::with_capacity(nv);
+ for p in b[16..end].chunks_exact(24){
+  let a=std::array::from_fn::<_,3,_>(|k|f64::from_le_bytes(p[k*8..k*8+8].try_into().unwrap()));
+  if !a.iter().all(|x|x.is_finite()){return Err("nonfinite indexed position");}v.push(a);
+ }
+ let mut t=Vec::with_capacity(nt);
+ for p in b[end..].chunks_exact(12){
+  let a=std::array::from_fn::<_,3,_>(|k|u32::from_le_bytes(p[k*4..k*4+4].try_into().unwrap()) as usize);
+  if a.iter().any(|&i|i>=nv)||a[0]==a[1]||a[1]==a[2]||a[2]==a[0]{return Err("indexed triangle");}t.push(a);
+ }
+ Ok((v,t))
+}
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]fn indexed_roundtrip_rejects_truncation(){let v=[[0.,0.,0.],[1e-12,0.,0.],[0.,1.,0.]];let t=[[0,1,2]];let b=encode_indexed(&v,&t).unwrap();assert_eq!(decode_indexed(&b,3,1).unwrap(),(v.to_vec(),t.to_vec()));assert!(decode_indexed(&b[..b.len()-1],3,1).is_err());assert!(decode_indexed(&b,2,1).is_err());}
  use super::super::super::polygon::Surface;
  fn tetra(v:[[f64;3];4],brush:i32)->Vec<Polygon>{
   [[0,2,1],[0,1,3],[0,3,2],[1,2,3]].into_iter().enumerate().map(|(i,f)|{
