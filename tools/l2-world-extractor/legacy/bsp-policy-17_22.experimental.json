@@ -6,5 +6,10 @@
     "1": "union",
     "2": "subtract",
     "null": "union"
-  }
+  },
+  "origin": [
+    -81920,
+    147456,
+    0
+  ]
 }
