@@ -41,6 +41,12 @@ if ($ReviewedCap) {
 $oldBudget = $env:L2_BSP_DIAGNOSTIC_BUDGET
 try {
 $env:L2_BSP_DIAGNOSTIC_BUDGET = [string]$Budget
-& $exe $geometry (Join-Path $Bundle 'reviewed.bse1') (Join-Path $Bundle 'operations.bin') $roles (Join-Path $Output 'meshes') --experimental --repair-source @checkpointArgs
-if ($LASTEXITCODE -ne 0) { throw 'Experimental CSG failed; retain console output' }
+$log = Join-Path $Output 'compile.log'
+$oldErrorAction = $ErrorActionPreference
+try {
+    $ErrorActionPreference = 'Continue'
+    & $exe $geometry (Join-Path $Bundle 'reviewed.bse1') (Join-Path $Bundle 'operations.bin') $roles (Join-Path $Output 'meshes') --experimental --repair-source @checkpointArgs 2>&1 | ForEach-Object { $_.ToString() } | Tee-Object -FilePath $log
+    $compileExit = $LASTEXITCODE
+} finally { $ErrorActionPreference = $oldErrorAction }
+if ($compileExit -ne 0) { throw "Experimental CSG failed (exit $compileExit); see $log" }
 } finally { $env:L2_BSP_DIAGNOSTIC_BUDGET = $oldBudget }
