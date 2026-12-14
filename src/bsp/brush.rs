@@ -268,3 +268,29 @@ fn separated_groups_preserve_ordered_boolean_semantics(){
  assert!(super::csg::separated_bounds(&[mk(0.)],&[mk(2.)],1e-8));
  assert!(!super::csg::separated_bounds(&[mk(0.)],&[mk(1.)],1e-8));
 }
+
+/// Independent point queries against prepared source operands, in CSG order.
+pub(super) struct Occupancy { history:Vec<Operand> }
+impl Occupancy {
+ pub(super) fn new(brushes:&[ResolvedBrush<'_>],epsilon:f64,budget:&mut usize)->Result<Self,&'static str>{
+  let mut history=Vec::new();
+  for b in brushes{let p=b.brush.transformed(b.transform,epsilon)?;history.push(Operand::new(&p,b.operation,epsilon,budget)?);}
+  Ok(Self{history})
+ }
+ pub(super) fn query(&self,p:[f64;3],epsilon:f64,budget:&mut usize)->Result<Option<bool>,&'static str>{
+  let mut state=Some(false);
+  for b in &self.history{
+   let inside=b.tree.contains_point(p,epsilon,budget)?;
+   state=match (b.operation,state,inside){
+    (Operation::Union,Some(true),_)|(Operation::Union,_,Some(true))=>Some(true),
+    (Operation::Union,Some(false),Some(false))=>Some(false),
+    (Operation::Subtract,Some(false),_)|(Operation::Subtract,_,Some(true))=>Some(false),
+    (Operation::Subtract,s,Some(false))=>s,
+    (Operation::Intersect,Some(false),_)|(Operation::Intersect,_,Some(false))=>Some(false),
+    (Operation::Intersect,s,Some(true))=>s,
+    _=>None,
+   };
+  }
+  Ok(state)
+ }
+}
