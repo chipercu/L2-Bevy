@@ -416,3 +416,37 @@ fn tangent_floor_sweep_preserves_speed() {
      }
      Ok(groups.into_iter().collect())
  }
+
+ /// Explicit reviewed allowlist. Unknown flag combinations remain nonblocking.
+ #[derive(Debug,Default,Clone)]
+ pub struct SurfaceCollisionPolicy {
+     blocking: std::collections::BTreeSet<u32>,
+ }
+ impl SurfaceCollisionPolicy {
+     pub fn parse(text: &str) -> Result<Self, &'static str> {
+         let mut policy=Self::default();
+         for line in text.lines() {
+             let line=line.split('#').next().unwrap_or("").trim();
+             if line.is_empty(){continue;}
+             let flag=line.strip_prefix("block ").ok_or("invalid surface policy directive")?;
+             if flag.len()!=8{return Err("invalid surface policy flag width");}
+             let flag=u32::from_str_radix(flag,16).map_err(|_|"invalid surface policy flag")?;
+             if !policy.blocking.insert(flag){return Err("duplicate surface policy flag");}
+         }
+         Ok(policy)
+     }
+     pub fn blocks(&self,flags:u32)->bool { self.blocking.contains(&flags) }
+     pub fn build(&self,csv:&str,limit:usize)->Result<CollisionMesh,&'static str>{
+         CollisionMesh::from_surface_csv(csv,|flags|self.blocks(flags),limit)
+     }
+ }
+ #[cfg(test)]
+ #[test]
+ fn surface_policy_defaults_to_nonblocking() {
+     assert!(!SurfaceCollisionPolicy::default().blocks(0x08000109));
+     let p=SurfaceCollisionPolicy::parse("# reviewed\nblock 08000109\n").unwrap();
+     assert!(p.blocks(0x08000109));
+     assert!(!p.blocks(0x08000108));
+     assert!(SurfaceCollisionPolicy::parse("block 08000109\nblock 08000109").is_err());
+     assert!(SurfaceCollisionPolicy::parse("block all").is_err());
+ }
