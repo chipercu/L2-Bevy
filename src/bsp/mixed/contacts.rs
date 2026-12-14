@@ -265,6 +265,24 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   if !candidates.contains(&id){return Err("collision index missed triangle");}
   hits+=candidates.len();
  }
+ let mut ray_checks=0usize;
+ for axis in 0..3{
+  for j in 0..16{
+   let mut origin=std::array::from_fn(|k|bounds.0[k]+(bounds.1[k]-bounds.0[k])*(j as f64+0.5)/16.);
+   origin[axis]=bounds.0[axis]-1.;
+   let mut direction=[0.;3];direction[axis]=1.;
+   let accelerated=index.ray_candidates(origin,direction);
+   let mut expected=Vec::new();
+   for (id,tri) in ct.iter().enumerate(){
+    if ray_triangle(origin,direction,tri.map(|k|cv[k])).is_some(){expected.push(id);}
+   }
+   let mut actual:Vec<_>=accelerated.into_iter().filter(|&id|ray_triangle(origin,direction,ct[id].map(|k|cv[k])).is_some()).collect();
+   actual.sort_unstable();
+   if actual!=expected{return Err("collision BVH ray mismatch");}
+   ray_checks+=1;
+  }
+ }
+ eprintln!("V124 collision ray queries: {ray_checks} accelerated/brute-force comparisons; boundary ties and runtime integration unverified");
  eprintln!("V123 collision BVH: nodes {}, triangle center queries {}, total candidates {hits}",index.nodes.len(),ct.len());
  // A shared high/low representation keeps each indexed position identical
  // across faces. Reconstruct in f64 before subtraction; not a native f32 collider.
@@ -1064,4 +1082,36 @@ fn collision_index_preserves_sub_f32_triangles(){
  let index=CollisionIndex::new(&v,&t).unwrap();
  assert_eq!(index.candidates(v[0],0.).len(),17);
  assert!(index.candidates([81.,0.,0.],0.).is_empty());
+}
+
+impl CollisionIndex{
+ fn ray_candidates(&self,o:[f64;3],d:[f64;3])->Vec<usize>{
+  let mut out=Vec::new();let mut stack=vec![0];
+  while let Some(i)=stack.pop(){
+   let n=self.nodes[i];let mut near=0.0_f64;let mut far=f64::INFINITY;let mut hit=true;
+   for k in 0..3{
+    if d[k]==0.{if o[k]<n.lo[k]||o[k]>n.hi[k]{hit=false;break;}}
+    else{let a=(n.lo[k]-o[k])/d[k];let b=(n.hi[k]-o[k])/d[k];near=near.max(a.min(b));far=far.min(a.max(b));}
+   }
+   if !hit||near>far{continue;}
+   if let Some(children)=n.children{stack.extend(children);}else{out.extend_from_slice(&self.ids[n.start..n.end]);}
+  }
+  out
+ }
+}
+fn ray_triangle(o:[f64;3],d:[f64;3],p:[[f64;3];3])->Option<f64>{
+ let sub=|a:[f64;3],b:[f64;3]|std::array::from_fn::<_,3,_>(|k|a[k]-b[k]);
+ let cross=|a:[f64;3],b:[f64;3]|[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+ let dot=|a:[f64;3],b:[f64;3]|a.iter().zip(b).map(|(x,y)|x*y).sum::<f64>();
+ let e=sub(p[1],p[0]);let f=sub(p[2],p[0]);let h=cross(d,f);let det=dot(e,h);
+ if det==0.||!det.is_finite(){return None;}
+ let s=sub(o,p[0]);let u=dot(s,h)/det;let q=cross(s,e);let v=dot(d,q)/det;let t=dot(f,q)/det;
+ if u>=0.&&v>=0.&&u+v<=1.&&t>=0.&&t.is_finite(){Some(t)}else{None}
+}
+#[cfg(test)]
+#[test]
+fn collision_ray_hits_tiny_triangle(){
+ let p=[[80.,0.,0.],[80.+1e-8,0.,0.],[80.,1e-8,0.]];
+ assert_eq!(ray_triangle([80.+2e-9,2e-9,1.],[0.,0.,-1.],p),Some(1.));
+ assert_eq!(ray_triangle([81.,0.,1.],[0.,0.,-1.],p),None);
 }
