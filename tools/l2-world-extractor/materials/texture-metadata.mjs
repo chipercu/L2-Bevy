@@ -32,7 +32,12 @@ export function readTextureMetadata(data, names, exp, version, license) {
     if(type===10)name();
     if(type===3){
       // Bool value lives in bit 7; there is no value payload.
-      if(code>4)throw Error("unsupported bool tag size");
+      // A zero-size extended tag is another representation of no payload.
+      // Accept only an explicitly serialized zero length; no heuristic skip.
+      if(code===5){
+        const size=c.byte();
+        if(size!==0)throw Error("unsupported bool extended size "+size+" ("+k+")");
+      }else if(code>5)throw Error("unsupported bool size code "+code+" ("+k+")");
       if(["bMasked","bAlphaTexture","bTwoSided","bGammaCorrection"].includes(k)){
         if(Object.hasOwn(tags,k))throw Error("duplicate texture tag "+k);
         tags[k]=flag;

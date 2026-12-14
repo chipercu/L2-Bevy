@@ -25,3 +25,12 @@ test("extended array index is explicitly rejected",()=>{
   const b=texture();b[8]=128;
   assert.throws(()=>readTextureMetadata(b,names,{offset:0,size:b.length},123,0),/extended texture property index/);
 });
+
+test("explicit zero-sized bool tag has no payload",()=>{
+  const b=texture(),at=b.indexOf(Buffer.from([4,0x83]));
+  const x=Buffer.concat([b.subarray(0,at),Buffer.from([4,0xd3,0]),b.subarray(at+2)]);
+  const mipOffset=x.length-23;
+  x.writeInt32LE(x.readInt32LE(mipOffset)+1,mipOffset);
+  const r=readTextureMetadata(x,names,{offset:0,size:x.length},123,0);
+  assert.equal(r.tags.bMasked,true);
+});
