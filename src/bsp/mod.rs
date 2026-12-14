@@ -5,21 +5,21 @@ pub mod split;
 
 pub mod polygon;
 
-pub mod vertex;
-pub mod transform;
-pub mod material;
-pub mod triangulation;
-pub mod mesh;
-pub mod collision;
-pub mod tree;
-pub mod csg;
-pub mod repair;
 pub mod brush;
+pub mod collision;
+pub mod csg;
+pub mod edit;
 pub mod import;
+pub mod material;
+pub mod mesh;
 pub mod placement;
 pub mod preview;
-pub mod edit;
+pub mod repair;
 pub mod scheduler;
+pub mod transform;
+pub mod tree;
+pub mod triangulation;
+pub mod vertex;
 
 pub mod mesh_wire;
 

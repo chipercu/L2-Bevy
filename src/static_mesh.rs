@@ -28,13 +28,22 @@ mod tests {
     #[test]
     fn terrain_axes_and_origin() {
         let origin = [-81920.0, 147456.0, 0.0];
-        assert_eq!(local_position([-81820.0, 147656.0, 300.0], origin), Some([1.0, 3.0, 2.0]));
+        assert_eq!(
+            local_position([-81820.0, 147656.0, 300.0], origin),
+            Some([1.0, 3.0, 2.0])
+        );
         assert_eq!(local_position([f64::NAN, 0.0, 0.0], origin), None);
     }
     #[test]
     fn half_open_cells_and_invalid_inputs() {
-        assert_eq!(placement_cell([-0.1, 100.0, 64.0], 64.0), Some(PlacementCell(-1, 1)));
-        assert_eq!(placement_cell([-64.0, 0.0, 63.9], 64.0), Some(PlacementCell(-1, 0)));
+        assert_eq!(
+            placement_cell([-0.1, 100.0, 64.0], 64.0),
+            Some(PlacementCell(-1, 1))
+        );
+        assert_eq!(
+            placement_cell([-64.0, 0.0, 63.9], 64.0),
+            Some(PlacementCell(-1, 0))
+        );
         assert_eq!(placement_cell([0.0; 3], 0.0), None);
         assert_eq!(placement_cell([f32::MAX, 0.0, 0.0], 1.0), None);
     }
