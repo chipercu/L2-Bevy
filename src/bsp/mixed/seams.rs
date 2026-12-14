@@ -39,7 +39,14 @@ pub(super) fn conform_straight_chains(ps: &[Polygon], epsilon: f64, mut budget: 
             (0..out[i].vertices.len()).any(|j| vertex_key(out[i].vertices[j]) == a &&
                 vertex_key(out[i].vertices[(j+1)%out[i].vertices.len()]) == b)
         }) else { continue; };
-        let Some(cuts) = straight_cuts(a,b,&ring[2..],epsilon) else {
+        let surface = &out[owner].surface;
+        let same_surface = ring.iter().all(|key| incidence[key].iter().all(|&i| out[i].surface == *surface));
+        let candidate = straight_cuts(a,b,&ring[2..],epsilon).or_else(|| {
+            if same_surface && ring.len() == 3 {
+                straight_cuts_bounded(a,b,&ring[2..],epsilon,true)
+            } else { None }
+        });
+        let Some(cuts) = candidate else {
             let start = a.map(f64::from_bits);
             let end = b.map(f64::from_bits);
             let d: [f64;3] = std::array::from_fn(|k| end[k]-start[k]);
@@ -86,13 +93,17 @@ pub(super) fn conform_straight_chains(ps: &[Polygon], epsilon: f64, mut budget: 
 }
 
 fn straight_cuts(a: VertexKey,b: VertexKey,reverse: &[VertexKey],epsilon: f64) -> Option<Vec<(VertexKey,VertexKey)>> {
+    straight_cuts_bounded(a,b,reverse,epsilon,false)
+}
+
+fn straight_cuts_bounded(a: VertexKey,b: VertexKey,reverse: &[VertexKey],epsilon: f64,local_surface: bool) -> Option<Vec<(VertexKey,VertexKey)>> {
     let start = a.map(f64::from_bits);
     let end = b.map(f64::from_bits);
     let d: [f64;3] = std::array::from_fn(|k| end[k]-start[k]);
     let axis = (0..3).max_by(|&i,&j| d[i].abs().total_cmp(&d[j].abs()))?;
     if d[axis] == 0. { return None; }
     let scale = start.iter().chain(&end).map(|v| v.abs()).fold(1.,f64::max);
-    let uncertainty = (32. * f64::EPSILON * scale).min(epsilon);
+    let uncertainty = if local_surface { epsilon } else { (32. * f64::EPSILON * scale).min(epsilon) };
     let mut cuts = Vec::new();
     let mut last_t = 0.;
     for &from in reverse.iter().rev() {
