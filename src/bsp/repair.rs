@@ -220,7 +220,7 @@ fn warped_face_preserves_vertices_and_uv(){
 }
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-pub enum CandidateMethod{Strict,WarpSmall,WarpLarge,WeldSmall,WeldLarge,CombinedSmall,CombinedLarge}
+pub enum CandidateMethod{Strict,WarpSmall,WarpLarge,WeldSmall,WeldLarge,CombinedSmall,CombinedLarge,CombinedExtended,RedundantFace}
 /// Diagnostic policy in source UE units. Each attempt has its own bounded budget.
 /// Never changes source geometry; never relaxes the strict output epsilon.
 pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMethod,Vec<Polygon>), &'static str>{
@@ -240,6 +240,8 @@ pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMe
  for (method,t) in [(CandidateMethod::CombinedSmall,0.0001),(CandidateMethod::CombinedLarge,0.01)]{
  if let Ok(q)=combined_candidate(polygons,epsilon,t,budget){if accept(&q){return Ok((method,q));}}
  }
+ if let Ok(q)=combined_candidate(polygons,epsilon,0.02,budget){if accept(&q){return Ok((CandidateMethod::CombinedExtended,q));}}
+ if let Ok(q)=redundant_candidate(polygons,epsilon,budget){if accept(&q){return Ok((CandidateMethod::RedundantFace,q));}}
  Err("no positive closed candidate")
 }
 
@@ -260,3 +262,43 @@ pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMe
  let split=subdivide_edges(&snapped,budget/3)?;
  warped_candidate(&split,epsilon,tolerance,budget-2*(budget/3))
  }
+
+ /// Try removing one geometrically covered, similarly oriented face.
+ /// Only accept a strict closed positive-volume result; source remains untouched.
+ pub fn redundant_candidate(ps:&[Polygon],epsilon:f64,budget:usize)->Result<Vec<Polygon>, &'static str>{
+ if ps.len()<4||ps.len()>64{return Err("redundant face limits");}
+ let mut remaining=budget;
+ for (i,p) in ps.iter().enumerate(){
+ for (j,q) in ps.iter().enumerate(){
+ if i==j||p.surface.material_ref!=q.surface.material_ref||p.surface.flags!=q.surface.flags{continue;}
+ remaining=remaining.checked_sub(p.vertices.len().checked_mul(q.vertices.len()).ok_or("coverage overflow")?).ok_or("coverage budget")?;
+ let n=q.surface.normal;let l=n[0].hypot(n[1]).hypot(n[2]);if l==0.||!l.is_finite(){continue;}
+ let n=n.map(|x|x/l);
+ let m=p.surface.normal;let ml=m[0].hypot(m[1]).hypot(m[2]);
+ if ml==0.||!ml.is_finite()||(0..3).map(|k|m[k]*n[k]/ml).sum::<f64>()<0.99999{continue;}
+ if !q.validate_boundary(0.02,true){continue;}
+ let covered=p.vertices.iter().all(|v|{
+ let d=(0..3).map(|k|(v[k]-q.vertices[0][k])*n[k]).sum::<f64>();
+ if d.abs()>0.02{return false;}
+ let mut pos=false;let mut neg=false;
+ for k in 0..q.vertices.len(){
+ let a=q.vertices[k];let b=q.vertices[(k+1)%q.vertices.len()];
+ let u:[f64;3]=std::array::from_fn(|k|b[k]-a[k]);let w:[f64;3]=std::array::from_fn(|k|v[k]-a[k]);
+ let len=u[0].hypot(u[1]).hypot(u[2]);if len==0.{return false;}
+ let c=[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]];
+ let side=(0..3).map(|k|c[k]*n[k]/len).sum::<f64>();
+ pos|=side>0.02;neg|=side< -0.02;
+ }
+ !(pos&&neg)
+ });
+ if !covered{continue;}
+ let candidate:Vec<_>=ps.iter().enumerate().filter(|(k,_)|*k!=i).map(|(_,p)|p.clone()).collect();
+ let attempt=remaining.min(100_000)/2;
+ remaining=remaining.checked_sub(attempt).ok_or("redundant budget")?;
+ if let Ok(out)=combined_candidate(&candidate,epsilon,0.02,attempt){
+ if signed_volume(&out).is_ok_and(|v|v>0.){return Ok(out);}
+ }
+ }
+ }
+ Err("no covered face repair")
+}
