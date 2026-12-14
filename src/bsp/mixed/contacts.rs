@@ -328,6 +328,21 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
      }
     }else{failed+=1;}
    }
+   // Preserve original surface descriptors and evaluate UVs at rounded positions.
+   if bad==0&&failed==0{
+    let batches=super::super::mesh::render_buffers(&derived,epsilon)?;
+    let mut valid=true;
+    let mut exported=0usize;
+    for m in batches.values(){
+     valid &= m.positions.len()==m.normals.len()&&m.positions.len()==m.uv.len()&&m.indices.len()%3==0;
+     valid &= m.indices.iter().all(|&i|(i as usize)<m.positions.len());
+     valid &= m.positions.iter().flatten().chain(m.normals.iter().flatten()).chain(m.uv.iter().flatten()).all(|x|x.is_finite());
+     exported+=m.indices.len()/3;
+    }
+    valid &= derived.iter().zip(ps).all(|(q,p)|q.surface==p.surface);
+    eprintln!("V58 derived attributes: valid {valid}, batches {}, triangles {exported}",batches.len());
+    eprintln!("V59 render buffer candidate: valid {}, publication disabled",valid&&exported==count);
+   }
    eprintln!("V57 derived triangulation: triangles {count}, invalid orientation or area {bad}, failed faces {failed}");
   }
  }
