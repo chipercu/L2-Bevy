@@ -41,6 +41,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  if(digest(readFileSync(input))!==hash)throw Error("Source changed");
  const json=x=>Buffer.from(JSON.stringify(x,null,2)+"\n");
  const files={"topology.json":json(result.topology),"editable.json":json(result.report),"audit.json":json(result.audit),"geometry.bsp1":result.geometry,"candidate.json":json(result.review),"reviewed.bse1":result.overlay,"operations.bin":result.ops};
+ const roleReview={experimental:true,geometrySha256:digest(result.geometry),brushes:result.topology.rows.map(r=>({ref:r.ref,classification:r.classification,role:null}))};
+ files["roles.review.json"]=json(roleReview);
  const manifest={experimental:true,sourceSha256:hash,files:Object.fromEntries(Object.entries(files).map(([k,v])=>[k,{sha256:digest(v),bytes:v.length}]))};
  // Exclusive destination; manifest written last as completion marker.
  mkdirSync(out);

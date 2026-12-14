@@ -30,7 +30,7 @@ pub fn compile(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,budget:usi
 #[cfg(test)]
 #[test]
 fn explicit_surface_is_not_a_solid(){
- use super::super::{brush::Brush,polygon::Surface,transform::Affine,csg::Operation};
+ use super::{brush::Brush,polygon::Surface,transform::Affine,csg::Operation};
  let b=Brush{source_ref:1,order_index:0,raw_operation:None,polygons:vec![Polygon{vertices:vec![[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],surface:Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}]};
  let a=Affine::scale([1.;3]).unwrap();
  let entries=[ResolvedBrush{brush:&b,transform:&a,operation:Operation::Union}];
