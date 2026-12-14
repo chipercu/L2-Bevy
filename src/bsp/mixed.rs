@@ -8,6 +8,9 @@ pub fn compile(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,budget:usi
  compile_with_repair(entries,roles,epsilon,budget,repair_budget,false)
 }
 pub fn compile_with_repair(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,budget:usize,repair_budget:usize,experimental:bool)->Result<MixedMeshes,&'static str>{
+ compile_observed(entries,roles,epsilon,budget,repair_budget,experimental,None,|_,_,_|Ok(()))
+}
+pub fn compile_observed(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,budget:usize,repair_budget:usize,experimental:bool,resume:Option<super::checkpoint::Checkpoint>,observe:impl FnMut(usize,usize,&[Vec<Polygon>])->Result<(), &'static str>)->Result<MixedMeshes,&'static str>{
  if experimental&&epsilon!=1e-8{return Err("experimental epsilon mismatch");}
  if entries.len()!=roles.len()||entries.len()>10000||!epsilon.is_finite()||epsilon<=0.||budget==0||budget>10_000_000||repair_budget>50_000_000{return Err("mixed request limits");}
  let mut seen=std::collections::BTreeSet::new();let mut previous=None;
@@ -59,7 +62,7 @@ pub fn compile_with_repair(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f6
  }
  }
  for (brush,transform,operation) in &prepared{solids.push(ResolvedBrush{brush,transform,operation:*operation});}
- let solid=if solids.is_empty(){vec![]}else{rebuild(&solids,epsilon,remaining)?};
+ let solid=super::brush::rebuild_resume(&solids,epsilon,remaining,resume,observe)?;
  let solid=if solid.is_empty(){solid}else{
  let repaired=super::repair::subdivide_edges(&solid,repair_budget-repair_budget/2)?;
  if !super::csg::validate_closed_edges(&repaired,epsilon){return Err("open rebuilt boundary");}

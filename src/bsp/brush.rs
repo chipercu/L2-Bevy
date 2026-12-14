@@ -35,14 +35,27 @@ pub fn rebuild(brushes:&[ResolvedBrush<'_>],epsilon:f64,stage_budget:usize)->Res
 }
 /// Observe only completed operations; callback errors stop compilation.
 /// Groups are borrowed, not copied. No checkpoint is trusted as input yet.
-pub fn rebuild_observed(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:usize,mut observe:impl FnMut(usize,usize,&[Vec<Polygon>])->Result<(), &'static str>)->Result<Vec<Polygon>, &'static str>{
+pub fn rebuild_observed(brushes:&[ResolvedBrush<'_>],epsilon:f64,stage_budget:usize,observe:impl FnMut(usize,usize,&[Vec<Polygon>])->Result<(), &'static str>)->Result<Vec<Polygon>, &'static str>{
+ rebuild_resume(brushes,epsilon,stage_budget,None,observe)
+}
+/// Resume only from a checkpoint whose identity was verified by the offline caller.
+pub fn rebuild_resume(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:usize,resume:Option<super::checkpoint::Checkpoint>,mut observe:impl FnMut(usize,usize,&[Vec<Polygon>])->Result<(), &'static str>)->Result<Vec<Polygon>, &'static str>{
  if !epsilon.is_finite() || epsilon<=0. || stage_budget==0{return Err("invalid rebuild limits");}
+ let (start,mut groups)=if let Some(c)=resume{
+ let step=c.step as usize;
+ if epsilon!=1e-8||step>brushes.len()||c.remaining as usize>stage_budget{return Err("invalid resume limits");}
+ let refs:std::collections::BTreeSet<_>=brushes[..step].iter().map(|b|b.brush.source_ref).collect();
+ if c.groups.iter().any(|g|g.is_empty()||g.iter().any(|p|!refs.contains(&p.surface.brush_ref)||!p.validate_convex(epsilon))){return Err("invalid resume geometry");}
+ stage_budget=c.remaining as usize;
+ (step,c.groups)
+ }else{(0,Vec::new())};
  let mut previous=None;
  let mut refs=std::collections::BTreeSet::new();
- let mut groups:Vec<Vec<Polygon>>=Vec::new();
+
  for (step,b) in brushes.iter().enumerate(){
  if previous.is_some_and(|i|i>=b.brush.order_index) || !refs.insert(b.brush.source_ref){return Err("invalid brush order or duplicate reference");}
  previous=Some(b.brush.order_index);
+ if step<start{continue;}
  for p in &b.brush.polygons {
  stage_budget=stage_budget.checked_sub(p.vertices.len()).ok_or("rebuild budget exceeded")?;
  }

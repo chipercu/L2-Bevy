@@ -26,6 +26,9 @@ pub fn compile_mixed(geometry:&[u8],overlay:&[u8],operations:&[u8],roles:&[u8],b
  compile_mixed_with_repair(geometry,overlay,operations,roles,budget,repair_budget,false)
 }
 pub fn compile_mixed_with_repair(geometry:&[u8],overlay:&[u8],operations:&[u8],roles:&[u8],budget:u32,repair_budget:u32,experimental:bool)->Result<super::mixed::MixedMeshes,&'static str>{
+ compile_mixed_observed(geometry,overlay,operations,roles,budget,repair_budget,experimental,None,|_,_,_|Ok(()))
+}
+pub fn compile_mixed_observed(geometry:&[u8],overlay:&[u8],operations:&[u8],roles:&[u8],budget:u32,repair_budget:u32,experimental:bool,resume:Option<super::checkpoint::Checkpoint>,observe:impl FnMut(usize,usize,&[Vec<super::polygon::Polygon>])->Result<(), &'static str>)->Result<super::mixed::MixedMeshes,&'static str>{
  let (placements,ops,origin)=request(overlay,operations,budget,repair_budget)?;
  let brushes=super::import::decode_geometry(geometry)?;
  if brushes.len()!=placements.len()||roles.len()!=brushes.len(){return Err("mixed count mismatch");}
@@ -37,5 +40,5 @@ pub fn compile_mixed_with_repair(geometry:&[u8],overlay:&[u8],operations:&[u8],r
  kinds.push(match role{0=>super::mixed::Role::Solid,1=>super::mixed::Role::Surface,_=>return Err("invalid role")});
  }
  let entries:Vec<_>=brushes.iter().zip(&transforms).zip(ops).map(|((brush,transform),(_,operation))|super::brush::ResolvedBrush{brush,transform,operation}).collect();
- super::mixed::compile_with_repair(&entries,&kinds,1e-8,budget as usize,repair_budget as usize,experimental)
+ super::mixed::compile_observed(&entries,&kinds,1e-8,budget as usize,repair_budget as usize,experimental,resume,observe)
 }
