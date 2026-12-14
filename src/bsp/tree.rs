@@ -159,3 +159,17 @@ impl Node {
         Ok(())
     }
 }
+
+impl Node {
+    /// Classify a point without assigning ambiguous plane points to either solid or void.
+    pub(super) fn contains_point(&self,p:[f64;3],epsilon:f64,budget:&mut usize)->Result<Option<bool>, &'static str>{
+        *budget=budget.checked_sub(1).ok_or("point classification budget")?;
+        let d=self.plane.signed_distance(p).ok_or("invalid classification point")?;
+        if d.abs()<=epsilon{return Ok(None);}
+        let front=d>0.;
+        match if front{&self.front}else{&self.back}{
+            Some(child)=>child.contains_point(p,epsilon,budget),
+            None=>Ok(Some(!front)),
+        }
+    }
+}
