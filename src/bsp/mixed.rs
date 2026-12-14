@@ -110,6 +110,17 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  let closed_dedup=super::csg::validate_closed_edges(&dedup,epsilon);
  eprintln!("spatial duplicate trial: removed {}, closed {closed_dedup}",candidate.len()-dedup.len());
  if closed_dedup{repaired=dedup;break;}
+ let mut counts=std::collections::BTreeMap::<([u64;3],[u64;3]),usize>::new();
+ for p in &dedup{for i in 0..p.vertices.len(){*counts.entry((key(p.vertices[i]),key(p.vertices[(i+1)%p.vertices.len()]))).or_default()+=1;}}
+ let missing_dedup=counts.keys().filter(|&&(a,b)|!counts.contains_key(&(b,a))).count();
+ let repeated_dedup=counts.values().filter(|&&n|n>1).count();
+ let score_dedup=missing_dedup.saturating_add(repeated_dedup);
+ eprintln!("spatial duplicate metrics: missing reverse {missing_dedup}, repeated {repeated_dedup}");
+ if invalid==0&&score_dedup<missing.saturating_add(repeated)&&score_dedup<best_trial_score{
+ best_trial_score=score_dedup;
+ best_trial_tolerance=Some(tolerance);
+ repaired=dedup;
+ }
  }
  let score=missing.saturating_add(repeated);
  if invalid==0&&score<best_trial_score{
