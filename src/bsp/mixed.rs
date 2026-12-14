@@ -82,7 +82,12 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  let allowance=(repair_budget/2)/4;
  for tolerance in [1e-10,1e-9,1e-8,1e-7]{
  let candidate=super::repair::weld_spatial(&solid,tolerance,epsilon,allowance/4)
- .and_then(|welded|super::repair::subdivide_edges_near(&welded,allowance-allowance/4,tolerance.min(epsilon)));
+ .and_then(|welded|{
+ let moved=solid.iter().zip(&welded).map(|(a,b)|a.vertices.iter().zip(&b.vertices).filter(|(x,y)|x!=y).count()).sum::<usize>();
+ eprintln!("spatial weld tolerance {tolerance:e}: moved vertex occurrences {moved}");
+ if super::csg::validate_closed_edges(&welded,epsilon){return Ok(welded);}
+ super::repair::subdivide_edges_near(&welded,allowance-allowance/4,tolerance.min(epsilon))
+ });
  match candidate{
  Ok(candidate)=>{
  let closed=super::csg::validate_closed_edges(&candidate,epsilon);
