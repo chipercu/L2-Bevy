@@ -511,6 +511,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    buffer_triangles+=g.indices.len()/3;
   }
   eprintln!("V74 direct buffers: batches {}, triangles {buffer_triangles}, attribute errors {attribute_errors}, topology and orientation valid {}, publication disabled",trial_buffers.len(),trial_bad==0&&trial_open==0&&bad_links==0&&link_duplicates==0&&attribute_errors==0&&buffer_triangles==trial_count);
+  eprintln!("V81 comparison: native f32 defects {render_degenerate}, derived f32 defects {trial_bad}, high-low CPU defects {gpu_bad}; high-low triangles {}, derived triangles {trial_count}; no GPU acceptance",triangles.len());
   eprintln!("V72 derived vertex links: invalid {bad_links}, duplicate arcs {link_duplicates}");
   eprintln!("V71 adaptive fan centers: {adaptive}; V73 retained corner displacement {max_displacement:e}");
   eprintln!("V77 boundary anchor recovered faces {anchor_recovered}");
