@@ -153,6 +153,20 @@ mod tests{
  Brush{source_ref:id,order_index,raw_operation:None,polygons:faces.into_iter().enumerate().map(|(i,(ids,normal))|Polygon{vertices:ids.map(|j|v[j]).to_vec(),surface:Surface{brush_ref:id,polygon_index:i as u32,material_ref:-id,flags:0,base:[0.;3],normal,texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}).collect()}
  }
  #[test]
+ fn ordered_occupancy_queries(){
+  let a=cube(1,0);let b=cube(2,1);
+  let identity=Affine::scale([1.;3]).unwrap();
+  let shifted=Affine{linear:[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]],translation:[0.5,0.,0.]};
+  for (operation,expected) in [(Operation::Union,[true,true,true]),(Operation::Subtract,[true,false,false]),(Operation::Intersect,[false,true,false])]{
+   let entries=[ResolvedBrush{brush:&a,operation:Operation::Union,transform:&identity},ResolvedBrush{brush:&b,operation,transform:&shifted}];
+   let mut budget=100000;
+   let q=Occupancy::new(&entries,1e-8,&mut budget).unwrap();
+   for (x,want) in [0.25,0.75,1.25].into_iter().zip(expected){
+    assert_eq!(q.query([x,0.5,0.5],1e-8,&mut budget).unwrap(),Some(want));
+   }
+  }
+ }
+ #[test]
  fn tapered_slit_keeps_its_four_incident_faces() {
      use super::super::{mixed, material::source_uv};
      let a = cube(1,0);
