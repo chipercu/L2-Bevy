@@ -4,7 +4,7 @@ mod desktop{
  use bevy::prelude::*;
  use l2_bevy::{bsp::{brush::Brush,polygon::{Polygon,Surface},placement::Placement,transform::Affine,csg::Operation,edit::{Editor,native::Worker},preview::pick_surface},bsp_render::RebuiltBspScene};
  #[derive(Resource)]
- struct State{editor:Editor,worker:std::sync::Mutex<Worker>,scene:RebuiltBspScene,selected:i32,show_bounds:bool}
+ struct State{editor:Editor,worker:std::sync::Mutex<Worker>,scene:RebuiltBspScene,selected:i32,show_bounds:bool,drag:Option<(i32,Vec3,Vec3,f32)>}
  fn cuboid(lo:[f64;3],hi:[f64;3],id:i32)->Brush{
  let [x,y,z]=lo;let [a,b,c]=hi;
  let v=[[x,y,z],[a,y,z],[a,b,z],[x,b,z],[x,y,c],[a,y,c],[a,b,c],[x,b,c]];
@@ -18,7 +18,7 @@ mod desktop{
  fn setup(mut commands:Commands){
  let brushes=vec![cuboid([-400.,-50.,0.],[400.,50.,400.],1),cuboid([-100.,-100.,-100.],[100.,100.,250.],2)];
  let placements=(1..=2).map(|source_ref|Placement{source_ref,world:Affine::scale([1.;3]).unwrap()}).collect();
- let mut state=State{editor:Editor::new(brushes,placements,[0.;3],1e-8).expect("fixture"),worker:Default::default(),scene:Default::default(),selected:2,show_bounds:true};
+ let mut state=State{editor:Editor::new(brushes,placements,[0.;3],1e-8).expect("fixture"),worker:Default::default(),scene:Default::default(),selected:2,show_bounds:true,drag:None};
  submit(&mut state).expect("initial rebuild");commands.insert_resource(state);
  commands.spawn((Camera3d::default(),Transform::from_xyz(8.,6.,12.).looking_at(Vec3::new(0.,2.,0.),Vec3::Y)));
  commands.spawn((DirectionalLight{illuminance:12000.,..default()},Transform::from_xyz(4.,8.,6.).looking_at(Vec3::ZERO,Vec3::Y)));
@@ -26,6 +26,44 @@ mod desktop{
  fn edit(keys:Res<ButtonInput<KeyCode>>,mouse:Res<ButtonInput<MouseButton>>,windows:Query<&Window>,cameras:Query<(&Camera,&GlobalTransform)>,mut state:ResMut<State>){
  if keys.just_pressed(KeyCode::Digit1){state.selected=1;}
  if keys.just_pressed(KeyCode::Digit2){state.selected=2;}
+ // Shift+left drag: constrain to the nearest projected axis; commit once on release.
+ if keys.just_pressed(KeyCode::Escape){state.drag=None;return;}
+ if let Some((id,center,axis,start))=state.drag{
+ if mouse.just_released(MouseButton::Left){
+ state.drag=None;
+ if let (Ok(window),Ok((camera,transform)))=(windows.single(),cameras.single()){
+ if let Some(cursor)=window.cursor_position(){
+ if let Ok(ray)=camera.viewport_to_world(transform,cursor){
+ if let Some(end)=axis_parameter(center,axis,ray.origin,ray.direction.as_vec3()){
+ let delta=axis*(end-start);
+ if let Ok(true)=state.editor.translate(id,delta.to_array().map(f64::from)){if let Err(e)=submit(&mut state){warn!("Submit: {e}");}}
+ }
+ }
+ }
+ }
+ }
+ return;
+ }
+ if mouse.just_pressed(MouseButton::Left)&&keys.pressed(KeyCode::ShiftLeft){
+ if let (Ok(window),Ok((camera,transform)))=(windows.single(),cameras.single()){
+ if let (Some(cursor),Some(p))=(window.cursor_position(),state.editor.previews().iter().find(|p|p.source_ref==state.selected)){
+ let center=(Vec3::from_array(p.bounds[0])+Vec3::from_array(p.bounds[1]))*0.5;
+ if let (Ok(a),Ok(ray))=(camera.world_to_viewport(transform,center),camera.viewport_to_world(transform,cursor)){
+ let mut best=None;
+ for axis in [Vec3::X,Vec3::Y,Vec3::Z]{
+ if let Ok(b)=camera.world_to_viewport(transform,center+axis*1.5){
+ let v=b-a;let len=v.length_squared();if len<16.{continue;}
+ let t=((cursor-a).dot(v)/len).clamp(0.15,1.);
+ let distance=(cursor-a-v*t).length();
+ if distance<12.&&best.as_ref().is_none_or(|(old,_)|distance<*old){best=Some((distance,axis));}
+ }
+ }
+ if let Some((_,axis))=best{if let Some(start)=axis_parameter(center,axis,ray.origin,ray.direction.as_vec3()){state.drag=Some((state.selected,center,axis,start));}}
+ }
+ }
+ }
+ return;
+ }
  if mouse.just_pressed(MouseButton::Left){
  if let (Ok(window),Ok((camera,transform)))=(windows.single(),cameras.single()){
  if let Some(cursor)=window.cursor_position(){
@@ -45,6 +83,12 @@ mod desktop{
  state.editor.translate(id,[x,y,0.])
  };
  match result{Ok(true)=>{if let Err(e)=submit(&mut state){warn!("Submit: {e}");}},Err(e)=>warn!("Edit: {e}"),_=>{}}
+ }
+ fn axis_parameter(center:Vec3,axis:Vec3,origin:Vec3,direction:Vec3)->Option<f32>{
+ let dot=axis.dot(direction);let denom=1.-dot*dot;
+ if denom<1e-4{return None;}
+ let w=origin-center;let t=(axis.dot(w)-dot*direction.dot(w))/denom;
+ t.is_finite().then_some(t)
  }
  fn inspect(state:Res<State>,mut gizmos:Gizmos,mut windows:Query<&mut Window>){
  let Some(p)=state.editor.previews().iter().find(|p|p.source_ref==state.selected) else{return;};

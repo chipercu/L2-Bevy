@@ -845,3 +845,6 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 - [x] BSM1 decoder CI: https://github.com/chipercu/L2-Bevy/actions/runs/49214028062.
 - [ ] Native example selected brush AABB, colored axis lines, B toggle, window title dimensions and worker status. Visual indicators only, not draggable gizmos. Bevy compile pending.
 - [ ] Node source binding regression: `node --test tools/bsp-worker/overlay-store.test.mjs`; execution pending. Actual OPFS/browser integration remains open.
+
+### Axis constrained diagnostic drag
+- [ ] Shift+LMB near selected axis, release commits one translation and one undo record; Escape cancels. Near-parallel rays rejected. No live drag preview; Bevy compile/runtime pending.
