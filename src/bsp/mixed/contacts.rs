@@ -119,6 +119,32 @@ fn local_normal(points:[[f64;3];3],origin:[f64;3])->[f64;3]{
  let v:[f64;3]=std::array::from_fn(|k|c[k]-a[k]);
  [u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]
 }
+// Select one shared frame per polygon, maximizing the worst triangle's
+// orientation agreement. Boundary positions and indices remain immutable.
+fn precision_score(points:[[f64;3];3],origin:[f64;3])->f64{
+ let n=local_normal(points,origin);
+ let exact=local_normal64(points);
+ let len=|v:[f64;3]|v[0].hypot(v[1]).hypot(v[2]);
+ let denom=len(n)*len(exact);
+ if denom==0.||!denom.is_finite(){return -2.;}
+ n.iter().zip(exact).map(|(a,b)|a*b).sum::<f64>()/denom
+}
+fn local_normal64([a,b,c]:[[f64;3];3])->[f64;3]{
+ let u:[f64;3]=std::array::from_fn(|k|b[k]-a[k]);
+ let v:[f64;3]=std::array::from_fn(|k|c[k]-a[k]);
+ [u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]
+}
+fn choose_origin(points:&[[[f64;3];3]],center:[f64;3],corners:&[[f64;3]])->[f64;3]{
+ let score=|o|points.iter().map(|&p|precision_score(p,o)).fold(1.0_f64,f64::min);
+ let mut best=center;
+ let mut quality=score(center);
+ if quality>0.{return best;}
+ for &o in corners{
+  let q=score(o);
+  if q>quality{best=o;quality=q;}
+ }
+ best
+}
 /// Collision candidate uses topological indices, never coordinate welding.
 pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<(Vec<[f64;3]>,Vec<[usize;3]>),&'static str>{
  if t.faces.len()!=ps.len(){return Err("contact face count");}
@@ -126,6 +152,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  let mut triangles=Vec::new();
  let mut owners=Vec::new();
  let mut face_origins=Vec::new();
+ let mut reframed=0usize;
  let mut edges=BTreeMap::<(usize,usize),usize>::new();
  for (face,p) in t.faces.iter().zip(ps){
   let (v,ts)=super::super::triangulation::boundary_fan(p,epsilon).ok_or("contact triangulation")?;
@@ -134,6 +161,9 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    if vertices.get(id)!=Some(&point){return Err("contact contour mismatch");}
   }
   let center=vertices.len();vertices.push(v[face.len()]);
+  let points:Vec<_>=ts.iter().map(|tri|tri.map(|i|v[i as usize])).collect();
+  let origin=choose_origin(&points,vertices[center],&p.vertices);
+  if origin!=vertices[center]{reframed+=1;}
   for tri in ts{
    let ids=tri.map(|i|if i as usize==face.len(){center}else{face[i as usize]});
    let [a,b,c]=ids.map(|i|vertices[i]);
@@ -145,7 +175,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    for j in 0..3{*edges.entry((ids[j],ids[(j+1)%3])).or_default()+=1;}
    triangles.push(ids);
    owners.push((p.surface.brush_ref,p.surface.polygon_index));
-   face_origins.push(vertices[center]);
+   face_origins.push(origin);
   }
  }
  for (&(a,b),&n) in &edges{if n!=1||edges.get(&(b,a))!=Some(&1){return Err("open contact triangles");}}
@@ -186,6 +216,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  if n.iter().all(|&x|x==0.)||!n.iter().all(|x|x.is_finite()){local_collapsed+=1;}
  }
  }
+ eprintln!("V45 adaptive face frames: reframed {reframed}, collapsed {face_collapsed}, flipped {face_flipped}");
  eprintln!("V43 face-local precision: collapsed {face_collapsed}, flipped {face_flipped}, triangles {}",triangles.len());
  eprintln!("V41 f32 collision precision: collapsed triangles {collapsed}");
  if collapsed!=0{
@@ -208,6 +239,12 @@ mod tests{
    let l=n[0].hypot(n[1]).hypot(n[2]);
    Polygon{vertices,surface:Surface{brush_ref:brush,polygon_index:i as u32,material_ref:-1,flags:0,base:[0.;3],normal:n.map(|x|x/l),texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}
   }).collect()
+ }
+ #[test]fn adaptive_origin_recovers_v44_short_edge(){
+  let p=[[-22.33674366404024,-30.273466796874995,79.61231033364645],[-20.840076844692238,-30.273466796875,82.13999992370606],[-20.84007684469223,-30.273466796875,82.14]];
+  assert!(precision_score(p,p[0])<0.);
+  let origin=choose_origin(&[p],p[0],&p[1..]);
+  assert!(precision_score(p,origin)>0.);
  }
  #[test]fn face_origin_preserves_small_triangle(){
   let p=[[80.,30.,20.],[80.+1e-8,30.,20.],[80.,30.+1e-8,20.]];
