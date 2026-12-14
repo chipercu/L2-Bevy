@@ -120,3 +120,6 @@ V144 16510fa adds terrain or BSP spawn and uphill height delta guard. V145 owner
 
 ## V145 owner acceptance after V146 startup fix
 Owner reports all eight diagnostic checks passed: BSP spawn, terrain spawn, both transition directions, gentle uphill, downhill, white wall sliding, walker removal on BSP disable. This is diagnostic smoke acceptance, not production terrain capsule sweep or streaming residency acceptance. Surface collision policy and strict CSG publication remain outstanding.
+
+## V147–154 open surface diagnostic acceptance
+V147–149 open f64 triangles, provenance CSV export and exact flag selection. V150–153 overlapping diagnostic layers, U cycling and browser command, load error reporting. Default off; each group is experimental, not original collision semantics. Export fresh v154 with -VisualPreview, copy surface-triangles.csv to assets/world/bsp/visual-preview/surface-triangles.bscsv, rebuild client. F2 then U requests asset; U again activates first group; cycle five groups and off. K respawns walker after each change. Verify white walls remain blocking, selected blue surfaces block from both sides, unselected surfaces do not gain collision, F2 resets selection. P forward ray remains solid-only. No agent compilation; production gate unchanged.
