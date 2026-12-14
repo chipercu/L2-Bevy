@@ -296,6 +296,21 @@ pub(super) fn compile_in_frame(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilo
      a < b && forward.len() >= 2 && edges.get(&(b,a)).is_some_and(|reverse|reverse.len()>=2)
  }).count();
  eprintln!("rebuilt closed false, edges with at least two faces in each direction {four_face_edges}");
+ // Count undirected defects separately: balanced contacts are not holes.
+ let mut open_edges=0usize;
+ let mut unbalanced_edges=0usize;
+ let mut balanced_contacts=0usize;
+ let mut unmatched_incidence=0usize;
+ for (&(a,b),forward) in &edges {
+     let reverse=edges.get(&(b,a)).map_or(0,Vec::len);
+     if a==b || (a>b && reverse!=0){continue;}
+     let n=forward.len();
+     if reverse==0 {open_edges+=1;}
+     if n!=reverse {unbalanced_edges+=1;unmatched_incidence+=n.abs_diff(reverse);}
+     if n==reverse && n>1 {balanced_contacts+=1;}
+ }
+ eprintln!("V21 topology: open edges {open_edges}, unbalanced edges {unbalanced_edges}, unmatched incidence {unmatched_incidence}, balanced contacts {balanced_contacts}");
+
  if four_face_edges != 0 { return Err("nonmanifold rebuilt boundary"); }
 
  }
