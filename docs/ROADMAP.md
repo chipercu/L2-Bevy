@@ -37,3 +37,6 @@ M1.3.4 — Client Launcher: экран установки до запуска Be
 
 ### M1.SEC — Linux/Docker, актуализация 2026-12-13
 Windows desktop, обязательная Strict CSP, локальный HTTPS и hot deployment приняты владельцем. Linux Docker CI 49159903924 (6fc69edc) успешен: импорт, отказ повреждённого stage и symlink, non-root, RO mounts, hot activation, restart, anti-rollback, Caddy HTTPS smoke. Windows ACL заменён целевой контейнерной изоляцией. Node base закреплён по digest из успешного CI; digest Caddy ещё требуется получить и проверить. Публичный TLS, реальная нагрузка, полноразмерный релиз на Linux и мобильная приёмка остаются открытыми. L2PACK и усиление WASM не считать реализованными. См. LINUX_DEPLOYMENT.md. M1.SEC не закрыт.
+
+## M1.5 / M1.7 — разделение геометрии и материалов
+M1.5: BSP original geometry, explicit collision semantics, static mesh import and placement. BMT1/PNG is diagnostic only. M1.7: shared UTX/material audit, texture and material extraction, compiler, common material library for Terrain/BSP/Static Mesh (later characters), GPU texture compression and PBR. Do not build separate production BSP material system. Original formats and supported classes require evidence.

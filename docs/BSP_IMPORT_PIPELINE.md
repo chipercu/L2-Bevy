@@ -11,3 +11,6 @@ Generate a review template using `node tools/l2-world-extractor/legacy/bsp-revie
 
 ## Material bindings
 Fill reviewed material entries with PNG asset-relative paths under world/bsp/textures/, width and height in pixels. Run `node tools/l2-world-extractor/legacy/bsp-material-catalog.mjs review.json assets/world/bsp/materials.bmt1` (new file only). F11/F12 load optional BMT1 before applying geometry; missing catalog or unmapped refs use gray. UV divided by explicit dimensions. Texture repeat sampler, pan, actual image dimension validation, texture load failure fallback, shared material cache and original PBR mapping still pending. Restart/toggle layer after changes. Catalog and texture paths currently starter-world; no real-map validation. Core #64 and decoder #11 passed before this change.
+
+## Collision diagnostics
+`cargo run --example bsp_collision -- input.bsm1 0 100 0 0 -1 0 200` builds a bounded median-split BVH and queries the nearest two-sided triangle in local meters. All surfaces included for diagnostics only; production inclusion must be resolved from original brush/surface semantics, not material IDs. No character controller, sweep, physics integration or verified BlockingVolume behavior yet. BMT1 remains diagnostic; shared material pipeline deferred to M1.7.
