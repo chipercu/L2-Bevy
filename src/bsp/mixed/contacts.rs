@@ -282,6 +282,12 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    ray_checks+=1;
   }
  }
+ #[cfg(not(target_arch="wasm32"))]
+ if let Some(dir)=std::env::var_os("L2_BSP_PREVIEW_DIRECTORY"){
+ use std::io::Write;
+ let path=std::path::Path::new(&dir).join("diagnostic-collision.bci1");
+ std::fs::OpenOptions::new().create_new(true).write(true).open(path).and_then(|mut f|f.write_all(&payload)).map_err(|_|"diagnostic collision write failed")?;
+ }
  eprintln!("V124 collision ray queries: {ray_checks} accelerated/brute-force comparisons; boundary ties and runtime integration unverified");
  eprintln!("V123 collision BVH: nodes {}, triangle center queries {}, total candidates {hits}",index.nodes.len(),ct.len());
  // A shared high/low representation keeps each indexed position identical
@@ -944,7 +950,7 @@ fn encode_indexed(v:&[[f64;3]],t:&[[usize;3]])->Result<Vec<u8>,&'static str>{
  for tri in t{for &i in tri{if i>=v.len(){return Err("indexed range");}b.extend(u32::try_from(i).map_err(|_|"indexed index overflow")?.to_le_bytes());}}
  Ok(b)
 }
-fn decode_indexed(b:&[u8],max_v:usize,max_t:usize)->Result<(Vec<[f64;3]>,Vec<[usize;3]>),&'static str>{
+pub(crate) fn decode_indexed(b:&[u8],max_v:usize,max_t:usize)->Result<(Vec<[f64;3]>,Vec<[usize;3]>),&'static str>{
  if b.len()<16||&b[..8]!=b"BSPIDX01"{return Err("indexed header");}
  let nv=u32::from_le_bytes(b[8..12].try_into().unwrap()) as usize;
  let nt=u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize;
