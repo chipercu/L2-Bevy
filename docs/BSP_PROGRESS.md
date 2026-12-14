@@ -96,3 +96,6 @@ V121 local run: all three contact edges classified at three radii per sector; su
 
 ## V125–128 visual-only viewport
 V126 local diagnostic produced 9246 retained solid triangles, 294 removed; canonical 9540 unchanged. V127 isolated Bevy scene adapter d961835; V128 viewport d9a3787 uses dedicated bsv1 asset loader (BSM1 payload), F2 toggle, no collision registration. Copy visual-solids.bsm1 and visual-surfaces.bsm1 to assets/world/bsp/visual-preview/ with bsv1 extensions. Run cargo run --release --bin l2-bevy, press F2 after terrain load. Check alignment, scale, visible geometry, F2 unload/reload and logs. F1 toggles terrain for inspection. No production acceptance; two occupancy mismatches and f32 precision loss remain. V127–128 not compiled remotely.
+
+## V128 owner visual acceptance
+Owner reported all six checks passed: BSP visible in editor, scale matches terrain, correct placement, no major holes/distortion, F2 unload and reload work. Visual-only preview for 17_22 accepted by owner. This is not production mesh or collision acceptance. Preserve canonical f64 data and strict export gate. Next: integrate canonical collision queries with existing collision world, resolve two occupancy mismatches, then validate additional regions. No independent GPU capture or automated test results supplied.
