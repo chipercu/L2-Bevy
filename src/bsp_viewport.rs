@@ -209,13 +209,14 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
  if state.handle.is_some(){*state=CanonicalLayer::default();super::editor::publish("bsp-canonical","Disabled");super::editor::publish("bsp-ray","");}else{
  state.handle=Some(server.load("world/bsp/visual-preview/diagnostic-collision.bci1"));state.reported=false;super::editor::publish("bsp-canonical","Loading diagnostic collision");
  }}
+ if keys.just_pressed(KeyCode::KeyK){info!("Diagnostic walker requested");if state.world.is_none(){warn!("Diagnostic walker requires loaded canonical collision (F2)");}}
  let Some(h)=state.handle.clone()else{return;};
  let Some(asset)=assets.get(&h)else{
  if let Some(LoadState::Failed(e))=server.get_load_state(h.id()){if !state.reported{warn!("Canonical diagnostic collision: {e}");super::editor::publish("bsp-canonical",&format!("Load error: {e}"));state.reported=true;}}
  return;
  };
  if !state.reported{match l2_bevy::bsp::collision_world::CollisionWorld::diagnostic_region(Cell(0,0),asset.0.clone()){Ok(w)=>{state.world=Some(w);info!("Canonical diagnostic collision loaded: {} triangles",asset.0.len());super::editor::publish("bsp-canonical",&format!("Diagnostic f64: {} triangles; no player collision",asset.0.len()));},Err(e)=>warn!("Canonical world: {e}")}state.reported=true;}
- let Ok(camera)=cameras.single()else{return;};
+ let Ok(camera)=cameras.single()else{if keys.just_pressed(KeyCode::KeyK){warn!("Diagnostic walker requires exactly one Camera3d");}return;};
  let o=camera.translation();let d=*camera.forward();
  if keys.just_pressed(KeyCode::KeyP){if let Some(world)=&state.world{match world.ground(o.to_array().map(f64::from),2000.,100_000){Ok(l2_bevy::bsp::collision_world::Query::Known(Some((_,h))))=>info!("Canonical ground: {:?}",h.position),Ok(l2_bevy::bsp::collision_world::Query::Known(None))=>info!("Canonical ground: miss in diagnostic region"),Ok(l2_bevy::bsp::collision_world::Query::Unknown(_))=>info!("Canonical ground: unknown"),Err(e)=>warn!("Canonical ground: {e}")}}}
  if keys.just_pressed(KeyCode::KeyP){
