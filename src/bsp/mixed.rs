@@ -333,9 +333,9 @@ pub(super) fn compile_in_frame(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilo
   match result{Some((false,true))=>verified+=1,Some(_)=>mismatched+=1,None=>ambiguous+=1}
  }
  eprintln!("Source occupancy face audit: verified {verified}, ambiguous {ambiguous}, mismatched {mismatched}; sampled centers only");
- match contacts::audit(&repaired,epsilon,repair_budget/2) {
- Ok(n)=>{
- let topology=contacts::build(&repaired,epsilon,repair_budget/2)?;
+ match contacts::build_with_occupancy(&repaired,epsilon,repair_budget/2,Some(&occupancy)) {
+ Ok(topology)=>{
+ let n=topology.contacts;
  let (positions,triangles)=contacts::triangulate(&topology,&repaired,epsilon)?;
  eprintln!("V40 collision candidate: {} vertices, {} triangles; strict export gate retained",positions.len(),triangles.len());
  eprintln!("V35 diagnostic sheet pairing succeeded: {n} contact edges; strict export gate retained");
