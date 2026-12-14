@@ -282,7 +282,10 @@ pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMe
  let max:[f64;3]=std::array::from_fn(|k|points.iter().map(|v|v[k]).fold(f64::NEG_INFINITY,f64::max));
  eprintln!("source loop {i}: {} vertices; min {:?}; max {:?}",points.len(),min,max);
  match contour_plane(points,epsilon){
- Ok((normal,deviation))=>eprintln!("source loop {i}: planar normal {:?}; max deviation {deviation:e}",normal),
+ Ok((normal,deviation))=>{
+ eprintln!("source loop {i}: planar normal {:?}; max deviation {deviation:e}",normal);
+ eprintln!("source loop {i}: strict convex contour {:?}",strict_convex_contour(points,epsilon,budget));
+ },
  Err(e)=>eprintln!("source loop {i}: plane rejected: {e}")
  }
  for v in points.iter().take(64){eprintln!("source loop {i} vertex {:?}",v);}
@@ -547,4 +550,38 @@ fn open_contour_preserves_missing_face_boundary(){
  p[0][2]+=0.01;
  assert!(contour_plane(&p,1e-8).is_err());
  assert!(contour_plane(&[[0.;3],[1.,0.,0.],[2.,0.,0.]],1e-8).is_err());
+ }
+
+ /// Every nonincident vertex must lie strictly inside every oriented edge.
+ /// Rejects concavity, self intersections, repeated points and collinear corners.
+ fn strict_convex_contour(points:&[[f64;3]],epsilon:f64,budget:usize)->Result<(), &'static str>{
+ let n=points.len();
+ if n.checked_mul(n).ok_or("contour overflow")?>budget{return Err("contour convexity budget");}
+ let (normal,_)=contour_plane(points,epsilon)?;
+ for i in 0..n{
+ let a=points[i];let b=points[(i+1)%n];
+ let u:[f64;3]=std::array::from_fn(|k|b[k]-a[k]);
+ let length=u[0].hypot(u[1]).hypot(u[2]);
+ if !length.is_finite()||length<=epsilon{return Err("short contour edge");}
+ let u=u.map(|x|x/length);
+ for (j,&v) in points.iter().enumerate(){
+ if j==i||j==(i+1)%n{continue;}
+ let w:[f64;3]=std::array::from_fn(|k|v[k]-a[k]);
+ let c=[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]];
+ let side=(0..3).map(|k|c[k]*normal[k]).sum::<f64>();
+ if !side.is_finite()||side<=epsilon{return Err("contour not strictly convex");}
+ }
+ }
+ Ok(())
+ }
+ #[cfg(test)]
+ #[test]
+ fn strict_contour_rejects_unsafe_boundaries(){
+ let mut p=vec![[0.,0.,0.],[2.,0.,0.],[2.,2.,0.],[0.,2.,0.]];
+ assert!(strict_convex_contour(&p,1e-8,16).is_ok());
+ assert!(strict_convex_contour(&p,1e-8,15).is_err());
+ p.reverse();assert!(strict_convex_contour(&p,1e-8,16).is_ok());
+ p.swap(1,2);assert!(strict_convex_contour(&p,1e-8,16).is_err());
+ let concave=[[0.,0.,0.],[2.,0.,0.],[1.,0.5,0.],[2.,2.,0.],[0.,2.,0.]];
+ assert!(strict_convex_contour(&concave,1e-8,25).is_err());
  }
