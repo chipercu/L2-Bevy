@@ -117,3 +117,6 @@ V142 f5c3c36 exports surface-flags.csv with source polygon provenance; no collis
 
 ## V144–145 combined diagnostic acceptance gate
 V144 16510fa adds terrain or BSP spawn and uphill height delta guard. V145 owner gate: fresh v145 diagnostic export with -VisualPreview, inspect surface-flags.csv and compile.log; copy new bci1 only if generated; rebuild browser via L2 - Run Client. Test K spawn on BSP and terrain, arrow movement across boundary, uphill/downhill, wall sliding, F2 unload. Surface flags remain unclassified, terrain support is point sampling rather than continuous sweep, residency and holes not distinguished. No production acceptance or agent-side compilation. Two source occupancy mismatches remain unresolved.
+
+## V145 owner acceptance after V146 startup fix
+Owner reports all eight diagnostic checks passed: BSP spawn, terrain spawn, both transition directions, gentle uphill, downhill, white wall sliding, walker removal on BSP disable. This is diagnostic smoke acceptance, not production terrain capsule sweep or streaming residency acceptance. Surface collision policy and strict CSG publication remain outstanding.
