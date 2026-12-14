@@ -39,3 +39,9 @@
 ### V31 local diagnostic result
 
 Owner compile(9).log confirms commit 6bce0cd: brush 211 face 5 bounded projection accepted; 5 chains conformed; residual score 36 -> 6. 2097 polygons, zero invalid, zero missing reverse, zero unmatched incidence, three balanced four-face contact edges in two components (151/299 and 272/309). Strict manifold gate still rejects. Do not remove faces or perturb source geometry to pass this gate. Next investigate source-space contact 272/309 and distinguish geometric incidence from sheet connectivity. No final acceptance.
+
+### V32–V35 diagnostic implementation
+
+Commits c11b967 and c5c6bb2 add bounded half-edge pairing by source brush for balanced two-by-two contacts, corner fan orbits, positive aggregate signed volume and boundary mesh conversion checks. Geometry and attributes are not mutated. The strict export gate remains unchanged. This is a candidate connectivity audit, not proof of source-space contact or geometric nonintersection; 272/309 source-space verification remains outstanding. Per-sheet orientation/volume and collision export remain outstanding. Tests added but not executed here.
+
+Owner gate: run cargo test --lib bsp (if the BSP module is in the library target), then repeat reviewed-cap diagnostic with fresh output bsp-diagnostic-cap78-v35. Expect V32 contact lines and V35 audit or explicit rejection. The final nonmanifold error is still expected. Do not mark accepted.
