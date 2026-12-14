@@ -1,5 +1,6 @@
 // Offline, read-only package table reader for material inventory. No tagged-property guesses.
 import { createHash } from "node:crypto";
+import { readTextureMetadata } from "./texture-metadata.mjs";
 
 const MAGIC = 0x9e2a83c1;
 const MAX_ENTRIES = 1_000_000;
@@ -106,6 +107,10 @@ export function scanPackage(source, file) {
     e.path = safePath(e.ref, e.ref, "path");
     e.classPath = e.classRef === 0 ? "Core.Class" : safePath(e.classRef, e.ref, "classRef");
     e.superPath = safePath(e.superRef, e.ref, "superRef");
+    if (e.classPath && key(e.classPath) === "engine.texture") {
+      try { e.texture = readTextureMetadata(data, names, e, version, license); }
+      catch (error) { e.texture = { error: error.message }; }
+    }
   }
   return { file, package: packageName(file), bytes: source.length, sha256: hash(source),
     wrapper, version, license, flags, nameCount: names.length, imports, exports, issues };

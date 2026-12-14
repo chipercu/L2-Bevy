@@ -1,0 +1,22 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readTextureMetadata } from "./texture-metadata.mjs";
+const int=n=>{const b=Buffer.alloc(4);b.writeInt32LE(n);return b;};
+const names=["None","Format","USize","VSize","bMasked","bTwoSided"];
+function texture(){
+  const props=Buffer.concat([Buffer.from([1,1,3,2,0x22]),int(4),Buffer.from([3,0x22]),int(4),Buffer.from([4,0x83,5,3,0])]);
+  const stop=props.length+1+4+1+8;
+  return Buffer.concat([props,Buffer.from([1]),int(stop),Buffer.from([8]),Buffer.alloc(8),int(4),int(4),Buffer.from([2,2])]);
+}
+test("bool tags without payload and one DXT1 mip",()=>{
+  const b=texture(),r=readTextureMetadata(b,names,{offset:0,size:b.length},123,0);
+  assert.deepEqual(r.tags,{Format:3,USize:4,VSize:4,bMasked:true,bTwoSided:false});
+  assert.deepEqual(r.mips,[{width:4,height:4,bytes:8}]);
+  assert.equal(r.formatSizeChecked,true);
+});
+test("reject truncated mip payload and malformed offsets",()=>{
+  const b=texture();
+  assert.throws(()=>readTextureMetadata(b,names,{offset:0,size:b.length-1},123,0),/truncated/);
+  const broken=Buffer.from(b);broken.writeInt32LE(999,20);
+  assert.throws(()=>readTextureMetadata(broken,names,{offset:0,size:broken.length},123,0));
+});

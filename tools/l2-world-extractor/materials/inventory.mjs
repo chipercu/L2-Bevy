@@ -32,7 +32,9 @@ export function buildInventory(packages, failures = [], missingRoots = []) {
     seen.add(k);
     return found[0].superPath ? materialClass(found[0].superPath, seen) : "unknown";
   }
-  const classCounts = new Map(), importStatus = {}, materialCounts = {};
+  const classCounts = new Map(), importStatus = {}, materialCounts = {}, missingPackages = new Map(), textureErrors = new Map();
+  const textures = { total: 0, metadataRead: 0, formatSizeChecked: 0, errors: 0, mipLevels: 0, mipBytes: 0 };
+  const bump = (m,k) => m.set(k,(m.get(k)||0)+1);
   const records = packages.map(p => {
     const imports = p.imports.map(i => {
       const candidates = !i.path ? [] : i.outer === 0 && key(i.className) === "package"
@@ -41,6 +43,7 @@ export function buildInventory(packages, failures = [], missingRoots = []) {
       let status = !i.path ? "invalid-path" : candidates.length === 0 ? "missing" : candidates.length > 1 ? "ambiguous" : "candidate";
       // Candidate means identity matched; property resolver and class validation are later stages.
       importStatus[status] = (importStatus[status] || 0) + 1;
+      if (status === "missing") bump(missingPackages, i.path.split(".")[0]);
       return { ...i, status, candidates };
     });
     const materials = [];
@@ -49,6 +52,16 @@ export function buildInventory(packages, failures = [], missingRoots = []) {
       const kind = materialClass(e.classPath);
       const entry = classCounts.get(id) || { class: id, kind, count: 0 };
       entry.count++; classCounts.set(id, entry);
+      if (e.texture) {
+        textures.total++;
+        if (e.texture.error) { textures.errors++; bump(textureErrors,e.texture.error); }
+        else {
+          textures.metadataRead++;
+          if (e.texture.formatSizeChecked) textures.formatSizeChecked++;
+          textures.mipLevels += e.texture.mips.length;
+          textures.mipBytes += e.texture.mips.reduce((n,m)=>n+m.bytes,0);
+        }
+      }
       if (kind === "material") {
         materials.push(e);
         materialCounts[id] = (materialCounts[id] || 0) + 1;
@@ -60,12 +73,16 @@ export function buildInventory(packages, failures = [], missingRoots = []) {
   const collisions = map => [...map].filter(([, values]) => values.length > 1)
     .map(([id, values]) => ({ id, count: values.length })).sort((a,b) => compare(a.id,b.id));
   const classList = [...classCounts.values()].sort((a,b) => compare(a.class,b.class));
-  return { schemaVersion: 1, scope: "available packages only; table metadata, not property graphs",
+  const ranked = m => [...m].map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count||compare(a.name,b.name));
+  return { schemaVersion: 1, scope: "available packages only; table and texture metadata, not property graphs",
     summary: { packages: packages.length, failures: failures.length, missingRoots,
       exports: packages.reduce((n,p) => n+p.exports.length,0), imports: packages.reduce((n,p) => n+p.imports.length,0),
       materialObjects: records.reduce((n,p) => n+p.materials.length,0),
       unknownClassObjects: classList.filter(c=>c.kind==="unknown").reduce((n,c)=>n+c.count,0),
       packageIssues: packages.reduce((n,p)=>n+p.issues.length,0), importStatus, materialCounts,
+      textureMetadata: { ...textures, errorReasons: ranked(textureErrors) },
+      missingImportRoots: ranked(missingPackages),
+      topUnknownClasses: classList.filter(c=>c.kind==="unknown").sort((a,b)=>b.count-a.count||compare(a.class,b.class)).slice(0,20),
       packageCollisions: collisions(byPackage), objectCollisions: collisions(byObject) },
     failures, classes: classList, packages: records };
 }
