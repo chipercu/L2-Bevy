@@ -726,9 +726,31 @@ fn subdivision_skips_near_endpoint_cuts(){
  }}}
  if let Some((_,r))=best{*v=r;}else{grid.entry(c).or_default().push(*v);}
  }
- if !p.validate_boundary(epsilon,true){return Err("spatial welding invalidated polygon");}
  }
- Ok(out)
+ // Roll back entire representative groups globally, never individual occurrences.
+ let key=|v:[f64;3]|v.map(|x|if x==0.{0}else{x.to_bits()});
+ let mut blocked=std::collections::BTreeSet::new();
+ loop{
+ let mut invalid=false;
+ let mut changed=false;
+ for (original,p) in ps.iter().zip(&out){
+ budget=budget.checked_sub(p.vertices.len()).ok_or("spatial weld budget")?;
+ if !p.validate_boundary(epsilon,true){
+ invalid=true;
+ for (&a,&b) in original.vertices.iter().zip(&p.vertices){
+ if a!=b{changed|=blocked.insert(key(b));}
+ }
+ }
+ }
+ if !invalid{return Ok(out);}
+ if !changed{return Err("spatial welding invalidated polygon");}
+ for (original,p) in ps.iter().zip(&mut out){
+ budget=budget.checked_sub(p.vertices.len()).ok_or("spatial weld budget")?;
+ for (&a,b) in original.vertices.iter().zip(&mut p.vertices){
+ if blocked.contains(&key(*b)){*b=a;}
+ }
+ }
+ }
  }
  #[cfg(test)]
  #[test]
@@ -743,7 +765,9 @@ fn subdivision_skips_near_endpoint_cuts(){
  assert_eq!(input[1].vertices[0],[-1e-10,0.,0.]);
  assert_eq!(out,weld_spatial(&input,1e-9,1e-8,1000).unwrap());
  assert!(weld_spatial(&input,1e-9,1e-8,1).is_err());
- assert!(weld_spatial(&input,3.,1e-8,1000).is_err());
+ let safe=weld_spatial(&input,3.,1e-8,1000).unwrap();
+ assert!(safe.iter().all(|p|p.validate_boundary(1e-8,true)));
+ assert_eq!(safe,weld_spatial(&input,3.,1e-8,1000).unwrap());
  }
 
 #[cfg(test)]
