@@ -282,6 +282,23 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    if !dot.is_finite()||dot<=0.{camera_bad+=1;}
   }
  }
+ // V89: evaluate shared spatial frames without modifying canonical vertices.
+ for size in [0.125_f64,0.5,2.,8.,32.]{
+  let mut bad=0usize;
+  let mut error=0.0_f64;
+  let mut cross_cell=0usize;
+  for &tri in &triangles{
+   let origin=vertices[tri[0]].map(|x|(x/size).floor()*size);
+   if tri.iter().any(|&id|(0..3).any(|k|(vertices[id][k]/size).floor()*size!=origin[k])){cross_cell+=1;}
+   let exact=tri.map(|id|std::array::from_fn::<_,3,_>(|k|vertices[id][k]-origin[k]));
+   let q=exact.map(|v|v.map(|x|x as f32 as f64));
+   for (a,b) in exact.iter().zip(&q){error=error.max((a[0]-b[0]).hypot(a[1]-b[1]).hypot(a[2]-b[2]));}
+   let a=local_normal64(exact);let b=local_normal64(q);
+   let dot=a.iter().zip(b).map(|(x,y)|x*y).sum::<f64>();
+   if !dot.is_finite()||dot<=0.{bad+=1;}
+  }
+  eprintln!("V89 spatial frame trial: cell {size}, defects {bad}, cross-cell triangles {cross_cell}, max local error {error:e}; independent triangle frames, seams unverified");
+ }
  eprintln!("V87 camera-relative f32 emulation: defects {camera_bad}, max error {camera_error:e}; three synthetic origins, GPU unverified");
  eprintln!("V79 high-low attribute batches: {}, triangles {}, V80 CPU decoded error {gpu_error:e}, collapsed or flipped {gpu_bad}; shader unverified",gpu.len(),gpu.values().map(|g|g.4.len()/3).sum::<usize>());
  // V49/V50: deterministic diagnostic binary round trip, independent of renderer.
