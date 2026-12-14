@@ -82,11 +82,17 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  let allowance=(repair_budget/2)/4;
  for tolerance in [1e-10,1e-9,1e-8,1e-7]{
  let candidate=super::repair::weld_spatial(&solid,tolerance,epsilon,allowance/4)
- .and_then(|welded|super::repair::subdivide_edges(&welded,allowance-allowance/4));
+ .and_then(|welded|super::repair::subdivide_edges_near(&welded,allowance-allowance/4,tolerance.min(epsilon)));
  match candidate{
  Ok(candidate)=>{
  let closed=super::csg::validate_closed_edges(&candidate,epsilon);
- eprintln!("spatial boundary trial tolerance {tolerance:e}: polygons {}, closed {closed}",candidate.len());
+ let invalid=candidate.iter().filter(|p|!p.validate_boundary(epsilon,true)).count();
+ let mut edges=std::collections::BTreeMap::<([u64;3],[u64;3]),usize>::new();
+ let key=|v:[f64;3]|v.map(|x|if x==0.{0}else{x.to_bits()});
+ for p in &candidate{for i in 0..p.vertices.len(){*edges.entry((key(p.vertices[i]),key(p.vertices[(i+1)%p.vertices.len()]))).or_default()+=1;}}
+ let missing=edges.keys().filter(|&&(a,b)|!edges.contains_key(&(b,a))).count();
+ let repeated=edges.values().filter(|&&n|n>1).count();
+ eprintln!("spatial boundary trial tolerance {tolerance:e}: polygons {}, invalid {invalid}, missing reverse {missing}, repeated {repeated}, closed {closed}",candidate.len());
  if closed{repaired=candidate;break;}
  }
  Err(reason)=>eprintln!("spatial boundary trial tolerance {tolerance:e}: rejected {reason}"),
