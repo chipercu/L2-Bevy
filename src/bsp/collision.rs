@@ -316,3 +316,5 @@ impl CollisionMesh{
  assert!(CollisionMesh::from_canonical_bytes(&b,3).is_err());
  assert!(CollisionMesh::from_canonical_bytes(&b[..b.len()-1],4).is_err());
 }
+
+impl CollisionMesh{pub fn bounds(&self)->Option<[[f64;3];2]>{self.nodes.first().map(|n|n.bounds)}}
