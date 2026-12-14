@@ -378,7 +378,8 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,budget:usize)->Result<Vec<Polygon>,
  let mut locked=std::collections::BTreeSet::new();
  // Independent group strategy starts from the original candidate, not an already displaced mesh.
  let grouped=grouped_residual(ps,epsilon,budget/2,&mut locked);
- Ok(best_residual(best,grouped,epsilon))
+ let best=best_residual(best,grouped,epsilon);
+ Ok(local_overlap_pass(&best,epsilon,budget/2))
 }
 fn best_residual(a:Vec<Polygon>,b:Vec<Polygon>,epsilon:f64)->Vec<Polygon>{
  if b.iter().all(|p|p.validate_boundary(epsilon,true))&&
@@ -700,4 +701,59 @@ fn v13_local_delta_matches_full_score_and_rolls_back(){
  let saved=ps.clone();q.vertices[1]=q.vertices[0];
  assert!(!apply_local_residual(&mut ps,&mut edges,vec![(1,q)],1e-8));
  assert_eq!(ps,saved);assert_eq!(edges,residual_edges(&ps));
+}
+
+ // Split residual edges at existing collinear endpoints. All incident changes
+ // are committed together only when the exact directed-edge score improves.
+fn local_overlap_pass(ps:&[Polygon],epsilon:f64,mut budget:usize)->Vec<Polygon>{
+ use std::collections::{BTreeMap,BTreeSet};
+ let mut out=ps.to_vec();let mut edges=residual_edges(ps);
+ let bad:BTreeSet<_>=edges.iter().filter(|&(&(a,b),&n)|n!=1||edges.get(&(b,a)).copied()!=Some(1)).map(|(&e,_)|e).collect();
+ let points:BTreeSet<_>=bad.iter().flat_map(|&(a,b)|[a,b]).collect();
+ if points.len()>2048{return out;}
+ let mut changes=Vec::new();
+ let mut owners=BTreeMap::<(VertexKey,VertexKey),BTreeSet<i32>>::new();
+ for (i,p) in ps.iter().enumerate(){
+ let mut q=p.clone();q.vertices.clear();
+ for j in 0..p.vertices.len(){
+ let a=p.vertices[j];let b=p.vertices[(j+1)%p.vertices.len()];
+ let key=(vertex_key(a),vertex_key(b));q.vertices.push(a);
+ if !bad.contains(&key){continue;}
+ owners.entry(key).or_default().insert(p.surface.brush_ref);
+ let d:[f64;3]=std::array::from_fn(|k|b[k]-a[k]);
+ let len2=d.iter().map(|x|x*x).sum::<f64>();
+ if len2<=epsilon*epsilon{continue;}
+ let mut inserts=Vec::new();
+ for &k in &points{
+ if budget==0{break;}budget-=1;
+ let v=k.map(f64::from_bits);
+ let t=(0..3).map(|k|(v[k]-a[k])*d[k]).sum::<f64>()/len2;
+ if t<=0.||t>=1.{continue;}
+ let gap=(0..3).map(|k|(v[k]-a[k]-t*d[k]).powi(2)).sum::<f64>().sqrt();
+ if gap<=epsilon&&vertex_distance(key.0,k)>epsilon&&vertex_distance(key.1,k)>epsilon{inserts.push((t,k));}
+ }
+ inserts.sort_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+ for (_,k) in inserts{
+ if vertex_distance(vertex_key(*q.vertices.last().unwrap()),k)>epsilon{q.vertices.push(k.map(f64::from_bits));}
+ }
+ }
+ if q.vertices!=p.vertices&&q.validate_boundary(epsilon,true){changes.push((i,q));}
+ }
+ let conflicts=owners.values().filter(|v|v.len()>1).count();
+ let proposed=changes.len();
+ let accepted=apply_local_residual(&mut out,&mut edges,changes,epsilon);
+ eprintln!("V13 local overlap: proposed {proposed}, accepted {accepted}, cross-brush directions {conflicts}, score {}",residual_score(&out));
+ out
+}
+#[cfg(test)]
+#[test]
+fn v13_partial_overlap_splits_without_surface_changes(){
+ use super::polygon::Surface;
+ let surface=Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]};
+ let a=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:surface.clone()};
+ let b=Polygon{vertices:vec![[1.,0.,0.],[0.,0.,0.],[0.,-1.,0.]],surface};
+ let ps=vec![a,b];let q=local_overlap_pass(&ps,1e-8,10000);
+ assert!(residual_score(&q)<residual_score(&ps));
+ assert_eq!(q[0].vertices.len(),4);assert_eq!(q[0].surface,ps[0].surface);
+ assert_eq!(local_overlap_pass(&ps,1e-8,0),ps);
 }
