@@ -493,6 +493,16 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   if !volume.is_finite()||volume==0.{return Err("invalid collision shell volume");}
   volumes.push(volume);
  }
+ // V109: compare independent signed-volume accumulation with the CSG boundary.
+ let positive=volumes.iter().filter(|&&v|v>0.).count();
+ let negative=volumes.len()-positive;
+ let total=volumes.iter().sum::<f64>();
+ let boundary=super::super::repair::signed_volume(ps)?;
+ eprintln!("V109 shell orientation: positive {positive}, negative {negative}, total {total:e}, boundary delta {:e}; nesting unverified",(total-boundary).abs());
+ // V110–111: canonical payload remains independent of f32 rendering.
+ // A volume match alone does not establish source occupancy or collision validity.
+ eprintln!("V110 CSG boundary conservation: vertices {}, triangles {}, volume delta {:e}",round_positions.len(),round_triangles.len(),(total-boundary).abs());
+ eprintln!("V111 canonical collision payload: {} bytes, diagnostic only; source occupancy and runtime queries pending",bytes.len());
  eprintln!("V52 canonical collision shells: count {}, signed volumes {:?}",volumes.len(),volumes);
  // V54–V57: conservative derived contour candidate. Only remove consecutive
  // corners that round to identical positions; retain canonical sheet IDs.
