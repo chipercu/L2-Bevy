@@ -22,3 +22,5 @@ pub mod edit;
 pub mod scheduler;
 
 pub mod mesh_wire;
+
+pub mod spatial;

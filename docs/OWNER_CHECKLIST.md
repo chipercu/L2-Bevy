@@ -854,3 +854,6 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 
 ### Main terrain viewport BSP layer
 - [ ] F11 opt-in BSM1 asset layer at assets/world/bsp/preview.bsm1; async AssetServer loading, strict decoder, revision-aware ECS apply and explicit cleanup on disable. Missing asset reports error without altering terrain. Asset must already be in REFERENCE_ORIGIN local coordinates; no automatic transform or publication. No fixture shipped, compile/runtime pending. Browser Worker bridge and main inspector controls remain open.
+
+### Derived BSP spatial partition
+- [ ] CPU partition by triangle centroid XZ cell, material preservation, actual geometry AABB, deterministic distance selection with residency cap; crossing triangle regression pending. No clipping, no duplication of triangles; vertices expanded per triangle. This is derived render geometry only, not independent per-cell CSG. Runtime streaming and offline chunk publication pending.
