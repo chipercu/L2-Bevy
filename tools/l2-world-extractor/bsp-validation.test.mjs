@@ -5,6 +5,10 @@ import {encodeGeometry} from './legacy/bsp-binary.mjs';
 import {candidateReview} from './legacy/bsp-candidate.mjs';
 import {resolve} from './legacy/bsp-resolve.mjs';
 import {validateBspContents} from './bsp-validation.mjs';
+import {prepareBsp} from './bsp-pipeline.mjs';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync,existsSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const sourceHash='a'.repeat(64);
 const polygon={materialRef:-1,flags:0,base:[0,0,0],normal:[0,0,1],textureU:[1,0,0],textureV:[0,1,0],vertices:[[0,0,0],[1,0,0],[0,1,0]]};
@@ -48,4 +52,22 @@ test('rejects malformed or missing per-region affine origin',()=>{
  assert.throws(()=>candidateReview(report,geometry,audit,policy,[1,2]),/origin/);
  assert.throws(()=>candidateReview(report,geometry,audit,policy,[1,Infinity,3]),/origin/);
  assert.throws(()=>candidateReview(report,geometry,audit,{...policy,operations:{}},[0,0,0]),/CSG decision/);
+});
+
+test('automatic BSP preflight protects original client and rejects unsafe policy/output',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'bsp-auto-guard-'));
+ try{
+   const client=join(root,'client'),maps=join(client,'Maps');
+   mkdirSync(maps,{recursive:true});
+   const source=join(maps,'18_22.unr');writeFileSync(source,'synthetic-only');
+   const policyFile=join(root,'policy.json');writeFileSync(policyFile,JSON.stringify(policy));
+   const inside=join(client,'output');
+   await assert.rejects(prepareBsp({mode:'experimental',source,output:inside}),/outside original client/);
+   assert.equal(existsSync(inside+'.bundle'),false);
+   const outside=join(root,'output');
+   await assert.rejects(prepareBsp({mode:'experimental',source,output:outside,policyFile}),/explicit finite policy.origin/);
+   assert.equal(existsSync(outside+'.bundle'),false);
+   mkdirSync(outside);
+   await assert.rejects(prepareBsp({mode:'experimental',source,output:outside,policyFile}),/Destination already exists/);
+ }finally{rmSync(root,{recursive:true,force:true});}
 });
