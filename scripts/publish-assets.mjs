@@ -121,7 +121,7 @@ const packages = [
   {id:'streaming-content',required:false,paths:[]}
 ];
 for (const asset of assets) {
-  const group = asset.path.startsWith('world/prepared-v1/') ? 2 :
+  const group = (asset.path.startsWith('world/prepared-v1/') || asset.path.startsWith('world/bsp/chunks/')) ? 2 :
     asset.path.startsWith('world/') ? 1 : 0;
   packages[group].paths.push(asset.path);
 }

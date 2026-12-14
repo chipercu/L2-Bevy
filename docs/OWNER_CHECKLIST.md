@@ -872,3 +872,7 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 ### BSP budget backpressure
 - [x] Hysteresis core CI https://github.com/chipercu/L2-Bevy/actions/runs/49215257366.
 - [ ] Budget-blocked ready assets release pending handles and retain only estimated byte cost; skip until resident budget permits, allowing smaller cells to proceed. Deferred count published. No priority eviction under memory pressure; retry may refetch, actual asset reclamation depends on Bevy. Runtime acceptance pending.
+
+### BSP streaming integration acceptance
+- [ ] Generate synthetic 25-cell fixture with `node scripts/generate-bsp-fixture.mjs assets/world/bsp/chunks` (parent must exist; target must not exist). Coordinates around local origin, flat triangles at y=0 may be obscured by terrain. F12 or Streaming Inspector button; move camera across radius, inspect resident/pending/deferred/failed counts; disable and verify cleanup. F11 independent. No original data overwritten.
+- [ ] Publisher classifies world/bsp/chunks/ as optional streaming-content; verify signed manifest and L2PACK transport locally, cold/warm fetch, integrity and eviction. No browser end-to-end verification yet.
