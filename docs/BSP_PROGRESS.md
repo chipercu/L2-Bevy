@@ -69,3 +69,6 @@ V61 6f2833d classifies invalid contours. V62 b59576b omits contours with fewer t
 
 ## V67–V75 independent rounded render trial
 V67–69 classify strict validation failures and measure rounding displacement. V70 5eeb016 introduces independent rounded fan audit; V71 ebf8e22 selects alternate centers, V72 72f2128 checks vertex links, V73 measures retained corner displacement only, V74 56c8d82 builds material buffers from the actual trial fans with source UV and normals. V75 owner gate: use fresh output bsp-diagnostic-cap78-v75; inspect V70–V74, V54, V67–V69 and canonical high-low metrics. No map-specific conditions added. Full surface error bounds, self-intersection and source occupancy proof remain outstanding. Strict export gate retained. No remote compilation or tests.
+
+## V76–V82
+Boundary-anchor fallback applied consistently to render and topology audits (0098700). High-low material attribute batches and CPU reconstruction (4fad20b). V81 compares candidates. V82 local gate: fresh bsp-diagnostic-cap78-v82, inspect V77, V72, V74, V79–V81. GPU shader, surface error, occupancy and collision acceptance outstanding. No publication or remote compilation.
