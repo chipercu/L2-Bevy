@@ -1014,3 +1014,33 @@ fn v14_chain_seams(ps:&[Polygon],epsilon:f64,mut budget:usize)->Vec<Polygon>{
  eprintln!("V14 chain seam mappings {}, accepted {accepted}",mapping.len());
  if accepted{out}else{ps.to_vec()}
 }
+
+#[cfg(test)]
+#[test]
+fn v14_atomic_seam_preserves_planes_and_provenance(){
+ use super::polygon::Surface;
+ let surface=Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:8,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]};
+ let a=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:surface.clone()};
+ let mut b=Polygon{vertices:vec![[2.+4e-7,0.,0.],[3e-7,0.,0.],[2.,-2.,0.]],surface};
+ b.surface.brush_ref=2;b.surface.material_ref=-2;
+ let ps=vec![a,b];
+ let q=v14_atomic_seams(&ps,1e-8,10000);
+ assert!(v14_accept(&ps,&q,1e-8));
+ assert_eq!(q,v14_atomic_seams(&ps,1e-8,10000));
+ assert_eq!(ps,v14_atomic_seams(&ps,1e-8,0));
+ assert!(!super::csg::validate_closed_edges(&q,1e-8));
+ let q=v14_chain_seams(&ps,1e-8,10000);
+ assert!(v14_accept(&ps,&q,1e-8));
+ assert_eq!(ps,v14_chain_seams(&ps,1e-8,0));
+}
+#[cfg(test)]
+#[test]
+fn v14_balanced_nonmanifold_is_not_closed(){
+ use super::polygon::Surface;
+ let p=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}};
+ let mut q=p.clone();q.vertices.reverse();q.surface.normal=[0.,0.,-1.];
+ let ps=vec![p.clone(),q.clone(),p,q];
+ assert_eq!(v14_metrics(&ps),(6,0));
+ assert!(!super::csg::validate_closed_edges(&ps,1e-8));
+ assert_eq!(v14_refine(&ps,1e-8,10000),ps);
+}
