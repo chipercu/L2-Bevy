@@ -23,6 +23,10 @@ pub fn boolean_with_budget(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f6
  }}
  }
  if a.is_empty() || b.is_empty(){return Ok(match op{Operation::Union=>a.into_iter().chain(b).collect(),Operation::Subtract=>a,Operation::Intersect=>Vec::new()});}
+ // Strictly separated bounding boxes cannot interact. Preserve exact geometry.
+ if separated_bounds(&a,&b,epsilon){
+ return Ok(match op{Operation::Union=>a.into_iter().chain(b).collect(),Operation::Subtract=>a,Operation::Intersect=>Vec::new()});
+ }
  let mut a=build(a,epsilon,128,budget)?.ok_or("empty A")?;
  let mut b=build(b,epsilon,128,budget)?.ok_or("empty B")?;
  match op {
@@ -62,6 +66,10 @@ pub fn boolean_with_budget(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f6
  if (a[0]-b[0]).hypot(a[1]-b[1]).hypot(a[2]-b[2])<=epsilon{
  p.vertices.remove(j);i=0;
  }else{i+=1;}
+ }
+ if negligible_triangle(&p,epsilon){
+ eprintln!("CSG discarded collapsed numerical sliver brush {} polygon {}",p.surface.brush_ref,p.surface.polygon_index);
+ continue;
  }
  if p.validate_boundary(epsilon,true){
  eprintln!("CSG short-edge cleanup brush {} polygon {}: {} -> {} vertices",p.surface.brush_ref,p.surface.polygon_index,original,p.vertices.len());
@@ -220,4 +228,14 @@ fn real_map_sliver_regression(){
  assert!(negligible_triangle(&p,1e-8));
  p.vertices[0][1]+=0.0001;
  assert!(!negligible_triangle(&p,1e-8));
+}
+
+fn separated_bounds(a:&[Polygon],b:&[Polygon],epsilon:f64)->bool{
+ let bounds=|ps:&[Polygon]|{
+ let mut lo=[f64::INFINITY;3];let mut hi=[f64::NEG_INFINITY;3];
+ for v in ps.iter().flat_map(|p|&p.vertices){for k in 0..3{lo[k]=lo[k].min(v[k]);hi[k]=hi[k].max(v[k]);}}
+ (lo,hi)
+ };
+ let (al,ah)=bounds(a);let (bl,bh)=bounds(b);
+ (0..3).any(|k|bl[k]-ah[k]>epsilon||al[k]-bh[k]>epsilon)
 }
