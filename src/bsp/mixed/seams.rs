@@ -8,9 +8,18 @@ pub(super) fn conform_straight_chains(ps: &[Polygon], epsilon: f64, budget: usiz
     }
     // Use existing points only. Accept a candidate only after full boundary
     // validation and strict improvement of the residual topology score.
-    match super::super::repair::subdivide_edges(ps, budget) {
+    // Reserve bounded work for a second pass. Subdivision can expose
+    // additional chain endpoints after the first candidate is validated.
+    let first = match super::super::repair::subdivide_edges(ps, budget / 2) {
         Ok(candidate) => best_residual(original, candidate, epsilon),
-        Err(_) => original,
+        Err(_) => return original,
+    };
+    if super::super::csg::validate_closed_edges(&first, epsilon) {
+        return first;
+    }
+    match super::super::repair::subdivide_edges(&first, budget - budget / 2) {
+        Ok(candidate) => best_residual(first, candidate, epsilon),
+        Err(_) => first,
     }
 }
 
