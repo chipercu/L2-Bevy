@@ -78,8 +78,10 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  let solid=if solid.is_empty(){solid}else{
  let mut repaired=super::repair::subdivide_edges(&solid,repair_budget-repair_budget/2)?;
  if experimental&&!super::csg::validate_closed_edges(&repaired,epsilon){
- // Independent trials; reserve the other half of the final repair allowance.
- let allowance=(repair_budget/2)/4;
+ // Independent diagnostic trials. Native experimental runs may spend a
+ // separate bounded final-topology allowance; ordinary/WASM limits stay unchanged.
+ let allowance=if cfg!(target_arch="wasm32"){(repair_budget/2)/4}else{repair_budget/2};
+ eprintln!("spatial boundary trial allowance: {allowance} per tolerance");
  for tolerance in [1e-10,1e-9,1e-8,1e-7]{
  let candidate=super::repair::weld_spatial(&solid,tolerance,epsilon,allowance/4)
  .and_then(|welded|{
