@@ -117,6 +117,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  if t.faces.len()!=ps.len(){return Err("contact face count");}
  let mut vertices=t.positions.clone();
  let mut triangles=Vec::new();
+ let mut owners=Vec::new();
  let mut edges=BTreeMap::<(usize,usize),usize>::new();
  for (face,p) in t.faces.iter().zip(ps){
   let (v,ts)=super::super::triangulation::boundary_fan(p,epsilon).ok_or("contact triangulation")?;
@@ -135,21 +136,37 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    if !area.is_finite()||area==0.{return Err("degenerate contact triangle");}
    for j in 0..3{*edges.entry((ids[j],ids[(j+1)%3])).or_default()+=1;}
    triangles.push(ids);
+   owners.push((p.surface.brush_ref,p.surface.polygon_index));
   }
  }
  for (&(a,b),&n) in &edges{if n!=1||edges.get(&(b,a))!=Some(&1){return Err("open contact triangles");}}
  // Check the precision used by the renderer and typical collision backends.
  let mut collapsed=0usize;
- for &tri in &triangles{
+ let mut by_owner=BTreeMap::new();
+ let mut coincident=0usize;
+ let mut local_collapsed=0usize;
+ for (i,&tri) in triangles.iter().enumerate(){
   let [a,b,c]=tri.map(|i|vertices[i].map(|x|x as f32 as f64));
   let u:[f64;3]=std::array::from_fn(|i|b[i]-a[i]);
   let v:[f64;3]=std::array::from_fn(|i|c[i]-a[i]);
   let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
   let area=n[0].hypot(n[1]).hypot(n[2]);
-  if !area.is_finite()||area==0.{collapsed+=1;}
+  if !area.is_finite()||area==0.{
+ collapsed+=1;
+ *by_owner.entry(owners[i]).or_insert(0usize)+=1;
+ if a==b||b==c||a==c{coincident+=1;}
+ let [origin,b64,c64]=tri.map(|j|vertices[j]);
+ let u:[f64;3]=std::array::from_fn(|k|(b64[k]-origin[k]) as f32 as f64);
+ let v:[f64;3]=std::array::from_fn(|k|(c64[k]-origin[k]) as f32 as f64);
+ let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+ if n.iter().all(|&x|x==0.)||!n.iter().all(|x|x.is_finite()){local_collapsed+=1;}
+ }
  }
  eprintln!("V41 f32 collision precision: collapsed triangles {collapsed}");
- if collapsed!=0{return Err("contact collision precision loss");}
+ if collapsed!=0{
+ eprintln!("V42 precision audit: coincident corners {coincident}, triangle-local collapse {local_collapsed}, owners {by_owner:?}");
+ return Err("contact collision precision loss");
+ }
  eprintln!("V39 indexed triangles: vertices {}, triangles {}",vertices.len(),triangles.len());
  Ok((vertices,triangles))
 }
