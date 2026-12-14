@@ -314,6 +314,25 @@ pub(super) fn compile_in_frame(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilo
 
  if four_face_edges != 0 {
  if !cfg!(target_arch="wasm32") {
+ // Audit both sides of each repaired face against the ordered source operands.
+ let mut query_budget=repair_budget/2;
+ let occupancy=super::brush::Occupancy::new(&solids,epsilon,&mut query_budget)?;
+ let (mut verified,mut ambiguous,mut mismatched)=(0usize,0usize,0usize);
+ for p in &repaired{
+  let center=std::array::from_fn::<_,3,_>(|k|p.vertices.iter().map(|v|v[k]).sum::<f64>()/p.vertices.len() as f64);
+  let n=p.surface.normal;
+  let length=n[0].hypot(n[1]).hypot(n[2]);
+  if !length.is_finite()||length==0.{ambiguous+=1;continue;}
+  let mut result=None;
+  for distance in [epsilon*4.,epsilon*16.,epsilon*64.]{
+   let front=std::array::from_fn(|k|center[k]+n[k]/length*distance);
+   let back=std::array::from_fn(|k|center[k]-n[k]/length*distance);
+   let pair=(occupancy.query(front,epsilon,&mut query_budget)?,occupancy.query(back,epsilon,&mut query_budget)?);
+   if let (Some(f),Some(b))=pair{result=Some((f,b));break;}
+  }
+  match result{Some((false,true))=>verified+=1,Some(_)=>mismatched+=1,None=>ambiguous+=1}
+ }
+ eprintln!("Source occupancy face audit: verified {verified}, ambiguous {ambiguous}, mismatched {mismatched}; sampled centers only");
  match contacts::audit(&repaired,epsilon,repair_budget/2) {
  Ok(n)=>{
  let topology=contacts::build(&repaired,epsilon,repair_budget/2)?;
