@@ -868,3 +868,7 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 
 ### BSP streaming memory and hysteresis
 - [ ] Enter 384m / exit 448m, retained-cell priority bias, 32-cell cap; synthetic hysteresis test pending. Resident attribute/index estimate capped at 128 MiB, individual chunk 64 MiB, reported mesh bytes. Not actual GPU or process memory; pending assets and upload copies excluded. Budget-blocked pending chunks wait until eviction, may stall under sustained pressure. Bevy runtime pending.
+
+### BSP budget backpressure
+- [x] Hysteresis core CI https://github.com/chipercu/L2-Bevy/actions/runs/49215257366.
+- [ ] Budget-blocked ready assets release pending handles and retain only estimated byte cost; skip until resident budget permits, allowing smaller cells to proceed. Deferred count published. No priority eviction under memory pressure; retry may refetch, actual asset reclamation depends on Bevy. Runtime acceptance pending.

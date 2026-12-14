@@ -65,6 +65,7 @@ struct Streaming{
  pending:BTreeMap<Cell,Handle<BspMeshAsset>>,
  resident:BTreeMap<Cell,(RebuiltBspScene,u64)>,
  failed:BTreeSet<Cell>,
+ deferred:BTreeMap<Cell,u64>,
 }
 fn stream(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Assets<BspIndexAsset>>,assets:Res<Assets<BspMeshAsset>>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut state:ResMut<Streaming>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
  if keys.just_pressed(KeyCode::F12){
@@ -86,6 +87,7 @@ fn stream(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Ass
  let wanted:BTreeSet<_>=desired.iter().copied().collect();
  state.pending.retain(|id,_|wanted.contains(id));
  state.failed.retain(|id|wanted.contains(id));
+ state.deferred.retain(|id,_|wanted.contains(id));
  let evict:Vec<_>=state.resident.keys().filter(|id|!wanted.contains(id)).copied().collect();
  for id in evict{if let Some((mut scene,_))=state.resident.remove(&id){scene.clear(&mut commands,&mut meshes,&mut materials);}}
  // At most two GPU scene uploads per frame.
@@ -97,7 +99,7 @@ fn stream(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Ass
  let bytes=asset.0.values().map(|m|32*m.positions.len() as u64+4*m.indices.len() as u64).sum::<u64>();
  let used=state.resident.values().map(|(_,b)|*b).sum::<u64>();
  if bytes>64*1024*1024{state.failed.insert(*id);state.pending.remove(id);continue;}
- if used+bytes>128*1024*1024{continue;}
+ if used+bytes>128*1024*1024{state.deferred.insert(*id,bytes);state.pending.remove(id);continue;}
  let mut scene=RebuiltBspScene::default();
  match scene.apply(1,&asset.0,&mut commands,&mut meshes,&mut materials){
  Ok(_)=>{state.resident.insert(*id,(scene,bytes));uploads+=1;},
@@ -108,10 +110,13 @@ fn stream(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Ass
  warn!("BSP chunk {id:?}: {e}");state.failed.insert(*id);state.pending.remove(id);
  }
  }
+ let free=128*1024*1024-state.resident.values().map(|(_,b)|*b).sum::<u64>();
  for id in desired{
  if state.pending.len()>=4{break;}
  if state.resident.contains_key(&id)||state.pending.contains_key(&id)||state.failed.contains(&id){continue;}
+ if state.deferred.get(&id).is_some_and(|&bytes|bytes>free){continue;}
+ state.deferred.remove(&id);
  state.pending.insert(id,server.load(format!("world/bsp/chunks/{}_{}.bsm1",id.0,id.1)));
  }
- super::editor::publish("bsp-stream",&format!("resident {} | pending {} | failed {} | total {} | mesh bytes {}",state.resident.len(),state.pending.len(),state.failed.len(),index.0.len(),state.resident.values().map(|(_,b)|*b).sum::<u64>()));
+ super::editor::publish("bsp-stream",&format!("resident {} | pending {} | failed {} | total {} | deferred {} | mesh bytes {}",state.resident.len(),state.pending.len(),state.failed.len(),index.0.len(),state.deferred.len(),state.resident.values().map(|(_,b)|*b).sum::<u64>()));
 }
