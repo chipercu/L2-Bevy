@@ -66,15 +66,21 @@ pub struct RebuiltBspScene{
 impl RebuiltBspScene{
  pub fn revision(&self)->Option<u64>{self.revision}
  pub fn apply(&mut self,revision:u64,buffers:&crate::bsp::edit::RebuiltMeshes,commands:&mut Commands,meshes:&mut Assets<Mesh>,materials:&mut Assets<StandardMaterial>)->Result<bool,&'static str>{
+ self.apply_catalog(revision,buffers,None,commands,meshes,materials)
+ }
+ /// Optional reviewed catalog; missing references retain diagnostic gray.
+ pub fn apply_catalog(&mut self,revision:u64,buffers:&crate::bsp::edit::RebuiltMeshes,catalog:Option<(&crate::bsp::material::Catalog,&bevy::prelude::AssetServer)>,commands:&mut Commands,meshes:&mut Assets<Mesh>,materials:&mut Assets<StandardMaterial>)->Result<bool,&'static str>{
  if self.revision.is_some_and(|old|revision<=old){return Ok(false);}
  let prepared=buffers.iter().map(|(&id,b)|{
  let copy=RenderBuffers{positions:b.positions.clone(),normals:b.normals.clone(),uv:b.uv.clone(),indices:b.indices.clone()};
- Ok((id,to_bevy_mesh(copy,[1.,1.])?))
+ let binding=catalog.and_then(|(c,_)|c.get(&id));
+ let texture=binding.and_then(|b|catalog.map(|(_,server)|server.load::<bevy::prelude::Image>(b.texture.clone())));
+ Ok((id,to_bevy_mesh(copy,binding.map_or([1.,1.],|b|b.size))?,texture))
  }).collect::<Result<Vec<_>, &'static str>>()?;
  self.clear(commands,meshes,materials);
- for (material_ref,m) in prepared{
+ for (material_ref,m,texture) in prepared{
  let mesh=meshes.add(m);
- let material=materials.add(StandardMaterial{base_color:Color::srgb(0.65,0.68,0.72),..Default::default()});
+ let material=materials.add(StandardMaterial{base_color:if texture.is_some(){Color::WHITE}else{Color::srgb(0.65,0.68,0.72)},base_color_texture:texture,..Default::default()});
  let entity=commands.spawn((RebuiltBspPart{material_ref,revision},Mesh3d(mesh.clone()),MeshMaterial3d(material.clone()))).id();
  self.parts.push((entity,mesh,material));
  }

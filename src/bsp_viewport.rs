@@ -14,25 +14,26 @@ impl AssetLoader for BspMeshLoader{
  fn extensions(&self)->&[&str]{&["bsm1"]}
 }
 #[derive(Resource,Default)]
-struct Layer{scene:RebuiltBspScene,pending:Option<Handle<BspMeshAsset>>,revision:u64,status:String}
+struct Layer{catalog:Option<Handle<BspCatalogAsset>>,scene:RebuiltBspScene,pending:Option<Handle<BspMeshAsset>>,revision:u64,status:String}
 pub struct BspViewportPlugin;
 impl Plugin for BspViewportPlugin{
  fn build(&self,app:&mut App){
- app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().init_asset::<BspIndexAsset>().init_asset_loader::<BspIndexLoader>().init_resource::<Streaming>().add_systems(Update,(update,stream).chain());
+ app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().init_asset::<BspCatalogAsset>().init_asset_loader::<BspCatalogLoader>().init_asset::<BspIndexAsset>().init_asset_loader::<BspIndexLoader>().init_resource::<Streaming>().add_systems(Update,(update,stream).chain());
  }
 }
-fn update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<BspMeshAsset>>,mut layer:ResMut<Layer>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
+fn update(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<BspMeshAsset>>,mut layer:ResMut<Layer>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
  if keys.just_pressed(KeyCode::F11){
  if layer.pending.is_some()||layer.scene.revision().is_some(){
- layer.pending=None;layer.scene.clear(&mut commands,&mut meshes,&mut materials);layer.status="disabled".into();
+ layer.pending=None;layer.catalog=None;layer.scene.clear(&mut commands,&mut meshes,&mut materials);layer.status="disabled".into();
  }else{
- layer.pending=Some(server.load("world/bsp/preview.bsm1"));layer.status="loading".into();
+ layer.catalog=Some(server.load("world/bsp/materials.bmt1"));layer.pending=Some(server.load("world/bsp/preview.bsm1"));layer.status="loading".into();
  }
  }
+ if layer.catalog.as_ref().is_some_and(|h|catalogs.get(h).is_none()&&!matches!(server.get_load_state(h.id()),Some(LoadState::Failed(_)))){return;}
  if let Some(handle)=layer.pending.clone(){
  if let Some(asset)=assets.get(&handle){
  if let Some(revision)=layer.revision.checked_add(1){
- match layer.scene.apply(revision,&asset.0,&mut commands,&mut meshes,&mut materials){
+ match {let catalog=layer.catalog.as_ref().and_then(|h|catalogs.get(h)).map(|c|(&c.0,&*server));layer.scene.apply_catalog(revision,&asset.0,catalog,&mut commands,&mut meshes,&mut materials)}{
  Ok(_)=>{layer.revision=revision;layer.status="loaded".into();},
  Err(e)=>layer.status=format!("render error: {e}")
  }
@@ -61,19 +62,20 @@ impl AssetLoader for BspIndexLoader{
 }
 #[derive(Default,Resource)]
 struct Streaming{
+ catalog:Option<Handle<BspCatalogAsset>>,
  index:Option<Handle<BspIndexAsset>>,
  pending:BTreeMap<Cell,Handle<BspMeshAsset>>,
  resident:BTreeMap<Cell,(RebuiltBspScene,u64)>,
  failed:BTreeSet<Cell>,
  deferred:BTreeMap<Cell,u64>,
 }
-fn stream(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Assets<BspIndexAsset>>,assets:Res<Assets<BspMeshAsset>>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut state:ResMut<Streaming>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
+fn stream(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Assets<BspIndexAsset>>,assets:Res<Assets<BspMeshAsset>>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut state:ResMut<Streaming>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
  if keys.just_pressed(KeyCode::F12){
  if state.index.is_some(){
  for (_,(mut scene,_)) in std::mem::take(&mut state.resident){scene.clear(&mut commands,&mut meshes,&mut materials);}
  *state=Streaming::default();super::editor::publish("bsp-stream","disabled");return;
  }
- state.index=Some(server.load("world/bsp/chunks/index.bsi1"));
+ state.catalog=Some(server.load("world/bsp/materials.bmt1"));state.index=Some(server.load("world/bsp/chunks/index.bsi1"));
  }
  let Some(handle)=state.index.clone() else{return;};
  let Some(index)=indices.get(&handle) else{
@@ -81,6 +83,7 @@ fn stream(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Ass
  else{super::editor::publish("bsp-stream","loading index");}
  return;
  };
+ if state.catalog.as_ref().is_some_and(|h|catalogs.get(h).is_none()&&!matches!(server.get_load_state(h.id()),Some(LoadState::Failed(_)))){super::editor::publish("bsp-stream","loading material catalog");return;}
  let Ok(camera)=cameras.single() else{return;};
  let retained=state.resident.keys().chain(state.pending.keys()).copied().collect();
  let desired=chunk_index::select_hysteresis(&index.0,camera.translation().to_array().map(f64::from),384.,448.,32,&retained);
@@ -101,7 +104,7 @@ fn stream(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Ass
  if bytes>64*1024*1024{state.failed.insert(*id);state.pending.remove(id);continue;}
  if used+bytes>128*1024*1024{state.deferred.insert(*id,bytes);state.pending.remove(id);continue;}
  let mut scene=RebuiltBspScene::default();
- match scene.apply(1,&asset.0,&mut commands,&mut meshes,&mut materials){
+ match scene.apply_catalog(1,&asset.0,state.catalog.as_ref().and_then(|h|catalogs.get(h)).map(|c|(&c.0,&*server)),&mut commands,&mut meshes,&mut materials){
  Ok(_)=>{state.resident.insert(*id,(scene,bytes));uploads+=1;},
  Err(e)=>{warn!("BSP chunk {id:?}: {e}");state.failed.insert(*id);}
  }
@@ -119,4 +122,17 @@ fn stream(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Ass
  state.pending.insert(id,server.load(format!("world/bsp/chunks/{}_{}.bsm1",id.0,id.1)));
  }
  super::editor::publish("bsp-stream",&format!("resident {} | pending {} | failed {} | total {} | deferred {} | mesh bytes {}",state.resident.len(),state.pending.len(),state.failed.len(),index.0.len(),state.deferred.len(),state.resident.values().map(|(_,b)|*b).sum::<u64>()));
+}
+
+#[derive(Asset,TypePath)]
+struct BspCatalogAsset(l2_bevy::bsp::material::Catalog);
+#[derive(Default,TypePath)]
+struct BspCatalogLoader;
+impl AssetLoader for BspCatalogLoader{
+ type Asset=BspCatalogAsset;type Settings=();type Error=std::io::Error;
+ async fn load(&self,reader:&mut dyn Reader,_:&(),_:&mut LoadContext<'_>)->Result<BspCatalogAsset,Self::Error>{
+ let mut bytes=Vec::new();reader.read_to_end(&mut bytes).await?;
+ l2_bevy::bsp::material::decode_catalog(&bytes).map(BspCatalogAsset).map_err(|e|std::io::Error::new(std::io::ErrorKind::InvalidData,e))
+ }
+ fn extensions(&self)->&[&str]{&["bmt1"]}
 }
