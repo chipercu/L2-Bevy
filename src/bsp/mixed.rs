@@ -1172,7 +1172,7 @@ fn v14_balanced_nonmanifold_is_not_closed(){
  let mut triangles = String::from("brush_ref,polygon_index,material_ref,flags_hex,ax,ay,az,bx,by,bz,cx,cy,cz\n");
  for p in surface {
      use std::fmt::Write as _;
-     let (positions, indices) = super::triangulation::boundary_fan(p, epsilon)?;
+     let (positions, indices) = super::triangulation::boundary_fan(p, epsilon).ok_or("invalid surface triangle fan")?;
      for ids in indices {
          let [a,b,c] = ids.map(|id| positions[id as usize]);
          writeln!(&mut triangles, "{},{},{},{:08x},{},{},{},{},{},{},{},{},{}",
