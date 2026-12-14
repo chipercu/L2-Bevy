@@ -2,7 +2,7 @@
 use bevy::{asset::{AssetLoader,LoadContext,LoadState,io::Reader},prelude::*};
 use l2_bevy::{bsp::edit::RebuiltMeshes,bsp_render::RebuiltBspScene};
 #[derive(Asset,TypePath)]
-struct BspMeshAsset(RebuiltMeshes, Option<std::sync::Arc<l2_bevy::bsp::collision::CollisionMesh>>);
+struct BspMeshAsset(RebuiltMeshes);
 #[derive(Default,TypePath)]
 struct BspMeshLoader;
 impl AssetLoader for BspMeshLoader{
@@ -10,8 +10,7 @@ impl AssetLoader for BspMeshLoader{
  async fn load(&self,reader:&mut dyn Reader,_:&(),_:&mut LoadContext<'_>)->Result<BspMeshAsset,Self::Error>{
  let mut bytes=Vec::new();reader.read_to_end(&mut bytes).await?;
  let mesh=l2_bevy::bsp::mesh_wire::decode(&bytes).map_err(|e|std::io::Error::new(std::io::ErrorKind::InvalidData,e))?;
- let collision=l2_bevy::bsp::collision::CollisionMesh::from_meshes(&mesh,|_|true,250_000).ok().map(std::sync::Arc::new);
- Ok(BspMeshAsset(mesh,collision))
+ Ok(BspMeshAsset(mesh))
  }
  fn extensions(&self)->&[&str]{&["bsm1"]}
 }
@@ -116,6 +115,8 @@ fn stream(baked:Res<Assets<BakedCollisionAsset>>,catalogs:Res<Assets<BspCatalogA
  state.failed.retain(|id|wanted.contains(id));
  state.deferred.retain(|id,_|wanted.contains(id));
  let evict:Vec<_>=state.resident.keys().filter(|id|!wanted.contains(id)).copied().collect();
+ let collision_evict:Vec<_>=index.0.keys().filter(|id|!wanted.contains(id)).copied().collect();
+ if let Some(world)=state.collision.as_mut(){for id in collision_evict{world.remove(id);}}
  for id in evict{if let Some(world)=state.collision.as_mut(){world.remove(id);}if let Some((mut scene,_))=state.resident.remove(&id){scene.clear(&mut commands,&mut meshes,&mut materials);}}
  // At most two GPU scene uploads per frame.
  let mut uploads=0;
@@ -159,13 +160,13 @@ fn stream(baked:Res<Assets<BakedCollisionAsset>>,catalogs:Res<Assets<BspCatalogA
          state.collision_failed.insert(id);state.collision_pending.remove(&id);
      }
  }
- let ready:Vec<_>=state.resident.keys().copied().collect();
+ let ready:Vec<_>=wanted.iter().copied().collect();
  for id in ready {
      if state.collision_pending.len()>=4{break;}
      if state.collision_failed.contains(&id)||state.collision_pending.contains_key(&id)||state.collision.as_ref().is_some_and(|w|w.is_resident(id)){continue;}
      state.collision_pending.insert(id,server.load(format!("world/bsp/chunks/{}_{}.bcol",id.0,id.1)));
  }
- super::editor::publish("bsp-stream",&format!("resident {} | pending {} | failed {} | total {} | deferred {} | mesh bytes {} | collision resident {} | collision bytes {}",state.resident.len(),state.pending.len(),state.failed.len(),index.0.len(),state.deferred.len(),state.resident.values().map(|(_,b)|*b).sum::<u64>(),state.collision.as_ref().map_or(0,|w|w.resident_count()),state.collision.as_ref().map_or(0,|w|w.estimated_bytes())));
+ super::editor::publish("bsp-stream",&format!("resident {} | pending {} | failed {} | total {} | deferred {} | mesh bytes {} | collision resident {} | collision bytes {} | collision pending {} | collision failed {}",state.resident.len(),state.pending.len(),state.failed.len(),index.0.len(),state.deferred.len(),state.resident.values().map(|(_,b)|*b).sum::<u64>(),state.collision.as_ref().map_or(0,|w|w.resident_count()),state.collision.as_ref().map_or(0,|w|w.estimated_bytes()),state.collision_pending.len(),state.collision_failed.len()));
 }
 
 #[derive(Asset,TypePath)]
