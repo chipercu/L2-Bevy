@@ -15,6 +15,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  Err(e)=>println!("combined {t}: {e}")
  }
  }
+ match bsp::repair::open_contours(&b.polygons,100_000){Ok(loops)=>{for c in loops{println!("contour {} vertices {:?}",c.len(),c);}},Err(e)=>println!("contours: {e}")}
  let mut edges=std::collections::BTreeMap::new();
  let key=|v:[f64;3]|v.map(|x|if x==0.{0}else{x.to_bits()});
  for p in &b.polygons{for i in 0..p.vertices.len(){let a=key(p.vertices[i]);let z=key(p.vertices[(i+1)%p.vertices.len()]);*edges.entry((a,z)).or_insert(0usize)+=1;}}

@@ -302,3 +302,38 @@ pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMe
  }
  Err("no covered face repair")
 }
+
+ /// Exact directed boundary loops. Reject branching and inconsistent edge multiplicity.
+ pub fn open_contours(ps:&[Polygon],budget:usize)->Result<Vec<Vec<[f64;3]>>,&'static str>{
+ use std::collections::{BTreeMap,BTreeSet};
+ type Key=[u64;3];
+ let key=|v:[f64;3]|v.map(|x|if x==0.{0}else{x.to_bits()});
+ let mut edges:BTreeMap<(Key,Key),usize>=BTreeMap::new();let mut remaining=budget;
+ for p in ps{
+ if p.vertices.len()<3{return Err("invalid contour face");}
+ for i in 0..p.vertices.len(){
+ remaining=remaining.checked_sub(1).ok_or("contour budget")?;
+ let a=p.vertices[i];let b=p.vertices[(i+1)%p.vertices.len()];
+ if !a.iter().chain(&b).all(|x|x.is_finite())||a==b{return Err("invalid contour edge");}
+ *edges.entry((key(a),key(b))).or_default()+=1;
+ }}
+ let mut next=BTreeMap::new();let mut incoming=BTreeSet::new();
+ for (&(a,b),&count) in &edges{
+ if count!=1{return Err("duplicate directed edge");}
+ if edges.contains_key(&(b,a)){continue;}
+ if next.insert(a,b).is_some()||!incoming.insert(b){return Err("branching boundary");}
+ }
+ if next.keys().any(|k|!incoming.contains(k)){return Err("open boundary chain");}
+ let mut loops=Vec::new();
+ while let Some((&start,_))=next.first_key_value(){
+ let mut cur=start;let mut contour=Vec::new();
+ loop{
+ contour.push(cur.map(f64::from_bits));
+ cur=next.remove(&cur).ok_or("broken contour")?;
+ if cur==start{break;}
+ }
+ if contour.len()<3{return Err("short contour");}
+ loops.push(contour);
+ }
+ Ok(loops)
+}
