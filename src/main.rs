@@ -363,6 +363,7 @@ fn editor_input(mut keys: ResMut<ButtonInput<KeyCode>>, mut previous: Local<Opti
         "bsp-visual" => KeyCode::F2,
         "bsp-ray" => KeyCode::KeyP,
         "bsp-walker" => KeyCode::KeyK,
+        "bsp-surface" => KeyCode::KeyU,
         "bsp-preview" => KeyCode::F11,
         "bsp-stream" => KeyCode::F12,
         "gpu" => KeyCode::KeyG,
