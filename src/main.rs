@@ -9,6 +9,7 @@ use bevy::{
     prelude::*,
 };
 mod benchmark;
+mod bsp_viewport;
 mod editor;
 mod gpu_terrain;
 mod residency;
@@ -137,6 +138,7 @@ fn main() {
                     ..default()
                 }),
             FreeCameraPlugin,
+            bsp_viewport::BspViewportPlugin,
             MaterialPlugin::<TerrainMaterial>::default(),
             MaterialPlugin::<gpu_terrain::HeightMaterial>::default(),
         ))
@@ -548,7 +550,7 @@ fn hud(
             Visibility::Hidden
         };
         **text = format!(
-            "M1.3 patches | F10 streaming | L adaptive LOD | G GPU height | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nResident patches: {}/{} | streaming: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
+            "M1.3 patches | F11 BSP preview | F10 streaming | L adaptive LOD | G GPU height | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nResident patches: {}/{} | streaming: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
             if state.ordered {
                 "ordered (hypothesis)"
             } else {

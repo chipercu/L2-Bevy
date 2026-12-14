@@ -851,3 +851,6 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 
 ### Diagnostic drag modes
 - [ ] T/E/S select move/rotate/scale. Shift+axis drag commits one edit on release; move shows live translated bounds only, not rebuilt geometry. Rotation uses world UE axis and scale uses source axis (not equivalent for rotated brushes). Rotation/scale use linear drag distance, not rings or handles. Escape cancels. Compile/runtime pending.
+
+### Main terrain viewport BSP layer
+- [ ] F11 opt-in BSM1 asset layer at assets/world/bsp/preview.bsm1; async AssetServer loading, strict decoder, revision-aware ECS apply and explicit cleanup on disable. Missing asset reports error without altering terrain. Asset must already be in REFERENCE_ORIGIN local coordinates; no automatic transform or publication. No fixture shipped, compile/runtime pending. Browser Worker bridge and main inspector controls remain open.
