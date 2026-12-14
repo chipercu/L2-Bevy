@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Точность вершин BSP в WebGPU</title>
+<style>
+  body { max-width: 54rem; margin: 3rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui }
+  pre { background: #edf2f6; padding: 1rem; overflow: auto }
+</style>
+<h1>Точность вершин BSP в WebGPU</h1>
+<p>Выберите diagnostic-collision.bci1 из visual-preview. Файл обрабатывается в браузере.</p>
+<p>Вершинный шейдер вычитает позицию камеры. После чтения с GPU браузер сравнивает
+пару f32 (pair) и старшую компоненту (single) с исходной сеткой в f64.
+Проверка не оценивает растеризацию треугольников и замкнутость BSP.</p>
+<label>Сетка BSPIDX01 <input type="file" accept=".bci1" disabled></label>
+<pre role="status">Для запуска откройте страницу через localhost с поддержкой WebGPU.</pre>
+<script type="module">
+  import {probe} from './bsp-webgpu-precision.mjs';
+  const input = document.querySelector('input');
+  const output = document.querySelector('pre');
+  input.disabled = false;
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (!file) return;
+    input.disabled = true;
+    output.textContent = 'Идёт проверка…';
+    try {
+      if (file.size > 36000016) throw Error('Сетка превышает лимит диагностики');
+      output.textContent = JSON.stringify(await probe(await file.arrayBuffer()), null, 2);
+    } catch (error) {
+      output.textContent = String(error);
+    } finally {
+      input.value = '';
+      input.disabled = false;
+    }
+  };
+</script>
+</html>
