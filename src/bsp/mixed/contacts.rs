@@ -299,6 +299,38 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   }
   eprintln!("V89 spatial frame trial: cell {size}, defects {bad}, cross-cell triangles {cross_cell}, max local error {error:e}; independent triangle frames, seams unverified");
  }
+ // V90–V93: adaptive triangle frames, retaining canonical vertex IDs.
+ let mut local_positions=Vec::<[f32;3]>::new();
+ let mut local_origins=Vec::<[f64;3]>::new();
+ let mut shared=BTreeMap::<usize,[f64;3]>::new();
+ let mut seam=0.0_f64;
+ let mut error=0.0_f64;
+ let mut defects=0usize;
+ let mut incidence=BTreeMap::<(usize,usize),usize>::new();
+ for &tri in &triangles{
+  let points=tri.map(|id|vertices[id]);
+  let origin=choose_origin(&[points],points[0],&points[1..]);
+  let q=points.map(|v|std::array::from_fn::<_,3,_>(|k|(v[k]-origin[k]) as f32));
+  let a=local_normal64(points);
+  let b=local_normal64(q.map(|v|v.map(|x|x as f64)));
+  let dot=a.iter().zip(b).map(|(x,y)|x*y).sum::<f64>();
+  if !dot.is_finite()||dot<=0.{defects+=1;}
+  local_origins.push(origin);
+  local_positions.extend(q);
+  for j in 0..3{
+   let v=std::array::from_fn::<_,3,_>(|k|origin[k]+q[j][k] as f64);
+   let dist=|a:[f64;3],b:[f64;3]|(a[0]-b[0]).hypot(a[1]-b[1]).hypot(a[2]-b[2]);
+   error=error.max(dist(v,points[j]));
+   let first=shared.entry(tri[j]).or_insert(v);
+   seam=seam.max(dist(v,*first));
+   *incidence.entry((tri[j],tri[(j+1)%3])).or_default()+=1;
+  }
+ }
+ let edge_errors=incidence.iter().filter(|&(&(a,b),&n)|n!=1||incidence.get(&(b,a))!=Some(&1)).count();
+ eprintln!("V90 adaptive triangle frames: defects {defects}, local reconstruction error {error:e}");
+ eprintln!("V91 shared corner reference gap {seam:e}; CPU reconstruction only");
+ eprintln!("V92 canonical incidence defects {edge_errors}");
+ eprintln!("V93 local diagnostic buffers: origins {}, positions {}, canonical triangles {}; publication disabled",local_origins.len(),local_positions.len(),triangles.len());
  eprintln!("V87 camera-relative f32 emulation: defects {camera_bad}, max error {camera_error:e}; three synthetic origins, GPU unverified");
  eprintln!("V79 high-low attribute batches: {}, triangles {}, V80 CPU decoded error {gpu_error:e}, collapsed or flipped {gpu_bad}; shader unverified",gpu.len(),gpu.values().map(|g|g.4.len()/3).sum::<usize>());
  // V49/V50: deterministic diagnostic binary round trip, independent of renderer.
