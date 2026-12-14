@@ -245,6 +245,7 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  eprintln!("rebuilt repeated direction: {:?} -> {:?}, owners {:?}, reverse owners {:?}",a.map(f64::from_bits),b.map(f64::from_bits),v,edges.get(&(b,a)));
  }
  eprintln!("rebuilt repeated classes: same face {same_face}, same brush {same_brush}, cross brush {cross_brush}");
+ for ns in adjacency.values_mut(){ns.sort_unstable();ns.dedup();}
  let mut visited=std::collections::BTreeSet::new();
  let mut components=Vec::new();
  for &start in adjacency.keys(){
@@ -367,6 +368,8 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,mut budget:usize)->Result<Vec<Polyg
  use std::collections::BTreeSet;
  let mut out=ps.to_vec();
  let mut score=residual_score(&out);
+ // Lock accepted endpoints across tolerance stages to bound cumulative displacement.
+ let mut locked=BTreeSet::new();
  for tolerance in [1e-7,1e-6,1e-5]{
  let m=residual_edges(&out);
  let bad:Vec<_>=m.iter().filter(|&(&(a,b),&n)|n!=1||m.get(&(b,a)).copied()!=Some(1)).map(|(&e,_)|e).collect();
@@ -376,6 +379,7 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,mut budget:usize)->Result<Vec<Polyg
  let mut proposals=Vec::new();
  for (i,&a) in vertices.iter().enumerate(){for &b in &vertices[i+1..]{
  if budget==0{return Ok(out);}budget-=1;
+ if locked.contains(&a)||locked.contains(&b){continue;}
  let gap=vertex_distance(a,b);
  if gap>0.&&gap<=tolerance{proposals.push((gap,a,b));}
  }}
@@ -388,7 +392,7 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,mut budget:usize)->Result<Vec<Polyg
  for (from,to) in [(a,b),(b,a)]{
  if let Some(q)=residual_snap(&out,from,to,epsilon){
  let next=residual_score(&q);
- if next<score{out=q;score=next;used.insert(a);used.insert(b);break;}
+ if next<score{out=q;score=next;used.insert(a);used.insert(b);locked.insert(a);locked.insert(b);break;}
  }
  }
  if score==0{return Ok(out);}
