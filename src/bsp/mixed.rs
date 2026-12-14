@@ -1,5 +1,6 @@
 //! Explicit experimental separation of solid CSG and independent surfaces.
 mod seams;
+mod representatives;
 pub(crate) mod contacts;
 use super::{brush::{Brush,ResolvedBrush},edit::RebuiltMeshes,mesh::render_buffers,polygon::Polygon};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -176,6 +177,7 @@ pub(super) fn compile_in_frame(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilo
  Ok(q)=>{
  eprintln!("V11 residual score {} -> {}",residual_score(&repaired),residual_score(&q));
  repaired=q;
+ representatives::refine(&solid,&mut repaired,epsilon,repair_budget/10)?;
  let q=closed_duplicate_resolution(&repaired,epsilon,repair_budget/10);
  eprintln!("V11 cross-brush duplicate resolution: removed {}",repaired.len()-q.len());
  repaired=q;
