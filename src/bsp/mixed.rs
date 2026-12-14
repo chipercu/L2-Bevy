@@ -140,6 +140,34 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  if bad<=32{eprintln!("rebuilt edge {:?} -> {:?}: forward {}, reverse {}, owners {:?}",a.map(f64::from_bits),b.map(f64::from_bits),v.len(),reverse,&v[..v.len().min(8)]);}
  }
  eprintln!("rebuilt polygon reasons before subdivision {:?}, after subdivision {:?}",before,reasons);
+ // Diagnose connected components of unmatched directed edges without changing geometry.
+ let mut adjacency=BTreeMap::<[u64;3],Vec<[u64;3]>>::new();
+ for (&(a,b),v) in &edges{
+ if v.len()!=1||edges.get(&(b,a)).map_or(0,Vec::len)!=1{
+ adjacency.entry(a).or_default().push(b);
+ adjacency.entry(b).or_default().push(a);
+ }
+ }
+ let mut visited=std::collections::BTreeSet::new();
+ let mut components=Vec::new();
+ for &start in adjacency.keys(){
+ if !visited.insert(start){continue;}
+ let mut stack=vec![start];let mut vertices=0usize;let mut branches=0usize;
+ let mut lo=[f64::INFINITY;3];let mut hi=[f64::NEG_INFINITY;3];
+ while let Some(v)=stack.pop(){
+ vertices+=1;
+ let ns=&adjacency[&v];
+ if ns.len()!=2{branches+=1;}
+ for k in 0..3{let x=f64::from_bits(v[k]);lo[k]=lo[k].min(x);hi[k]=hi[k].max(x);}
+ for &n in ns{if visited.insert(n){stack.push(n);}}
+ }
+ components.push((vertices,branches,lo,hi));
+ }
+ components.sort_by_key(|c|std::cmp::Reverse(c.0));
+ eprintln!("rebuilt defect components: {}",components.len());
+ for (i,c) in components.iter().take(32).enumerate(){
+ eprintln!("rebuilt defect component {i}: vertices {}, non-degree-two {}, bounds {:?} .. {:?}",c.0,c.1,c.2,c.3);
+ }
  let mut owners:Vec<_>=owners.into_iter().collect();owners.sort_by_key(|&(id,n)|(std::cmp::Reverse(n),id));
  eprintln!("rebuilt boundary: polygons {}, invalid {}, bad directions {}, missing reverse {}, repeated {}, top owners {:?}",repaired.len(),invalid,bad,missing,repeated,&owners[..owners.len().min(24)]);
  }
