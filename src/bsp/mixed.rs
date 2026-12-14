@@ -152,6 +152,12 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  Err(reason)=>eprintln!("spatial second subdivision: rejected {reason}"),
  }
  }
+ if experimental&&!cfg!(target_arch="wasm32")&&!super::csg::validate_closed_edges(&repaired,epsilon){
+ match residual_repair(&repaired,epsilon,repair_budget/2){
+ Ok(q)=>{eprintln!("V10 residual score {} -> {}",residual_score(&repaired),residual_score(&q));repaired=q;}
+ Err(e)=>eprintln!("V10 residual repair rejected: {e}"),
+ }
+ }
  if !super::csg::validate_closed_edges(&repaired,epsilon){
  if experimental{
  eprintln!("rebuilt diagnostic candidate tolerance {:?}; not accepted",best_trial_tolerance);
@@ -325,4 +331,98 @@ fn identical_fragment_dedup_preserves_orientation_and_provenance(){
  let mut c=a.clone();c.vertices.reverse();
  let mut d=a.clone();d.surface.brush_ref=2;
  assert_eq!(deduplicate_identical(&[a.clone(),b,c.clone(),d.clone()]),vec![a,c,d]);
+}
+
+type VertexKey=[u64;3];
+fn vertex_key(v:[f64;3])->VertexKey{v.map(|x|if x==0.{0}else{x.to_bits()})}
+fn residual_edges(ps:&[Polygon])->std::collections::BTreeMap<(VertexKey,VertexKey),usize>{
+ let mut m=std::collections::BTreeMap::new();
+ for p in ps{for i in 0..p.vertices.len(){*m.entry((vertex_key(p.vertices[i]),vertex_key(p.vertices[(i+1)%p.vertices.len()]))).or_insert(0)+=1;}}
+ m
+}
+fn residual_score(ps:&[Polygon])->usize{
+ let m=residual_edges(ps);
+ m.iter().map(|(&(a,b),&n)|n.abs_diff(m.get(&(b,a)).copied().unwrap_or(0))+n.saturating_sub(1)).sum()
+}
+fn vertex_distance(a:VertexKey,b:VertexKey)->f64{
+ let d:[f64;3]=std::array::from_fn(|i|f64::from_bits(a[i])-f64::from_bits(b[i]));
+ d[0].hypot(d[1]).hypot(d[2])
+}
+// Transactional global replacement of one exact vertex key, including every incident face.
+// Collapse only consecutive identical vertices; never delete a face or change its attributes.
+fn residual_snap(ps:&[Polygon],from:VertexKey,to:VertexKey,epsilon:f64)->Option<Vec<Polygon>>{
+ let mut out=ps.to_vec();
+ for p in &mut out{
+ if !p.vertices.iter().any(|&v|vertex_key(v)==from){continue;}
+ for v in &mut p.vertices{if vertex_key(*v)==from{*v=to.map(f64::from_bits);}}
+ p.vertices.dedup_by(|a,b|vertex_key(*a)==vertex_key(*b));
+ if p.vertices.len()>1&&vertex_key(p.vertices[0])==vertex_key(*p.vertices.last().unwrap()){p.vertices.pop();}
+ if !p.validate_boundary(epsilon,true){return None;}
+ }
+ Some(out)
+}
+// Native diagnostic only. Candidate proposals are restricted to residual endpoints.
+// Strict score descent and full incident-face validation prevent arbitrary face deletion.
+fn residual_repair(ps:&[Polygon],epsilon:f64,mut budget:usize)->Result<Vec<Polygon>, &'static str>{
+ use std::collections::BTreeSet;
+ let mut out=ps.to_vec();
+ let mut score=residual_score(&out);
+ for tolerance in [1e-7,1e-6,1e-5]{
+ let m=residual_edges(&out);
+ let bad:Vec<_>=m.iter().filter(|&(&(a,b),&n)|n!=1||m.get(&(b,a)).copied()!=Some(1)).map(|(&e,_)|e).collect();
+ let vertices:BTreeSet<_>=bad.iter().flat_map(|&(a,b)|[a,b]).collect();
+ if vertices.len()>2048{return Ok(out);}
+ let vertices:Vec<_>=vertices.into_iter().collect();
+ let mut proposals=Vec::new();
+ for (i,&a) in vertices.iter().enumerate(){for &b in &vertices[i+1..]{
+ if budget==0{return Ok(out);}budget-=1;
+ let gap=vertex_distance(a,b);
+ if gap>0.&&gap<=tolerance{proposals.push((gap,a,b));}
+ }}
+ proposals.sort_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+ let mut used=BTreeSet::new();
+ for (_,a,b) in proposals{
+ if used.contains(&a)||used.contains(&b){continue;}
+ let cost=out.iter().map(|p|p.vertices.len()).sum::<usize>().saturating_mul(8);
+ if budget<cost{break;}budget-=cost;
+ for (from,to) in [(a,b),(b,a)]{
+ if let Some(q)=residual_snap(&out,from,to,epsilon){
+ let next=residual_score(&q);
+ if next<score{out=q;score=next;used.insert(a);used.insert(b);break;}
+ }
+ }
+ if score==0{return Ok(out);}
+ }
+ eprintln!("V10 residual snap tolerance {tolerance:e}: score {score}");
+ // Exact/near collinear boundary reconciliation retains original surface attributes.
+ let allowance=budget.min(5_000_000);
+ if allowance>0{
+ budget-=allowance;
+ if let Ok(q)=super::repair::subdivide_edges_near(&out,allowance,epsilon){
+ let next=residual_score(&q);
+ if next<score&&q.iter().all(|p|p.validate_boundary(epsilon,true)){out=q;score=next;}
+ }
+ }
+ if score==0{break;}
+ }
+ Ok(out)
+}
+#[cfg(test)]
+#[test]
+fn residual_snap_preserves_surface_and_rejects_face_loss(){
+ use super::polygon::Surface;
+ let p=Polygon{vertices:vec![[0.,0.,0.],[1e-6,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:Surface{brush_ref:7,polygon_index:2,material_ref:-62,flags:8,base:[1.,2.,0.],normal:[0.,0.,1.],texture_u:[0.5,0.,0.],texture_v:[0.,0.25,0.]}};
+ let q=residual_snap(&[p.clone()],vertex_key([1e-6,0.,0.]),vertex_key([0.,0.,0.]),1e-8).unwrap();
+ assert_eq!(q[0].vertices.len(),3);
+ assert_eq!(q[0].surface,p.surface);
+ for &v in &q[0].vertices{assert_eq!(super::material::source_uv(&q[0].surface,v),super::material::source_uv(&p.surface,v));}
+ assert!(residual_snap(&q,vertex_key([2.,0.,0.]),vertex_key([0.,0.,0.]),1e-8).is_none());
+ assert_eq!(p.vertices.len(),4);
+}
+#[cfg(test)]
+#[test]
+fn residual_repair_zero_budget_is_nonmutating(){
+ use super::polygon::Surface;
+ let p=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}};
+ assert_eq!(residual_repair(&[p.clone()],1e-8,0).unwrap(),vec![p]);
 }
