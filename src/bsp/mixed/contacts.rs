@@ -37,6 +37,8 @@ pub(super) fn audit(ps:&[Polygon],epsilon:f64,budget:usize)->Result<usize,&'stat
  // The successor around a corner crosses its outgoing edge, then advances
  // to the corresponding corner of the opposite face. Every orbit is a sheet vertex.
  let mut visited=BTreeSet::new();
+ let mut corner_ids=BTreeMap::<Half,usize>::new();
+ let mut next_id=0usize;
  let mut two_corner_fans=0usize;
  let mut fans=BTreeMap::<VertexKey,usize>::new();
  for &root in twins.keys(){
@@ -46,6 +48,7 @@ pub(super) fn audit(ps:&[Polygon],epsilon:f64,budget:usize)->Result<usize,&'stat
   loop{
    if !visited.insert(h){if h!=root{return Err("invalid corner orbit");}break;}
    if vertex_key(ps[h.0].vertices[h.1])!=key{return Err("corner coordinate mismatch");}
+   corner_ids.insert(h,next_id);
    size+=1;
    let k=*twins.get(&h).ok_or("missing twin")?;
    h=(k.0,(k.1+1)%ps[k.0].vertices.len());
@@ -67,9 +70,21 @@ pub(super) fn audit(ps:&[Polygon],epsilon:f64,budget:usize)->Result<usize,&'stat
    two_corner_fans+=1;
   }
   *fans.entry(key).or_default()+=1;
+  next_id+=1;
  }
  eprintln!("V36 straight two-corner fans: {two_corner_fans}");
  let split=fans.values().filter(|&&n|n>1).count();
+ // Validate the indexed topology independently of coordinate equality.
+ let mut indexed=BTreeMap::<(usize,usize),usize>::new();
+ for (&h,&a) in &corner_ids{
+  let b=corner_ids[&(h.0,(h.1+1)%ps[h.0].vertices.len())];
+  if a==b{return Err("collapsed indexed edge");}
+  *indexed.entry((a,b)).or_default()+=1;
+ }
+ for (&(a,b),&n) in &indexed{
+  if n!=1||indexed.get(&(b,a))!=Some(&1){return Err("nonmanifold indexed edge");}
+ }
+ eprintln!("V37 indexed topology: vertices {next_id}, directed edges {}",indexed.len());
  let volume=super::super::repair::signed_volume(ps)?;
  if !volume.is_finite()||volume<=0.{return Err("invalid contact volume");}
  // Exercise the existing triangulation and attribute conversion without exporting.
