@@ -234,6 +234,7 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
      if state.surface.is_none() {
          state.surface=Some(server.load("world/bsp/visual-preview/surface-triangles.bscsv"));
          info!("Loading diagnostic surface groups; press U again when loaded");
+         super::editor::publish("bsp-ray","Loading surface groups; press U again when loaded");
      } else if let Some(csv)=state.surface.as_ref().and_then(|h|surfaces.get(h)) {
          const GROUPS:[u32;5]=[0x08000109,0x00000108,0x04000109,0x00088028,0x00400008];
          let next=(state.group+1)%6;
@@ -252,6 +253,10 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
                  info!("{label}");super::editor::publish("bsp-ray",&label);}
              Err(e)=>warn!("Surface group unchanged: {e}"),
          }
+     } else if let Some(LoadState::Failed(e))=state.surface.as_ref().and_then(|h|server.get_load_state(h.id())) {
+         warn!("Diagnostic surface asset failed: {e}");
+         super::editor::publish("bsp-ray",&format!("Surface asset error: {e}"));
+         state.surface=None;
      } else {warn!("Diagnostic surface asset not ready");}
  }
  let Ok(camera)=cameras.single()else{if keys.just_pressed(KeyCode::KeyK){warn!("Diagnostic walker requires exactly one Camera3d");}return;};
