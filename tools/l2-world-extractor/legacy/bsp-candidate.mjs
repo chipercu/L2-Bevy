@@ -1,11 +1,11 @@
 import {readFileSync,writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {pathToFileURL} from "node:url";
-import {encodeGeometry} from "./bsp-binary.mjs";
+import {geometryMatches} from "./bsp-binary.mjs";
 export function candidateReview(report,geometry,audit,policy,origin=[-81920,147456,0]){
  if(!Array.isArray(origin)||origin.length!==3||!origin.every(Number.isFinite))throw Error('invalid regional origin');
  if(!report.complete||!audit.complete||report.sourceSha256!==audit.sourceSha256||!/^[a-f0-9]{64}$/.test(report.sourceSha256)||audit.version!==123||audit.license!==37)throw Error("incomplete or mismatched source");
- if(!encodeGeometry(report).equals(geometry))throw Error("geometry mismatch");
+ if(!geometryMatches(report,geometry))throw Error("geometry mismatch");
  if(policy?.rotation!=="assume-zero"||policy?.pivot!=="location-minus-prepivot"||policy?.order!=="level-array"||!policy.operations)throw Error("explicit experimental policy required");
  if(audit.brushes.length!==report.brushes.length)throw Error("brush count mismatch");
  const vec=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
