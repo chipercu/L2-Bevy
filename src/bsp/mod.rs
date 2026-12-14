@@ -26,3 +26,5 @@ pub mod mesh_wire;
 pub mod spatial;
 
 pub mod chunk_index;
+
+pub mod compile;

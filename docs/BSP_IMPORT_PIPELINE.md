@@ -1,0 +1,8 @@
+# BSP original-world pipeline (experimental)
+1. Export editable JSON and BSP1 using legacy/bsp-export.mjs and bsp-bundle.mjs. Preserve UNR.
+2. Review exact BSP1 SHA-256, source brush order and explicit affine for every brush. Review JSON: geometrySha256, origin (three UE coordinates), brushes (ordered array of ref, operation union/subtract/intersect, affine: nine row-major matrix values then three UE translation values). Terrain reference origin for current viewer: [-81920,147456,0]. Do not assume identity or raw CsgOper mapping.
+3. node tools/l2-world-extractor/legacy/bsp-resolve.mjs editable.json geometry.bsp1 review.json new-review-directory
+4. cargo run --example bsp_compile -- geometry.bsp1 new-review-directory/reviewed.bse1 new-review-directory/operations.bin new.bsm1
+5. cargo run --example bsp_partition -- new.bsm1 new-chunks 128
+6. Compare against original geometry before publishing. Material references and source UV remain intact; actual texture mapping and PBR are not implemented.
+The compiler shares the WASM worker core. Direct Rust CLI does not independently verify SHA-256: use the resolver and keep its inputs together. No automatic legacy transform inference, no confirmed original CSG order, no real-map acceptance. Output directories must be new; partial output possible on IO failure.
