@@ -80,7 +80,14 @@ pub fn boolean_with_budget(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f6
  let (v,t)=super::triangulation::boundary_fan(&p,epsilon).ok_or("output fan failed")?;
  for ids in t{
  let q=Polygon{vertices:ids.map(|i|v[i as usize]).to_vec(),surface:p.surface.clone()};
- if !q.validate_convex(epsilon){return Err("invalid output triangle");}
+ if !q.validate_convex(epsilon){
+ if negligible_triangle(&q,epsilon){
+ eprintln!("CSG discarded numerical fan sliver brush {} polygon {}",q.surface.brush_ref,q.surface.polygon_index);
+ continue;
+ }
+ eprintln!("CSG invalid fan triangle brush {} polygon {}: {:?}; triangle {:?}; parent {:?}; normal {:?}",q.surface.brush_ref,q.surface.polygon_index,q.boundary_error(epsilon,false),q.vertices,p.vertices,q.surface.normal);
+ return Err("invalid output triangle");
+ }
  strict.push(q);
  }
  }
