@@ -492,3 +492,26 @@ fn collision_wire_roundtrip() {
     assert!(CollisionMesh::decode_collision(&bytes,0).is_err());
     assert!(CollisionMesh::decode_collision(&bytes[..bytes.len()-1],1).is_err());
 }
+
+impl SurfaceCollisionPolicy {
+    /// Bake reviewed surface selection; verify exact geometry before returning bytes.
+    pub fn bake(&self,csv:&str,limit:usize)->Result<Vec<u8>,&'static str>{
+        let mesh=self.build(csv,limit)?;
+        let bytes=mesh.encode_collision()?;
+        let decoded=CollisionMesh::decode_collision(&bytes,limit)?;
+        if mesh.len()!=decoded.len() || mesh.triangles.iter().zip(&decoded.triangles)
+            .any(|(a,b)|a.vertices!=b.vertices || a.material!=b.material){
+            return Err("collision roundtrip mismatch");
+        }
+        Ok(bytes)
+    }
+}
+#[cfg(test)]
+#[test]
+fn bake_reviewed_surface_policy(){
+    let csv="brush_ref,polygon_index,material_ref,flags_hex,ax,ay,az,bx,by,bz,cx,cy,cz\n1,0,7,08000109,0,0,0,0,1,0,0,0,1\n";
+    let empty=SurfaceCollisionPolicy::default().bake(csv,1).unwrap();
+    assert!(CollisionMesh::decode_collision(&empty,1).unwrap().is_empty());
+    let bytes=SurfaceCollisionPolicy::parse("block 08000109").unwrap().bake(csv,1).unwrap();
+    assert_eq!(CollisionMesh::decode_collision(&bytes,1).unwrap().len(),1);
+}
