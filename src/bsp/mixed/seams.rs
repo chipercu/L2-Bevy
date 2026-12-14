@@ -40,10 +40,12 @@ pub(super) fn conform_straight_chains(ps: &[Polygon], epsilon: f64, mut budget: 
                 vertex_key(out[i].vertices[(j+1)%out[i].vertices.len()]) == b)
         }) else { continue; };
         let surface = &out[owner].surface;
-        let same_surface = ring.iter().all(|key| incidence[key].iter().all(|&i| out[i].surface == *surface));
+        let same_surface = ring[2..].iter().all(|key| incidence[key].iter().all(|&i| out[i].surface.brush_ref == surface.brush_ref && out[i].surface.polygon_index == surface.polygon_index));
         let candidate = straight_cuts(a,b,&ring[2..],epsilon).or_else(|| {
             if same_surface && ring.len() == 3 {
-                straight_cuts_bounded(a,b,&ring[2..],epsilon,true)
+                let trial = straight_cuts_bounded(a,b,&ring[2..],epsilon,true);
+                eprintln!("V31 same-source triangular seam trial: brush {}, face {}, projected {}", surface.brush_ref, surface.polygon_index, trial.is_some());
+                trial
             } else { None }
         });
         let Some(cuts) = candidate else {
@@ -83,7 +85,9 @@ pub(super) fn conform_straight_chains(ps: &[Polygon], epsilon: f64, mut budget: 
             }
             changes.push((i,q));
         }
-        if apply_local_residual(&mut out,&mut edges,changes,epsilon) {
+        let accepted = apply_local_residual(&mut out,&mut edges,changes,epsilon);
+        if same_surface && ring.len() == 3 { eprintln!("V31 triangular seam validation: {accepted}"); }
+        if accepted {
             for &(from,to) in &cuts { if from != to { incidence.insert(to,incidence[&from].clone()); } }
             repaired += 1;
         }
@@ -122,6 +126,12 @@ fn straight_cuts_bounded(a: VertexKey,b: VertexKey,reverse: &[VertexKey],epsilon
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bounded_projection_respects_epsilon() {
+        let a=vertex_key([0.,0.,0.]); let b=vertex_key([2.,0.,0.]);
+        assert!(straight_cuts_bounded(a,b,&[vertex_key([1.,8.74e-9,0.])],1e-8,true).is_some());
+        assert!(straight_cuts_bounded(a,b,&[vertex_key([1.,1.01e-8,0.])],1e-8,true).is_none());
+    }
     #[test]
     fn projection_rejects_real_gap() {
         let a=vertex_key([0.,0.,0.]); let b=vertex_key([2.,0.,0.]);
