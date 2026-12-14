@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {decodeMesh, compare} from './bsp-webgpu-precision.mjs';
+import {decodeMesh, compare, checkNormals} from './bsp-webgpu-precision.mjs';
+
+test('GPU normals require a written sample and positive orientation', () => {
+  const mesh = decodeMesh(fixture());
+  const sample = (z, tag = 1) => checkNormals(mesh, Float32Array.of(0, 0, z, tag));
+  assert.throws(() => sample(1, 0), /Invalid GPU normal/);
+  assert.throws(() => sample(NaN), /Invalid GPU normal/);
+  assert.deepEqual(sample(2), {collapsed: 0, reversed: 0, minCosine: 1});
+  assert.deepEqual(sample(-2), {collapsed: 0, reversed: 1, minCosine: -1});
+  assert.deepEqual(sample(0), {collapsed: 1, reversed: 0, minCosine: null});
+});
 
 function fixture() {
   const bytes = new ArrayBuffer(100);
