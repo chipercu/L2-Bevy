@@ -368,6 +368,8 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   let mut links=BTreeMap::<usize,BTreeMap<usize,usize>>::new();
   let mut link_duplicates=0usize;
   let mut trial_bad=0usize;
+  let mut bad_faces=0usize;
+  let mut boundary_only_bad=0usize;
   let mut trial_count=0usize;
   let mut trial_buffers=BTreeMap::<i32,super::super::mesh::RenderBuffers>::new();
   let mut attribute_errors=0usize;
@@ -400,6 +402,20 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
     }
    }
    if chosen!=center{adaptive+=1;}
+   if best>0{
+    bad_faces+=1;
+    let mut best_anchor=usize::MAX;
+    for anchor in 0..points.len(){
+     let mut bad=0usize;
+     for j in 1..points.len()-1{
+      let n=local_normal64([points[anchor],points[(anchor+j)%points.len()],points[(anchor+j+1)%points.len()]]);
+      let d=n.iter().zip(reference).map(|(a,b)|a*b).sum::<f64>();
+      if !d.is_finite()||d<=0.{bad+=1;}
+     }
+     best_anchor=best_anchor.min(bad);
+    }
+    if best_anchor!=0{boundary_only_bad+=1;}
+   }
    let g=trial_buffers.entry(p.surface.material_ref).or_default();
    let base=u32::try_from(g.positions.len()).map_err(|_|"derived index overflow")?;
    let count=u32::try_from(points.len()+1).map_err(|_|"derived index overflow")?;
@@ -454,6 +470,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   eprintln!("V74 direct buffers: batches {}, triangles {buffer_triangles}, attribute errors {attribute_errors}, topology and orientation valid {}, publication disabled",trial_buffers.len(),trial_bad==0&&trial_open==0&&bad_links==0&&link_duplicates==0&&attribute_errors==0&&buffer_triangles==trial_count);
   eprintln!("V72 derived vertex links: invalid {bad_links}, duplicate arcs {link_duplicates}");
   eprintln!("V71 adaptive fan centers: {adaptive}; V73 retained corner displacement {max_displacement:e}");
+  eprintln!("V76 failed fan faces {bad_faces}, also rejected by every boundary anchor {boundary_only_bad}");
   eprintln!("V70 direct rounded fan trial: triangles {trial_count}, collapsed or flipped {trial_bad}, edge defects {trial_open}");
   eprintln!("V56 derived polygon validation: rejected {rejected}");
   eprintln!("V69 displacement-scaled validation trial: recovered {relaxed_valid} of {rejected}; diagnostic only");
