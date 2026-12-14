@@ -378,6 +378,32 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   if origin!=tri[0]{anchor_changes+=1;}
   anchor_ids.push(u32::try_from(origin).map_err(|_|"anchor index overflow")?);
  }
+ // V102–103: compare reconstructed shared edges and translated frames.
+ let mut edge_refs=BTreeMap::<(usize,usize),[f64;3]>::new();
+ let mut edge_gap=0.0_f64;
+ let mut translated_bad=0usize;
+ for (&tri,&anchor) in triangles.iter().zip(&anchor_ids){
+  let (oh,ol)=split[anchor as usize];
+  let q=tri.map(|id|std::array::from_fn::<_,3,_>(|k|{
+   let (h,l)=split[id];((h[k]-oh[k])+(l[k]-ol[k])) as f64
+  }));
+  for j in 0..3{
+   let k=(j+1)%3;
+   let (a,b)=if tri[j]<tri[k]{(j,k)}else{(k,j)};
+   let v=std::array::from_fn::<_,3,_>(|d|q[b][d]-q[a][d]);
+   let first=edge_refs.entry((tri[a],tri[b])).or_insert(v);
+   edge_gap=edge_gap.max((v[0]-first[0]).hypot(v[1]-first[1]).hypot(v[2]-first[2]));
+  }
+  let reference=local_normal64(tri.map(|id|vertices[id]));
+  for offset in [[0.125_f32,0.,0.],[1.,1.,1.],[32.,32.,32.]]{
+   let shifted=q.map(|v|std::array::from_fn::<_,3,_>(|k|(v[k] as f32+offset[k]) as f64));
+   let n=local_normal64(shifted);
+   let dot=n.iter().zip(reference).map(|(a,b)|a*b).sum::<f64>();
+   if !dot.is_finite()||dot<=0.{translated_bad+=1;}
+  }
+ }
+ eprintln!("V102 shared edge vector discrepancy {edge_gap:e}, edges {}",edge_refs.len());
+ eprintln!("V103 translated f32 frames: defects {translated_bad}; three synthetic offsets, not GPU execution");
  eprintln!("V101 shared adaptive f32 anchors: failures {anchor_failures}, changed {anchor_changes}, anchor bytes {}; CPU emulation only",anchor_ids.len()*4);
  eprintln!("V96 shared encoding: vertices {}, indices {}, one encoding per canonical ID",split.len(),shared_indices.len());
  eprintln!("V97 shared local difference reference: defects {shared_bad}, max error {shared_error:e}");
