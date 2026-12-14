@@ -450,3 +450,45 @@ fn tangent_floor_sweep_preserves_speed() {
      assert!(SurfaceCollisionPolicy::parse("block 08000109\nblock 08000109").is_err());
      assert!(SurfaceCollisionPolicy::parse("block all").is_err());
  }
+
+impl CollisionMesh {
+    /// Versioned derived triangle stream; supports open surfaces, not solid occupancy.
+    pub fn encode_collision(&self) -> Result<Vec<u8>, &'static str> {
+        let count=u32::try_from(self.len()).map_err(|_|"collision count overflow")?;
+        let mut bytes=b"BSPCOL01".to_vec();
+        bytes.extend(count.to_le_bytes());
+        for t in &self.triangles {
+            bytes.extend(t.material.to_le_bytes());
+            for v in t.vertices.iter().flatten(){bytes.extend(v.to_le_bytes());}
+        }
+        Ok(bytes)
+    }
+    pub fn decode_collision(bytes:&[u8],limit:usize)->Result<Self,&'static str>{
+        if bytes.len()<12 || &bytes[..8]!=b"BSPCOL01"{return Err("invalid collision header");}
+        let count=u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        if count>limit.min(1_000_000){return Err("collision triangle limit");}
+        if bytes.len()!=12+count*76{return Err("invalid collision length");}
+        let mut triangles=Vec::with_capacity(count);
+        for row in bytes[12..].chunks_exact(76){
+            let material=i32::from_le_bytes(row[..4].try_into().unwrap());
+            let mut vertices=[[0.;3];3];
+            for (v,b) in vertices.iter_mut().flatten().zip(row[4..].chunks_exact(8)){
+                *v=f64::from_le_bytes(b.try_into().unwrap());
+            }
+            triangles.push(Triangle{vertices,material});
+        }
+        Self::from_open_triangles(triangles,limit)
+    }
+}
+#[cfg(test)]
+#[test]
+fn collision_wire_roundtrip() {
+    let t=Triangle{vertices:[[100.,0.,0.],[100.+1e-10,0.,0.],[100.,1.,0.]],material:17};
+    let mesh=CollisionMesh::from_open_triangles(vec![t],1).unwrap();
+    let bytes=mesh.encode_collision().unwrap();
+    let decoded=CollisionMesh::decode_collision(&bytes,1).unwrap();
+    assert_eq!(decoded.triangle(0).unwrap().vertices,t.vertices);
+    assert_eq!(decoded.triangle(0).unwrap().material,17);
+    assert!(CollisionMesh::decode_collision(&bytes,0).is_err());
+    assert!(CollisionMesh::decode_collision(&bytes[..bytes.len()-1],1).is_err());
+}
