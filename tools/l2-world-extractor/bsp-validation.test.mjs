@@ -74,7 +74,7 @@ test('automatic BSP preflight protects original client and rejects unsafe policy
 
 test('reviewed Brush78 cap is automatic only for explicitly selected 17_22 UNR',()=>{
  const cap=defaultReviewedCapFor({auto:true,source:'C:/LineageII/Maps/17_22.unr'});
- assert.match(cap,/17_22-brush78-cap\\.txt$/);
+ assert.match(cap,/17_22-brush78-cap\.txt$/);
  assert.equal(defaultReviewedCapFor({auto:false,source:'C:/LineageII/Maps/17_22.unr'}),null);
  assert.equal(defaultReviewedCapFor({auto:true,source:'C:/LineageII/Maps/17_23.unr'}),null);
  assert.equal(defaultReviewedCapFor({auto:true,source:'C:/LineageII/Maps/17_22.unr',reviewedCap:'custom.txt'}),null);
