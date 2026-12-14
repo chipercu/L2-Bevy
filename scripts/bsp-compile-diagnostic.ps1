@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output,[int[]]$SurfaceRef=@(),[string]$Resume='',[string]$ReviewedCap='',[ValidateRange(1,100000000)][int]$Budget=10000000)
+param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output,[int[]]$SurfaceRef=@(),[string]$Resume='',[string]$ReviewedCap='',[ValidateRange(1,100000000)][int]$Budget=10000000,[switch]$VisualPreview)
 $ErrorActionPreference = 'Stop'
 if ($Budget -ne 10000000 -and !$ReviewedCap) { throw 'Custom budget currently requires ReviewedCap (no checkpoints)' }
 if ($ReviewedCap -and $Resume) { throw 'Reviewed cap cannot use Resume' }
@@ -39,8 +39,10 @@ if ($ReviewedCap) {
     $checkpointArgs = @('--reviewed-cap',$capCopy)
 }
 $oldBudget = $env:L2_BSP_DIAGNOSTIC_BUDGET
+$oldPreview = $env:L2_BSP_PREVIEW_DIRECTORY
 try {
 $env:L2_BSP_DIAGNOSTIC_BUDGET = [string]$Budget
+$env:L2_BSP_PREVIEW_DIRECTORY = if ($VisualPreview) { Join-Path $Output "visual-preview" } else { $null }
 $log = Join-Path $Output 'compile.log'
 $oldErrorAction = $ErrorActionPreference
 try {
@@ -49,4 +51,4 @@ try {
     $compileExit = $LASTEXITCODE
 } finally { $ErrorActionPreference = $oldErrorAction }
 if ($compileExit -ne 0) { throw "Experimental CSG failed (exit $compileExit); see $log" }
-} finally { $env:L2_BSP_DIAGNOSTIC_BUDGET = $oldBudget }
+} finally { $env:L2_BSP_DIAGNOSTIC_BUDGET = $oldBudget; $env:L2_BSP_PREVIEW_DIRECTORY = $oldPreview }
