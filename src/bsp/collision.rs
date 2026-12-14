@@ -582,3 +582,28 @@ fn combined_index_keeps_collision_only_cells(){
     assert_eq!(index.len(),1);
     assert!(f64::from(index.values().next().unwrap()[0][0])<=100.);
 }
+
+/// Prepare a complete diagnostic chunk package in memory before publication.
+/// Empty counterparts are explicit, not missing assets.
+pub fn bake_chunk_package(
+    render:&super::edit::RebuiltMeshes,collision:&CollisionMesh,size:f64,limit:usize,
+)->Result<std::collections::BTreeMap<String,Vec<u8>>,&'static str>{
+    use std::fmt::Write as _;
+    let visual=super::spatial::partition(render,size,limit)?;
+    let physical=collision.partition_collision(size,limit)?;
+    let index=CollisionMesh::combined_chunk_index(&visual,&physical)?;
+    let mut files=std::collections::BTreeMap::new();
+    let mut listing=String::from("BSI1\n");
+    let empty=super::edit::RebuiltMeshes::new();
+    let empty_collision=CollisionMesh::from_open_triangles(Vec::new(),0)?.encode_collision()?;
+    for (id,b) in &index{
+        writeln!(&mut listing,"{} {} {} {} {} {} {} {}",id.0,id.1,b[0][0],b[0][1],b[0][2],b[1][0],b[1][1],b[1][2]).map_err(|_|"index formatting")?;
+        let visual_bytes=super::mesh_wire::encode(visual.get(id).map_or(&empty,|c|&c.meshes))?;
+        let physical_bytes=match physical.get(id){Some(c)=>c.encode_collision()?,None=>empty_collision.clone()};
+        files.insert(format!("{}_{}.bsm1",id.0,id.1),visual_bytes);
+        files.insert(format!("{}_{}.bcol",id.0,id.1),physical_bytes);
+    }
+    if super::chunk_index::decode(listing.as_bytes())?!=index{return Err("index roundtrip mismatch");}
+    files.insert("index.bsi1".to_string(),listing.into_bytes());
+    Ok(files)
+}
