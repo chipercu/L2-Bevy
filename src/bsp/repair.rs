@@ -1,7 +1,11 @@
 use super::polygon::Polygon;
 /// Subdivide edges at existing vertices. Does not move vertices or alter UV basis.
 /// Exact collinearity only; tolerance-based welding is a separate operation.
-pub fn subdivide_edges(polygons:&[Polygon],mut budget:usize)->Result<Vec<Polygon>, &'static str>{
+pub fn subdivide_edges(polygons:&[Polygon],budget:usize)->Result<Vec<Polygon>, &'static str>{
+ subdivide_edges_near(polygons,budget,0.)
+}
+pub fn subdivide_edges_near(polygons:&[Polygon],mut budget:usize,tolerance:f64)->Result<Vec<Polygon>, &'static str>{
+ if !tolerance.is_finite()||!(0. ..=1e-8).contains(&tolerance){return Err("subdivision tolerance limits");}
  let points:Vec<_>=polygons.iter().flat_map(|p|p.vertices.iter().copied()).collect();
  if !points.iter().flatten().all(|x|x.is_finite()){return Err("nonfinite vertex");}
  let mut unique=points;
@@ -27,7 +31,10 @@ pub fn subdivide_edges(polygons:&[Polygon],mut budget:usize)->Result<Vec<Polygon
    let mut cuts=Vec::new();
    for &v in candidates{
     let t=(v[axis]-a[axis])/e[axis];
-    if t>0. && t<1. && (0..3).all(|k|a[k]+t*e[k]==v[k]){cuts.push((t,v));}
+    if t>0. && t<1. {
+ let d:[f64;3]=std::array::from_fn(|k|a[k]+t*e[k]-v[k]);
+ if d[0].hypot(d[1]).hypot(d[2])<=tolerance{cuts.push((t,v));}
+ }
    }
    cuts.sort_by(|a,b|a.0.total_cmp(&b.0));cuts.dedup_by(|a,b|a.1==b.1);
    q.vertices.push(a);
@@ -732,3 +739,19 @@ fn subdivision_skips_near_endpoint_cuts(){
  assert!(weld_spatial(&input,1e-9,1e-8,1).is_err());
  assert!(weld_spatial(&input,3.,1e-8,1000).is_err());
  }
+
+#[cfg(test)]
+#[test]
+fn near_subdivision_preserves_existing_vertex_and_surface(){
+ use super::polygon::Surface;
+ let surface=Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]};
+ let a=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:surface.clone()};
+ let b=Polygon{vertices:vec![[1.,-1e-10,0.],[0.,-1.,0.],[2.,-1.,0.]],surface};
+ let input=vec![a.clone(),b];
+ assert_eq!(subdivide_edges(&input,1000).unwrap()[0],a);
+ let out=subdivide_edges_near(&input,1000,1e-9).unwrap();
+ assert_eq!(out[0].vertices[1],input[1].vertices[0]);
+ assert_eq!(out[0].surface,a.surface);
+ assert!(out[0].validate_boundary(1e-8,true));
+ assert!(subdivide_edges_near(&input,1000,1e-3).is_err());
+}
