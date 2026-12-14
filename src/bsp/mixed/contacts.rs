@@ -163,8 +163,13 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   let u:[f64;3]=std::array::from_fn(|k|pb[k]-pa[k]);
   let v:[f64;3]=std::array::from_fn(|k|pc[k]-pa[k]);
   let exact=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
-  if nlocal.iter().all(|&x|x==0.)||!nlocal.iter().all(|x|x.is_finite()){face_collapsed+=1;}
-  else if nlocal.iter().zip(exact).map(|(a,b)|a*b).sum::<f64>()<=0.{face_flipped+=1;}
+  let bad=nlocal.iter().all(|&x|x==0.)||!nlocal.iter().all(|x|x.is_finite());
+  let flipped=!bad&&nlocal.iter().zip(exact).map(|(a,b)|a*b).sum::<f64>()<=0.;
+  if bad{face_collapsed+=1;}
+  if flipped{face_flipped+=1;}
+  if bad||flipped{
+   eprintln!("V44 precision defect: owner {:?}, triangle {:?}, points {:?}, origin {:?}, exact normal {:?}, local normal {:?}",owners[i],tri,points,face_origins[i],exact,nlocal);
+  }
   let [a,b,c]=tri.map(|i|vertices[i].map(|x|x as f32 as f64));
   let u:[f64;3]=std::array::from_fn(|i|b[i]-a[i]);
   let v:[f64;3]=std::array::from_fn(|i|c[i]-a[i]);
