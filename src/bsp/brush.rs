@@ -43,7 +43,11 @@ pub fn rebuild(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:usize)-
  }
  let p=b.brush.transformed(b.transform,epsilon)?;
  if !super::csg::validate_closed_edges(&p,epsilon){return Err("open brush boundary");}
- solid=super::csg::boolean_with_budget(solid,p,b.operation,epsilon,&mut stage_budget)?;
+ let before=solid.len();
+ solid=match super::csg::boolean_with_budget(solid,p,b.operation,epsilon,&mut stage_budget){
+ Ok(q)=>q,Err(e)=>{eprintln!("CSG failed at brush {} order {} operation {:?}, accumulator {} polygons, remaining budget {}: {}",b.brush.source_ref,b.brush.order_index,b.operation,before,stage_budget,e);return Err(e);}
+ };
+ eprintln!("CSG brush {} order {} {:?}: {} -> {} polygons, budget {}",b.brush.source_ref,b.brush.order_index,b.operation,before,solid.len(),stage_budget);
  // The next BSP build requires strict convex polygons.
  // Do not insert collinear vertices here; final mesh preparation repairs seams.
  }

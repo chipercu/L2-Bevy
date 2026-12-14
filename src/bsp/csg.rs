@@ -16,7 +16,12 @@ pub fn boolean(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f64,mut budget
 /// Share a partition/clipping budget across multiple operations.
 pub fn boolean_with_budget(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f64,budget:&mut usize)->Result<Vec<Polygon>, &'static str>{
  if !epsilon.is_finite() || epsilon<=0.0{return Err("invalid epsilon");}
- if !a.iter().chain(&b).all(|p|p.validate_convex(epsilon)){return Err("invalid input polygon");}
+ for (side,ps) in [("accumulator",&a),("brush",&b)]{
+ for p in ps{if let Some(reason)=p.boundary_error(epsilon,false){
+ eprintln!("CSG {side}: brush {} polygon {} vertices {}: {reason}",p.surface.brush_ref,p.surface.polygon_index,p.vertices.len());
+ return Err("invalid input polygon");
+ }}
+ }
  if a.is_empty() || b.is_empty(){return Ok(match op{Operation::Union=>a.into_iter().chain(b).collect(),Operation::Subtract=>a,Operation::Intersect=>Vec::new()});}
  let mut a=build(a,epsilon,128,budget)?.ok_or("empty A")?;
  let mut b=build(b,epsilon,128,budget)?.ok_or("empty B")?;
@@ -39,7 +44,25 @@ pub fn boolean_with_budget(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f6
  }
  let mut out=a.into_polygons();out.extend(b.into_polygons());
  if op!=Operation::Union{for p in &mut out{p.flip();}}
- Ok(out)
+ // Splitting may introduce collinear boundary vertices. Preserve all segments
+ // by triangulating the convex boundary, rather than dropping vertices.
+ let mut strict=Vec::new();
+ for p in out{
+ if p.validate_convex(epsilon){strict.push(p);continue;}
+ if !p.validate_boundary(epsilon,true){
+ eprintln!("CSG output brush {} polygon {}: {:?}",p.surface.brush_ref,p.surface.polygon_index,p.boundary_error(epsilon,true));
+ return Err("invalid output polygon");
+ }
+ let n=p.vertices.len();
+ *budget=budget.checked_sub(n.checked_mul(n).ok_or("output overflow")?).ok_or("output repair budget")?;
+ let (v,t)=super::triangulation::boundary_fan(&p,epsilon).ok_or("output fan failed")?;
+ for ids in t{
+ let q=Polygon{vertices:ids.map(|i|v[i as usize]).to_vec(),surface:p.surface.clone()};
+ if !q.validate_convex(epsilon){return Err("invalid output triangle");}
+ strict.push(q);
+ }
+ }
+ Ok(strict)
 }
 
 #[cfg(test)]
