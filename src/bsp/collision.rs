@@ -93,3 +93,45 @@ fn slab(bounds:[[f64;3];2],o:[f64;3],d:[f64;3],max:f64)->bool{
  assert!(c.raycast([0.2,25.,0.2],[0.,-1.,0.],30.,0).is_err());
  assert!(CollisionMesh::from_meshes(&meshes,|_|false,0).unwrap().is_empty());
 }
+
+/// Conservative broad-phase candidates for a vertical capsule, in local meters.
+/// This is NOT a narrow-phase overlap or continuous sweep.
+impl CollisionMesh{
+ pub fn capsule_candidates(&self,center:[f64;3],half_segment:f64,radius:f64,mut budget:usize)->Result<Vec<usize>,&'static str>{
+ if !center.iter().all(|v|v.is_finite())||!half_segment.is_finite()||half_segment<0.||!radius.is_finite()||radius<=0.{return Err("invalid capsule");}
+ let extent=[radius,half_segment+radius,radius];
+ let bounds:[ [f64;3];2]=[std::array::from_fn(|i|center[i]-extent[i]),std::array::from_fn(|i|center[i]+extent[i])];
+ if !bounds.iter().flatten().all(|v|v.is_finite()){return Err("capsule overflow");}
+ let overlap=|b:[[f64;3];2]|(0..3).all(|i|b[0][i]<=bounds[1][i]&&b[1][i]>=bounds[0][i]);
+ let mut stack=Vec::new();let mut result=Vec::new();if !self.nodes.is_empty(){stack.push(0);}
+ while let Some(id)=stack.pop(){
+ budget=budget.checked_sub(1).ok_or("collision query budget")?;
+ let node=&self.nodes[id];if !overlap(node.bounds){continue;}
+ if let Some([a,b])=node.children{stack.extend([b,a]);continue;}
+ for &i in &self.order[node.range.clone()]{
+ budget=budget.checked_sub(1).ok_or("collision query budget")?;
+ let v=self.triangles[i].vertices;
+ let b=[std::array::from_fn(|a|v[0][a].min(v[1][a]).min(v[2][a])),std::array::from_fn(|a|v[0][a].max(v[1][a]).max(v[2][a]))];
+ if overlap(b){result.push(i);}
+ }
+ }result.sort_unstable();Ok(result)
+ }
+ pub fn triangle(&self,id:usize)->Option<&Triangle>{self.triangles.get(id)}
+ /// Downward diagnostic surface query. Winding is preserved; no walkability inference.
+ pub fn ground(&self,origin:[f64;3],distance:f64,budget:usize)->Result<Option<(Hit,[f64;3])>,&'static str>{
+ let Some(hit)=self.raycast(origin,[0.,-1.,0.],distance,budget)? else{return Ok(None);};
+ let [a,b,c]=self.triangles[hit.triangle].vertices;let n=cross(sub(b,a),sub(c,a));let len=n[0].hypot(n[1]).hypot(n[2]);
+ Ok(Some((hit,n.map(|v|v/len))))
+ }
+}
+#[cfg(test)]
+#[test]fn capsule_broad_phase_and_ground(){
+ use super::{edit::RebuiltMeshes,mesh::RenderBuffers};
+ let mut m=RebuiltMeshes::new();
+ m.insert(1,RenderBuffers{positions:vec![[0.,0.,0.],[0.,0.,2.],[2.,0.,0.]],indices:vec![0,1,2],..Default::default()});
+ let c=CollisionMesh::from_meshes(&m,|_|true,1).unwrap();
+ assert_eq!(c.capsule_candidates([0.5,1.,0.5],0.5,0.5,10).unwrap(),vec![0]);
+ assert!(c.capsule_candidates([5.,1.,5.],0.5,0.5,10).unwrap().is_empty());
+ assert!(c.capsule_candidates([0.;3],1.,1.,0).is_err());
+ let (h,n)=c.ground([0.5,2.,0.5],3.,10).unwrap().unwrap();assert_eq!(h.distance,2.);assert_eq!(n,[0.,1.,0.]);
+}
