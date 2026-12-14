@@ -1,5 +1,7 @@
-param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output,[int[]]$SurfaceRef=@(),[string]$Resume='')
+param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output,[int[]]$SurfaceRef=@(),[string]$Resume='',[string]$ReviewedCap='')
 $ErrorActionPreference = 'Stop'
+if ($ReviewedCap -and $Resume) { throw 'Reviewed cap cannot use Resume' }
+if ($ReviewedCap) { $ReviewedCap = (Resolve-Path -LiteralPath $ReviewedCap).Path }
 $root = Split-Path -Parent $PSScriptRoot
 $Bundle = (Resolve-Path -LiteralPath $Bundle).Path
 $Output = [IO.Path]::GetFullPath($Output)
@@ -30,5 +32,10 @@ $sha = [Security.Cryptography.SHA256]::Create()
 try { $identity = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($hashes -join "`n")))).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
 $checkpointArgs = @('--checkpoint',$identity,(Join-Path $Output 'checkpoints'))
 if ($Resume) { $checkpointArgs += (Resolve-Path -LiteralPath $Resume).Path }
+if ($ReviewedCap) {
+    $capCopy = Join-Path $Output 'reviewed-cap.txt'
+    Copy-Item -LiteralPath $ReviewedCap -Destination $capCopy
+    $checkpointArgs = @('--reviewed-cap',$capCopy)
+}
 & $exe $geometry (Join-Path $Bundle 'reviewed.bse1') (Join-Path $Bundle 'operations.bin') $roles (Join-Path $Output 'meshes') --experimental --repair-source @checkpointArgs
 if ($LASTEXITCODE -ne 0) { throw 'Experimental CSG failed; retain console output' }
