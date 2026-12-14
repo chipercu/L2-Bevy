@@ -73,3 +73,19 @@ impl CollisionWorld{
  pub fn resident_count(&self)->usize{self.resident.len()}
  pub fn estimated_bytes(&self)->u64{self.resident.values().map(|m|m.estimated_bytes()).sum()}
 }
+
+impl CollisionWorld{
+ /// Diagnostic single-region world. Bounds rounded outward to avoid losing f64 geometry.
+ pub fn diagnostic_region(id:Cell,mesh:std::sync::Arc<CollisionMesh>)->Result<Self,&'static str>{
+ let b=mesh.bounds().ok_or("empty collision region")?;
+ let mut bounds=[[0f32;3];2];
+ for k in 0..3{
+ let lo=b[0][k] as f32;let hi=b[1][k] as f32;
+ bounds[0][k]=if f64::from(lo)>b[0][k]{lo.next_down()}else{lo};
+ bounds[1][k]=if f64::from(hi)<b[1][k]{hi.next_up()}else{hi};
+ }
+ if !bounds.iter().flatten().all(|v|v.is_finite()){return Err("collision bounds overflow");}
+ let mut index=Index::new();index.insert(id,bounds);
+ let mut world=Self::new(index);world.insert_shared(id,mesh)?;Ok(world)
+ }
+}
