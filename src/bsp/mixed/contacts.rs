@@ -335,11 +335,17 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   let mut derived=Vec::with_capacity(ps.len());
   let mut rejected=0usize;
   let mut rounded_only=0usize;
+  let mut max_rounding=0.0_f64;
   let mut contracted_invalid=0usize;
   for (f,&source) in contours.iter().zip(&source_ids){
    let p=&ps[source];
    let mut q=p.clone();
    q.vertices=f.iter().map(|&i|t.positions[i].map(|x|x as f32 as f64)).collect();
+   // Measure rounding displacement independently of the CSG tolerance.
+   for &i in f{
+    let p=t.positions[i];let q=p.map(|x|x as f32 as f64);
+    max_rounding=max_rounding.max((p[0]-q[0]).hypot(p[1]-q[1]).hypot(p[2]-q[2]));
+   }
    if !q.validate_boundary(epsilon,true){
     rejected+=1;
     let mut exact=q.clone();
@@ -349,6 +355,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    derived.push(q);
   }
   eprintln!("V56 derived polygon validation: rejected {rejected}");
+  eprintln!("V68 maximum derived corner rounding displacement: {max_rounding:e}");
   eprintln!("V67 rejection classification: rounding only {rounded_only}, contracted invalid {contracted_invalid}");
   if rejected==0{
    let mut count=0usize;let mut bad=0usize;let mut failed=0usize;
