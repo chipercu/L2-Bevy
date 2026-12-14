@@ -112,6 +112,9 @@ fn closed_candidate_repairs_split_edge(){
  assert!(strict.iter().all(|p|p.validate_convex(1e-8)));
  assert!(super::csg::validate_closed_edges(&strict,1e-8));
  assert!(strict.iter().all(|p|ps.iter().any(|q|q.surface==p.surface)));
+ assert!((signed_volume(&strict).unwrap()-8./6.).abs()<1e-10);
+ let mut reversed=strict.clone();for p in &mut reversed{p.flip();}
+ assert!((signed_volume(&reversed).unwrap()+8./6.).abs()<1e-10);
  assert!(closed_candidate(&ps[..1],1e-8,None,10000).is_err());
 }
 
@@ -132,4 +135,21 @@ pub fn strict_candidate(polygons:&[Polygon],epsilon:f64,weld:Option<f64>,budget:
  }
  if !super::csg::validate_closed_edges(&out,epsilon){return Err("strict boundary open");}
  Ok(out)
+}
+
+ /// Signed volume diagnostic, translated to the first vertex to reduce cancellation.
+ /// Positive volume alone does not establish a valid manifold or exclude intersections.
+pub fn signed_volume(polygons:&[Polygon])->Result<f64,&'static str>{
+ let origin=*polygons.first().and_then(|p|p.vertices.first()).ok_or("empty boundary")?;
+ let mut sum=0.;
+ for p in polygons{
+ if p.vertices.len()<3{return Err("invalid face");}
+ let relative=|v:[f64;3]|-> [f64;3]{std::array::from_fn(|i|v[i]-origin[i])};
+ let a=relative(p.vertices[0]);
+ for pair in p.vertices[1..].windows(2){
+ let b=relative(pair[0]);let c=relative(pair[1]);
+ sum+=a[0]*(b[1]*c[2]-b[2]*c[1])+a[1]*(b[2]*c[0]-b[0]*c[2])+a[2]*(b[0]*c[1]-b[1]*c[0]);
+ }
+ }
+ if !sum.is_finite(){return Err("invalid volume");}Ok(sum/6.)
 }

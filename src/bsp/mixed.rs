@@ -1,5 +1,5 @@
 //! Explicit experimental separation of solid CSG and independent surfaces.
-use super::{brush::{ResolvedBrush,rebuild},edit::RebuiltMeshes,mesh::render_buffers,polygon::Polygon};
+use super::{brush::{Brush,ResolvedBrush,rebuild},edit::RebuiltMeshes,mesh::render_buffers,polygon::Polygon};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Role{Solid,Surface}
 pub struct MixedMeshes{pub solids:RebuiltMeshes,pub surfaces:RebuiltMeshes}
@@ -7,21 +7,28 @@ pub struct MixedMeshes{pub solids:RebuiltMeshes,pub surfaces:RebuiltMeshes}
 pub fn compile(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,budget:usize,repair_budget:usize)->Result<MixedMeshes,&'static str>{
  if entries.len()!=roles.len()||entries.len()>10000||!epsilon.is_finite()||epsilon<=0.||budget==0||budget>10_000_000||repair_budget>50_000_000{return Err("mixed request limits");}
  let mut seen=std::collections::BTreeSet::new();let mut previous=None;
- let mut solids=Vec::new();let mut surfaces:Vec<Polygon>=Vec::new();let mut remaining=budget;
+ let mut solids=Vec::new();let mut prepared=Vec::new();let mut input_repair=repair_budget/2;let mut surfaces:Vec<Polygon>=Vec::new();let mut remaining=budget;
  for (e,role) in entries.iter().zip(roles){
  if previous.is_some_and(|i|i>=e.brush.order_index)||!seen.insert(e.brush.source_ref){return Err("invalid mixed order");}
  previous=Some(e.brush.order_index);
  match role{
- Role::Solid=>solids.push(ResolvedBrush{brush:e.brush,transform:e.transform,operation:e.operation}),
+ Role::Solid=>{
+ let n=e.brush.polygons.iter().try_fold(0usize,|a,p|a.checked_add(p.vertices.len())).ok_or("vertex overflow")?;
+ let cost=n.checked_mul(n).and_then(|v|v.checked_mul(4)).ok_or("repair overflow")?;
+ input_repair=input_repair.checked_sub(cost).ok_or("input repair budget exceeded")?;
+ let polygons=super::repair::strict_candidate(&e.brush.polygons,epsilon,None,cost)?;
+ prepared.push((Brush{source_ref:e.brush.source_ref,order_index:e.brush.order_index,raw_operation:e.brush.raw_operation,polygons},e.transform,e.operation));
+ },
  Role::Surface=>{
  for p in &e.brush.polygons{remaining=remaining.checked_sub(p.vertices.len()).ok_or("surface budget exceeded")?;}
  surfaces.extend(e.brush.transformed(e.transform,epsilon)?);
  }
  }
  }
+ for (brush,transform,operation) in &prepared{solids.push(ResolvedBrush{brush,transform,operation:*operation});}
  let solid=if solids.is_empty(){vec![]}else{rebuild(&solids,epsilon,remaining)?};
  let solid=if solid.is_empty(){solid}else{
- let repaired=super::repair::subdivide_edges(&solid,repair_budget)?;
+ let repaired=super::repair::subdivide_edges(&solid,repair_budget-repair_budget/2)?;
  if !super::csg::validate_closed_edges(&repaired,epsilon){return Err("open rebuilt boundary");}
  repaired
  };
