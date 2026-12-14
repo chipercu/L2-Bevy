@@ -42,6 +42,23 @@
 
 **Повторная проверка:** обновить `dev`, полностью перезапустить L2 Asset Studio и обновить страницу браузера, в World Maps выбрать одну `17_22.unr`, в BSP оставить авто-режим, `Bundle`, `CSG policy`, `Reviewed cap` и `Surface policy` пустыми, указать новую выходную папку и нажать **Компилировать BSP**. При ошибке прислать скопированный общий журнал и `compile.log`. **Установку** пока не выполнять.
 
+
+## V188.2 — результат локального автозапуска `17_22.unr` (14.12.2026)
+
+Владелец прислал общий журнал L2 Asset Studio для `E:\L2-dev\l2-bevy\bsp-v188-test2` (запуск 18:04:51–18:05:08 локального времени). Это **доказательство создания диагностического пакета**, но не проверки его установки, runtime или production.
+
+Подтверждается журналом:
+- Извлечено **292 experimental Brush**; проверен SHA-256 `geometry.bsp1` (`8cf60b6715c4565e1cb2d47af11e7c132ba6c06cadd73fb663b5494af3e28da2`).
+- Автоматический региональный reviewed cap Brush78 выбран для `17_22`, бюджет `100000000`; Brush 78 явно прошёл ветку `explicit reviewed cap`.
+- CSG дошёл до topology/collision; `V35` — 9540 попарно согласованных полурёбер, 3 контактных ребра; `V122` — **4818 канонических вершин / 9540 треугольников**.
+- `V125` visual preview: **9246 сохранённых, 294 отброшенных** треугольника.
+- `V176 diagnostic chunk package written; cell size 128m; selected surface triangles 0` — диагностический package создан.
+- **Strict compile FAIL**: `Error: "contact collision precision loss"`, CSG exit 1. В Studio корректно отражено `Strict compiler pass: false`, но job завершён `done`, потому что диагностический пакет существует. Это не production PASS.
+- Source occupancy: **2095 verified, 0 ambiguous, 2 mismatched**, включая Brush 200 face 1 и Brush 283 face 0. Shell nesting, Surface collision policy и GPU-f32 точность всё ещё не подтверждены.
+- `warning: value assigned to budget is never read` — отдельное предупреждение компилятора Rust, не причина отказа strict gate.
+
+**Следующая проверка:** на той же запущенной Studio после явного подтверждения нажать `Установить диагностические чанки` (скрипт проверяет файлы и сохраняет старый каталог в резервной копии). Затем запустить клиент, отключить F2, включить F12 и проверить визуальную загрузку/выгрузку BSP и J-капсулу с пересечением границ чанков и стенами; отключить F12, убедиться в очистке. Прислать короткий результат и ошибки, если есть. Не изменять исходный UNR; не устанавливать как production.
+
 ## V188 — локальная приёмка (владелец)
 
 - [ ] `node --test tools/l2-world-extractor/bsp-validation.test.mjs` и существующие `legacy/bsp*.test.mjs`; сохранить лог и SHA ветки dev.
