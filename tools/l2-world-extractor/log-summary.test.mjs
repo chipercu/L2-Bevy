@@ -35,3 +35,13 @@ test('summary is bounded and retains newest relevant lines',()=>{
  assert.throws(()=>importantLog(1),/text/);
  assert.throws(()=>importantLog('x',0),/limit/);
 });
+
+test('handoff keeps strict topology and both f32 failure counts', () => {
+  const lines = [
+    'rebuilt boundary: polygons 2101, invalid 0, missing reverse 0, repeated 6',
+    'V21 topology: open edges 0, unbalanced edges 0, unmatched incidence 0, balanced contacts 3',
+    'V41 f32 collision precision: collapsed triangles 294',
+    'V190 f32 orientation: reversed or orthogonal triangles 11',
+  ];
+  assert.equal(importantLog(lines.join('\n')), lines.join('\n'));
+});

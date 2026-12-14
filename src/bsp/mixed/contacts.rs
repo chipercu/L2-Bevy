@@ -914,6 +914,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  // Do not discard invalid faces or publish this candidate.
  // Check the precision used by the renderer and typical collision backends.
  let mut collapsed=0usize;
+ let mut reversed=0usize;
  let mut by_owner=BTreeMap::new();
  let mut coincident=0usize;
  let mut local_collapsed=0usize;
@@ -947,13 +948,17 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  let v:[f64;3]=std::array::from_fn(|k|(c64[k]-origin[k]) as f32 as f64);
  let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
  if n.iter().all(|&x|x==0.)||!n.iter().all(|x|x.is_finite()){local_collapsed+=1;}
+ } else if !preserves_orientation(exact,n) {
+    reversed+=1;
+    *by_owner.entry(owners[i]).or_insert(0usize)+=1;
  }
  }
  eprintln!("V46 shared corner reconstruction: max reference seam gap {max_seam_gap:e}, max position error {max_position_error:e}");
  eprintln!("V45 adaptive face frames: reframed {reframed}, collapsed {face_collapsed}, flipped {face_flipped}");
  eprintln!("V43 face-local precision: collapsed {face_collapsed}, flipped {face_flipped}, triangles {}",triangles.len());
  eprintln!("V41 f32 collision precision: collapsed triangles {collapsed}");
- if collapsed!=0{
+ eprintln!("V190 f32 orientation: reversed or orthogonal triangles {reversed}");
+ if collapsed!=0 || reversed!=0{
  eprintln!("V42 precision audit: coincident corners {coincident}, triangle-local collapse {local_collapsed}, owners {by_owner:?}");
  return Err("contact collision precision loss");
  }
@@ -1161,4 +1166,28 @@ fn collision_ray_hits_tiny_triangle(){
  let p=[[80.,0.,0.],[80.+1e-8,0.,0.],[80.,1e-8,0.]];
  assert_eq!(ray_triangle([80.+2e-9,2e-9,1.],[0.,0.,-1.],p),Some(1.));
  assert_eq!(ray_triangle([81.,0.,1.],[0.,0.,-1.],p),None);
+}
+
+// A nonzero rounded triangle may still face away from the original surface.
+fn preserves_orientation(before: [f64; 3], after: [f64; 3]) -> bool {
+    let alignment: f64 = before.iter().zip(after).map(|(a, b)| a * b).sum();
+    alignment.is_finite() && alignment > 0.
+}
+
+#[cfg(test)]
+#[test]
+fn rounding_can_reverse_a_triangle_without_collapsing_it() {
+    // At 2^24, f32 rounds consecutive odd offsets to the nearest even mantissa.
+    let x = 16_777_216_f64;
+    let points = [[x, x], [x + 3., x + 2.], [x + 5., x + 3.]];
+    let normal = |[a, b, c]: [[f64; 2]; 3]| {
+        [0., 0., (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])]
+    };
+    let original = normal(points);
+    let rounded = normal(points.map(|v| v.map(|coordinate| coordinate as f32 as f64)));
+    assert_eq!(original[2], -1.);
+    assert_eq!(rounded[2], 8.);
+    assert!(!preserves_orientation(original, rounded));
+    assert!(preserves_orientation(original, original));
+    assert!(!preserves_orientation(original, [1., 0., 0.]));
 }
