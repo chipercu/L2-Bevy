@@ -296,11 +296,18 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  let mut contour_edges=BTreeMap::<(usize,usize),usize>::new();
  let mut invalid=0usize;
  let mut vanished=0usize;
+ let mut omitted=0usize;
+ let mut source_ids=Vec::new();
  let mut pinched=0usize;
- for (face,p) in t.faces.iter().zip(ps){
+ for (source,(face,p)) in t.faces.iter().zip(ps).enumerate(){
   let mut f:Vec<_>=face.iter().map(|&i|root(&parent,i)).collect();
   f.dedup();
   if f.len()>1&&f.first()==f.last(){f.pop();}
+  // A contour with at most two distinct rounded points has no representable
+  // area. Omit only in the derived trial, subject to global edge validation.
+  if f.iter().copied().collect::<BTreeSet<_>>().len()<3{
+   omitted+=1;continue;
+  }
   if f.len()<3||f.iter().copied().collect::<BTreeSet<_>>().len()!=f.len(){
    invalid+=1;
    if f.len()<3{vanished+=1;}else{pinched+=1;}
@@ -312,14 +319,15 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    continue;
   }
   for j in 0..f.len(){*contour_edges.entry((f[j],f[(j+1)%f.len()])).or_default()+=1;}
-  contours.push(f);
+  contours.push(f);source_ids.push(source);
  }
  let bad_edges=contour_edges.iter().filter(|&(&(a,b),&n)|n!=1||contour_edges.get(&(b,a))!=Some(&1)).count();
  eprintln!("V54 derived contour collapse: merged {merged}, invalid faces {invalid}, bad directed edges {bad_edges}");
  if invalid==0&&bad_edges==0{
   let mut derived=Vec::with_capacity(ps.len());
   let mut rejected=0usize;
-  for (f,p) in contours.iter().zip(ps){
+  for (f,&source) in contours.iter().zip(&source_ids){
+   let p=&ps[source];
    let mut q=p.clone();
    q.vertices=f.iter().map(|&i|t.positions[i].map(|x|x as f32 as f64)).collect();
    if !q.validate_boundary(epsilon,true){rejected+=1;}
@@ -328,7 +336,8 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   eprintln!("V56 derived polygon validation: rejected {rejected}");
   if rejected==0{
    let mut count=0usize;let mut bad=0usize;let mut failed=0usize;
-   for (q,p) in derived.iter().zip(ps){
+   for (q,&source) in derived.iter().zip(&source_ids){
+    let p=&ps[source];
     if let Some(m)=super::super::mesh::boundary_mesh(q,epsilon){
      let reference=local_normal64([p.vertices[0],p.vertices[1],p.vertices.iter().copied().fold([0.;3],|a,b|std::array::from_fn(|k|a[k]+b[k]/p.vertices.len() as f64))]);
      for tri in m.triangles{
@@ -350,13 +359,14 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
      valid &= m.positions.iter().flatten().chain(m.normals.iter().flatten()).chain(m.uv.iter().flatten()).all(|x|x.is_finite());
      exported+=m.indices.len()/3;
     }
-    valid &= derived.iter().zip(ps).all(|(q,p)|q.surface==p.surface);
+    valid &= derived.iter().zip(&source_ids).all(|(q,&source)|q.surface==ps[source].surface);
     eprintln!("V58 derived attributes: valid {valid}, batches {}, triangles {exported}",batches.len());
     eprintln!("V59 render buffer candidate: valid {}, publication disabled",valid&&exported==count);
    }
    eprintln!("V57 derived triangulation: triangles {count}, invalid orientation or area {bad}, failed faces {failed}");
   }
  }
+ eprintln!("V62 derived zero-area omissions: {omitted}");
  eprintln!("V61 contour classification: vanished {vanished}, pinched {pinched}");
  // Do not discard invalid faces or publish this candidate.
  // Check the precision used by the renderer and typical collision backends.
