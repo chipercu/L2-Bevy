@@ -84,3 +84,6 @@ V94 confirmed 9540 triangles, adaptive local defects 0, reference seam gap 1.558
 
 ## V101–V106
 Adaptive shared anchors and edge-vector discrepancy audit; translated f32 frame trials at three synthetic offsets. V104 regression coverage still requires dedicated tests; V105 collision architecture decision: keep canonical f64 indexed geometry separate from derived rendering; runtime collision and source occupancy remain unverified. V106 owner gate: fresh bsp-diagnostic-cap78-v106, inspect V101–103. No export relaxation or remote compilation.
+
+## V107–V112
+V106 adaptive shared anchors: zero local defects, 428 translated defects, edge discrepancy 3.814697265625e-6 m. V107–108 inspect oriented contact rays; V109–111 compare shell signed volumes and canonical payload. These are necessary diagnostics, not source occupancy, cavity nesting or runtime collision proof. V112 local gate: fresh bsp-diagnostic-cap78-v112. Strict export retained. No remote compilation.
