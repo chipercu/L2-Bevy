@@ -22,7 +22,7 @@ async function runProcess(command,args,phase,progress){
     const {code,tail}=await new Promise((resolve,reject)=>{
         const child=spawn(command,args,{cwd:root,windowsHide:true,shell:false});
         let tail='';
-        const consume=chunk=>{tail=(tail+chunk.toString()).slice(-16000);progress({phase,tail});};
+        const consume=chunk=>{const data=chunk.toString();tail=(tail+data).slice(-16000);progress({phase,tail,chunk:data});};
         child.stdout.on('data',consume);child.stderr.on('data',consume);
         child.once('error',reject);child.once('close',code=>resolve({code,tail}));
     });
@@ -65,6 +65,12 @@ export async function prepareBsp(a,progress=()=>{}){
     return bundle;
 }
 
+export function defaultReviewedCapFor(a){
+    if(a?.auto!==true||a.reviewedCap||typeof a.source!=='string')return null;
+    return path.parse(a.source).name.toLowerCase()==='17_22'
+        ?path.join(root,'docs/diagnostics/17_22-brush78-cap.txt'):null;
+}
+
 export async function runBsp(a,progress=()=>{}){
     if(process.platform!=='win32')throw Error('Experimental BSP adapter currently requires Windows PowerShell');
     if(a.mode!=='experimental')throw Error('Production BSP export is disabled');
@@ -74,9 +80,7 @@ export async function runBsp(a,progress=()=>{}){
     }
     const bundle=await fs.realpath(a.bundle);
     const output=path.resolve(a.output);
-    const selectedMap=a.auto===true?path.parse(a.source).name.toLowerCase():null;
-    const autoCap=a.auto===true&&selectedMap==='17_22'&&!a.reviewedCap
-        ?path.join(root,'docs/diagnostics/17_22-brush78-cap.txt'):null;
+    const autoCap=defaultReviewedCapFor(a);
     const cap=a.reviewedCap?await fs.realpath(a.reviewedCap):autoCap;
     if(autoCap)progress({phase:'bsp-cap',tail:'Using reviewed Brush78 cap only for 17_22; experimental diagnostic budget 100000000'});
     for(const name of ['geometry.bsp1','editable.json','reviewed.bse1','operations.bin']){
@@ -108,7 +112,7 @@ export async function runBsp(a,progress=()=>{}){
     const result=await new Promise((resolve,reject)=>{
         const child=spawn('powershell.exe',args,{cwd:root,windowsHide:true,shell:false});
         let tail='';
-        const consume=chunk=>{tail=(tail+chunk.toString()).slice(-16000);progress({phase:'bsp-compile',tail});};
+        const consume=chunk=>{const data=chunk.toString();tail=(tail+data).slice(-16000);progress({phase:'bsp-compile',tail,chunk:data});};
         child.stdout.on('data',consume);child.stderr.on('data',consume);
         child.once('error',reject);child.once('close',code=>resolve({code,tail}));
     });
