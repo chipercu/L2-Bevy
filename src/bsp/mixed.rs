@@ -1,6 +1,6 @@
 //! Explicit experimental separation of solid CSG and independent surfaces.
 mod seams;
-mod contacts;
+pub(crate) mod contacts;
 use super::{brush::{Brush,ResolvedBrush},edit::RebuiltMeshes,mesh::render_buffers,polygon::Polygon};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Role{Solid,Surface}
