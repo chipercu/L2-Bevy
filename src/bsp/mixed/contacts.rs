@@ -249,6 +249,13 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   }
  }
  for (&(a,b),&n) in &edges{if n!=1||edges.get(&(b,a))!=Some(&1){return Err("open contact triangles");}}
+ // Canonical collision queries must not depend on renderer precision.
+ let payload=encode_indexed(&vertices,&triangles)?;
+ let (cv,ct)=decode_indexed(&payload,vertices.len(),triangles.len())?;
+ if cv!=vertices||ct!=triangles{return Err("canonical collision roundtrip");}
+ let mut bounds=([f64::INFINITY;3],[f64::NEG_INFINITY;3]);
+ for p in &cv{for k in 0..3{bounds.0[k]=bounds.0[k].min(p[k]);bounds.1[k]=bounds.1[k].max(p[k]);}}
+ eprintln!("V122 canonical collision candidate: vertices {}, triangles {}, bounds {bounds:?}; independent of f32 render gate",cv.len(),ct.len());
  // A shared high/low representation keeps each indexed position identical
  // across faces. Reconstruct in f64 before subtraction; not a native f32 collider.
  let split:Vec<_>=vertices.iter().map(|p|{
