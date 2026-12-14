@@ -11,6 +11,11 @@ pub fn compile_with_repair(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f6
  compile_observed(entries,roles,epsilon,budget,repair_budget,experimental,None,|_,_,_|Ok(()))
 }
 pub fn compile_observed(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,budget:usize,repair_budget:usize,experimental:bool,resume:Option<super::checkpoint::Checkpoint>,observe:impl FnMut(usize,usize,&[Vec<Polygon>])->Result<(), &'static str>)->Result<MixedMeshes,&'static str>{
+ compile_observed_with_cap(entries,roles,epsilon,budget,repair_budget,experimental,resume,None,observe)
+}
+pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,budget:usize,repair_budget:usize,experimental:bool,resume:Option<super::checkpoint::Checkpoint>,cap:Option<&super::polygon::Surface>,observe:impl FnMut(usize,usize,&[Vec<Polygon>])->Result<(), &'static str>)->Result<MixedMeshes,&'static str>{
+ if cap.is_some()&&!experimental{return Err("cap requires experimental mode");}
+ if cap.is_some_and(|c|entries.iter().zip(roles).filter(|(e,r)|e.brush.source_ref==c.brush_ref&&**r==Role::Solid).count()!=1){return Err("cap target must be one solid");}
  if experimental&&epsilon!=1e-8{return Err("experimental epsilon mismatch");}
  if entries.len()!=roles.len()||entries.len()>10000||!epsilon.is_finite()||epsilon<=0.||budget==0||budget>10_000_000||repair_budget>50_000_000{return Err("mixed request limits");}
  let mut seen=std::collections::BTreeSet::new();let mut previous=None;
@@ -23,7 +28,11 @@ pub fn compile_observed(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,b
  let n=e.brush.polygons.iter().try_fold(0usize,|a,p|a.checked_add(p.vertices.len())).ok_or("vertex overflow")?;
  let cost=n.checked_mul(n).and_then(|v|v.checked_mul(4)).ok_or("repair overflow")?;
  input_repair=input_repair.checked_sub(cost).ok_or("input repair budget exceeded")?;
- let polygons=if experimental{
+ let polygons=if let Some(surface)=cap.filter(|c|c.brush_ref==e.brush.source_ref){
+ let q=super::repair::reviewed_cap_candidate(&e.brush.polygons,surface,epsilon,0.0001,100_000)?;
+ eprintln!("brush {}: explicit reviewed cap",e.brush.source_ref);
+ q
+ }else if experimental{
  let attempt=100_000usize;
  // Charge the strict attempt first; reserve the expensive fallback only when needed.
  let strict=super::repair::strict_candidate(&e.brush.polygons,epsilon,None,cost);
