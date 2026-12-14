@@ -367,6 +367,8 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   let mut trial_edges=BTreeMap::<(usize,usize),usize>::new();
   let mut trial_bad=0usize;
   let mut trial_count=0usize;
+  let mut adaptive=0usize;
+  let mut max_displacement=0.0_f64;
   for (fi,(f,&source)) in contours.iter().zip(&source_ids).enumerate(){
    let p=&ps[source];
    let points:Vec<_>=f.iter().map(|&i|t.positions[i].map(|x|x as f32 as f64)).collect();
@@ -376,9 +378,31 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
     let n=local_normal64([p.vertices[0],p.vertices[j],p.vertices[j+1]]);
     for k in 0..3{reference[k]+=n[k];}
    }
+   let score=|c:[f64;3]|->usize{
+    (0..points.len()).filter(|&j|{
+     let n=local_normal64([c,points[j],points[(j+1)%points.len()]]);
+     let d=n.iter().zip(reference).map(|(a,b)|a*b).sum::<f64>();
+     !d.is_finite()||d<=0.
+    }).count()
+   };
+   let mut chosen=center;
+   let mut best=score(center);
+   if best>0{
+    for &p in &points{
+     let c=std::array::from_fn(|k|((center[k]+p[k])*0.5) as f32 as f64);
+     let n=score(c);
+     if n<best{chosen=c;best=n;}
+     if best==0{break;}
+    }
+   }
+   if chosen!=center{adaptive+=1;}
+   for &i in f{
+    let p=t.positions[i];let q=p.map(|x|x as f32 as f64);
+    max_displacement=max_displacement.max((p[0]-q[0]).hypot(p[1]-q[1]).hypot(p[2]-q[2]));
+   }
    for j in 0..f.len(){
     let next=(j+1)%f.len();
-    let n=local_normal64([center,points[j],points[next]]);
+    let n=local_normal64([chosen,points[j],points[next]]);
     let dot=n.iter().zip(reference).map(|(a,b)|a*b).sum::<f64>();
     if !dot.is_finite()||dot<=0.{trial_bad+=1;}
     let ids=[t.positions.len()+fi,f[j],f[next]];
@@ -387,6 +411,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    }
   }
   let trial_open=trial_edges.iter().filter(|&(&(a,b),&n)|a==b||n!=1||trial_edges.get(&(b,a))!=Some(&1)).count();
+  eprintln!("V71 adaptive fan centers: {adaptive}; V73 retained corner displacement {max_displacement:e}");
   eprintln!("V70 direct rounded fan trial: triangles {trial_count}, collapsed or flipped {trial_bad}, edge defects {trial_open}");
   eprintln!("V56 derived polygon validation: rejected {rejected}");
   eprintln!("V69 displacement-scaled validation trial: recovered {relaxed_valid} of {rejected}; diagnostic only");
