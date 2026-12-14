@@ -848,3 +848,6 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 
 ### Axis constrained diagnostic drag
 - [ ] Shift+LMB near selected axis, release commits one translation and one undo record; Escape cancels. Near-parallel rays rejected. No live drag preview; Bevy compile/runtime pending.
+
+### Diagnostic drag modes
+- [ ] T/E/S select move/rotate/scale. Shift+axis drag commits one edit on release; move shows live translated bounds only, not rebuilt geometry. Rotation uses world UE axis and scale uses source axis (not equivalent for rotated brushes). Rotation/scale use linear drag distance, not rings or handles. Escape cancels. Compile/runtime pending.
