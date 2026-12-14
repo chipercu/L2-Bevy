@@ -4,7 +4,8 @@ import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {encodeGeometry} from './bsp-binary.mjs';
-export function resolve(report,geometry,review){
+export function resolve(report,geometry,review,allowExperimental=false){
+ if(review.experimental===true&&!allowExperimental)throw Error('experimental review requires explicit opt-in');
  if(!Buffer.from(encodeGeometry(report)).equals(geometry))throw Error('geometry mismatch');
  if(review.geometrySha256!==createHash('sha256').update(geometry).digest('hex'))throw Error('review digest mismatch');
  if(!Array.isArray(review.origin)||review.origin.length!==3||!review.origin.every(Number.isFinite))throw Error('invalid origin');
@@ -26,8 +27,9 @@ export function resolve(report,geometry,review){
  return {overlay,ops};
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
- const [json,geom,review,dir]=process.argv.slice(2);
+ const [json,geom,review,dir,flag,...extra]=process.argv.slice(2);
+ if(extra.length||(flag!==undefined&&flag!=='--experimental'))throw Error('invalid arguments');
  if(!dir)throw Error('usage: bsp-resolve.mjs editable.json geometry.bsp1 review.json new-directory');
- const result=resolve(JSON.parse(readFileSync(json)),readFileSync(geom),JSON.parse(readFileSync(review)));
+ const result=resolve(JSON.parse(readFileSync(json)),readFileSync(geom),JSON.parse(readFileSync(review)),flag==='--experimental');
  mkdirSync(dir);writeFileSync(path.join(dir,'reviewed.bse1'),result.overlay,{flag:'wx'});writeFileSync(path.join(dir,'operations.bin'),result.ops,{flag:'wx'});
 }
