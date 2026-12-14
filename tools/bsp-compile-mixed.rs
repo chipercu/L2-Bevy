@@ -9,6 +9,16 @@ fn read(p:&str,max:u64)->Result<Vec<u8>,Box<dyn std::error::Error>>{
 }
 fn main()->Result<(),Box<dyn std::error::Error>>{
  let mut a:Vec<_>=std::env::args().collect();
+ if a.len()==4&&a[1]=="--inspect-brush"{
+ let id:i32=a[3].parse()?;
+ let brushes=bsp::import::decode_geometry(&read(&a[2],64*1024*1024)?)?;
+ let b=brushes.iter().find(|b|b.source_ref==id).ok_or("brush not found")?;
+ println!("SOURCE UE units: brush={} order={} raw_operation={:?} polygons={}",b.source_ref,b.order_index,b.raw_operation,b.polygons.len());
+ for p in &b.polygons{
+ println!("surface {:?}; vertices={:?}",p.surface,p.vertices);
+ }
+ return Ok(());
+ }
  let cap=if a.len()>=2&&a[a.len()-2]=="--reviewed-cap"{
  let path=a.pop().unwrap();a.pop();
  let bytes=read(&path,4096)?;
@@ -52,4 +62,16 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  let mut v=[0_f64;9];
  for (x,t) in v.iter_mut().zip(&t[4..]){*x=t.parse()?;if !x.is_finite(){return Err("nonfinite cap attribute".into());}}
  Ok(bsp::polygon::Surface{brush_ref:t[0].parse()?,polygon_index:t[1].parse()?,material_ref:t[2].parse()?,flags:t[3].parse()?,base:[v[0],v[1],v[2]],normal:[0.;3],texture_u:[v[3],v[4],v[5]],texture_v:[v[6],v[7],v[8]]})
+ }
+
+ #[cfg(test)]
+ #[test]
+ fn cap_descriptor_validation(){
+ let s=parse_cap("78 54 -9 0 0 0 0 1 0 0 0 1 0").unwrap();
+ assert_eq!((s.brush_ref,s.polygon_index,s.material_ref),(78,54,-9));
+ assert_eq!(s.texture_u,[1.,0.,0.]);
+ assert_eq!(s.texture_v,[0.,1.,0.]);
+ assert!(parse_cap("78 54").is_err());
+ assert!(parse_cap("78 54 -9 0 NaN 0 0 1 0 0 0 1 0").is_err());
+ assert!(parse_cap("78 -1 -9 0 0 0 0 1 0 0 0 1 0").is_err());
  }
