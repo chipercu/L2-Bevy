@@ -4,6 +4,10 @@ on:
     branches: [dev]
     paths:
       - 'tools/l2-world-extractor/legacy/**'
+      - 'tools/l2-world-extractor/bsp-pipeline.mjs'
+      - 'tools/l2-world-extractor/bsp-validation*.mjs'
+      - 'tools/l2-world-extractor/server.mjs'
+      - 'tools/l2-world-extractor/web/app.js'
       - '.github/workflows/bsp-decoder.yml'
   workflow_dispatch:
 permissions:
@@ -16,4 +20,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tools/l2-world-extractor/legacy/bsp.test.mjs tools/l2-world-extractor/legacy/bsp-binding.test.mjs
+      - run: node --check tools/l2-world-extractor/bsp-pipeline.mjs && node --check tools/l2-world-extractor/server.mjs && node --check tools/l2-world-extractor/web/app.js && node --check tools/l2-world-extractor/legacy/bsp-prepare.mjs
+      - run: node --test tools/l2-world-extractor/legacy/bsp.test.mjs tools/l2-world-extractor/legacy/bsp-binding.test.mjs tools/l2-world-extractor/legacy/bsp-resolve.test.mjs tools/l2-world-extractor/legacy/bsp-zero.test.mjs tools/l2-world-extractor/legacy/bsp-scale.test.mjs tools/l2-world-extractor/legacy/bsp-tags.test.mjs tools/l2-world-extractor/legacy/bsp-topology.test.mjs tools/l2-world-extractor/bsp-validation.test.mjs
