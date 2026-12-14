@@ -164,6 +164,33 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  }
  }
  }
+ // Diagnose opposite collinear overlaps; no geometry mutation.
+ if unmatched.len()<=4096{
+ let mut pairs=0usize;
+ for (i,&(a,b)) in unmatched.iter().enumerate(){
+ let a=a.map(f64::from_bits);let b=b.map(f64::from_bits);
+ let e:[f64;3]=std::array::from_fn(|k|b[k]-a[k]);
+ let len=e[0].hypot(e[1]).hypot(e[2]);
+ if len<=epsilon{continue;}
+ let u=e.map(|x|x/len);
+ let project=|p:[f64;3]|{
+ let d:[f64;3]=std::array::from_fn(|k|p[k]-a[k]);
+ let t=(0..3).map(|k|d[k]*u[k]).sum::<f64>();
+ let q:[f64;3]=std::array::from_fn(|k|d[k]-t*u[k]);
+ (t,q[0].hypot(q[1]).hypot(q[2]))
+ };
+ for &(c,d) in &unmatched[i+1..]{
+ let (tc,dc)=project(c.map(f64::from_bits));
+ let (td,dd)=project(d.map(f64::from_bits));
+ if dc>epsilon||dd>epsilon||tc<=td{continue;}
+ let overlap=tc.min(len)-td.max(0.);
+ if overlap<=epsilon{continue;}
+ pairs+=1;
+ if pairs<=32{eprintln!("rebuilt reverse overlap: {:?} -> {:?}, {:?} -> {:?}, overlap {overlap:e}, line gap {:e}",a,b,c.map(f64::from_bits),d.map(f64::from_bits),dc.max(dd));}
+ }
+ }
+ eprintln!("rebuilt reverse overlap pairs: {pairs}");
+ }else{eprintln!("rebuilt reverse overlap skipped: too many unmatched edges");}
  let mut visited=std::collections::BTreeSet::new();
  let mut components=Vec::new();
  for &start in adjacency.keys(){
