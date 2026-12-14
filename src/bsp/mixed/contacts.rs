@@ -210,6 +210,24 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   let dot=a.iter().zip(b).map(|(x,y)|x*y).sum::<f64>();
   if !dot.is_finite()||dot<=0.{split_bad+=1;}
  }
+ // Verify that the shared encoding does not identify distinct geometric points.
+ let mut encoded=BTreeMap::new();
+ let mut aliases=0usize;
+ for (p,q) in vertices.iter().zip(&decoded){
+  let key=vertex_key(*q);
+  if let Some(prior)=encoded.insert(key,vertex_key(*p)){
+   if prior!=vertex_key(*p){aliases+=1;}
+  }
+ }
+ let mut max_edge_error=0.0_f64;
+ for &(a,b) in edges.keys(){
+  let delta=|ps:&[[f64;3]]|std::array::from_fn::<_,3,_>(|k|ps[b][k]-ps[a][k]);
+  let u=delta(&vertices);let v=delta(&decoded);
+  let length=u[0].hypot(u[1]).hypot(u[2]);
+  let error=(u[0]-v[0]).hypot(u[1]-v[1]).hypot(u[2]-v[2]);
+  if length>0.{max_edge_error=max_edge_error.max(error/length);}
+ }
+ eprintln!("V48 shared encoding: distinct point aliases {aliases}, max relative edge error {max_edge_error:e}");
  eprintln!("V47 shared high-low candidate: vertices {}, max error {split_error:e}, collapsed or flipped {split_bad}",decoded.len());
  // Check the precision used by the renderer and typical collision backends.
  let mut collapsed=0usize;
