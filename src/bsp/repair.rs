@@ -490,3 +490,22 @@ fn partial_overlap_preserves_attributes(){
 
  }
  }
+
+#[cfg(test)]
+#[test]
+fn open_contour_preserves_missing_face_boundary(){
+ use super::polygon::Surface;
+ let a=[0.,0.,0.];let b=[2.,0.,0.];let c=[0.,2.,0.];let d=[0.,0.,2.];
+ let faces=[vec![a,b,d],vec![b,c,d],vec![c,a,d]];
+ let ps:Vec<_>=faces.into_iter().enumerate().map(|(i,vertices)|Polygon{vertices,surface:Surface{brush_ref:1,polygon_index:i as u32,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}).collect();
+ let loops=open_contours(&ps,100).unwrap();
+ assert_eq!(loops.len(),1);
+ assert_eq!(loops[0].len(),3);
+ for (u,v) in [(a,b),(b,c),(c,a)]{
+ assert!((0..3).any(|i|loops[0][i]==u&&loops[0][(i+1)%3]==v));
+ }
+ assert!(loops[0].iter().all(|v|v[2]==0.));
+ assert!(open_contours(&ps,8).is_err());
+ let mut duplicate=ps.clone();duplicate.push(ps[0].clone());
+ assert!(open_contours(&duplicate,100).is_err());
+}
