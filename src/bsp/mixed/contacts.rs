@@ -32,6 +32,34 @@ pub(super) fn build(ps:&[Polygon],epsilon:f64,budget:usize)->Result<ContactTopol
   if a>b{continue;}
   if f.len()>2{return Err("unsupported contact multiplicity");}
   if f.len()==2{contacts+=1;}
+  if f.len()==2{
+   // Inspect the oriented incident rays in a cross-section perpendicular to
+   // the edge. Alternation is necessary for a regular solid/void boundary.
+   let start=a.map(f64::from_bits);let end=b.map(f64::from_bits);
+   let axis=std::array::from_fn::<_,3,_>(|k|end[k]-start[k]);
+   let len=axis[0].hypot(axis[1]).hypot(axis[2]);
+   let u=axis.map(|x|x/len);
+   let seed=if u[0].abs()<0.8{[1.,0.,0.]}else{[0.,1.,0.]};
+   let cross=|a:[f64;3],b:[f64;3]|[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+   let dot=|a:[f64;3],b:[f64;3]|a.iter().zip(b).map(|(x,y)|x*y).sum::<f64>();
+   let v=cross(u,seed);let w=cross(u,v);
+   let mut rays=Vec::new();
+   for (&h,forward) in f.iter().map(|h|(h,true)).chain(r.iter().map(|h|(h,false))){
+    let p=&ps[h.0];
+    let mut best=[0.;3];let mut magnitude=0.;
+    for &point in &p.vertices{
+     let d=std::array::from_fn::<_,3,_>(|k|point[k]-start[k]);
+     let x=dot(d,v);let y=dot(d,w);
+     if x.hypot(y)>magnitude{magnitude=x.hypot(y);best=[x,y,0.];}
+    }
+    if magnitude<=epsilon||!magnitude.is_finite(){return Err("ambiguous contact ray");}
+    rays.push((best[1].atan2(best[0]),forward,p.surface.brush_ref));
+   }
+   rays.sort_by(|a,b|a.0.total_cmp(&b.0));
+   let alternating=(0..4).all(|j|rays[j].1!=rays[(j+1)%4].1);
+   let min_angle=(0..4).map(|j|(rays[(j+1)%4].0-rays[j].0).rem_euclid(std::f64::consts::TAU)).fold(f64::INFINITY,f64::min);
+   eprintln!("V107–108 contact sectors: alternating {alternating}, min angle {min_angle:e}, rays {rays:?}; occupancy unverified");
+  }
   let mut used=BTreeSet::new();
   for &h in f{
    let candidates:Vec<_>=r.iter().copied().filter(|&k|h.0!=k.0&&(f.len()==1||ps[h.0].surface.brush_ref==ps[k.0].surface.brush_ref)).collect();
