@@ -148,6 +148,22 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  adjacency.entry(b).or_default().push(a);
  }
  }
+ // Compare unmatched edges with nearby reverse endpoints, bounded to diagnostic samples.
+ let unmatched:Vec<_>=edges.keys().filter(|&&(a,b)|!edges.contains_key(&(b,a))).copied().collect();
+ let distance=|a:[u64;3],b:[u64;3]|{
+ let d:[f64;3]=std::array::from_fn(|k|f64::from_bits(a[k])-f64::from_bits(b[k]));
+ d[0].hypot(d[1]).hypot(d[2])
+ };
+ if unmatched.len()<=4096{
+ for &(a,b) in unmatched.iter().take(32){
+ let nearest=unmatched.iter().filter(|&&(c,d)|(c,d)!=(a,b))
+ .map(|&(c,d)|(distance(a,d).max(distance(b,c)),c,d))
+ .min_by(|x,y|x.0.total_cmp(&y.0));
+ if let Some((gap,c,d))=nearest{
+ eprintln!("rebuilt reverse candidate: {:?} -> {:?}, nearest {:?} -> {:?}, endpoint gap {gap:e}",a.map(f64::from_bits),b.map(f64::from_bits),c.map(f64::from_bits),d.map(f64::from_bits));
+ }
+ }
+ }
  let mut visited=std::collections::BTreeSet::new();
  let mut components=Vec::new();
  for &start in adjacency.keys(){
