@@ -20,7 +20,7 @@ struct Layer{catalog:Option<Handle<BspCatalogAsset>>,scene:RebuiltBspScene,pendi
 pub struct BspViewportPlugin;
 impl Plugin for BspViewportPlugin{
  fn build(&self,app:&mut App){
- app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().init_asset::<BspCatalogAsset>().init_asset_loader::<BspCatalogLoader>().init_asset::<BspIndexAsset>().init_asset_loader::<BspIndexLoader>().init_resource::<Streaming>().init_asset::<VisualAsset>().init_asset_loader::<VisualLoader>().init_resource::<VisualLayer>().init_asset::<CanonicalAsset>().init_asset_loader::<CanonicalLoader>().init_asset::<SurfaceCollisionAsset>().init_asset_loader::<SurfaceCollisionLoader>().init_resource::<CanonicalLayer>().add_systems(Update,(update,stream,visual_update,canonical_update).chain());
+ app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().init_asset::<BspCatalogAsset>().init_asset_loader::<BspCatalogLoader>().init_asset::<BspIndexAsset>().init_asset_loader::<BspIndexLoader>().init_asset::<BakedCollisionAsset>().init_asset_loader::<BakedCollisionLoader>().init_resource::<Streaming>().init_asset::<VisualAsset>().init_asset_loader::<VisualLoader>().init_resource::<VisualLayer>().init_asset::<CanonicalAsset>().init_asset_loader::<CanonicalLoader>().init_asset::<SurfaceCollisionAsset>().init_asset_loader::<SurfaceCollisionLoader>().init_resource::<CanonicalLayer>().add_systems(Update,(update,stream,visual_update,canonical_update).chain());
  }
 }
 fn update(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<BspMeshAsset>>,mut layer:ResMut<Layer>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
@@ -62,9 +62,25 @@ impl AssetLoader for BspIndexLoader{
  }
  fn extensions(&self)->&[&str]{&["bsi1"]}
 }
+#[derive(Asset,TypePath)]
+struct BakedCollisionAsset(std::sync::Arc<l2_bevy::bsp::collision::CollisionMesh>);
+#[derive(Default,TypePath)]
+struct BakedCollisionLoader;
+impl AssetLoader for BakedCollisionLoader {
+    type Asset=BakedCollisionAsset; type Settings=(); type Error=std::io::Error;
+    async fn load(&self,reader:&mut dyn Reader,_:&(),_:&mut LoadContext<'_>)->Result<Self::Asset,Self::Error>{
+        let mut bytes=Vec::new();reader.read_to_end(&mut bytes).await?;
+        l2_bevy::bsp::collision::CollisionMesh::decode_collision(&bytes,250_000)
+            .map(std::sync::Arc::new).map(BakedCollisionAsset)
+            .map_err(|e|std::io::Error::new(std::io::ErrorKind::InvalidData,e))
+    }
+    fn extensions(&self)->&[&str]{&["bcol"]}
+}
 #[derive(Default,Resource)]
 struct Streaming{
  collision:Option<l2_bevy::bsp::collision_world::CollisionWorld>,
+ collision_pending:BTreeMap<Cell,Handle<BakedCollisionAsset>>,
+ collision_failed:BTreeSet<Cell>,
  catalog:Option<Handle<BspCatalogAsset>>,
  index:Option<Handle<BspIndexAsset>>,
  pending:BTreeMap<Cell,Handle<BspMeshAsset>>,
@@ -72,7 +88,7 @@ struct Streaming{
  failed:BTreeSet<Cell>,
  deferred:BTreeMap<Cell,u64>,
 }
-fn stream(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Assets<BspIndexAsset>>,assets:Res<Assets<BspMeshAsset>>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut state:ResMut<Streaming>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
+fn stream(baked:Res<Assets<BakedCollisionAsset>>,catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Assets<BspIndexAsset>>,assets:Res<Assets<BspMeshAsset>>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut state:ResMut<Streaming>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
  if keys.just_pressed(KeyCode::F12){
  if state.index.is_some(){
  for (_,(mut scene,_)) in std::mem::take(&mut state.resident){scene.clear(&mut commands,&mut meshes,&mut materials);}
@@ -93,6 +109,8 @@ fn stream(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,s
  let desired=chunk_index::select_hysteresis(&index.0,camera.translation().to_array().map(f64::from),384.,448.,32,&retained);
  let wanted:BTreeSet<_>=desired.iter().copied().collect();
  state.pending.retain(|id,_|wanted.contains(id));
+ state.collision_pending.retain(|id,_|wanted.contains(id));
+ state.collision_failed.retain(|id|wanted.contains(id));
  state.failed.retain(|id|wanted.contains(id));
  state.deferred.retain(|id,_|wanted.contains(id));
  let evict:Vec<_>=state.resident.keys().filter(|id|!wanted.contains(id)).copied().collect();
@@ -107,12 +125,6 @@ fn stream(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,s
  let used=state.resident.values().map(|(_,b)|*b).sum::<u64>();
  if bytes>64*1024*1024{state.failed.insert(*id);state.pending.remove(id);continue;}
  if used+bytes>128*1024*1024{state.deferred.insert(*id,bytes);state.pending.remove(id);continue;}
- // Diagnostic all-surface collision, bounded independently of render residency.
- if let Some(c)=asset.1.clone(){
- if let Some(world)=state.collision.as_mut(){
- if world.estimated_bytes()+c.estimated_bytes()<=64*1024*1024{let _=world.insert_shared(*id,c);}
- }
- }
  let mut scene=RebuiltBspScene::default();
  match scene.apply_catalog(1,&asset.0,state.catalog.as_ref().and_then(|h|catalogs.get(h)).map(|c|(&c.0,&*server)),&mut commands,&mut meshes,&mut materials){
  Ok(_)=>{state.resident.insert(*id,(scene,bytes));uploads+=1;},
@@ -130,6 +142,26 @@ fn stream(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,s
  if state.deferred.get(&id).is_some_and(|&bytes|bytes>free){continue;}
  state.deferred.remove(&id);
  state.pending.insert(id,server.load(format!("world/bsp/chunks/{}_{}.bsm1",id.0,id.1)));
+ }
+ // Collision residency is independent of visual triangle data; missing files stay unknown.
+ let pending:Vec<_>=state.collision_pending.iter().map(|(&id,h)|(id,h.clone())).collect();
+ for (id,h) in pending {
+     if let Some(asset)=baked.get(&h) {
+         if let Some(world)=state.collision.as_mut(){
+             if world.estimated_bytes()+asset.0.estimated_bytes()<=64*1024*1024 {
+                 if world.insert_shared(id,asset.0.clone()).is_err(){state.collision_failed.insert(id);}
+                 state.collision_pending.remove(&id);
+             }
+         }
+     } else if matches!(server.get_load_state(h.id()),Some(LoadState::Failed(_))){
+         state.collision_failed.insert(id);state.collision_pending.remove(&id);
+     }
+ }
+ let ready:Vec<_>=state.resident.keys().copied().collect();
+ for id in ready {
+     if state.collision_pending.len()>=4{break;}
+     if state.collision_failed.contains(&id)||state.collision_pending.contains_key(&id)||state.collision.as_ref().is_some_and(|w|w.is_resident(id)){continue;}
+     state.collision_pending.insert(id,server.load(format!("world/bsp/chunks/{}_{}.bcol",id.0,id.1)));
  }
  super::editor::publish("bsp-stream",&format!("resident {} | pending {} | failed {} | total {} | deferred {} | mesh bytes {} | collision resident {} | collision bytes {}",state.resident.len(),state.pending.len(),state.failed.len(),index.0.len(),state.deferred.len(),state.resident.values().map(|(_,b)|*b).sum::<u64>(),state.collision.as_ref().map_or(0,|w|w.resident_count()),state.collision.as_ref().map_or(0,|w|w.estimated_bytes())));
 }
