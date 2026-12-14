@@ -191,6 +191,16 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  }
  eprintln!("rebuilt reverse overlap pairs: {pairs}");
  }else{eprintln!("rebuilt reverse overlap skipped: too many unmatched edges");}
+ // Distinguish repeated directions within one source face from cross-face conflicts.
+ let mut same_face=0usize;let mut same_brush=0usize;let mut cross_brush=0usize;
+ for (&(a,b),v) in &edges{
+ if v.len()<=1{continue;}
+ let distinct:std::collections::BTreeSet<_>=v.iter().copied().collect();
+ let brushes:std::collections::BTreeSet<_>=v.iter().map(|x|x.0).collect();
+ if distinct.len()==1{same_face+=1;}else if brushes.len()==1{same_brush+=1;}else{cross_brush+=1;}
+ eprintln!("rebuilt repeated direction: {:?} -> {:?}, owners {:?}, reverse owners {:?}",a.map(f64::from_bits),b.map(f64::from_bits),v,edges.get(&(b,a)));
+ }
+ eprintln!("rebuilt repeated classes: same face {same_face}, same brush {same_brush}, cross brush {cross_brush}");
  let mut visited=std::collections::BTreeSet::new();
  let mut components=Vec::new();
  for &start in adjacency.keys(){
