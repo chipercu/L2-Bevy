@@ -370,20 +370,23 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,mut budget:usize)->Result<Vec<Polyg
  let mut score=residual_score(&out);
  // Lock accepted endpoints across tolerance stages to bound cumulative displacement.
  let mut locked=BTreeSet::new();
- for tolerance in [1e-7,1e-6,1e-5]{
+ let total_budget=budget;
+ for (stage,tolerance) in [1e-7,1e-6,1e-5].into_iter().enumerate(){
+ budget=total_budget/3+if stage==2{total_budget%3}else{0};
+ eprintln!("V11 residual stage tolerance {tolerance:e}: allowance {budget}");
  let m=residual_edges(&out);
  let bad:Vec<_>=m.iter().filter(|&(&(a,b),&n)|n!=1||m.get(&(b,a)).copied()!=Some(1)).map(|(&e,_)|e).collect();
  let vertices:BTreeSet<_>=bad.iter().flat_map(|&(a,b)|[a,b]).collect();
  if vertices.len()>2048{return Ok(out);}
  let vertices:Vec<_>=vertices.into_iter().collect();
  let mut proposals=Vec::new();
- for (i,&a) in vertices.iter().enumerate(){for &b in &vertices[i+1..]{
- if budget==0{return Ok(out);}budget-=1;
+ 'proposals: for (i,&a) in vertices.iter().enumerate(){for &b in &vertices[i+1..]{
+ if budget==0{break 'proposals;}budget-=1;
  if locked.contains(&a)||locked.contains(&b){continue;}
  let gap=vertex_distance(a,b);
  if gap>0.&&gap<=tolerance{
  let cost=bad.len().saturating_mul(8).saturating_add(1);
- if budget<cost{return Ok(out);}budget-=cost;
+ if budget<cost{break 'proposals;}budget-=cost;
  let supported=bad.iter().any(|&(x,y)|{
  if (x==a&&y==b)||(x==b&&y==a){return true;}
  if x!=a&&x!=b{return false;}
@@ -413,7 +416,7 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,mut budget:usize)->Result<Vec<Polyg
  }
  eprintln!("V10 residual snap tolerance {tolerance:e}: score {score}");
  // Exact/near collinear boundary reconciliation retains original surface attributes.
- let allowance=budget.min(5_000_000);
+ let allowance=budget.min(2_000_000);
  if allowance>0{
  budget-=allowance;
  if let Ok(q)=super::repair::subdivide_edges_near(&out,allowance,epsilon){
