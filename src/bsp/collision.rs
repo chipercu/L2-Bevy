@@ -405,3 +405,14 @@ fn tangent_floor_sweep_preserves_speed() {
     assert_eq!(mesh.sweep_capsule([-1.,0.85,0.],0.55,0.30,[3.,0.,0.],1000).unwrap(),Sweep::Clear);
     assert!(matches!(mesh.sweep_capsule([-1.,0.85,0.],0.55,0.30,[3.,-0.1,0.],1000).unwrap(),Sweep::Blocked{..}));
 }
+
+ /// Enumerate exact flag groups from a validated diagnostic surface CSV.
+ pub fn surface_flag_groups(csv: &str, limit: usize) -> Result<Vec<u32>, &'static str> {
+     let mut groups=std::collections::BTreeSet::new();
+     CollisionMesh::from_surface_csv(csv, |_| false, limit)?;
+     for line in csv.lines().skip(1) {
+         let flags=line.split(',').nth(3).ok_or("missing flags")?;
+         groups.insert(u32::from_str_radix(flags,16).map_err(|_| "invalid flags")?);
+     }
+     Ok(groups.into_iter().collect())
+ }
