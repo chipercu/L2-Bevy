@@ -41,6 +41,8 @@ pub fn rebuild_observed(brushes:&[ResolvedBrush<'_>],epsilon:f64,stage_budget:us
 /// Resume only from a checkpoint whose identity was verified by the offline caller.
 pub fn rebuild_resume(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:usize,resume:Option<super::checkpoint::Checkpoint>,mut observe:impl FnMut(usize,usize,&[Vec<Polygon>])->Result<(), &'static str>)->Result<Vec<Polygon>, &'static str>{
  if !epsilon.is_finite() || epsilon<=0. || stage_budget==0{return Err("invalid rebuild limits");}
+ let mut replay_budget=stage_budget;
+ let mut history=Vec::new();
  let (start,mut groups)=if let Some(c)=resume{
  let step=c.step as usize;
  if epsilon!=1e-8||step>brushes.len()||c.remaining as usize>stage_budget{return Err("invalid resume limits");}
@@ -55,7 +57,11 @@ pub fn rebuild_resume(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:
  for (step,b) in brushes.iter().enumerate(){
  if previous.is_some_and(|i|i>=b.brush.order_index) || !refs.insert(b.brush.source_ref){return Err("invalid brush order or duplicate reference");}
  previous=Some(b.brush.order_index);
- if step<start{continue;}
+ if step<start{
+     let p=b.brush.transformed(b.transform,epsilon)?;
+     history.push(Operand::new(&p,b.operation,epsilon,&mut replay_budget)?);
+     continue;
+ }
  for p in &b.brush.polygons {
  stage_budget=stage_budget.checked_sub(p.vertices.len()).ok_or("rebuild budget exceeded")?;
  }
@@ -67,9 +73,11 @@ pub fn rebuild_resume(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:
  for group in groups.drain(..){
  if super::csg::separated_bounds(&group,&p,epsilon){if b.operation!=Operation::Intersect{untouched.push(group);}}else{solid.extend(group);}
  }
- solid=match super::csg::boolean_with_budget(solid,p,b.operation,epsilon,&mut stage_budget){
+ let operand=Operand::new(&p,b.operation,epsilon,&mut stage_budget)?;
+ solid=match apply_operand(solid,p,&operand,&history,epsilon,&mut stage_budget){
  Ok(q)=>q,Err(e)=>{eprintln!("CSG failed at brush {} order {} operation {:?}, accumulator {} polygons, remaining budget {}: {}",b.brush.source_ref,b.brush.order_index,b.operation,before,stage_budget,e);return Err(e);}
  };
+ history.push(operand);
  if !solid.is_empty(){untouched.push(solid);}
  groups=untouched;
  observe(step+1,stage_budget,&groups)?;
@@ -80,6 +88,60 @@ pub fn rebuild_resume(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:
  Ok(groups.into_iter().flatten().collect())
 }
 
+// Keep each classifier tied to the original brush. To classify an incoming
+// face against the accumulated solid, the last operation covering it wins.
+struct Operand {
+    bounds: super::csg::Bounds,
+    tree: Box<super::tree::Node>,
+    operation: Operation,
+}
+impl Operand {
+    fn new(p:&[Polygon], operation:Operation, epsilon:f64, budget:&mut usize)->Result<Self,&'static str>{
+        Ok(Self{bounds:super::csg::Bounds::of(p),tree:super::tree::build(p.to_vec(),epsilon,128,budget)?.ok_or("empty operand")?,operation})
+    }
+}
+fn select_history(mut pending:Vec<Polygon>,history:&[Operand],inside:bool,reverse_bias:bool,epsilon:f64,budget:&mut usize)->Result<Vec<Polygon>, &'static str>{
+    let mut kept=Vec::new();
+    for brush in history.iter().rev(){
+        if pending.is_empty(){break;}
+        let decisive_inside=brush.operation!=Operation::Intersect;
+        let result=brush.operation==Operation::Union;
+        let mut next=Vec::new();
+        for p in pending{
+            *budget=budget.checked_sub(1).ok_or("history budget exceeded")?;
+            if brush.bounds.separated(&super::csg::Bounds::of(std::slice::from_ref(&p)),epsilon){
+                if decisive_inside{next.push(p);}else if result==inside{kept.push(p);}
+                continue;
+            }
+            if result==inside{
+                if brush.tree.select(p.clone(),epsilon,budget,decisive_inside,reverse_bias,&mut kept)?{continue;}
+            }
+            brush.tree.select(p,epsilon,budget,!decisive_inside,reverse_bias,&mut next)?;
+        }
+        pending=next;
+    }
+    if !inside{kept.extend(pending);}
+    Ok(kept)
+}
+fn apply_operand(old:Vec<Polygon>,new:Vec<Polygon>,brush:&Operand,history:&[Operand],epsilon:f64,budget:&mut usize)->Result<Vec<Polygon>, &'static str>{
+    let op=brush.operation;
+    if old.is_empty(){return Ok(if op==Operation::Union{new}else{Vec::new()});}
+    let mut out=Vec::new();
+    for p in old{
+        if brush.bounds.separated(&super::csg::Bounds::of(std::slice::from_ref(&p)),epsilon){
+            if op!=Operation::Intersect{out.push(p);}
+        }else{
+            brush.tree.select(p,epsilon,budget,op==Operation::Intersect,op!=Operation::Union,&mut out)?;
+        }
+    }
+    let inside=op!=Operation::Union;
+    let new=select_history(new,history,inside,false,epsilon,budget)?;
+    let mut new=select_history(new,history,inside,true,epsilon,budget)?;
+    if op==Operation::Subtract{for p in &mut new{p.flip();}}
+    out.extend(new);
+    super::csg::finish_fragments(out,epsilon,budget)
+}
+
 #[cfg(test)]
 mod tests{
  use super::*;
@@ -88,6 +150,47 @@ mod tests{
  let v=[[0.,0.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.],[0.,0.,1.],[1.,0.,1.],[1.,1.,1.],[0.,1.,1.]];
  let faces=[([0,3,2,1],[0.,0.,-1.]),([4,5,6,7],[0.,0.,1.]),([0,1,5,4],[0.,-1.,0.]),([3,7,6,2],[0.,1.,0.]),([0,4,7,3],[-1.,0.,0.]),([1,2,6,5],[1.,0.,0.])];
  Brush{source_ref:id,order_index,raw_operation:None,polygons:faces.into_iter().enumerate().map(|(i,(ids,normal))|Polygon{vertices:ids.map(|j|v[j]).to_vec(),surface:Surface{brush_ref:id,polygon_index:i as u32,material_ref:-id,flags:0,base:[0.;3],normal,texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}).collect()}
+ }
+ #[test]
+ fn tapered_slit_keeps_its_four_incident_faces() {
+     use super::super::{mixed, material::source_uv};
+     let a = cube(1,0);
+     let b = cube(2,1);
+     let identity = Affine::scale([1.;3]).unwrap();
+     let gap = 1./64.;
+     let skew = Affine { linear:[[1.,0.,0.],[0.,1.,-gap],[0.,0.,1.]],
+                         translation:[0.,1.+gap,0.] };
+     let pair = [ResolvedBrush{brush:&a,operation:Operation::Union,transform:&identity},
+                 ResolvedBrush{brush:&b,operation:Operation::Union,transform:&skew}];
+     let epsilon=1e-8;
+     let polys = rebuild(&pair,epsilon,100_000).unwrap();
+     let p0=[0.,1.,1.]; let p1=[1.,1.,1.];
+     let mut forward=0; let mut backward=0;
+     for p in &polys {
+         let source=if p.surface.brush_ref==1 {&a} else {&b};
+         let transform=if p.surface.brush_ref==1 {&identity} else {&skew};
+         let original=&source.polygons[p.surface.polygon_index as usize];
+         assert_eq!(p.surface,transform.polygon(original).unwrap().surface);
+         for &v in &original.vertices {
+             assert_eq!(source_uv(&p.surface,transform.point(v).unwrap()),source_uv(&original.surface,v));
+         }
+         for (j,&v) in p.vertices.iter().enumerate(){
+             let w=p.vertices[(j+1)%p.vertices.len()];
+             forward+=usize::from(v==p0 && w==p1);
+             backward+=usize::from(v==p1 && w==p0);
+         }
+     }
+     assert_eq!((forward,backward),(2,2));
+     assert!((super::super::repair::signed_volume(&polys).unwrap()-2.).abs()<epsilon);
+     assert!(!super::super::csg::validate_closed_edges(&polys,epsilon));
+     assert_eq!(mixed::compile_with_repair(&pair,&[mixed::Role::Solid;2],epsilon,100_000,100_000,true).err(),
+                Some("nonmanifold rebuilt boundary"));
+     // A later enclosing union removes the contact from the final exterior.
+     let cover=cube(3,2);
+     let outer=Affine::scale([1.,3.,1.]).unwrap();
+     let [first,second]=pair;
+     let filled=[first,second,ResolvedBrush{brush:&cover,operation:Operation::Union,transform:&outer}];
+     assert!(mixed::compile_with_repair(&filled,&[mixed::Role::Solid;3],epsilon,100_000,100_000,true).is_ok());
  }
  #[test]
  fn disjoint_groups_and_bridge(){

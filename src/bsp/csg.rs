@@ -27,27 +27,39 @@ pub fn boolean_with_budget(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f6
  if separated_bounds(&a,&b,epsilon){
  return Ok(match op{Operation::Union=>a.into_iter().chain(b).collect(),Operation::Subtract=>a,Operation::Intersect=>Vec::new()});
  }
- let mut a=build(a,epsilon,128,budget)?.ok_or("empty A")?;
- let mut b=build(b,epsilon,128,budget)?.ok_or("empty B")?;
- match op {
- Operation::Union=>{
- a.clip_to(&b,epsilon,budget)?;
- b.clip_to(&a,epsilon,budget)?;
- b.invert();b.clip_to(&a,epsilon,budget)?;b.invert();
+ // The BSP trees classify space. Their build-time partitions are not boundary
+ // edges of the Boolean result. Emit fragments of the original operands only.
+ let brush_bounds = Bounds::of(&b);
+ let mut tree_a = build(a.clone(),epsilon,128,budget)?.ok_or("empty A")?;
+ let mut tree_b = build(b.clone(),epsilon,128,budget)?.ok_or("empty B")?;
+ if op != Operation::Union { tree_a.invert(); }
+ if op == Operation::Intersect { tree_b.invert(); }
+
+ let mut out = Vec::new();
+ let mut touching = Vec::new();
+ for mut p in a {
+     if brush_bounds.separated(&Bounds::of(std::slice::from_ref(&p)), epsilon) {
+         if op != Operation::Intersect { out.push(p); }
+     } else {
+         if op != Operation::Union { p.flip(); }
+         touching.push(p);
+     }
  }
- Operation::Subtract=>{
- a.invert();a.clip_to(&b,epsilon,budget)?;
- b.clip_to(&a,epsilon,budget)?;
- b.invert();b.clip_to(&a,epsilon,budget)?;b.invert();
- }
- Operation::Intersect=>{
- a.invert();b.clip_to(&a,epsilon,budget)?;
- b.invert();a.clip_to(&b,epsilon,budget)?;
- b.clip_to(&a,epsilon,budget)?;
- }
- }
- let mut out=a.into_polygons();out.extend(b.into_polygons());
- if op!=Operation::Union{for p in &mut out{p.flip();}}
+ let mut kept = tree_b.clip_polygons(touching, epsilon, budget)?;
+ if op != Operation::Union { for p in &mut kept { p.flip(); } }
+ out.extend(kept);
+
+ // The accumulator owns coincident exterior faces. Check both sides of
+ // incoming coplanar fragments, including coplanar splitter extensions.
+ let mut incoming = tree_a.clip_polygons(b, epsilon, budget)?;
+ for p in &mut incoming { p.flip(); }
+ let mut incoming = tree_a.clip_polygons(incoming, epsilon, budget)?;
+ if op != Operation::Subtract { for p in &mut incoming { p.flip(); } }
+ out.extend(incoming);
+ finish_fragments(out,epsilon,budget)
+}
+
+pub(super) fn finish_fragments(out:Vec<Polygon>,epsilon:f64,budget:&mut usize)->Result<Vec<Polygon>,&'static str>{
  // Splitting may introduce collinear boundary vertices. Preserve all segments
  // by triangulating the convex boundary, rather than dropping vertices.
  let mut strict=Vec::new();
@@ -233,14 +245,27 @@ fn real_map_sliver_regression(){
  assert!(!negligible_triangle(&p,1e-8));
 }
 
+pub(super) struct Bounds { lo: [f64; 3], hi: [f64; 3] }
+
+impl Bounds {
+    pub(super) fn of(polygons: &[Polygon]) -> Self {
+        let mut bounds = Self { lo: [f64::INFINITY; 3], hi: [f64::NEG_INFINITY; 3] };
+        for vertex in polygons.iter().flat_map(|p| &p.vertices) {
+            for (axis, &coordinate) in vertex.iter().enumerate() {
+                bounds.lo[axis] = bounds.lo[axis].min(coordinate);
+                bounds.hi[axis] = bounds.hi[axis].max(coordinate);
+            }
+        }
+        bounds
+    }
+
+    pub(super) fn separated(&self, other: &Self, epsilon: f64) -> bool {
+        (0..3).any(|k| other.lo[k] - self.hi[k] > epsilon || self.lo[k] - other.hi[k] > epsilon)
+    }
+}
+
 pub(super) fn separated_bounds(a:&[Polygon],b:&[Polygon],epsilon:f64)->bool{
- let bounds=|ps:&[Polygon]|{
- let mut lo=[f64::INFINITY;3];let mut hi=[f64::NEG_INFINITY;3];
- for v in ps.iter().flat_map(|p|&p.vertices){for k in 0..3{lo[k]=lo[k].min(v[k]);hi[k]=hi[k].max(v[k]);}}
- (lo,hi)
- };
- let (al,ah)=bounds(a);let (bl,bh)=bounds(b);
- (0..3).any(|k|bl[k]-ah[k]>epsilon||al[k]-bh[k]>epsilon)
+ Bounds::of(a).separated(&Bounds::of(b), epsilon)
 }
 
  // Exact reversed shared edge, identical provenance, strictly convex result.

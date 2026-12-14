@@ -1,6 +1,6 @@
 //! Geometry in source units, independent of Bevy.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Plane { normal: [f64; 3], distance: f64 }
+pub struct Plane { normal: [f64; 3], origin: [f64; 3] }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side { Front, Back, Coplanar }
@@ -10,7 +10,7 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 impl Plane { 
-    pub fn flipped(self) -> Self { Self { normal: self.normal.map(|x| -x), distance: -self.distance } }
+    pub fn flipped(self) -> Self { Self { normal: self.normal.map(|x| -x), origin: self.origin } }
     pub fn normal(&self) -> [f64;3] { self.normal }
 
     pub fn from_point_normal(point: [f64; 3], normal: [f64; 3]) -> Option<Self> {
@@ -18,12 +18,11 @@ impl Plane {
         let length = normal[0].hypot(normal[1]).hypot(normal[2]);
         if length == 0.0 || !length.is_finite() { return None; }
         let normal = normal.map(|v| v / length);
-        let distance = dot(point, normal);
-        distance.is_finite().then_some(Self { normal, distance })
+        Some(Self { normal, origin: point })
     }
 
     pub fn signed_distance(&self, point: [f64; 3]) -> Option<f64> {
-        let d = dot(self.normal, point) - self.distance;
+        let d = dot(self.normal, std::array::from_fn(|k| point[k] - self.origin[k]));
         d.is_finite().then_some(d)
     }
 

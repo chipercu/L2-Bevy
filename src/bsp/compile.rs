@@ -36,14 +36,17 @@ pub fn compile_mixed_observed_with_cap(geometry:&[u8],overlay:&[u8],operations:&
  let (placements,ops,origin)=request(overlay,operations,budget.min(10_000_000),repair_budget)?;
  let brushes=super::import::decode_geometry(geometry)?;
  if brushes.len()!=placements.len()||roles.len()!=brushes.len(){return Err("mixed count mismatch");}
- let axes=super::transform::Affine::ue_to_local(origin).ok_or("invalid origin")?;
+ if !origin.iter().all(|v|v.is_finite()){return Err("invalid origin");}
+ let axes=super::transform::Affine::ue_to_local([0.;3]).ok_or("invalid frame")?;
  let mut transforms=Vec::new();let mut kinds=Vec::new();
  for ((b,p),&role) in brushes.iter().zip(&placements).zip(roles){
  if b.source_ref!=p.source_ref{return Err("mixed order mismatch");}
- transforms.push(p.world.then(&axes).ok_or("invalid transform")?);
+ let mut relative = p.world;
+ for (coordinate, offset) in relative.translation.iter_mut().zip(origin) { *coordinate -= offset; }
+ transforms.push(relative);
  kinds.push(match role{0=>super::mixed::Role::Solid,1=>super::mixed::Role::Surface,_=>return Err("invalid role")});
  }
  let entries:Vec<_>=brushes.iter().zip(&transforms).zip(ops).map(|((brush,transform),(_,operation))|super::brush::ResolvedBrush{brush,transform,operation}).collect();
  if cap.is_some()&&resume.is_some(){return Err("reviewed cap requires fresh compilation");}
- super::mixed::compile_observed_with_cap(&entries,&kinds,1e-8,budget as usize,repair_budget as usize,experimental,resume,cap,observe)
+ super::mixed::compile_in_frame(&entries,&kinds,1e-8,budget as usize,repair_budget as usize,experimental,resume,cap,Some(&axes),observe)
 }

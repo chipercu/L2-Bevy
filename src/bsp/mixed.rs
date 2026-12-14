@@ -1,4 +1,5 @@
 //! Explicit experimental separation of solid CSG and independent surfaces.
+mod seams;
 use super::{brush::{Brush,ResolvedBrush},edit::RebuiltMeshes,mesh::render_buffers,polygon::Polygon};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Role{Solid,Surface}
@@ -14,6 +15,12 @@ pub fn compile_observed(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,b
  compile_observed_with_cap(entries,roles,epsilon,budget,repair_budget,experimental,resume,None,observe)
 }
 pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,budget:usize,repair_budget:usize,experimental:bool,resume:Option<super::checkpoint::Checkpoint>,cap:Option<&super::polygon::Surface>,observe:impl FnMut(usize,usize,&[Vec<Polygon>])->Result<(), &'static str>)->Result<MixedMeshes,&'static str>{
+ compile_in_frame(entries,roles,epsilon,budget,repair_budget,experimental,resume,cap,None,observe)
+}
+
+// Imported geometry has two coordinate systems. Finish placement in region-relative
+// UE units before converting to metres, so a shared world point rounds only once.
+pub(super) fn compile_in_frame(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,budget:usize,repair_budget:usize,experimental:bool,resume:Option<super::checkpoint::Checkpoint>,cap:Option<&super::polygon::Surface>,frame:Option<&super::transform::Affine>,observe:impl FnMut(usize,usize,&[Vec<Polygon>])->Result<(), &'static str>)->Result<MixedMeshes,&'static str>{
  if cap.is_some()&&resume.is_some(){return Err("reviewed cap requires fresh compilation");}
  if cap.is_some()&&!experimental{return Err("cap requires experimental mode");}
  if cap.is_some_and(|c|entries.iter().zip(roles).filter(|(e,r)|e.brush.source_ref==c.brush_ref&&**r==Role::Solid).count()!=1){return Err("cap target must be one solid");}
@@ -24,6 +31,15 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  for (e,role) in entries.iter().zip(roles){
  if previous.is_some_and(|i|i>=e.brush.order_index)||!seen.insert(e.brush.source_ref){return Err("invalid mixed order");}
  previous=Some(e.brush.order_index);
+ let place = |polygons: Vec<Polygon>| -> Result<_, &'static str> {
+     let (polygons, transform) = if let Some(frame) = frame {
+         let positioned = polygons.iter().map(|p|e.transform.polygon(p))
+             .collect::<Option<Vec<_>>>().ok_or("invalid world transform")?;
+         (positioned, frame)
+     } else { (polygons, e.transform) };
+     Ok((Brush { source_ref: e.brush.source_ref, order_index: e.brush.order_index,
+         raw_operation: e.brush.raw_operation, polygons }, transform, e.operation))
+ };
  match role{
  Role::Solid=>{
  let n=e.brush.polygons.iter().try_fold(0usize,|a,p|a.checked_add(p.vertices.len())).ok_or("vertex overflow")?;
@@ -48,11 +64,11 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  Err(err)=>{eprintln!("brush {}: order {}, raw operation {:?}, resolved operation {:?}, role {:?}",e.brush.source_ref,e.brush.order_index,e.brush.raw_operation,e.operation,role);eprintln!("brush {}: {}",e.brush.source_ref,err);return Err(err);}
  }
  }}else{super::repair::strict_candidate(&e.brush.polygons,epsilon,None,cost)?};
- prepared.push((Brush{source_ref:e.brush.source_ref,order_index:e.brush.order_index,raw_operation:e.brush.raw_operation,polygons},e.transform,e.operation));
+ prepared.push(place(polygons)?);
  },
  Role::Surface=>{
  for p in &e.brush.polygons{remaining=remaining.checked_sub(p.vertices.len()).ok_or("surface budget exceeded")?;}
- if experimental{
+ let polygons=if experimental{
  let mut polygons=Vec::new();
  for p in &e.brush.polygons{
  let q=if p.validate_convex(1e-8){vec![p.clone()]}else if p.validate_boundary(1e-8,true){
@@ -65,10 +81,12 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  };
  polygons.extend(q);
  }
- let derived=Brush{source_ref:e.brush.source_ref,order_index:e.brush.order_index,raw_operation:e.brush.raw_operation,polygons};
- surfaces.extend(derived.transformed(e.transform,epsilon)?);
- eprintln!("surface brush {}: prepared",e.brush.source_ref);
- }else{surfaces.extend(e.brush.transformed(e.transform,epsilon)?);}
+ polygons
+ }else{e.brush.polygons.clone()};
+ let (derived, transform, _) = place(polygons)?;
+ surfaces.extend(derived.transformed(transform,epsilon)?);
+ if experimental { eprintln!("surface brush {}: prepared",e.brush.source_ref); }
+
 
  }
  }
@@ -274,9 +292,18 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  }
  let mut owners:Vec<_>=owners.into_iter().collect();owners.sort_by_key(|&(id,n)|(std::cmp::Reverse(n),id));
  eprintln!("rebuilt boundary: polygons {}, invalid {}, bad directions {}, missing reverse {}, repeated {}, top owners {:?}",repaired.len(),invalid,bad,missing,repeated,&owners[..owners.len().min(24)]);
+ let four_face_edges = edges.iter().filter(|&(&(a,b),forward)| {
+     a < b && forward.len() >= 2 && edges.get(&(b,a)).is_some_and(|reverse|reverse.len()>=2)
+ }).count();
+ eprintln!("rebuilt closed false, edges with at least two faces in each direction {four_face_edges}");
+ if four_face_edges != 0 { return Err("nonmanifold rebuilt boundary"); }
+
  }
  return Err("open rebuilt boundary");
  }
+ let volume=super::repair::signed_volume(&repaired)?;
+ if volume <= 0. {return Err("nonpositive rebuilt volume");}
+ if experimental {eprintln!("rebuilt boundary: polygons {}, invalid 0, missing reverse 0, repeated 0, closed true, signed volume {volume}",repaired.len());}
  repaired
  };
  Ok(MixedMeshes{solids:render_buffers(&solid,epsilon)?,surfaces:render_buffers(&surfaces,epsilon)?})
@@ -381,7 +408,8 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,budget:usize)->Result<Vec<Polygon>,
  let best=best_residual(best,grouped,epsilon);
  let best=local_overlap_pass(&best,epsilon,budget/2);
  let best=narrow_residual_loops(&best,epsilon,budget/2);
- Ok(v14_refine(&best,epsilon,budget))
+ let refined=v14_refine(&best,epsilon,budget);
+ Ok(seams::conform_straight_chains(&refined,epsilon,budget))
 }
 fn best_residual(a:Vec<Polygon>,b:Vec<Polygon>,epsilon:f64)->Vec<Polygon>{
  if b.iter().all(|p|p.validate_boundary(epsilon,true))&&
