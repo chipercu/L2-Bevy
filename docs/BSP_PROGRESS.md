@@ -123,3 +123,6 @@ Owner reports all eight diagnostic checks passed: BSP spawn, terrain spawn, both
 
 ## V147–154 open surface diagnostic acceptance
 V147–149 open f64 triangles, provenance CSV export and exact flag selection. V150–153 overlapping diagnostic layers, U cycling and browser command, load error reporting. Default off; each group is experimental, not original collision semantics. Export fresh v154 with -VisualPreview, copy surface-triangles.csv to assets/world/bsp/visual-preview/surface-triangles.bscsv, rebuild client. F2 then U requests asset; U again activates first group; cycle five groups and off. K respawns walker after each change. Verify white walls remain blocking, selected blue surfaces block from both sides, unselected surfaces do not gain collision, F2 resets selection. P forward ray remains solid-only. No agent compilation; production gate unchanged.
+
+## V154 owner acceptance
+Owner reports 8/8 diagnostic checks passed: client startup, web Surface group button, all five groups, selected surface blocking, unselected surface passage, solid wall blocking, terrain compatibility, F2 reset. Diagnostic combined collision smoke test accepted. Original flag semantics, continuous terrain capsule sweep, production streaming and strict CSG publication remain unverified. No automatic production surface policy inferred from these results.
