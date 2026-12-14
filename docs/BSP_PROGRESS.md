@@ -99,3 +99,6 @@ V126 local diagnostic produced 9246 retained solid triangles, 294 removed; canon
 
 ## V128 owner visual acceptance
 Owner reported all six checks passed: BSP visible in editor, scale matches terrain, correct placement, no major holes/distortion, F2 unload and reload work. Visual-only preview for 17_22 accepted by owner. This is not production mesh or collision acceptance. Preserve canonical f64 data and strict export gate. Next: integrate canonical collision queries with existing collision world, resolve two occupancy mismatches, then validate additional regions. No independent GPU capture or automated test results supplied.
+
+### V128 browser visual smoke test
+Owner supplied Desktop and browser editor screenshots showing visual-only BSP 17_22 alongside terrain. Browser screenshot: 59.8 FPS, 16.72 ms, terrain resident 28/32, failed 0. Browser visual display confirmed; not a controlled benchmark or collision acceptance. Browser unload/reload not separately confirmed. Next canonical collision integration; keep visual-only layer isolated.
