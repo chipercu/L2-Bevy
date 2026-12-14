@@ -761,3 +761,22 @@ fn near_subdivision_preserves_existing_vertex_and_surface(){
  assert!(out[0].validate_boundary(1e-8,true));
  assert!(subdivide_edges_near(&input,1000,1e-3).is_err());
 }
+
+#[cfg(test)]
+#[test]
+fn subdivision_uses_narrow_coordinate_slab(){
+ use super::polygon::Surface;
+ let surface=Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]};
+ let a=Polygon{vertices:vec![[0.,0.,0.],[100.,0.,0.],[0.,2.,0.]],surface:surface.clone()};
+ let b=Polygon{vertices:vec![[50.,0.,0.],[50.,-2.,0.],[51.,-2.,0.]],surface:surface.clone()};
+ let mut input=vec![a,b];
+ for i in 1..100{
+ let x=i as f64;
+ input.push(Polygon{vertices:vec![[x,100.,0.],[x+0.25,100.,0.],[x,101.,0.]],surface:surface.clone()});
+ }
+ let out=subdivide_edges(&input,100000).unwrap();
+ assert_eq!(out[0].vertices[1],[50.,0.,0.]);
+ assert_eq!(out[0].surface,input[0].surface);
+ assert_eq!(out[2..],input[2..]);
+ assert_eq!(subdivide_edges(&out,100000).unwrap(),out);
+}
