@@ -21,11 +21,13 @@ pub fn compile_with_repair(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f6
  let cost=n.checked_mul(n).and_then(|v|v.checked_mul(4)).ok_or("repair overflow")?;
  input_repair=input_repair.checked_sub(cost).ok_or("input repair budget exceeded")?;
  let polygons=if experimental{
- let attempt=cost.max(1000).min(100_000);
+ let attempt=100_000usize;
  // Charge the strict attempt first; reserve the expensive fallback only when needed.
  let strict=super::repair::strict_candidate(&e.brush.polygons,epsilon,None,cost);
  if let Ok(q)=strict.and_then(|q|if super::repair::signed_volume(&q).is_ok_and(|v|v>0.){Ok(q)}else{Err("nonpositive volume")}){eprintln!("brush {}: Strict",e.brush.source_ref);q}else{
- input_repair=input_repair.checked_sub(attempt.checked_mul(11).ok_or("repair overflow")?).ok_or("experimental repair budget exceeded")?;
+ // Per-brush bounded diagnostic matches the standalone inspector.
+ // Charge actual input complexity here; fallback has its own fixed cap.
+ input_repair=input_repair.checked_sub(cost).ok_or("experimental repair budget exceeded")?;
  match super::repair::diagnose_candidate(&e.brush.polygons,attempt){
  Ok((method,q))=>{eprintln!("brush {}: {:?}",e.brush.source_ref,method);q},
  Err(err)=>{eprintln!("brush {}: {}",e.brush.source_ref,err);return Err(err);}

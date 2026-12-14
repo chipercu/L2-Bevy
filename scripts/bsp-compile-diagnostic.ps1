@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output)
+param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output,[int[]]$SurfaceRef=@())
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $Bundle = (Resolve-Path -LiteralPath $Bundle).Path
@@ -10,7 +10,8 @@ $geometry = Join-Path $Bundle 'geometry.bsp1'
 $report = Join-Path $Bundle 'editable.json'
 $review = Join-Path $Output 'roles.candidate.json'
 $roles = Join-Path $Output 'roles.bin'
-& node (Join-Path $legacy 'bsp-role-candidate.mjs') $report $geometry $review --experimental
+$overrideArgs = @($SurfaceRef | ForEach-Object { "--surface=$_" })
+& node (Join-Path $legacy 'bsp-role-candidate.mjs') $report $geometry $review --experimental @overrideArgs
 if ($LASTEXITCODE -ne 0) { throw 'Role candidate failed' }
 & node (Join-Path $legacy 'bsp-roles.mjs') $report $geometry $review $roles
 if ($LASTEXITCODE -ne 0) { throw 'Role encoding failed' }
