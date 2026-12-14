@@ -108,3 +108,6 @@ V129 exports diagnostic-collision.bci1 (BSPIDX01) in opt-in visual-preview direc
 
 ## V136 browser diagnostic acceptance
 Owner screenshot confirms canonical asset load (9540 triangles), repeated visual layer reload, camera ray hits and successful ground queries in WASM. Orange hit marker visible; frozen green ray side-view not confirmed. Diagnostic query smoke test passed, not player collision or production acceptance. Desktop collision runtime and source occupancy mismatches remain outstanding.
+
+## V141 browser walker smoke test
+Owner screenshot and report confirm diagnostic walker spawn, movement, blocking by white solid BSP and passage through blue surface BSP. Green grounded marker visible. Surface collision is not included in canonical solid candidate; original polygon collision flags must be audited before enabling surface collision. Terrain integration, slope and sliding regression tests, production collision acceptance remain outstanding.
