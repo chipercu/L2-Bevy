@@ -49,3 +49,11 @@ Owner gate: run cargo test --lib bsp (if the BSP module is in the library target
 ### V38–V41 indexed triangle candidate
 
 V38 e8c2f0a retains corner identities. V39 ab06dd9 triangulates with unique face centers and validates directed triangle edges. V40 f38f446 integrates candidate diagnostics. V41 0ab6ba1 rejects zero-area or nonfinite triangles after f32 conversion. Strict export gate remains; no collision engine integration, source-space 272/309 proof or per-shell volume acceptance yet. Tests not executed remotely. Run fresh cap78-v41 diagnostic and inspect V39/V40/V41 lines. No source or dependency changes.
+
+## V46–V53 diagnostic gate
+
+Local V47: 2097 polygons, zero invalid/open edges, three balanced contacts; 2721 contour vertices, 4818 triangulated vertices, 9540 triangles. High/low decoded in f64: maximum error 1.7815220808432536e-12 m, zero collapsed/flipped by orientation audit. Native f32 still collapses 294 triangles. V46 first-copy seam gap 1.5587351652515237e-6 m.
+
+V48–V52 add encoding alias/edge distortion audit, in-memory BSPIDX01 f64 indexed serialization and bounded decoding, native material-batched render audit, and connected collision shell signed volumes. Commits f98e79a, 3858ea9, c4b824d. These are diagnostic candidates only; no GPU high/low shader, physics backend, persistent export or acceptance. Same-brush contact pairing remains a hypothesis, especially for subtractive contacts. Source-space proof and occupancy checks remain required.
+
+Owner gate V53: run the existing diagnostic script with fresh output bsp-diagnostic-cap78-v53, reviewed cap and budget 100000000. Inspect V48/V50/V51/V52 lines; native f32 rejection is expected unless precision defects are resolved. Run cargo test --lib bsp:: where supported. No remote build/test performed. Do not mark accepted or bypass strict export gate.
