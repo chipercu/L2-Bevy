@@ -191,6 +191,26 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   }
  }
  for (&(a,b),&n) in &edges{if n!=1||edges.get(&(b,a))!=Some(&1){return Err("open contact triangles");}}
+ // A shared high/low representation keeps each indexed position identical
+ // across faces. Reconstruct in f64 before subtraction; not a native f32 collider.
+ let split:Vec<_>=vertices.iter().map(|p|{
+  let hi=p.map(|x|x as f32);
+  let lo=std::array::from_fn::<_,3,_>(|k|(p[k]-hi[k] as f64) as f32);
+  (hi,lo)
+ }).collect();
+ let decoded:Vec<[f64;3]>=split.iter().map(|(hi,lo)|std::array::from_fn(|k|hi[k] as f64+lo[k] as f64)).collect();
+ let mut split_error=0.0_f64;
+ let mut split_bad=0usize;
+ for (p,q) in vertices.iter().zip(&decoded){
+  split_error=split_error.max((p[0]-q[0]).hypot(p[1]-q[1]).hypot(p[2]-q[2]));
+ }
+ for &tri in &triangles{
+  let a=local_normal64(tri.map(|i|vertices[i]));
+  let b=local_normal64(tri.map(|i|decoded[i]));
+  let dot=a.iter().zip(b).map(|(x,y)|x*y).sum::<f64>();
+  if !dot.is_finite()||dot<=0.{split_bad+=1;}
+ }
+ eprintln!("V47 shared high-low candidate: vertices {}, max error {split_error:e}, collapsed or flipped {split_bad}",decoded.len());
  // Check the precision used by the renderer and typical collision backends.
  let mut collapsed=0usize;
  let mut by_owner=BTreeMap::new();
