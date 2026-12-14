@@ -203,7 +203,7 @@ impl AssetLoader for CanonicalLoader{
 }
 #[derive(Resource,Default)]
 struct CanonicalLayer{handle:Option<Handle<CanonicalAsset>>,reported:bool,world:Option<l2_bevy::bsp::collision_world::CollisionWorld>,probe:Option<(Vec3,Vec3,bool)>,walker:Option<l2_bevy::bsp::collision_world::Walker>}
-fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<CanonicalAsset>>,mut state:ResMut<CanonicalLayer>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut gizmos:Gizmos,time:Res<Time>,terrain:Res<super::TerrainState>){
+fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<CanonicalAsset>>,mut state:ResMut<CanonicalLayer>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut gizmos:Gizmos,time:Res<Time>,terrain:Option<Res<super::TerrainState>>){
  if keys.just_pressed(KeyCode::F2){
  // F2 follows the visual layer; canonical queries remain diagnostic.
  if state.handle.is_some(){*state=CanonicalLayer::default();super::editor::publish("bsp-canonical","Disabled");super::editor::publish("bsp-ray","");}else{
@@ -237,7 +237,7 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
  if state.walker.is_some(){state.walker=None;info!("Diagnostic walker disabled");}
  else if let Some(world)=&state.world{
  let origin=o.to_array().map(f64::from);
- let height=|x,z|terrain.fields.iter().find_map(|h|super::reference::height_at_with(h,super::REFERENCE_ORIGIN,x,z,terrain.options)).or_else(||terrain.seam_data.as_ref().and_then(|m|super::seam::height_at(m,x,z)));
+ let height=|x,z|terrain.as_ref().and_then(|terrain|terrain.fields.iter().find_map(|h|super::reference::height_at_with(h,super::REFERENCE_ORIGIN,x,z,terrain.options)).or_else(||terrain.seam_data.as_ref().and_then(|m|super::seam::height_at(m,x,z))));
  let bsp=match asset.0.ground(origin,2000.,100_000){Ok(Some((hit,n))) if n[1]>=0.707=>Some(hit.position[1]),Ok(_)=>None,Err(e)=>{warn!("Walker spawn query: {e}");return;}};
  let ground=height(origin[0],origin[2]).filter(|h|h.is_finite()&&*h<=origin[1]&&origin[1]-*h<=2000.);
  let floor=match (bsp,ground){(Some(a),Some(b))=>Some(a.max(b)),(a,b)=>a.or(b)};
@@ -259,7 +259,7 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
  let previous=walker;
  if let Err(e)=walker.step(world,[x*3./len,z*3./len],dt){warn!("Diagnostic walker stopped: {e}");state.walker=None;return;}
  // Heightfield support only; not a continuous terrain capsule sweep.
- let height=|x,z|terrain.fields.iter().find_map(|h|super::reference::height_at_with(h,super::REFERENCE_ORIGIN,x,z,terrain.options)).or_else(||terrain.seam_data.as_ref().and_then(|m|super::seam::height_at(m,x,z)));
+ let height=|x,z|terrain.as_ref().and_then(|terrain|terrain.fields.iter().find_map(|h|super::reference::height_at_with(h,super::REFERENCE_ORIGIN,x,z,terrain.options)).or_else(||terrain.seam_data.as_ref().and_then(|m|super::seam::height_at(m,x,z))));
  let foot=Walker::HALF+Walker::RADIUS;
  if let Some(h)=height(walker.center[0],walker.center[2]){
  if walker.center[1]-foot<h{
