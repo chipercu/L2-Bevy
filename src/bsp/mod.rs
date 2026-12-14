@@ -30,3 +30,5 @@ pub mod chunk_index;
 pub mod compile;
 
 pub mod collision_world;
+
+pub mod document;
