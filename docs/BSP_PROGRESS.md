@@ -81,3 +81,6 @@ Spatial frame sweep and adaptive triangle-local diagnostic buffers. V91 measures
 
 ## V95–V100
 V94 confirmed 9540 triangles, adaptive local defects 0, reference seam gap 1.5587351652515237e-6 m. V95 pairwise bound; V96–99 shared indexed high-low CPU reference, differences evaluated in f64 before rounding. Not GPU execution or collision acceptance. V100 owner gate: fresh bsp-diagnostic-cap78-v100, inspect V95–99. Strict export retained; no remote compilation.
+
+## V101–V106
+Adaptive shared anchors and edge-vector discrepancy audit; translated f32 frame trials at three synthetic offsets. V104 regression coverage still requires dedicated tests; V105 collision architecture decision: keep canonical f64 indexed geometry separate from derived rendering; runtime collision and source occupancy remain unverified. V106 owner gate: fresh bsp-diagnostic-cap78-v106, inspect V101–103. No export relaxation or remote compilation.
