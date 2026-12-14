@@ -1,3 +1,4 @@
+import {explicitTransform} from "./bsp-scale.mjs";
 import {openPackage} from "./unreal-package.mjs";
 import {readBrushTags} from "./bsp-tags.mjs";
 import {readLevelOrder} from "./bsp-level.mjs";
@@ -17,7 +18,7 @@ for(const [orderIndex,ref] of order.brushRefs.entries()){
  const links=raw.tags.filter(t=>t.name==="Brush"&&t.type===5);
  if(links.length!==1||links[0].objectRef<=0)throw new Error("Invalid Brush link");
  const geometry=resolveShortModel(pkg,links[0].objectRef);
- brushes.push({ref,orderIndex,modelRef:geometry.modelRef,polysRef:geometry.polysRef,polygonCount:geometry.polygons.length,...raw});
+ brushes.push({ref,orderIndex,modelRef:geometry.modelRef,polysRef:geometry.polysRef,polygonCount:geometry.polygons.length,transform:explicitTransform(pkg,raw.tags),...raw});
  }catch(e){errors.push({ref,orderIndex,error:e.message});}
 }
 if(hash()!==sourceSha256)throw new Error("Source changed");
