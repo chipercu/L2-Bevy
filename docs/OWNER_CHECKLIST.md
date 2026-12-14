@@ -840,3 +840,8 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 ### Browser result decoding and private overlay storage
 - [ ] Strict BSM1 Rust decoder: size, finite attributes, indices, duplicate batches, truncation and empty result regression. CI pending.
 - [ ] Experimental OPFS BSE1 storage keyed by SHA-256 of exact BSP1 bytes; verify before save/load, bounded reads, original assets untouched. Browser test pending. This identity convention is BSP1 digest, not UNR digest; callers must use it consistently. No multi-tab conflict resolution or CSG operation persistence.
+
+### Diagnostic brush inspector and selection visualization
+- [x] BSM1 decoder CI: https://github.com/chipercu/L2-Bevy/actions/runs/49214028062.
+- [ ] Native example selected brush AABB, colored axis lines, B toggle, window title dimensions and worker status. Visual indicators only, not draggable gizmos. Bevy compile pending.
+- [ ] Node source binding regression: `node --test tools/bsp-worker/overlay-store.test.mjs`; execution pending. Actual OPFS/browser integration remains open.

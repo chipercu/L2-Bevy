@@ -4,7 +4,7 @@ mod desktop{
  use bevy::prelude::*;
  use l2_bevy::{bsp::{brush::Brush,polygon::{Polygon,Surface},placement::Placement,transform::Affine,csg::Operation,edit::{Editor,native::Worker},preview::pick_surface},bsp_render::RebuiltBspScene};
  #[derive(Resource)]
- struct State{editor:Editor,worker:std::sync::Mutex<Worker>,scene:RebuiltBspScene,selected:i32}
+ struct State{editor:Editor,worker:std::sync::Mutex<Worker>,scene:RebuiltBspScene,selected:i32,show_bounds:bool}
  fn cuboid(lo:[f64;3],hi:[f64;3],id:i32)->Brush{
  let [x,y,z]=lo;let [a,b,c]=hi;
  let v=[[x,y,z],[a,y,z],[a,b,z],[x,b,z],[x,y,c],[a,y,c],[a,b,c],[x,b,c]];
@@ -18,7 +18,7 @@ mod desktop{
  fn setup(mut commands:Commands){
  let brushes=vec![cuboid([-400.,-50.,0.],[400.,50.,400.],1),cuboid([-100.,-100.,-100.],[100.,100.,250.],2)];
  let placements=(1..=2).map(|source_ref|Placement{source_ref,world:Affine::scale([1.;3]).unwrap()}).collect();
- let mut state=State{editor:Editor::new(brushes,placements,[0.;3],1e-8).expect("fixture"),worker:Default::default(),scene:Default::default(),selected:2};
+ let mut state=State{editor:Editor::new(brushes,placements,[0.;3],1e-8).expect("fixture"),worker:Default::default(),scene:Default::default(),selected:2,show_bounds:true};
  submit(&mut state).expect("initial rebuild");commands.insert_resource(state);
  commands.spawn((Camera3d::default(),Transform::from_xyz(8.,6.,12.).looking_at(Vec3::new(0.,2.,0.),Vec3::Y)));
  commands.spawn((DirectionalLight{illuminance:12000.,..default()},Transform::from_xyz(4.,8.,6.).looking_at(Vec3::ZERO,Vec3::Y)));
@@ -37,6 +37,7 @@ mod desktop{
  }
  }
  }
+ if keys.just_pressed(KeyCode::KeyB){state.show_bounds=!state.show_bounds;}
  let id=state.selected;
  let result=if keys.just_pressed(KeyCode::KeyZ){state.editor.undo()}else if keys.just_pressed(KeyCode::KeyY){state.editor.redo()}else if keys.just_pressed(KeyCode::KeyR){state.editor.rotate_brush(id,2,std::f64::consts::PI/12.)}else if keys.just_pressed(KeyCode::KeyF){state.editor.scale_brush(id,[1.1;3])}else if keys.just_pressed(KeyCode::KeyG){state.editor.scale_brush(id,[1./1.1;3])}else{
  let x=if keys.just_pressed(KeyCode::ArrowLeft){-0.5}else if keys.just_pressed(KeyCode::ArrowRight){0.5}else{0.};
@@ -44,6 +45,15 @@ mod desktop{
  state.editor.translate(id,[x,y,0.])
  };
  match result{Ok(true)=>{if let Err(e)=submit(&mut state){warn!("Submit: {e}");}},Err(e)=>warn!("Edit: {e}"),_=>{}}
+ }
+ fn inspect(state:Res<State>,mut gizmos:Gizmos,mut windows:Query<&mut Window>){
+ let Some(p)=state.editor.previews().iter().find(|p|p.source_ref==state.selected) else{return;};
+ let min=Vec3::from_array(p.bounds[0]);let max=Vec3::from_array(p.bounds[1]);let center=(min+max)*0.5;
+ if state.show_bounds{
+ for axis in 0..3{for a in [false,true]{for b in [false,true]{let mut start=min;let mut end=min;let j=(axis+1)%3;let k=(axis+2)%3;start[j]=if a{max[j]}else{min[j]};start[k]=if b{max[k]}else{min[k]};end=start;end[axis]=max[axis];gizmos.line(start,end,Color::srgb(1.,0.7,0.1));}}}
+ for (axis,color) in [(Vec3::X,Color::srgb(1.,0.,0.)),(Vec3::Y,Color::srgb(0.,1.,0.)),(Vec3::Z,Color::srgb(0.,0.4,1.))]{gizmos.line(center,center+axis*1.5,color);}
+ }
+ if let Ok(mut window)=windows.single_mut(){let status=state.worker.lock().map(|w|if w.busy(){"building"}else if w.last_error.is_some(){"failed"}else{"idle"}).unwrap_or("lock error");window.title=format!("BSP Brush {} | {:?} m | {} | R rotate F/G scale Z/Y history B bounds",state.selected,max-min,status);}
  }
  fn poll(mut commands:Commands,mut state:ResMut<State>,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
  let State{worker,scene,..}=&mut *state;
@@ -53,7 +63,7 @@ mod desktop{
  if let Err(e)=scene.apply(revision,buffers,&mut commands,&mut meshes,&mut materials){warn!("BSP render: {e}");}
  }
  }
- pub fn run(){App::new().add_plugins(DefaultPlugins).add_systems(Startup,setup).add_systems(Update,(edit,poll).chain()).run();}
+ pub fn run(){App::new().add_plugins(DefaultPlugins).add_systems(Startup,setup).add_systems(Update,(edit,poll,inspect).chain()).run();}
 }
 #[cfg(not(target_arch="wasm32"))]
 fn main(){desktop::run();}
