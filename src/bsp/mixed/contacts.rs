@@ -916,3 +916,17 @@ mod tests{
   p.pop();assert!(audit(&p,1e-8,10000).is_err());
  }
 }
+
+#[cfg(test)]
+mod shared_frame_regression {
+ use super::*;
+ #[test]
+ fn shared_anchor_preserves_short_edge_at_large_offset(){
+  let p=[[1024.,0.,0.],[1024.+1e-7,0.,0.],[1024.,1.,0.]];
+  let enc=p.map(|v|{let h=v.map(|x|x as f32);let l=std::array::from_fn::<_,3,_>(|k|(v[k]-h[k] as f64) as f32);(h,l)});
+  let (oh,ol)=enc[0];
+  let q=enc.map(|(h,l)|std::array::from_fn::<_,3,_>(|k|((h[k]-oh[k])+(l[k]-ol[k])) as f64));
+  assert_eq!(p[0][0] as f32,p[1][0] as f32);
+  assert!(local_normal64(q)[2]>0.);
+ }
+}
