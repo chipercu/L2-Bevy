@@ -1,5 +1,6 @@
 //! Explicit experimental separation of solid CSG and independent surfaces.
 mod seams;
+mod contacts;
 use super::{brush::{Brush,ResolvedBrush},edit::RebuiltMeshes,mesh::render_buffers,polygon::Polygon};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Role{Solid,Surface}
@@ -311,7 +312,15 @@ pub(super) fn compile_in_frame(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilo
  }
  eprintln!("V21 topology: open edges {open_edges}, unbalanced edges {unbalanced_edges}, unmatched incidence {unmatched_incidence}, balanced contacts {balanced_contacts}");
 
- if four_face_edges != 0 { return Err("nonmanifold rebuilt boundary"); }
+ if four_face_edges != 0 {
+ if !cfg!(target_arch="wasm32") {
+ match contacts::audit(&repaired,epsilon,repair_budget/2) {
+ Ok(n)=>eprintln!("V35 diagnostic sheet pairing succeeded: {n} contact edges; strict export gate retained"),
+ Err(reason)=>eprintln!("V35 diagnostic sheet pairing rejected: {reason}"),
+ }
+ }
+ return Err("nonmanifold rebuilt boundary");
+ }
 
  }
  return Err("open rebuilt boundary");
