@@ -30,12 +30,17 @@ pub struct ResolvedBrush<'a>{
 
 /// Evaluate an explicitly resolved brush sequence. No legacy enum inference.
 /// Shared partition/clipping budget plus input vertex accounting.
-pub fn rebuild(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:usize)->Result<Vec<Polygon>, &'static str>{
+pub fn rebuild(brushes:&[ResolvedBrush<'_>],epsilon:f64,stage_budget:usize)->Result<Vec<Polygon>, &'static str>{
+ rebuild_observed(brushes,epsilon,stage_budget,|_,_,_|Ok(()))
+}
+/// Observe only completed operations; callback errors stop compilation.
+/// Groups are borrowed, not copied. No checkpoint is trusted as input yet.
+pub fn rebuild_observed(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:usize,mut observe:impl FnMut(usize,usize,&[Vec<Polygon>])->Result<(), &'static str>)->Result<Vec<Polygon>, &'static str>{
  if !epsilon.is_finite() || epsilon<=0. || stage_budget==0{return Err("invalid rebuild limits");}
  let mut previous=None;
  let mut refs=std::collections::BTreeSet::new();
  let mut groups:Vec<Vec<Polygon>>=Vec::new();
- for b in brushes{
+ for (step,b) in brushes.iter().enumerate(){
  if previous.is_some_and(|i|i>=b.brush.order_index) || !refs.insert(b.brush.source_ref){return Err("invalid brush order or duplicate reference");}
  previous=Some(b.brush.order_index);
  for p in &b.brush.polygons {
@@ -54,6 +59,7 @@ pub fn rebuild(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:usize)-
  };
  if !solid.is_empty(){untouched.push(solid);}
  groups=untouched;
+ observe(step+1,stage_budget,&groups)?;
  eprintln!("CSG brush {} order {} {:?}: {} -> {} polygons, groups {}, budget {}",b.brush.source_ref,b.brush.order_index,b.operation,before,groups.iter().map(Vec::len).sum::<usize>(),groups.len(),stage_budget);
  // The next BSP build requires strict convex polygons.
  // Do not insert collinear vertices here; final mesh preparation repairs seams.
@@ -82,6 +88,16 @@ mod tests{
  let volume=if out.is_empty(){0.}else{super::super::repair::signed_volume(&out).unwrap()};
  assert!((volume-want).abs()<1e-8,"{op:?}: {volume}");
  }
+ }
+ #[test]
+ fn observer_reports_only_completed_steps(){
+ let a=cube(1,0);let b=cube(2,1);
+ let identity=Affine::scale([1.;3]).unwrap();
+ let seq=[ResolvedBrush{brush:&a,operation:Operation::Union,transform:&identity},ResolvedBrush{brush:&b,operation:Operation::Subtract,transform:&identity}];
+ let mut steps=Vec::new();
+ let out=rebuild_observed(&seq,1e-8,100000,|step,_,groups|{steps.push((step,groups.len()));Ok(())}).unwrap();
+ assert!(out.is_empty());assert_eq!(steps,vec![(1,1),(2,0)]);
+ assert!(rebuild_observed(&seq,1e-8,100000,|_,_,_|Err("checkpoint write failed")).is_err());
  }
  #[test]
  fn rebuild_order_and_edit(){
