@@ -77,6 +77,8 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  let solid=super::brush::rebuild_resume(&solids,epsilon,remaining,resume,observe)?;
  let solid=if solid.is_empty(){solid}else{
  let mut repaired=super::repair::subdivide_edges(&solid,repair_budget-repair_budget/2)?;
+ let mut best_trial_score=usize::MAX;
+ let mut best_trial_tolerance=None;
  if experimental&&!super::csg::validate_closed_edges(&repaired,epsilon){
  // Independent diagnostic trials. Native experimental runs may spend a
  // separate bounded final-topology allowance; ordinary/WASM limits stay unchanged.
@@ -101,6 +103,12 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  let repeated=edges.values().filter(|&&n|n>1).count();
  eprintln!("spatial boundary trial tolerance {tolerance:e}: polygons {}, invalid {invalid}, missing reverse {missing}, repeated {repeated}, closed {closed}",candidate.len());
  if closed{repaired=candidate;break;}
+ let score=missing.saturating_add(repeated);
+ if invalid==0&&score<best_trial_score{
+ best_trial_score=score;
+ best_trial_tolerance=Some(tolerance);
+ repaired=candidate;
+ }
  }
  Err(reason)=>eprintln!("spatial boundary trial tolerance {tolerance:e}: rejected {reason}"),
  }
@@ -108,6 +116,7 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  }
  if !super::csg::validate_closed_edges(&repaired,epsilon){
  if experimental{
+ eprintln!("rebuilt diagnostic candidate tolerance {:?}; not accepted",best_trial_tolerance);
  use std::collections::BTreeMap;
  let mut edges=BTreeMap::<([u64;3],[u64;3]),Vec<(i32,u32)>>::new();
  let key=|v:[f64;3]|v.map(|x|if x==0.{0}else{x.to_bits()});
