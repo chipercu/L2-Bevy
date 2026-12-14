@@ -154,7 +154,13 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  }
  if experimental&&!cfg!(target_arch="wasm32")&&!super::csg::validate_closed_edges(&repaired,epsilon){
  match residual_repair(&repaired,epsilon,repair_budget/2){
- Ok(q)=>{eprintln!("V10 residual score {} -> {}",residual_score(&repaired),residual_score(&q));repaired=q;}
+ Ok(q)=>{
+ eprintln!("V11 residual score {} -> {}",residual_score(&repaired),residual_score(&q));
+ repaired=q;
+ let q=closed_duplicate_resolution(&repaired,epsilon,repair_budget/10);
+ eprintln!("V11 cross-brush duplicate resolution: removed {}",repaired.len()-q.len());
+ repaired=q;
+ }
  Err(e)=>eprintln!("V10 residual repair rejected: {e}"),
  }
  }
@@ -516,4 +522,49 @@ fn paired_seam_requires_atomic_endpoints(){
  assert_eq!(q[0].surface,input[0].surface);assert_eq!(q[1].surface,input[1].surface);
  assert_eq!(locked.len(),4);
  assert!(!super::csg::validate_closed_edges(&q,1e-8));
+}
+
+ // Only exact oriented duplicates with identical rendering attributes qualify.
+ // Different source ownership is retained unless removing duplicates closes the entire mesh.
+fn closed_duplicate_resolution(ps:&[Polygon],epsilon:f64,budget:usize)->Vec<Polygon>{
+ use std::collections::BTreeMap;
+ let mut remaining=budget;
+ let mut groups=BTreeMap::<Vec<VertexKey>,Vec<usize>>::new();
+ let mut out:Vec<Polygon>=Vec::new();
+ for p in ps{
+ if p.vertices.is_empty(){return ps.to_vec();}
+ let Some(next)=remaining.checked_sub(p.vertices.len())else{return ps.to_vec();};remaining=next;
+ let mut key:Vec<_>=p.vertices.iter().copied().map(vertex_key).collect();
+ let start=(0..key.len()).min_by_key(|&i|key[i]).unwrap();key.rotate_left(start);
+ let ids=groups.entry(key).or_default();
+ let Some(next)=remaining.checked_sub(ids.len())else{return ps.to_vec();};remaining=next;
+ if ids.iter().any(|&i|{
+ let a=&out[i].surface;let b=&p.surface;
+ a.material_ref==b.material_ref&&a.flags==b.flags&&a.base==b.base&&a.normal==b.normal&&a.texture_u==b.texture_u&&a.texture_v==b.texture_v
+ }){continue;}
+ ids.push(out.len());out.push(p.clone());
+ }
+ if out.len()<ps.len()&&super::csg::validate_closed_edges(&out,epsilon)&&super::repair::signed_volume(&out).is_ok_and(|v|v>0.){out}else{ps.to_vec()}
+}
+#[cfg(test)]
+#[test]
+fn cross_brush_duplicate_resolution_requires_closed_positive_volume(){
+ use super::polygon::Surface;
+ let points:[[f64;3];4]=[[0.,0.,0.],[2.,0.,0.],[0.,2.,0.],[0.,0.,2.]];
+ let mut ps=Vec::new();
+ for (i,ids) in [[0,2,1],[0,1,3],[0,3,2],[1,2,3]].into_iter().enumerate(){
+ let v=ids.map(|j|points[j]);
+ let a:[f64;3]=std::array::from_fn(|j|v[1][j]-v[0][j]);
+ let b:[f64;3]=std::array::from_fn(|j|v[2][j]-v[0][j]);
+ let n=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+ let len=n[0].hypot(n[1]).hypot(n[2]);
+ ps.push(Polygon{vertices:v.to_vec(),surface:Surface{brush_ref:1,polygon_index:i as u32,material_ref:-1,flags:0,base:[0.;3],normal:n.map(|x|x/len),texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}});
+ }
+ let mut dup=ps[0].clone();dup.surface.brush_ref=2;let mut input=ps.clone();input.push(dup);
+ assert_eq!(closed_duplicate_resolution(&input,1e-8,1000),ps);
+ assert_eq!(closed_duplicate_resolution(&input,1e-8,0),input);
+ input.last_mut().unwrap().surface.material_ref=-2;
+ assert_eq!(closed_duplicate_resolution(&input,1e-8,1000),input);
+ let open=vec![ps[0].clone(),ps[0].clone()];
+ assert_eq!(closed_duplicate_resolution(&open,1e-8,1000),open);
 }
