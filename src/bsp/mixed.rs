@@ -1168,6 +1168,20 @@ fn v14_balanced_nonmanifold_is_not_closed(){
   *counts.entry(p.surface.flags).or_insert(0usize)+=1;
  }
  fs::OpenOptions::new().create_new(true).write(true).open(dir.join("surface-flags.csv")).and_then(|mut f|f.write_all(audit.as_bytes())).map_err(|_|"surface audit write failed")?;
+ // Export open surface triangles independently of material batching, retaining provenance.
+ let mut triangles = String::from("brush_ref,polygon_index,material_ref,flags_hex,ax,ay,az,bx,by,bz,cx,cy,cz\n");
+ for p in surface {
+     use std::fmt::Write as _;
+     let (positions, indices) = super::triangulation::boundary_fan(p, epsilon)?;
+     for ids in indices {
+         let [a,b,c] = ids.map(|id| positions[id as usize]);
+         writeln!(&mut triangles, "{},{},{},{:08x},{},{},{},{},{},{},{},{},{}",
+             p.surface.brush_ref, p.surface.polygon_index, p.surface.material_ref, p.surface.flags,
+             a[0],a[1],a[2],b[0],b[1],b[2],c[0],c[1],c[2]).map_err(|_| "surface triangle formatting")?;
+     }
+ }
+ fs::OpenOptions::new().create_new(true).write(true).open(dir.join("surface-triangles.csv"))
+     .and_then(|mut f| f.write_all(triangles.as_bytes())).map_err(|_| "surface triangle export failed")?;
  eprintln!("V142 surface flag histogram (derived polygons): {counts:?}; collision policy unassigned");
  let report=format!("VISUAL ONLY - NOT FOR COLLISION OR PRODUCTION\nretained triangles: {kept}\nremoved degenerate triangles: {removed}\nOpen seams and orientation errors may remain.\n");
  fs::OpenOptions::new().create_new(true).write(true).open(dir.join("VISUAL_ONLY.txt")).and_then(|mut f|f.write_all(report.as_bytes())).map_err(|_|"preview report failed")?;
