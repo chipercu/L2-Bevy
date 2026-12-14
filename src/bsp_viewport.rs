@@ -20,7 +20,7 @@ struct Layer{catalog:Option<Handle<BspCatalogAsset>>,scene:RebuiltBspScene,pendi
 pub struct BspViewportPlugin;
 impl Plugin for BspViewportPlugin{
  fn build(&self,app:&mut App){
- app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().init_asset::<BspCatalogAsset>().init_asset_loader::<BspCatalogLoader>().init_asset::<BspIndexAsset>().init_asset_loader::<BspIndexLoader>().init_resource::<Streaming>().add_systems(Update,(update,stream).chain());
+ app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().init_asset::<BspCatalogAsset>().init_asset_loader::<BspCatalogLoader>().init_asset::<BspIndexAsset>().init_asset_loader::<BspIndexLoader>().init_resource::<Streaming>().init_asset::<VisualAsset>().init_asset_loader::<VisualLoader>().init_resource::<VisualLayer>().add_systems(Update,(update,stream,visual_update).chain());
  }
 }
 fn update(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<BspMeshAsset>>,mut layer:ResMut<Layer>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
@@ -145,4 +145,46 @@ impl AssetLoader for BspCatalogLoader{
  l2_bevy::bsp::material::decode_catalog(&bytes).map(BspCatalogAsset).map_err(|e|std::io::Error::new(std::io::ErrorKind::InvalidData,e))
  }
  fn extensions(&self)->&[&str]{&["bmt1"]}
+}
+
+#[derive(Asset,TypePath)]
+struct VisualAsset(Vec<u8>);
+#[derive(Default,TypePath)]
+struct VisualLoader;
+impl AssetLoader for VisualLoader{
+ type Asset=VisualAsset;type Settings=();type Error=std::io::Error;
+ async fn load(&self,reader:&mut dyn Reader,_:&(),_:&mut LoadContext<'_>)->Result<VisualAsset,Self::Error>{
+ let mut bytes=Vec::new();reader.read_to_end(&mut bytes).await?;
+ l2_bevy::bsp::mesh_wire::decode(&bytes).map_err(|e|std::io::Error::new(std::io::ErrorKind::InvalidData,e))?;
+ Ok(VisualAsset(bytes))
+ }
+ fn extensions(&self)->&[&str]{&["bsv1"]}
+}
+#[derive(Resource,Default)]
+struct VisualLayer{
+ scene:l2_bevy::bsp_render::VisualOnlyBspScene,
+ pending:Option<[Handle<VisualAsset>;2]>, active:bool,
+}
+fn visual_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<VisualAsset>>,mut layer:ResMut<VisualLayer>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
+ if keys.just_pressed(KeyCode::F2){
+ if layer.active||layer.pending.is_some(){
+ layer.pending=None;layer.active=false;layer.scene.clear(&mut commands,&mut meshes,&mut materials);
+ info!("VISUAL ONLY BSP disabled");super::editor::publish("bsp","visual only disabled");
+ }else{
+ layer.pending=Some([server.load("world/bsp/visual-preview/visual-solids.bsv1"),server.load("world/bsp/visual-preview/visual-surfaces.bsv1")]);
+ info!("VISUAL ONLY BSP loading");super::editor::publish("bsp","visual only loading");
+ }
+ }
+ let Some(handles)=layer.pending.clone() else{return;};
+ for h in &handles{
+ if let Some(LoadState::Failed(e))=server.get_load_state(h.id()){
+ warn!("VISUAL ONLY BSP load error: {e}");super::editor::publish("bsp","visual only load error");layer.pending=None;return;
+ }
+ }
+ let (Some(a),Some(b))=(assets.get(&handles[0]),assets.get(&handles[1]))else{return;};
+ match layer.scene.replace(&a.0,&b.0,&mut commands,&mut meshes,&mut materials){
+ Ok(())=>{layer.active=true;info!("VISUAL ONLY BSP loaded; no collision");super::editor::publish("bsp","VISUAL ONLY - no collision");},
+ Err(e)=>{warn!("VISUAL ONLY BSP render error: {e}");super::editor::publish("bsp","visual only render error");}
+ }
+ layer.pending=None;
 }
