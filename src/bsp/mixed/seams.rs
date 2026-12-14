@@ -13,3 +13,26 @@ pub(super) fn conform_straight_chains(ps: &[Polygon], epsilon: f64, budget: usiz
         Err(_) => original,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::super::polygon::Surface;
+    fn poly(vertices: Vec<[f64;3]>) -> Polygon {
+        Polygon { vertices, surface: Surface { brush_ref: 1, polygon_index: 0,
+            material_ref: -1, flags: 0, base: [0.;3], normal: [0.,0.,1.],
+            texture_u: [1.,0.,0.], texture_v: [0.,1.,0.] } }
+    }
+    #[test]
+    fn exact_chain_preserves_attributes_and_existing_vertices() {
+        let a=[0.,0.,0.]; let b=[2.,0.,0.]; let m=[1.,0.,0.];
+        let input=vec![poly(vec![a,b,[0.,2.,0.]]),
+                       poly(vec![b,m,a,[0.,-2.,0.]])];
+        let out=conform_straight_chains(&input,1e-8,10000);
+        assert_eq!(out[0].vertices,vec![a,m,b,[0.,2.,0.]]);
+        assert_eq!(out[0].surface,input[0].surface);
+        assert_eq!(out[1],input[1]);
+        assert_eq!(conform_straight_chains(&out,1e-8,10000),out);
+        assert_eq!(conform_straight_chains(&input,1e-8,0),input);
+    }
+}
