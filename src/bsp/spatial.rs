@@ -26,6 +26,7 @@ pub fn partition(meshes:&RebuiltMeshes,size:f64,budget:usize)->Result<BTreeMap<C
  }
  }
  }
+ for chunk in out.values_mut(){for mesh in chunk.meshes.values_mut(){*mesh=super::mesh::compact(mesh)?;}}
  Ok(out)
 }
 /// Select using actual geometry bounds, not owner cell bounds (cross-cell triangles).

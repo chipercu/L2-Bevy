@@ -6,3 +6,5 @@
 5. cargo run --example bsp_partition -- new.bsm1 new-chunks 128
 6. Compare against original geometry before publishing. Material references and source UV remain intact; actual texture mapping and PBR are not implemented.
 The compiler shares the WASM worker core. Direct Rust CLI does not independently verify SHA-256: use the resolver and keep its inputs together. No automatic legacy transform inference, no confirmed original CSG order, no real-map acceptance. Output directories must be new; partial output possible on IO failure.
+
+Generate a review template using `node tools/l2-world-extractor/legacy/bsp-review-template.mjs editable.json geometry.bsp1 new-review.json`. Raw properties and material references are included; null operations and affines intentionally prevent compilation until reviewed. Material entries are inventory only, not runtime bindings. Partitioning now compacts identical position/normal/UV tuples within each material/cell without welding seams. Core CI for previous compiler: #63, decoder #10 passed; new tests pending.

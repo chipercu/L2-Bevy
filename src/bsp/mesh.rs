@@ -74,3 +74,28 @@ mod tests{
  assert_eq!(g.uv[1],[1.,0.]);
  }
 }
+
+/// Exact attribute deduplication: preserve hard normals, UV seams and triangle order.
+pub fn compact(m:&RenderBuffers)->Result<RenderBuffers,&'static str>{
+ if m.positions.len()!=m.normals.len()||m.positions.len()!=m.uv.len()||m.indices.len()%3!=0{return Err("invalid buffers");}
+ let mut out=RenderBuffers::default();
+ let mut map=std::collections::BTreeMap::<[u32;8],u32>::new();
+ for &i in &m.indices{
+ let i=i as usize;
+ let p=*m.positions.get(i).ok_or("invalid index")?;let n=m.normals[i];let uv=m.uv[i];
+ let a=[p[0],p[1],p[2],n[0],n[1],n[2],uv[0],uv[1]];
+ if !a.iter().all(|v|v.is_finite()){return Err("invalid attribute");}
+ let key=a.map(|v|if v==0.{0}else{v.to_bits()});
+ let id=if let Some(&id)=map.get(&key){id}else{
+ let id=u32::try_from(out.positions.len()).map_err(|_|"vertex overflow")?;
+ map.insert(key,id);out.positions.push(p);out.normals.push(n);out.uv.push(uv);id
+ };
+ out.indices.push(id);
+ }
+ Ok(out)
+}
+#[cfg(test)]
+#[test]fn compact_preserves_seams(){
+ let m=RenderBuffers{positions:vec![[0.;3];4],normals:vec![[0.,1.,0.];4],uv:vec![[0.,0.],[0.,0.],[1.,0.],[0.,0.]],indices:vec![0,1,2,1,3,2]};
+ let c=compact(&m).unwrap();assert_eq!(c.positions.len(),2);assert_eq!(c.indices,vec![0,0,1,0,0,1]);
+}
