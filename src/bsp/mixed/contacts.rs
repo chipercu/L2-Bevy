@@ -337,6 +337,29 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  }
  let pair_bound=bounds.values().map(|(lo,hi)|(hi[0]-lo[0]).hypot(hi[1]-lo[1]).hypot(hi[2]-lo[2])).fold(0.0_f64,f64::max);
  eprintln!("V95 shared reconstruction: pairwise gap upper bound {pair_bound:e}, canonical IDs {}",bounds.len());
+ // V96–V99: shared canonical high-low encoding, with local differences
+ // evaluated before rounding. This is a CPU reference, not a GPU mesh.
+ let mut shared_bad=0usize;
+ let mut shared_error=0.0_f64;
+ let mut shared_indices=Vec::<u32>::new();
+ for &tri in &triangles{
+  let origin=tri[0];
+  let (oh,ol)=split[origin];
+  let q=tri.map(|id|std::array::from_fn::<_,3,_>(|k|{
+   let (h,l)=split[id];
+   ((h[k] as f64-oh[k] as f64)+(l[k] as f64-ol[k] as f64)) as f32 as f64
+  }));
+  let exact=tri.map(|id|std::array::from_fn::<_,3,_>(|k|vertices[id][k]-vertices[origin][k]));
+  for (a,b) in exact.iter().zip(&q){shared_error=shared_error.max((a[0]-b[0]).hypot(a[1]-b[1]).hypot(a[2]-b[2]));}
+  let a=local_normal64(exact);let b=local_normal64(q);
+  let dot=a.iter().zip(b).map(|(x,y)|x*y).sum::<f64>();
+  if !dot.is_finite()||dot<=0.{shared_bad+=1;}
+  for id in tri{shared_indices.push(u32::try_from(id).map_err(|_|"shared index overflow")?);}
+ }
+ eprintln!("V96 shared encoding: vertices {}, indices {}, one encoding per canonical ID",split.len(),shared_indices.len());
+ eprintln!("V97 shared local difference reference: defects {shared_bad}, max error {shared_error:e}");
+ eprintln!("V98 indexed high-low diagnostic payload: {} bytes",split.len()*24+shared_indices.len()*4);
+ eprintln!("V99 collision gate: canonical encoding only; occupancy and runtime collision unverified");
  let edge_errors=incidence.iter().filter(|&(&(a,b),&n)|n!=1||incidence.get(&(b,a))!=Some(&1)).count();
  eprintln!("V90 adaptive triangle frames: defects {defects}, local reconstruction error {error:e}");
  eprintln!("V91 shared corner reference gap {seam:e}; CPU reconstruction only");
