@@ -77,7 +77,32 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  let solid=super::brush::rebuild_resume(&solids,epsilon,remaining,resume,observe)?;
  let solid=if solid.is_empty(){solid}else{
  let repaired=super::repair::subdivide_edges(&solid,repair_budget-repair_budget/2)?;
- if !super::csg::validate_closed_edges(&repaired,epsilon){return Err("open rebuilt boundary");}
+ if !super::csg::validate_closed_edges(&repaired,epsilon){
+ if experimental{
+ use std::collections::BTreeMap;
+ let mut edges=BTreeMap::<([u64;3],[u64;3]),Vec<(i32,u32)>>::new();
+ let key=|v:[f64;3]|v.map(|x|if x==0.{0}else{x.to_bits()});
+ let mut invalid=0;
+ for p in &repaired{
+ if !p.validate_boundary(epsilon,true){invalid+=1;if invalid<=16{eprintln!("invalid rebuilt polygon: brush {} polygon {}",p.surface.brush_ref,p.surface.polygon_index);}}
+ for i in 0..p.vertices.len(){edges.entry((key(p.vertices[i]),key(p.vertices[(i+1)%p.vertices.len()]))).or_default().push((p.surface.brush_ref,p.surface.polygon_index));}
+ }
+ let mut bad=0;
+ let mut missing=0;
+ let mut repeated=0;
+ let mut owners=BTreeMap::<i32,usize>::new();
+ for (&(a,b),v) in &edges{
+ let reverse=edges.get(&(b,a)).map_or(0,Vec::len);
+ if v.len()==1&&reverse==1&&a!=b{continue;}
+ bad+=1;if reverse==0{missing+=1;}if v.len()>1{repeated+=1;}
+ for &(brush,_) in v{*owners.entry(brush).or_default()+=1;}
+ if bad<=32{eprintln!("rebuilt edge {:?} -> {:?}: forward {}, reverse {}, owners {:?}",a.map(f64::from_bits),b.map(f64::from_bits),v.len(),reverse,&v[..v.len().min(8)]);}
+ }
+ let mut owners:Vec<_>=owners.into_iter().collect();owners.sort_by_key(|&(id,n)|(std::cmp::Reverse(n),id));
+ eprintln!("rebuilt boundary: polygons {}, invalid {}, bad directions {}, missing reverse {}, repeated {}, top owners {:?}",repaired.len(),invalid,bad,missing,repeated,&owners[..owners.len().min(24)]);
+ }
+ return Err("open rebuilt boundary");
+ }
  repaired
  };
  Ok(MixedMeshes{solids:render_buffers(&solid,epsilon)?,surfaces:render_buffers(&surfaces,epsilon)?})
