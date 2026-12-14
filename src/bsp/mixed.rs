@@ -834,6 +834,8 @@ fn v14_refine(ps:&[Polygon],epsilon:f64,budget:usize)->Vec<Polygon>{
  if v14_accept(&out,&q,epsilon){out=q;}
  let q=v14_atomic_seams(&out,epsilon,budget/6);
  if v14_accept(&out,&q,epsilon){out=q;}
+ let q=v14_conflicts(&out,epsilon,budget/12);
+ if v14_accept(&out,&q,epsilon){out=q;}
  let q=v14_overlap(&out,epsilon,budget/12);
  if v14_accept(&out,&q,epsilon){out=q;}
  eprintln!("V14 iteration {iteration}: {:?} -> {:?}",before,v14_metrics(&out));
@@ -943,5 +945,33 @@ fn v14_overlap(ps:&[Polygon],epsilon:f64,mut budget:usize)->Vec<Polygon>{
  if apply_local_residual(&mut trial,&mut trial_edges,vec![(i,q)],epsilon)&&v14_accept(&out,&trial,epsilon){out=trial;edges=trial_edges;accepted+=1;}
  }
  eprintln!("V14 overlap accepted {accepted}, balanced repeated directions {balanced}, same-face conflicts {same_face}");
+ out
+}
+
+ // Remove a redundant collinear subdivision only if the complete edge
+ // transaction improves both topology metrics. No faces are deleted.
+fn v14_conflicts(ps:&[Polygon],epsilon:f64,mut budget:usize)->Vec<Polygon>{
+ let mut out=ps.to_vec();let mut edges=residual_edges(ps);let mut accepted=0;
+ for i in 0..out.len(){
+ let mut j=0;
+ while j<out[i].vertices.len()&&out[i].vertices.len()>3{
+ if budget==0{return out;}budget-=1;
+ let p=&out[i];let n=p.vertices.len();
+ let a=p.vertices[(j+n-1)%n];let b=p.vertices[j];let c=p.vertices[(j+1)%n];
+ let ab=(vertex_key(a),vertex_key(b));let bc=(vertex_key(b),vertex_key(c));
+ if ![ab,bc].iter().any(|&(u,v)|edges.get(&(u,v)).copied().unwrap_or(0)>1||edges.get(&(v,u)).copied()!=Some(1)){j+=1;continue;}
+ let d:[f64;3]=std::array::from_fn(|k|c[k]-a[k]);
+ let l=d.iter().map(|x|x*x).sum::<f64>();
+ if l<=epsilon*epsilon{j+=1;continue;}
+ let t=(0..3).map(|k|(b[k]-a[k])*d[k]).sum::<f64>()/l;
+ let gap=(0..3).map(|k|(b[k]-a[k]-t*d[k]).powi(2)).sum::<f64>().sqrt();
+ if t<=0.||t>=1.||gap>epsilon{j+=1;continue;}
+ let cost=out.iter().map(|p|p.vertices.len()).sum::<usize>();
+ if cost>budget{return out;}budget-=cost;
+ let mut q=p.clone();q.vertices.remove(j);
+ let mut trial=out.clone();let mut te=edges.clone();
+ if apply_local_residual(&mut trial,&mut te,vec![(i,q)],epsilon)&&v14_accept(&out,&trial,epsilon){out=trial;edges=te;accepted+=1;}else{j+=1;}
+ }}
+ eprintln!("V14 redundant boundary subdivisions removed {accepted}");
  out
 }
