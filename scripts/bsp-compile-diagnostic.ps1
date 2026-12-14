@@ -1,5 +1,6 @@
-param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output,[int[]]$SurfaceRef=@(),[string]$Resume='',[string]$ReviewedCap='')
+param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output,[int[]]$SurfaceRef=@(),[string]$Resume='',[string]$ReviewedCap='',[ValidateRange(1,100000000)][int]$Budget=10000000)
 $ErrorActionPreference = 'Stop'
+if ($Budget -ne 10000000 -and !$ReviewedCap) { throw 'Custom budget currently requires ReviewedCap (no checkpoints)' }
 if ($ReviewedCap -and $Resume) { throw 'Reviewed cap cannot use Resume' }
 if ($ReviewedCap) { $ReviewedCap = (Resolve-Path -LiteralPath $ReviewedCap).Path }
 $root = Split-Path -Parent $PSScriptRoot
@@ -37,5 +38,9 @@ if ($ReviewedCap) {
     Copy-Item -LiteralPath $ReviewedCap -Destination $capCopy
     $checkpointArgs = @('--reviewed-cap',$capCopy)
 }
+$oldBudget = $env:L2_BSP_DIAGNOSTIC_BUDGET
+try {
+$env:L2_BSP_DIAGNOSTIC_BUDGET = [string]$Budget
 & $exe $geometry (Join-Path $Bundle 'reviewed.bse1') (Join-Path $Bundle 'operations.bin') $roles (Join-Path $Output 'meshes') --experimental --repair-source @checkpointArgs
 if ($LASTEXITCODE -ne 0) { throw 'Experimental CSG failed; retain console output' }
+} finally { $env:L2_BSP_DIAGNOSTIC_BUDGET = $oldBudget }
