@@ -315,7 +315,12 @@ pub(super) fn compile_in_frame(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilo
  if four_face_edges != 0 {
  if !cfg!(target_arch="wasm32") {
  match contacts::audit(&repaired,epsilon,repair_budget/2) {
- Ok(n)=>eprintln!("V35 diagnostic sheet pairing succeeded: {n} contact edges; strict export gate retained"),
+ Ok(n)=>{
+ let topology=contacts::build(&repaired,epsilon,repair_budget/2)?;
+ let (positions,triangles)=contacts::triangulate(&topology,&repaired,epsilon)?;
+ eprintln!("V40 collision candidate: {} vertices, {} triangles; strict export gate retained",positions.len(),triangles.len());
+ eprintln!("V35 diagnostic sheet pairing succeeded: {n} contact edges; strict export gate retained");
+ },
  Err(reason)=>eprintln!("V35 diagnostic sheet pairing rejected: {reason}"),
  }
  }
