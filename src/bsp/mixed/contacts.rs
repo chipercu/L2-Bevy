@@ -406,6 +406,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   let mut trial_bad=0usize;
   let mut bad_faces=0usize;
   let mut anchor_recovered=0usize;
+  let mut dp_recovered=0usize;
   let mut boundary_only_bad=0usize;
   let mut trial_count=0usize;
   let mut trial_buffers=BTreeMap::<i32,super::super::mesh::RenderBuffers>::new();
@@ -455,7 +456,35 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
     }
     if best_anchor!=0{boundary_only_bad+=1;}
    }
-   let local_tris:Vec<[usize;3]>=if let Some(anchor)=anchor_choice{
+   // Interval triangulation preserves every contour edge and rejects
+   // triangles with nonpositive orientation. Bound cubic diagnostic work.
+   let mut alternative=None;
+   if best>0&&anchor_choice.is_none()&&points.len()<=128{
+    let n=points.len();
+    let mut dp=vec![vec![None::<usize>;n];n];
+    for span in 2..n{
+     for i in 0..n-span{
+      let j=i+span;
+      for k in i+1..j{
+       if k>i+1&&dp[i][k].is_none(){continue;}
+       if j>k+1&&dp[k][j].is_none(){continue;}
+       let normal=local_normal64([points[i],points[k],points[j]]);
+       let d=normal.iter().zip(reference).map(|(a,b)|a*b).sum::<f64>();
+       if d.is_finite()&&d>0.{dp[i][j]=Some(k);break;}
+      }
+     }
+    }
+    if dp[0][n-1].is_some(){
+     let mut stack=vec![(0,n-1)];let mut ts=Vec::new();
+     while let Some((i,j))=stack.pop(){
+      if j<=i+1{continue;}
+      let k=dp[i][j].ok_or("derived triangulation interval")?;
+      ts.push([i+1,k+1,j+1]);stack.push((i,k));stack.push((k,j));
+     }
+     if ts.len()==n-2{alternative=Some(ts);dp_recovered+=1;}
+    }
+   }
+   let local_tris:Vec<[usize;3]>=if let Some(ts)=alternative{ts}else if let Some(anchor)=anchor_choice{
     anchor_recovered+=1;
     (1..points.len()-1).map(|j|[1+anchor,1+(anchor+j)%points.len(),1+(anchor+j+1)%points.len()]).collect()
    }else{(0..points.len()).map(|j|[0,1+j,1+(j+1)%points.len()]).collect()};
@@ -514,6 +543,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   eprintln!("V81 comparison: native f32 defects {render_degenerate}, derived f32 defects {trial_bad}, high-low CPU defects {gpu_bad}; high-low triangles {}, derived triangles {trial_count}; no GPU acceptance",triangles.len());
   eprintln!("V72 derived vertex links: invalid {bad_links}, duplicate arcs {link_duplicates}");
   eprintln!("V71 adaptive fan centers: {adaptive}; V73 retained corner displacement {max_displacement:e}");
+  eprintln!("V83 interval triangulation recovered faces {dp_recovered}; diagnostic only");
   eprintln!("V77 boundary anchor recovered faces {anchor_recovered}");
   eprintln!("V76 failed fan faces {bad_faces}, also rejected by every boundary anchor {boundary_only_bad}");
   eprintln!("V70 direct rounded fan trial: triangles {trial_count}, collapsed or flipped {trial_bad}, edge defects {trial_open}");
