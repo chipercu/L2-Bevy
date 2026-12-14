@@ -236,12 +236,15 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
          info!("Loading diagnostic surface groups; press U again when loaded");
          super::editor::publish("bsp-ray","Loading surface groups; press U again when loaded");
      } else if let Some(csv)=state.surface.as_ref().and_then(|h|surfaces.get(h)) {
-         const GROUPS:[u32;5]=[0x08000109,0x00000108,0x04000109,0x00088028,0x00400008];
-         let next=(state.group+1)%6;
+         let groups=match l2_bevy::bsp::collision::surface_flag_groups(&csv.0,250_000) {
+             Ok(groups)=>groups,
+             Err(e)=>{warn!("Invalid surface groups: {e}");return;}
+         };
+         let next=(state.group+1)%(groups.len()+1);
          let mut layers=vec![(Cell(0,0),asset.0.clone())];
          let result=(|| {
              if next!=0 {
-                 let mesh=l2_bevy::bsp::collision::CollisionMesh::from_surface_csv(&csv.0,|f|f==GROUPS[next-1],250_000)?;
+                 let mesh=l2_bevy::bsp::collision::CollisionMesh::from_surface_csv(&csv.0,|f|f==groups[next-1],250_000)?;
                  if mesh.is_empty(){return Err("surface group empty");}
                  layers.push((Cell(1,0),std::sync::Arc::new(mesh)));
              }
@@ -249,7 +252,7 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
          })();
          match result {
              Ok(world)=>{state.world=Some(world);state.group=next;state.walker=None;
-                 let label=if next==0{"Surface collision off".to_string()}else{format!("Diagnostic surface flags {:08x}",GROUPS[next-1])};
+                 let label=if next==0{"Surface collision off".to_string()}else{format!("Diagnostic surface flags {:08x}",groups[next-1])};
                  info!("{label}");super::editor::publish("bsp-ray",&label);}
              Err(e)=>warn!("Surface group unchanged: {e}"),
          }
