@@ -857,3 +857,7 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 
 ### Derived BSP spatial partition
 - [ ] CPU partition by triangle centroid XZ cell, material preservation, actual geometry AABB, deterministic distance selection with residency cap; crossing triangle regression pending. No clipping, no duplication of triangles; vertices expanded per triangle. This is derived render geometry only, not independent per-cell CSG. Runtime streaming and offline chunk publication pending.
+
+### Offline BSP chunk publication
+- [x] Spatial partition CI: https://github.com/chipercu/L2-Bevy/actions/runs/49214792499.
+- [ ] BSM1 encoder, BSI1 bounded index and offline `cargo run --example bsp_partition -- input.bsm1 new-directory 128`. Index written last; failure may leave partial new directory, never overwrite existing. Runtime loader and per-cell GPU residency still pending. No source/build digest or L2PACK integration yet.

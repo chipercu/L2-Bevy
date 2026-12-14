@@ -43,3 +43,19 @@ mod tests{
  assert!(decode(b"BSM1\0\0\0\0").unwrap().is_empty());
  }
 }
+
+pub fn encode(meshes:&RebuiltMeshes)->Result<Vec<u8>, &'static str>{
+ let mut out=b"BSM1".to_vec();
+ out.extend(u32::try_from(meshes.len()).map_err(|_|"batch count")?.to_le_bytes());
+ for (&id,m) in meshes{
+ let n=u32::try_from(m.positions.len()).map_err(|_|"vertex count")?;
+ let i=u32::try_from(m.indices.len()).map_err(|_|"index count")?;
+ if m.normals.len()!=n as usize||m.uv.len()!=n as usize||out.len() as u64+12+32*n as u64+4*i as u64>64*1024*1024{return Err("mesh output limit");}
+ out.extend(id.to_le_bytes());out.extend(n.to_le_bytes());out.extend(i.to_le_bytes());
+ for v in m.positions.iter().flatten().chain(m.normals.iter().flatten()).chain(m.uv.iter().flatten()){out.extend(v.to_le_bytes());}
+ for v in &m.indices{out.extend(v.to_le_bytes());}
+ }
+ decode(&out)?;Ok(out)
+}
+#[cfg(test)]
+#[test]fn empty_roundtrip(){assert_eq!(encode(&RebuiltMeshes::new()).unwrap(),b"BSM1\0\0\0\0");}
