@@ -74,7 +74,11 @@ export async function runBsp(a,progress=()=>{}){
     }
     const bundle=await fs.realpath(a.bundle);
     const output=path.resolve(a.output);
-    const cap=a.reviewedCap?await fs.realpath(a.reviewedCap):null;
+    const selectedMap=a.auto===true?path.parse(a.source).name.toLowerCase():null;
+    const autoCap=a.auto===true&&selectedMap==='17_22'&&!a.reviewedCap
+        ?path.join(root,'docs/diagnostics/17_22-brush78-cap.txt'):null;
+    const cap=a.reviewedCap?await fs.realpath(a.reviewedCap):autoCap;
+    if(autoCap)progress({phase:'bsp-cap',tail:'Using reviewed Brush78 cap only for 17_22; experimental diagnostic budget 100000000'});
     for(const name of ['geometry.bsp1','editable.json','reviewed.bse1','operations.bin']){
         const stat=await fs.stat(path.join(bundle,name));
         if(!stat.isFile()||!stat.size)throw Error('Invalid bundle member: '+name);
@@ -109,13 +113,34 @@ export async function runBsp(a,progress=()=>{}){
         child.once('error',reject);child.once('close',code=>resolve({code,tail}));
     });
     const packageDir=path.join(target,'visual-preview','diagnostic-chunks');
-    if(result.code===null)throw Error('BSP compiler terminated');
+    const compileLog=path.join(target,'compile.log');
+    let compileTail='';
+    try{
+        const file=await fs.open(compileLog,'r');
+        try{
+            const size=(await file.stat()).size;
+            const length=Math.min(size,16000),buf=Buffer.alloc(length);
+            await file.read(buf,0,length,size-length);
+            compileTail=buf.toString('utf8');
+        }finally{await file.close();}
+    }catch(e){if(e.code!=='ENOENT')throw e;}
+    const missing=[];
     for(const name of ['DIAGNOSTIC_ONLY.txt','index.bsi1']){
-        const stat=await fs.stat(path.join(packageDir,name));
-        if(!stat.isFile()||!stat.size)throw Error('Missing or empty diagnostic output: '+name);
+        try{
+            const stat=await fs.stat(path.join(packageDir,name));
+            if(!stat.isFile()||!stat.size)missing.push(name+' (empty/invalid)');
+        }catch(e){if(e.code==='ENOENT')missing.push(name+' (not generated)');else throw e;}
     }
-    if(result.code!==0&&!result.tail.includes('contact collision precision loss'))throw Error('BSP compiler failed: '+result.tail);
-    return {packageDir,bundle,source:a.auto?a.source:null,compileExit:result.code,strictCompilePass:result.code===0,diagnosticOnly:true,tail:result.tail};
+    // A compiler failure can still produce a separately flagged diagnostic package.
+    // Never hide the compiler's error behind a secondary ENOENT.
+    const diagnosticPrecisionFailure=/contact collision precision loss/i.test(compileTail+'\\n'+result.tail);
+    const tail=[compileTail,result.tail].filter(Boolean).join('\\n').slice(-10000);
+    if(result.code===null)throw Error('BSP compiler terminated; '+compileLog+'\\n'+tail);
+    if(missing.length||result.code!==0&&!diagnosticPrecisionFailure){
+        const reason=result.code!==0?'BSP experimental compiler exit '+result.code:'BSP compiler returned success without required diagnostic package';
+        throw Error(reason+'. '+(missing.length?'Missing: '+missing.join(', ')+'. ':'')+'See '+compileLog+'\\n'+tail);
+    }
+    return {packageDir,bundle,source:a.auto?a.source:null,compileLog,reviewedCap:cap,compileExit:result.code,strictCompilePass:result.code===0,diagnosticOnly:true,tail:result.tail};
 }
 
 export async function installBsp(packageDir){
