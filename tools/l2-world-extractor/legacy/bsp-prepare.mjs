@@ -1,3 +1,4 @@
+import {inventory} from "./bsp-topology.mjs";
 import {openPackage} from "./unreal-package.mjs";
 import {readLevelOrder} from "./bsp-level.mjs";
 import {readBrushTags} from "./bsp-tags.mjs";
@@ -30,7 +31,7 @@ export function prepare(pkg,sourceSha256,policy){
  const report={schemaVersion:1,complete:true,experimental:true,coordinateSystem:"UE source units",sourceSha256,brushes,csgOrderVerified:false,transformsVerified:false};
  const audit={complete:true,sourceSha256,version:pkg.version,license:pkg.license,brushes:auditBrushes};
  const geometry=encodeGeometry(report),review=candidateReview(report,geometry,audit,policy),{overlay,ops}=resolve(report,geometry,review,true);
- return {report,audit,geometry,review,overlay,ops};
+ return {report,audit,geometry,review,overlay,ops,topology:inventory(brushes)};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const [input,policyFile,out,flag,...extra]=process.argv.slice(2);
@@ -39,7 +40,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const hash=digest(readFileSync(input)),result=prepare(openPackage(input),hash,JSON.parse(readFileSync(policyFile)));
  if(digest(readFileSync(input))!==hash)throw Error("Source changed");
  const json=x=>Buffer.from(JSON.stringify(x,null,2)+"\n");
- const files={"editable.json":json(result.report),"audit.json":json(result.audit),"geometry.bsp1":result.geometry,"candidate.json":json(result.review),"reviewed.bse1":result.overlay,"operations.bin":result.ops};
+ const files={"topology.json":json(result.topology),"editable.json":json(result.report),"audit.json":json(result.audit),"geometry.bsp1":result.geometry,"candidate.json":json(result.review),"reviewed.bse1":result.overlay,"operations.bin":result.ops};
  const manifest={experimental:true,sourceSha256:hash,files:Object.fromEntries(Object.entries(files).map(([k,v])=>[k,{sha256:digest(v),bytes:v.length}]))};
  // Exclusive destination; manifest written last as completion marker.
  mkdirSync(out);
