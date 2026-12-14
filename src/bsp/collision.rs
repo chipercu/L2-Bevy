@@ -227,16 +227,22 @@ impl CollisionMesh{
  }
  let mut fraction=0.;
  for _ in 0..128{
- let mut gap=f64::INFINITY;let mut nearest=0;
+ let mut advance=f64::INFINITY;
  let mut p=std::array::from_fn(|i|center[i]+fraction*delta[i]);let mut q=p;p[1]-=half;q[1]+=half;
  for &id in &candidates{
  if budget==0{return Ok(Sweep::Unresolved{fraction});}budget-=1;
- let (a,b)=segment_triangle(p,q,self.triangles[id].vertices);let d=sub(a,b);let g=d[0].hypot(d[1]).hypot(d[2])-radius;
- if g<gap{gap=g;nearest=id;}
+ let (a,b)=segment_triangle(p,q,self.triangles[id].vertices);
+ let d=sub(a,b);let distance=d[0].hypot(d[1]).hypot(d[2]);let gap=distance-radius;
+ // Distance between convex sets under translation is convex. The current
+ // separating direction bounds future closure, including tangent motion.
+ if distance==0. || gap < -1e-7 {return Ok(Sweep::Blocked{fraction,triangle:id});}
+ let closing=-dot(d,delta)/distance;
+ if closing<=0. {continue;}
+ if gap<=1e-7{return Ok(Sweep::Blocked{fraction,triangle:id});}
+ advance=advance.min(gap/closing);
  }
- if gap<=1e-7{return Ok(Sweep::Blocked{fraction,triangle:nearest});}
- if speed==0.||gap>speed*(1.-fraction){return Ok(Sweep::Clear);}
- let next=fraction+0.9*gap/speed;
+ if speed==0.||advance>1.-fraction{return Ok(Sweep::Clear);}
+ let next=fraction+0.9*advance;
  if next<=fraction{return Ok(Sweep::Unresolved{fraction});}
  fraction=next.min(1.);
  }
@@ -387,4 +393,15 @@ fn surface_csv_explicit_selection() {
     assert_eq!(CollisionMesh::from_surface_csv(csv, |_| false, 1).unwrap().len(), 0);
     assert_eq!(CollisionMesh::from_surface_csv(csv, |f| f == 0x08000109, 1).unwrap().len(), 1);
     assert!(CollisionMesh::from_surface_csv(csv, |_| true, 0).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn tangent_floor_sweep_preserves_speed() {
+    let mesh=CollisionMesh::from_open_triangles(vec![
+        Triangle{vertices:[[-10.,0.,-10.],[-10.,0.,10.],[10.,0.,10.]],material:1},
+        Triangle{vertices:[[-10.,0.,-10.],[10.,0.,10.],[10.,0.,-10.]],material:1},
+    ],2).unwrap();
+    assert_eq!(mesh.sweep_capsule([-1.,0.85,0.],0.55,0.30,[3.,0.,0.],1000).unwrap(),Sweep::Clear);
+    assert!(matches!(mesh.sweep_capsule([-1.,0.85,0.],0.55,0.30,[3.,-0.1,0.],1000).unwrap(),Sweep::Blocked{..}));
 }
