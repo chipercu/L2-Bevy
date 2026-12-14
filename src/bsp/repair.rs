@@ -4,6 +4,11 @@ use super::polygon::Polygon;
 pub fn subdivide_edges(polygons:&[Polygon],mut budget:usize)->Result<Vec<Polygon>, &'static str>{
  let points:Vec<_>=polygons.iter().flat_map(|p|p.vertices.iter().copied()).collect();
  if !points.iter().flatten().all(|x|x.is_finite()){return Err("nonfinite vertex");}
+ let mut unique=points;
+ unique.sort_by(|a,b|a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])).then(a[2].total_cmp(&b[2])));
+ unique.dedup();
+ let mut axes:[Vec<[f64;3]>;3]=std::array::from_fn(|_|unique.clone());
+ for (axis,ps) in axes.iter_mut().enumerate(){ps.sort_by(|a,b|a[axis].total_cmp(&b[axis]));}
  let mut out=Vec::new();
  for p in polygons{
   if p.vertices.len()<3{return Err("invalid polygon");}
@@ -13,9 +18,14 @@ pub fn subdivide_edges(polygons:&[Polygon],mut budget:usize)->Result<Vec<Polygon
    let e:[f64;3]=std::array::from_fn(|k|b[k]-a[k]);
    let axis=(0..3).max_by(|&i,&j|e[i].abs().total_cmp(&e[j].abs())).unwrap();
    if e[axis]==0. || !e.iter().all(|x|x.is_finite()){return Err("invalid edge");}
-   if budget<points.len(){return Err("repair budget exceeded");}budget-=points.len();
+   let lo=a[axis].min(b[axis]);let hi=a[axis].max(b[axis]);
+   let ps=&axes[axis];
+   let start=ps.partition_point(|v|v[axis]<=lo);
+   let end=ps.partition_point(|v|v[axis]<hi);
+   let candidates=&ps[start..end];
+   budget=budget.checked_sub(candidates.len()+1).ok_or("repair budget exceeded")?;
    let mut cuts=Vec::new();
-   for &v in &points{
+   for &v in candidates{
     let t=(v[axis]-a[axis])/e[axis];
     if t>0. && t<1. && (0..3).all(|k|a[k]+t*e[k]==v[k]){cuts.push((t,v));}
    }

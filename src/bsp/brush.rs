@@ -103,6 +103,20 @@ mod tests{
  }
  }
  #[test]
+ fn resume_matches_uninterrupted(){
+ let a=cube(1,0);let b=cube(2,1);let identity=Affine::scale([1.;3]).unwrap();
+ let moved=Affine{linear:identity.linear,translation:[0.5,0.,0.]};
+ let seq=[ResolvedBrush{brush:&a,operation:Operation::Union,transform:&identity},ResolvedBrush{brush:&b,operation:Operation::Subtract,transform:&moved}];
+ let mut saved=None;
+ let expected=rebuild_observed(&seq,1e-8,100000,|step,remaining,groups|{
+ if step==1{saved=Some(super::super::checkpoint::Checkpoint{identity:[3;32],step:1,remaining:remaining as u32,groups:groups.to_vec()});}Ok(())
+ }).unwrap();
+ let bytes=super::super::checkpoint::encode(&saved.unwrap()).unwrap();
+ let checkpoint=super::super::checkpoint::decode(&bytes,[3;32]).unwrap();
+ let actual=rebuild_resume(&seq,1e-8,100000,Some(checkpoint),|_,_,_|Ok(())).unwrap();
+ assert_eq!(actual,expected);
+ }
+ #[test]
  fn observer_reports_only_completed_steps(){
  let a=cube(1,0);let b=cube(2,1);
  let identity=Affine::scale([1.;3]).unwrap();
