@@ -288,6 +288,31 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  let path=std::path::Path::new(&dir).join("diagnostic-collision.bci1");
  std::fs::OpenOptions::new().create_new(true).write(true).open(path).and_then(|mut f|f.write_all(&payload)).map_err(|_|"diagnostic collision write failed")?;
  }
+ #[cfg(not(target_arch="wasm32"))]
+ if let Some(dir)=std::env::var_os("L2_BSP_PREVIEW_DIRECTORY"){
+     use std::{fs,io::Write};
+     use super::super::{collision::{CollisionMesh,bake_chunk_package},mesh_wire};
+     let root=std::path::Path::new(&dir);
+     let solid=fs::read(root.join("visual-solids.bsm1")).map_err(|_|"chunk preview read failed")?;
+     let surface=fs::read(root.join("visual-surfaces.bsm1")).map_err(|_|"chunk preview read failed")?;
+     let mut render=mesh_wire::decode(&solid)?;
+     for (material,mesh) in mesh_wire::decode(&surface)? {
+         let dst=render.entry(material).or_default();
+         let offset=u32::try_from(dst.positions.len()).map_err(|_|"chunk vertex overflow")?;
+         for id in mesh.indices {dst.indices.push(id.checked_add(offset).ok_or("chunk index overflow")?);}
+         dst.positions.extend(mesh.positions);dst.normals.extend(mesh.normals);dst.uv.extend(mesh.uv);
+     }
+     let collision=CollisionMesh::from_canonical_bytes(&payload,250_000)?;
+     let files=bake_chunk_package(&render,&collision,128.,250_000)?;
+     let output=root.join("diagnostic-chunks");
+     fs::create_dir(&output).map_err(|_|"diagnostic chunk directory must be new")?;
+     for (name,bytes) in files {
+         fs::OpenOptions::new().create_new(true).write(true).open(output.join(name))
+             .and_then(|mut f|f.write_all(&bytes)).map_err(|_|"diagnostic chunk write failed")?;
+     }
+     fs::write(output.join("DIAGNOSTIC_ONLY.txt"),"Solid collision only; visual preview; not production accepted.").map_err(|_|"chunk marker write failed")?;
+     eprintln!("V166 diagnostic chunk package written; cell size 128m; surface collision off");
+ }
  eprintln!("V124 collision ray queries: {ray_checks} accelerated/brute-force comparisons; boundary ties and runtime integration unverified");
  eprintln!("V123 collision BVH: nodes {}, triangle center queries {}, total candidates {hits}",index.nodes.len(),ct.len());
  // A shared high/low representation keeps each indexed position identical
