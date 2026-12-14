@@ -834,7 +834,7 @@ fn v14_refine(ps:&[Polygon],epsilon:f64,budget:usize)->Vec<Polygon>{
  if v14_accept(&out,&q,epsilon){out=q;}
  let q=v14_atomic_seams(&out,epsilon,budget/6);
  if v14_accept(&out,&q,epsilon){out=q;}
- let q=local_overlap_pass(&out,epsilon,budget/12);
+ let q=v14_overlap(&out,epsilon,budget/12);
  if v14_accept(&out,&q,epsilon){out=q;}
  eprintln!("V14 iteration {iteration}: {:?} -> {:?}",before,v14_metrics(&out));
  if before==v14_metrics(&out){break;}
@@ -885,4 +885,63 @@ fn v14_rejects_duplicate_growth_and_plane_shift(){
  let mut q=p.clone();for v in &mut q.vertices{v[2]=1e-6;}
  assert!(!v14_accept(&[p.clone()],&[q],1e-8));
  assert!(!v14_accept(&[p.clone()],&[p.clone(),p],1e-8));
+}
+
+ // Near-collinear subdivision uses existing endpoints only, and the original
+ // face plane is checked by the caller before accepting the entire candidate.
+fn v14_overlap(ps:&[Polygon],epsilon:f64,mut budget:usize)->Vec<Polygon>{
+ use std::collections::{BTreeMap,BTreeSet};
+ let mut out=ps.to_vec();let mut edges=residual_edges(ps);
+ let bad:Vec<_>=edges.iter().filter(|&(&(a,b),&n)|n!=1||edges.get(&(b,a)).copied()!=Some(1)).map(|(&e,_)|e).collect();
+ if bad.len()>2048{return out;}
+ let mut owners=BTreeMap::<(VertexKey,VertexKey),Vec<usize>>::new();
+ for (i,p) in ps.iter().enumerate(){for j in 0..p.vertices.len(){owners.entry((vertex_key(p.vertices[j]),vertex_key(p.vertices[(j+1)%p.vertices.len()]))).or_default().push(i);}}
+ let mut accepted=0;let mut balanced=0;let mut same_face=0;
+ for &(a,b) in &bad{
+ let n=edges.get(&(a,b)).copied().unwrap_or(0);let r=edges.get(&(b,a)).copied().unwrap_or(0);
+ if n>1&&n==r{balanced+=1;}
+ if let Some(ids)=owners.get(&(a,b)){
+ let unique:BTreeSet<_>=ids.iter().map(|&i|(ps[i].surface.brush_ref,ps[i].surface.polygon_index)).collect();
+ if unique.len()<ids.len(){same_face+=1;}
+ }
+ }
+ for &(a,b) in &bad{
+ if budget==0{break;}
+ if edges.get(&(a,b)).copied()!=Some(1)||edges.contains_key(&(b,a)){continue;}
+ let Some(ids)=owners.get(&(a,b))else{continue;};
+ if ids.len()!=1{continue;}
+ let i=ids[0];let p=&out[i];
+ let x=a.map(f64::from_bits);let y=b.map(f64::from_bits);
+ let d:[f64;3]=std::array::from_fn(|k|y[k]-x[k]);
+ let len2=d.iter().map(|v|v*v).sum::<f64>();
+ if len2<=epsilon*epsilon{continue;}
+ let mut points=BTreeSet::new();
+ for &(c,e) in &bad{
+ if budget==0{break;}budget-=1;
+ let u=c.map(f64::from_bits);let v=e.map(f64::from_bits);
+ if (0..3).map(|k|(v[k]-u[k])*d[k]).sum::<f64>()>=0.{continue;}
+ for k in [c,e]{let z=k.map(f64::from_bits);
+ let t=(0..3).map(|j|(z[j]-x[j])*d[j]).sum::<f64>()/len2;
+ if t<=0.||t>=1.{continue;}
+ let gap=(0..3).map(|j|(z[j]-x[j]-t*d[j]).powi(2)).sum::<f64>().sqrt();
+ let plane=(0..3).map(|j|(z[j]-p.vertices[0][j])*p.surface.normal[j]).sum::<f64>().abs();
+ if gap<=1e-5&&plane<=epsilon&&vertex_distance(a,k)>epsilon&&vertex_distance(b,k)>epsilon{points.insert(k);}
+ }}
+ let mut points:Vec<_>=points.into_iter().collect();
+ points.sort_by(|a,b|{
+ let t=|k:&VertexKey|(0..3).map(|j|(f64::from_bits(k[j])-x[j])*d[j]).sum::<f64>();
+ t(a).total_cmp(&t(b)).then(a.cmp(b))
+ });
+ if points.is_empty(){continue;}
+ let mut q=p.clone();q.vertices.clear();
+ for j in 0..p.vertices.len(){
+ q.vertices.push(p.vertices[j]);
+ if vertex_key(p.vertices[j])==a&&vertex_key(p.vertices[(j+1)%p.vertices.len()])==b{
+ for &k in &points{if vertex_distance(vertex_key(*q.vertices.last().unwrap()),k)>epsilon{q.vertices.push(k.map(f64::from_bits));}}
+ }}
+ let mut trial=out.clone();let mut trial_edges=edges.clone();
+ if apply_local_residual(&mut trial,&mut trial_edges,vec![(i,q)],epsilon)&&v14_accept(&out,&trial,epsilon){out=trial;edges=trial_edges;accepted+=1;}
+ }
+ eprintln!("V14 overlap accepted {accepted}, balanced repeated directions {balanced}, same-face conflicts {same_face}");
+ out
 }
