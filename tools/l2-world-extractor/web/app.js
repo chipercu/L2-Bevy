@@ -27,7 +27,7 @@ $('bspAuto').onchange=configureBspMode;configureBspMode();
 $('bspRun').onclick=async()=>{try{
  const auto=$('bspAuto').checked;
  if(!$('bspOutput').value.trim())throw Error('Укажите новую папку вывода BSP');
- if(auto&&(!$('client').value.trim()||!$('map').value))throw Error('Сначала выберите карту в World Maps');
+ if(auto&&(!$('client').value.trim()||$('map').selectedOptions.length!==1))throw Error('Выберите ровно одну карту в World Maps');
  if(!auto&&!$('bspBundle').value.trim())throw Error('Укажите существующий BSP bundle');
  $('bspRun').disabled=true;
  show(await api('/bsp/run',{mode:'experimental',auto,client:$('client').value,map:$('map').value,bundle:$('bspBundle').value,output:$('bspOutput').value,policyFile:$('bspCsgPolicy').value,reviewedCap:$('bspCap').value,surfacePolicy:$('bspPolicy').value}));
