@@ -585,3 +585,37 @@ fn open_contour_preserves_missing_face_boundary(){
  let concave=[[0.,0.,0.],[2.,0.,0.],[1.,0.5,0.],[2.,2.,0.],[0.,2.,0.]];
  assert!(strict_convex_contour(&concave,1e-8,25).is_err());
  }
+
+ /// Explicit experimental cap construction. Caller supplies reviewed surface
+ /// attributes; never infer material or enable this in automatic repair.
+ pub fn planar_cap(points:&[[f64;3]],surface:&super::polygon::Surface,epsilon:f64,budget:usize)->Result<Vec<Polygon>, &'static str>{
+ strict_convex_contour(points,epsilon,budget)?;
+ let (normal,_)=contour_plane(points,epsilon)?;
+ let mut surface=surface.clone();
+ surface.normal=normal.map(|v|-v);
+ let vertices:Vec<_>=points.iter().rev().copied().collect();
+ let mut out=Vec::new();
+ for i in 1..vertices.len()-1{
+ let p=Polygon{vertices:vec![vertices[0],vertices[i],vertices[i+1]],surface:surface.clone()};
+ if !p.validate_convex(epsilon){return Err("invalid cap triangle");}
+ out.push(p);
+ }
+ Ok(out)
+ }
+ #[cfg(test)]
+ #[test]
+ fn planar_cap_closes_reviewed_tetrahedron(){
+ use super::polygon::Surface;
+ let a=[0.,0.,0.];let b=[2.,0.,0.];let c=[0.,2.,0.];let d=[0.,0.,2.];
+ let surface=Surface{brush_ref:1,polygon_index:3,material_ref:7,flags:0,base:a,normal:[0.,0.,-1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]};
+ let mut ps:Vec<_>=[(vec![a,b,d],[0.,-1.,0.]),(vec![b,c,d],[1.,1.,1.]),(vec![c,a,d],[-1.,0.,0.])].into_iter().enumerate().map(|(i,(vertices,normal))|{
+ let mut s=surface.clone();s.polygon_index=i as u32;s.normal=normal;s.base=vertices[0];Polygon{vertices,surface:s}
+ }).collect();
+ let loops=open_contours(&ps,100).unwrap();
+ let cap=planar_cap(&loops[0],&surface,1e-8,100).unwrap();
+ assert_eq!(cap.len(),1);
+ assert_eq!(cap[0].surface,surface);
+ ps.extend(cap);
+ assert!(super::csg::validate_closed_edges(&ps,1e-8));
+ assert!(signed_volume(&ps).unwrap()>0.);
+ }
