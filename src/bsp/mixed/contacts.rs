@@ -369,6 +369,8 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   let mut link_duplicates=0usize;
   let mut trial_bad=0usize;
   let mut trial_count=0usize;
+  let mut trial_buffers=BTreeMap::<i32,super::super::mesh::RenderBuffers>::new();
+  let mut attribute_errors=0usize;
   let mut adaptive=0usize;
   let mut max_displacement=0.0_f64;
   for (fi,(f,&source)) in contours.iter().zip(&source_ids).enumerate(){
@@ -398,6 +400,23 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
     }
    }
    if chosen!=center{adaptive+=1;}
+   let g=trial_buffers.entry(p.surface.material_ref).or_default();
+   let base=u32::try_from(g.positions.len()).map_err(|_|"derived index overflow")?;
+   let count=u32::try_from(points.len()+1).map_err(|_|"derived index overflow")?;
+   base.checked_add(count).ok_or("derived index overflow")?;
+   let n=p.surface.normal;
+   let len=n[0].hypot(n[1]).hypot(n[2]);
+   if !len.is_finite()||len==0.{attribute_errors+=1;}
+   for v in std::iter::once(chosen).chain(points.iter().copied()){
+    let uv=super::super::material::source_uv(&p.surface,v);
+    let uv=match uv{Some(uv)=>uv.map(|x|x as f32),None=>{attribute_errors+=1;[0.;2]}};
+    let normal=n.map(|x|(x/len) as f32);
+    let position=v.map(|x|x as f32);
+    if !position.iter().chain(&normal).chain(&uv).all(|x|x.is_finite()){attribute_errors+=1;}
+    g.positions.push(position);g.normals.push(normal);g.uv.push(uv);
+   }
+   for j in 0..points.len(){g.indices.extend([base,base+1+j as u32,base+1+((j+1)%points.len()) as u32]);}
+
    for &i in f{
     let p=t.positions[i];let q=p.map(|x|x as f32 as f64);
     max_displacement=max_displacement.max((p[0]-q[0]).hypot(p[1]-q[1]).hypot(p[2]-q[2]));
@@ -427,6 +446,12 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    }
    if current!=start||seen.len()!=link.len()||link.len()<3{bad_links+=1;}
   }
+  let mut buffer_triangles=0usize;
+  for g in trial_buffers.values(){
+   if g.positions.len()!=g.normals.len()||g.positions.len()!=g.uv.len()||g.indices.len()%3!=0||g.indices.iter().any(|&i|i as usize>=g.positions.len()){attribute_errors+=1;}
+   buffer_triangles+=g.indices.len()/3;
+  }
+  eprintln!("V74 direct buffers: batches {}, triangles {buffer_triangles}, attribute errors {attribute_errors}, topology and orientation valid {}, publication disabled",trial_buffers.len(),trial_bad==0&&trial_open==0&&bad_links==0&&link_duplicates==0&&attribute_errors==0&&buffer_triangles==trial_count);
   eprintln!("V72 derived vertex links: invalid {bad_links}, duplicate arcs {link_duplicates}");
   eprintln!("V71 adaptive fan centers: {adaptive}; V73 retained corner displacement {max_displacement:e}");
   eprintln!("V70 direct rounded fan trial: triangles {trial_count}, collapsed or flipped {trial_bad}, edge defects {trial_open}");
