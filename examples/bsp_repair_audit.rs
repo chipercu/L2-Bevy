@@ -1,5 +1,5 @@
 //! Read-only per-brush topology repair diagnostic in original UE units.
-use l2_bevy::bsp::{import::decode_geometry,repair::closed_candidate};
+use l2_bevy::bsp::{import::decode_geometry,repair::{closed_candidate,strict_candidate}};
 use std::io::Write;
 fn main()->Result<(),Box<dyn std::error::Error>>{
  let a:Vec<_>=std::env::args().collect();
@@ -9,12 +9,12 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  if std::fs::metadata(&a[1])?.len()>64*1024*1024{return Err("input limit".into());}
  let brushes=decode_geometry(&std::fs::read(&a[1])?)?;
  let mut out=std::fs::OpenOptions::new().write(true).create_new(true).open(&a[2])?;
- writeln!(out,"ref\torder\tpolygons\tstatus\tvertices_before\tvertices_after")?;
+ writeln!(out,"ref\torder\tpolygons\tstatus\tvertices_before\tvertices_after\tstrict_csg_candidate")?;
  for b in brushes{
  let before:usize=b.polygons.iter().map(|p|p.vertices.len()).sum();
  match closed_candidate(&b.polygons,1e-8,weld,100_000){
- Ok((kind,p))=>writeln!(out,"{}\t{}\t{}\t{:?}\t{}\t{}",b.source_ref,b.order_index,b.polygons.len(),kind,before,p.iter().map(|p|p.vertices.len()).sum::<usize>())?,
- Err(e)=>writeln!(out,"{}\t{}\t{}\t{}\t{}\t-",b.source_ref,b.order_index,b.polygons.len(),e,before)?
+ Ok((kind,p))=>writeln!(out,"{}\t{}\t{}\t{:?}\t{}\t{}\t{}",b.source_ref,b.order_index,b.polygons.len(),kind,before,p.iter().map(|p|p.vertices.len()).sum::<usize>(),strict_candidate(&b.polygons,1e-8,weld,100_000).is_ok())?,
+ Err(e)=>writeln!(out,"{}\t{}\t{}\t{}\t{}\t-\tfalse",b.source_ref,b.order_index,b.polygons.len(),e,before)?
  }
  }
  Ok(())

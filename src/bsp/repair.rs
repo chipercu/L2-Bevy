@@ -108,5 +108,28 @@ fn closed_candidate_repairs_split_edge(){
  let mut ps=ps;for p in &mut ps{p.surface.base=p.vertices[0];}
  let (kind,out)=closed_candidate(&ps,1e-8,None,10000).unwrap();
  assert_eq!(kind,RepairKind::ExactSubdivision);assert_eq!(ps[0].vertices.len(),3);assert_eq!(out[0].vertices.len(),4);
+ let strict=strict_candidate(&ps,1e-8,None,10000).unwrap();
+ assert!(strict.iter().all(|p|p.validate_convex(1e-8)));
+ assert!(super::csg::validate_closed_edges(&strict,1e-8));
+ assert!(strict.iter().all(|p|ps.iter().any(|q|q.surface==p.surface)));
  assert!(closed_candidate(&ps[..1],1e-8,None,10000).is_err());
+}
+
+ /// Convert repaired convex boundaries into strict CSG polygons, preserving all edge segments.
+pub fn strict_candidate(polygons:&[Polygon],epsilon:f64,weld:Option<f64>,budget:usize)->Result<Vec<Polygon>, &'static str>{
+ let (_,boundary)=closed_candidate(polygons,epsilon,weld,budget)?;
+ let mut out=Vec::new();let mut remaining=budget;
+ for p in boundary{
+ remaining=remaining.checked_sub(p.vertices.len().checked_mul(p.vertices.len()).ok_or("validation overflow")?).ok_or("strict validation budget")?;
+ if p.validate_convex(epsilon){out.push(p);continue;}
+ let (vertices,triangles)=super::triangulation::boundary_fan(&p,epsilon).ok_or("invalid repaired face")?;
+ for t in triangles{
+ remaining=remaining.checked_sub(1).ok_or("triangle budget")?;
+ let q=Polygon{vertices:t.map(|i|vertices[i as usize]).to_vec(),surface:p.surface.clone()};
+ if !q.validate_convex(epsilon){return Err("invalid repaired triangle");}
+ out.push(q);
+ }
+ }
+ if !super::csg::validate_closed_edges(&out,epsilon){return Err("strict boundary open");}
+ Ok(out)
 }
