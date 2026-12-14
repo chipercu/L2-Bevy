@@ -39,7 +39,23 @@ pub(super) fn conform_straight_chains(ps: &[Polygon], epsilon: f64, mut budget: 
             (0..out[i].vertices.len()).any(|j| vertex_key(out[i].vertices[j]) == a &&
                 vertex_key(out[i].vertices[(j+1)%out[i].vertices.len()]) == b)
         }) else { continue; };
-        let Some(cuts) = straight_cuts(a,b,&ring[2..],epsilon) else { continue; };
+        let Some(cuts) = straight_cuts(a,b,&ring[2..],epsilon) else {
+            let start = a.map(f64::from_bits);
+            let end = b.map(f64::from_bits);
+            let d: [f64;3] = std::array::from_fn(|k| end[k]-start[k]);
+            let axis = (0..3).max_by(|&i,&j| d[i].abs().total_cmp(&d[j].abs())).unwrap();
+            if d[axis] != 0. {
+                for &key in &ring[2..] {
+                    let p = key.map(f64::from_bits);
+                    let t = (p[axis]-start[axis])/d[axis];
+                    let projected = std::array::from_fn(|k| d[k].mul_add(t,start[k]));
+                    let gap = vertex_distance(key,vertex_key(projected));
+                    let owners: Vec<_> = incidence[&key].iter().map(|&i| (out[i].surface.brush_ref,out[i].surface.polygon_index)).collect();
+                    eprintln!("V29 rejected chain: owner ({}, {}), point {:?}, t {}, gap {:e}, epsilon {:e}, incident {:?}",out[owner].surface.brush_ref,out[owner].surface.polygon_index,p,t,gap,epsilon,owners);
+                }
+            }
+            continue;
+        };
         if cuts.iter().any(|&(from,to)| from != to && incidence.contains_key(&to)) { continue; }
         let mut touched = BTreeSet::from([owner]);
         for &(from,to) in &cuts { if from != to { touched.extend(&incidence[&from]); } }
