@@ -381,7 +381,21 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,mut budget:usize)->Result<Vec<Polyg
  if budget==0{return Ok(out);}budget-=1;
  if locked.contains(&a)||locked.contains(&b){continue;}
  let gap=vertex_distance(a,b);
- if gap>0.&&gap<=tolerance{proposals.push((gap,a,b));}
+ if gap>0.&&gap<=tolerance{
+ let cost=bad.len().saturating_mul(8).saturating_add(1);
+ if budget<cost{return Ok(out);}budget-=cost;
+ let supported=bad.iter().any(|&(x,y)|{
+ if (x==a&&y==b)||(x==b&&y==a){return true;}
+ if x!=a&&x!=b{return false;}
+ let other=if x==a{b}else{a};
+ bad.iter().any(|&(u,v)|v==other&&vertex_distance(y,u)<=tolerance)
+ })||bad.iter().any(|&(x,y)|{
+ if y!=a&&y!=b{return false;}
+ let other=if y==a{b}else{a};
+ bad.iter().any(|&(u,v)|u==other&&vertex_distance(x,v)<=tolerance)
+ });
+ if supported{proposals.push((gap,a,b));}
+ }
  }}
  proposals.sort_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
  let mut used=BTreeSet::new();
@@ -429,4 +443,21 @@ fn residual_repair_zero_budget_is_nonmutating(){
  use super::polygon::Surface;
  let p=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}};
  assert_eq!(residual_repair(&[p.clone()],1e-8,0).unwrap(),vec![p]);
+}
+
+#[cfg(test)]
+#[test]
+fn residual_cross_brush_seam_preserves_distinct_materials(){
+ use super::polygon::Surface;
+ let surface=Surface{brush_ref:369,polygon_index:1,material_ref:-62,flags:8,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]};
+ let a=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:surface.clone()};
+ let mut b=Polygon{vertices:vec![[2.,0.,0.],[2.28529224e-7,0.,0.],[2.,-2.,0.]],surface};
+ b.surface.brush_ref=377;b.surface.material_ref=-63;
+ let input=vec![a,b];
+ let q=residual_repair(&input,1e-8,100_000).unwrap();
+ assert!(residual_score(&q)<residual_score(&input));
+ assert_eq!(q.len(),input.len());
+ for (p,r) in input.iter().zip(&q){assert_eq!(p.surface,r.surface);}
+ assert_eq!(residual_repair(&input,1e-8,100_000).unwrap(),q);
+ assert!(!super::csg::validate_closed_edges(&q,1e-8));
 }
