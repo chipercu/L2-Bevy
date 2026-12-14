@@ -12,9 +12,8 @@ pub fn build(mut polygons:Vec<Polygon>,epsilon:f64,depth:usize,budget:&mut usize
  let mut best_score=usize::MAX;
  if n>=8 && *budget>4096 {
  let mut sampling_left=(*budget/32).min(8192);
- 'candidates:
  let samples=n.min(8);
- for i in 0..samples{
+ 'candidates: for i in 0..samples{
  let idx=i*(n-1)/(samples-1);
  let candidate=&polygons[idx];
  let Some(plane)=candidate.vertices.first().and_then(|v|Plane::from_point_normal(*v,candidate.surface.normal)) else{continue};
