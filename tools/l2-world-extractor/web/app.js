@@ -1,13 +1,53 @@
 import {icon,packageView,terrainView} from './views/studio.js';
 import {textureView} from './views/textures.js';
-const $=id=>document.getElementById(id),token=document.querySelector('meta[name=token]').content;async function api(url,data,signal){const r=await fetch(url,{signal,method:data?'POST':'GET',headers:{'x-token':token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});const j=await r.json();if(!r.ok)throw Error(j.error||r.status);return j}function show(x){$('bspInstall').disabled=!(x?.kind==='bsp'&&x.state==='done'&&x.packageDir&&!x.installed);if(x?.kind==='bsp'){$('bspLog').textContent=[x.state,x.phase,x.source,x.bundle,x.packageDir,x.compileExit===undefined?null:'Compiler exit: '+x.compileExit,x.strictCompilePass===false?'Строгая компиляция НЕ пройдена: доступен только диагностический preview':null,x.diagnosticOnly?'DIAGNOSTIC_ONLY — не production':null,x.error,x.tail].filter(v=>v!==undefined&&v!==null&&v!=='').join('\n');$('log').textContent=$('bspLog').textContent;return;}$('log').textContent=typeof x==='string'?x:x.state==='done'?`Завершено · ${(x.elapsedMs/1000).toFixed(1)} сек.\nТекущая задача: ${x.taskStats?`${x.taskStats.success} / ${x.taskStats.total}, ошибок ${x.taskStats.failed}, кеш ${x.taskStats.cachedPackages} / ${x.taskStats.packages}`:'без текстур'}\n${(x.reports||[]).map(r=>r.map+': '+r.success+' / '+r.total+' (общий реестр)').join('\n')}`:JSON.stringify(x,null,2)}const checks=[...document.querySelectorAll('input[type=checkbox]')];let preferredMap='',preferredMaps=[],ready=false,queue=Promise.resolve();
+const $=id=>document.getElementById(id),token=document.querySelector('meta[name=token]').content;async function api(url,data,signal){const r=await fetch(url,{signal,method:data?'POST':'GET',headers:{'x-token':token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});const j=await r.json();if(!r.ok)throw Error(j.error||r.status);return j}function show(x){
+ $('bspInstall').disabled=!(x?.kind==='bsp'&&x.state==='done'&&x.packageDir&&!x.installed);
+ if(x?.kind==='bsp'){
+  $('bspSummary').textContent=[x.state,x.phase,x.compileExit===undefined?null:'compiler exit '+x.compileExit,x.strictCompilePass===false?'STRICT NOT PASSED':'',x.diagnosticOnly?'DIAGNOSTIC_ONLY':'',x.error].filter(Boolean).join(' · ');
+  return;
+ }
+ $('extractSummary').textContent=typeof x==='string'?x:
+  x?.state==='done'?'Завершено за '+((x.elapsedMs??0)/1000).toFixed(1)+' сек.; отчёт и события — в общем журнале.':
+  [x?.state,x?.phase,x?.error].filter(Boolean).join(' · ')||'Ожидание';
+}
+// One shared, bounded log console for the whole Studio session.
+let logCursor=0,visibleLog='';
+function appendActivity(message){
+ const box=$('activityLog'),nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<48;
+ visibleLog=(visibleLog+String(message)).slice(-220000);
+ box.textContent=visibleLog||'Журнал очищен. Новые события появятся здесь.';
+ if(nearBottom)box.scrollTop=box.scrollHeight;
+}
+function localActivity(message){appendActivity('[Studio] '+message+'\\n');}
+$('activityToggle').onclick=()=>{
+ const panel=$('activityPanel');
+ panel.classList.toggle('collapsed');
+ $('activityToggle').textContent=panel.classList.contains('collapsed')?'Развернуть':'Свернуть';
+};
+$('activityClear').onclick=()=>{visibleLog='';$('activityLog').textContent='Журнал очищен. Новые события появятся здесь.';};
+$('activityCopy').onclick=async()=>{try{await navigator.clipboard.writeText(visibleLog);$('activityStatus').textContent='Журнал скопирован';}catch(e){localActivity('Не удалось скопировать: '+e.message);}};
+async function pollActivity(){
+ try{
+  const page=await api('/logs?after='+logCursor);
+  if(page.truncated)appendActivity('\\n[Studio] Старые события удалены из памяти сервера (достигнут лимит).\\n');
+  for(const entry of page.entries){
+   const stamp=new Date(entry.at).toLocaleTimeString('ru-RU');
+   appendActivity('\\n['+stamp+']['+entry.source+']['+(entry.phase||'status')+'] '+entry.text);
+   logCursor=entry.id;
+  }
+  $('activityStatus').textContent='Событий: '+page.lastId+' · журнал ограничен 240 КБ';
+ }catch(e){$('activityStatus').textContent='Журнал недоступен: '+e.message;}
+ setTimeout(pollActivity,1200);
+}
+pollActivity();
+const checks=[...document.querySelectorAll('section[data-view="World Maps"] input[type=checkbox]')];let preferredMap='',preferredMaps=[],ready=false,queue=Promise.resolve();
 function snapshot(){return {textureProfile:$('textureProfile').value,textureScope:$('textureScope').value,texturePolicy:$('texturePolicy').value,client:$('client').value,output:$('output').value,map:$('map').value||preferredMap,maps:[...$('map').selectedOptions].map(x=>x.value),modes:checks.filter(x=>x.checked).map(x=>x.value)}}
 function persist(){if(!ready)return Promise.resolve();const data=snapshot();$('settingsStatus').textContent='Сохранение…';queue=queue.catch(()=>{}).then(()=>api('/settings',data)).then(()=>{$('settingsStatus').textContent='Настройки сохранены';},e=>{$('settingsStatus').textContent='Ошибка сохранения: '+e.message;});return queue;}
 async function scan(){const client=$('client').value;const a=await api('/scan',{client});if(client!==$('client').value)return;$('map').replaceChildren(...a.map(x=>new Option(x,x)));for(const o of $('map').options)o.selected=(preferredMaps.length?preferredMaps:[preferredMap]).includes(o.value);if(!$('map').selectedOptions.length&&a.length)$('map').selectedIndex=0;preferredMap=$('map').value;show('Найдено карт: '+a.length);}
-$('scan').onclick=async()=>{try{await scan();await persist()}catch(e){show(e.message)}};
+$('scan').onclick=async()=>{try{await scan();await persist()}catch(e){localActivity('Ошибка экспорта: '+e.message);show(e.message)}};
 $('map').onchange=()=>{preferredMap=$('map').value;preferredMaps=[...$('map').selectedOptions].map(x=>x.value);persist()};for(const k of ['client','output'])$(k).onchange=()=>{if(k==='client'){$('map').replaceChildren();preferredMap='';preferredMaps=[]}persist()};for(const c of checks)c.onchange=persist;for(const k of ['textureScope','texturePolicy','textureProfile'])$(k).onchange=persist;
 async function init(){for(const el of [$('client'),$('output'),$('map'),$('scan'),$('run'),...checks])el.disabled=true;try{let s=await api('/settings');if(!s){s={client:localStorage.getItem('client')||'',output:localStorage.getItem('output')||'',map:'',modes:checks.map(x=>x.value)}}$('client').value=s.client;$('output').value=s.output;preferredMap=s.map;preferredMaps=s.maps||[];for(const c of checks)c.checked=s.modes.includes(c.value);$('textureProfile').value=s.textureProfile||'standard';$('textureScope').value=s.textureScope||'region';$('texturePolicy').value=s.texturePolicy||'incremental';ready=true;if(s.client)try{await scan();await persist()}catch(e){show('Не удалось найти карты: '+e.message)}else await persist();}catch(e){$('settingsStatus').textContent='Ошибка загрузки: '+e.message}finally{for(const el of [$('client'),$('output'),$('map'),$('scan'),$('run'),...checks])el.disabled=false;}}init().then(()=>{dashboard()});api("/performance").then(p=>$("perf").textContent=`${p.workers} рабочих потоков · бюджет ${p.memoryBudgetGB} ГБ`).catch(()=>{});
-$('run').onclick=async()=>{try{if(!$('map').value||!$('output').value)throw Error('Выберите карту и папку экспорта');await persist();await api('/run',{textureProfile:$('textureProfile').value,textureScope:$('textureScope').value,texturePolicy:$('texturePolicy').value,client:$('client').value,map:$('map').value,maps:[...$('map').selectedOptions].map(x=>x.value),output:$('output').value,modes:[...document.querySelectorAll('input:checked')].map(x=>x.value)});$('run').disabled=true;const timer=setInterval(async()=>{try{const j=await api('/status');show(j);if(j.state!=='running'){clearInterval(timer);$('run').disabled=false;if(currentView==='Textures')refreshTextures()}}catch(e){clearInterval(timer);$('run').disabled=false;show(e.message)}},700)}catch(e){show(e.message)}};
+$('run').onclick=async()=>{try{if(!$('map').value||!$('output').value)throw Error('Выберите карту и папку экспорта');await persist();await api('/run',{textureProfile:$('textureProfile').value,textureScope:$('textureScope').value,texturePolicy:$('texturePolicy').value,client:$('client').value,map:$('map').value,maps:[...$('map').selectedOptions].map(x=>x.value),output:$('output').value,modes:checks.filter(x=>x.checked).map(x=>x.value)});$('run').disabled=true;const timer=setInterval(async()=>{try{const j=await api('/status');show(j);if(j.state!=='running'){clearInterval(timer);$('run').disabled=false;if(currentView==='Textures')refreshTextures()}}catch(e){clearInterval(timer);$('run').disabled=false;show(e.message)}},700)}catch(e){show(e.message)}};
 const sections=['Dashboard','Packages','World Maps','Terrain','Textures','Static Meshes','Vegetation','Materials','Animations','Asset Compiler','Diagnostics','Settings','BSP'];
 const glyphs=['▦','▤','▧','△','▣','◇','♧','◉','♙','⬡','▥','⚙'];
 let currentView='',diagAbort;function navigate(name){currentView=name;diagAbort?.abort();for(const p of document.querySelectorAll('[data-view]'))p.hidden=p.dataset.view!==name;for(const b of document.querySelectorAll('nav button'))b.classList.toggle('active',b.dataset.name===name);$('heading').textContent=name;if(name==='Textures')refreshTextures();if(name==='Packages')packageView($('packages'),api);if(name==='Terrain')terrainView($('terrain'),api,token);if(name==='Dashboard')dashboard();if(name==='Diagnostics')diagnostics();}
@@ -31,6 +71,6 @@ $('bspRun').onclick=async()=>{try{
  if(!auto&&!$('bspBundle').value.trim())throw Error('Укажите существующий BSP bundle');
  $('bspRun').disabled=true;
  show(await api('/bsp/run',{mode:'experimental',auto,client:$('client').value,map:$('map').value,bundle:$('bspBundle').value,output:$('bspOutput').value,policyFile:$('bspCsgPolicy').value,reviewedCap:$('bspCap').value,surfacePolicy:$('bspPolicy').value}));
- }catch(e){$('bspLog').textContent=e.message;$('bspRun').disabled=false;}};
+ }catch(e){localActivity('Ошибка BSP: '+e.message);$('bspSummary').textContent=e.message;$('bspRun').disabled=false;}};
 
-$('bspInstall').onclick=async()=>{if(!confirm('Установить диагностические чанки в клиент? Предыдущий каталог будет сохранён в резервной копии.'))return;try{$('bspInstall').disabled=true;show(await api('/bsp/install',{confirm:true}));}catch(e){$('bspLog').textContent=e.message;}};
+$('bspInstall').onclick=async()=>{if(!confirm('Установить диагностические чанки в клиент? Предыдущий каталог будет сохранён в резервной копии.'))return;try{$('bspInstall').disabled=true;show(await api('/bsp/install',{confirm:true}));}catch(e){localActivity('Ошибка установки BSP: '+e.message);$('bspSummary').textContent=e.message;}};
