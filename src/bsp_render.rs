@@ -101,3 +101,33 @@ impl RebuiltBspScene{
  self.apply(revision,&buffers,commands,meshes,materials)
  }
 }
+
+ /// Separate visual-only scene; never publishes a rebuilt revision or collision.
+ #[derive(Component)]
+ pub struct VisualOnlyBspPart{pub material_ref:i32,pub surface:bool}
+ #[derive(Default)]
+ pub struct VisualOnlyBspScene{
+ parts:Vec<(Entity,bevy::prelude::Handle<Mesh>,bevy::prelude::Handle<StandardMaterial>)>,
+ }
+ impl VisualOnlyBspScene{
+ pub fn replace(&mut self,solids:&[u8],surfaces:&[u8],commands:&mut Commands,meshes:&mut Assets<Mesh>,materials:&mut Assets<StandardMaterial>)->Result<(), &'static str>{
+ let mut prepared=Vec::new();
+ for (surface,bytes) in [(false,solids),(true,surfaces)]{
+ for (id,b) in crate::bsp::mesh_wire::decode(bytes)?{
+ prepared.push((surface,id,to_bevy_mesh(b,[1.,1.])?));
+ }}
+ self.clear(commands,meshes,materials);
+ for (surface,material_ref,m) in prepared{
+ let mesh=meshes.add(m);
+ let material=materials.add(StandardMaterial{base_color:if surface{Color::srgb(0.35,0.65,0.8)}else{Color::srgb(0.72,0.72,0.72)},cull_mode:None,..Default::default()});
+ let entity=commands.spawn((VisualOnlyBspPart{material_ref,surface},Mesh3d(mesh.clone()),MeshMaterial3d(material.clone()))).id();
+ self.parts.push((entity,mesh,material));
+ }
+ Ok(())
+ }
+ pub fn clear(&mut self,commands:&mut Commands,meshes:&mut Assets<Mesh>,materials:&mut Assets<StandardMaterial>){
+ for (entity,mesh,material) in self.parts.drain(..){
+ commands.entity(entity).despawn();meshes.remove(mesh.id());materials.remove(material.id());
+ }
+ }
+ }
