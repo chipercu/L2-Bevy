@@ -12,6 +12,10 @@ pub(super) fn audit(ps:&[Polygon],epsilon:f64,budget:usize)->Result<usize,&'stat
  Ok(build(ps,epsilon,budget)?.contacts)
 }
 pub(super) fn build(ps:&[Polygon],epsilon:f64,budget:usize)->Result<ContactTopology,&'static str>{
+ build_with_occupancy(ps,epsilon,budget,None)
+}
+pub(super) fn build_with_occupancy(ps:&[Polygon],epsilon:f64,budget:usize,occupancy:Option<&super::super::brush::Occupancy>)->Result<ContactTopology,&'static str>{
+ let mut query_budget=budget/2;
  let mut edges=BTreeMap::<Edge,Vec<Half>>::new();
  let mut count=0usize;
  for (i,p) in ps.iter().enumerate(){
@@ -32,6 +36,7 @@ pub(super) fn build(ps:&[Polygon],epsilon:f64,budget:usize)->Result<ContactTopol
   if a>b{continue;}
   if f.len()>2{return Err("unsupported contact multiplicity");}
   if f.len()==2{contacts+=1;}
+  let mut geometric_pairs=BTreeMap::<Half,Half>::new();
   if f.len()==2{
    // Inspect the oriented incident rays in a cross-section perpendicular to
    // the edge. Alternation is necessary for a regular solid/void boundary.
@@ -53,16 +58,38 @@ pub(super) fn build(ps:&[Polygon],epsilon:f64,budget:usize)->Result<ContactTopol
      if x.hypot(y)>magnitude{magnitude=x.hypot(y);best=[x,y,0.];}
     }
     if magnitude<=epsilon||!magnitude.is_finite(){return Err("ambiguous contact ray");}
-    rays.push((best[1].atan2(best[0]),forward,p.surface.brush_ref));
+    rays.push((best[1].atan2(best[0]),forward,p.surface.brush_ref,h,magnitude));
    }
    rays.sort_by(|a,b|a.0.total_cmp(&b.0));
    let alternating=(0..4).all(|j|rays[j].1!=rays[(j+1)%4].1);
    let min_angle=(0..4).map(|j|(rays[(j+1)%4].0-rays[j].0).rem_euclid(std::f64::consts::TAU)).fold(f64::INFINITY,f64::min);
+   if let Some(occupancy)=occupancy{
+    if !alternating||min_angle<=0.{return Err("ambiguous contact sectors");}
+    let mid=std::array::from_fn::<_,3,_>(|k|start[k]+axis[k]*0.5);
+    let radius=len.min(rays.iter().map(|r|r.4).fold(f64::INFINITY,f64::min))*0.01;
+    let mut states=[false;4];
+    for j in 0..4{
+     let angle=rays[j].0+(rays[(j+1)%4].0-rays[j].0).rem_euclid(std::f64::consts::TAU)*0.5;
+     let mut state=None;
+     for scale in [1.,0.25,0.0625]{
+      let p=std::array::from_fn(|k|mid[k]+radius*scale*(v[k]*angle.cos()+w[k]*angle.sin()));
+      let q=occupancy.query(p,epsilon,&mut query_budget)?;
+      if let Some(q)=q{if state.is_some_and(|prior|prior!=q){return Err("unstable contact occupancy");}state=Some(q);}
+     }
+     states[j]=state.ok_or("ambiguous contact occupancy")?;
+    }
+    if !(0..4).all(|j|states[j]!=states[(j+1)%4]){return Err("nonalternating contact occupancy");}
+    for j in 0..4{if states[j]{
+     let a=rays[j].3;let b=rays[(j+1)%4].3;
+     geometric_pairs.insert(a,b);geometric_pairs.insert(b,a);
+    }}
+    eprintln!("Source contact occupancy: sectors {states:?}, solid-sector pairs {geometric_pairs:?}");
+   }
    eprintln!("V107–108 contact sectors: alternating {alternating}, min angle {min_angle:e}, rays {rays:?}; occupancy unverified");
   }
   let mut used=BTreeSet::new();
   for &h in f{
-   let candidates:Vec<_>=r.iter().copied().filter(|&k|h.0!=k.0&&(f.len()==1||ps[h.0].surface.brush_ref==ps[k.0].surface.brush_ref)).collect();
+   let candidates:Vec<_>=r.iter().copied().filter(|&k|h.0!=k.0&&(f.len()==1||if occupancy.is_some(){geometric_pairs.get(&h)==Some(&k)}else{ps[h.0].surface.brush_ref==ps[k.0].surface.brush_ref})).collect();
    if candidates.len()!=1{return Err("ambiguous contact pairing");}
    let k=candidates[0];
    if !used.insert(k){return Err("duplicate contact pairing");}
