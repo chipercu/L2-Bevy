@@ -111,3 +111,6 @@ Owner screenshot confirms canonical asset load (9540 triangles), repeated visual
 
 ## V141 browser walker smoke test
 Owner screenshot and report confirm diagnostic walker spawn, movement, blocking by white solid BSP and passage through blue surface BSP. Green grounded marker visible. Surface collision is not included in canonical solid candidate; original polygon collision flags must be audited before enabling surface collision. Terrain integration, slope and sliding regression tests, production collision acceptance remain outstanding.
+
+## V142–143 surface policy and terrain support
+V142 f5c3c36 exports surface-flags.csv with source polygon provenance; no collision flag mapping assumed. V143 1910323 adds diagnostic heightfield support to walker, using existing reference and seam sampling and BSP overlap guard. Height sampling is not a continuous capsule sweep; terrain-only spawn, slope transitions, holes, streaming residency and mixed contacts require further work. Next fresh diagnostic export must include surface-flags.csv for owner review. No compilation or tests run by agent. Production gate unchanged.
