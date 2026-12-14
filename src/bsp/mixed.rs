@@ -1,5 +1,5 @@
 //! Explicit experimental separation of solid CSG and independent surfaces.
-use super::{brush::{Brush,ResolvedBrush,rebuild},edit::RebuiltMeshes,mesh::render_buffers,polygon::Polygon};
+use super::{brush::{Brush,ResolvedBrush},edit::RebuiltMeshes,mesh::render_buffers,polygon::Polygon};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Role{Solid,Surface}
 pub struct MixedMeshes{pub solids:RebuiltMeshes,pub surfaces:RebuiltMeshes}
@@ -99,7 +99,7 @@ fn explicit_surface_is_not_a_solid(){
 #[cfg(test)]
 #[test]
 fn reviewed_cap_uv_survives_world_transform(){
- use super::super::{polygon::Surface,transform::Affine,material::source_uv};
+ use super::{polygon::Surface,transform::Affine,material::source_uv};
  let surface=Surface{brush_ref:78,polygon_index:54,material_ref:-9,flags:0,base:[10.,20.,30.],normal:[0.;3],texture_u:[0.5,0.,0.],texture_v:[0.,0.25,0.]};
  let contour=[[10.,20.,30.],[14.,20.,30.],[10.,24.,30.]];
  let cap=super::repair::planar_cap(&contour,&surface,1e-8,1000).unwrap();
