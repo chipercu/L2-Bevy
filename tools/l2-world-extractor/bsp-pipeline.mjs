@@ -2,11 +2,72 @@ import {spawn} from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
+
+const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+const isWithin=(base,target)=>{
+    const rel=path.relative(base,target);
+    return !rel||(!rel.startsWith('..'+path.sep)&&rel!=='..'&&!path.isAbsolute(rel));
+};
+async function exclusiveTarget(target){
+    const parent=await fs.realpath(path.dirname(path.resolve(target)));
+    const full=path.join(parent,path.basename(path.resolve(target)));
+    try{await fs.lstat(full);throw Error('Destination already exists: '+full);}catch(e){if(e.code!=='ENOENT')throw e;}
+    return full;
+}
+async function runProcess(command,args,phase,progress){
+    const {code,tail}=await new Promise((resolve,reject)=>{
+        const child=spawn(command,args,{cwd:root,windowsHide:true,shell:false});
+        let tail='';
+        const consume=chunk=>{tail=(tail+chunk.toString()).slice(-16000);progress({phase,tail});};
+        child.stdout.on('data',consume);child.stderr.on('data',consume);
+        child.once('error',reject);child.once('close',code=>resolve({code,tail}));
+    });
+    if(code===null)throw Error(phase+' terminated unexpectedly');
+    return {code,tail};
+}
+export async function prepareBsp(a,progress=()=>{}){
+    if(a.mode!=='experimental')throw Error('Production BSP export is disabled');
+    if(typeof a.source!=='string'||!a.source.trim())throw Error('Missing selected UNR source');
+    if(typeof a.output!=='string'||!a.output.trim())throw Error('Missing BSP output');
+    const source=await fs.realpath(a.source);
+    if(!/\\.unr$/i.test(source)||!(await fs.stat(source)).isFile())throw Error('BSP source must be a regular UNR file');
+    const bundle=await exclusiveTarget(a.bundle||a.output+'.bundle');
+    const output=await exclusiveTarget(a.output);
+    if(isWithin(bundle,output)||isWithin(output,bundle))throw Error('Bundle and compiler output must be separate, non-nested directories');
+    const clientRoot=await fs.realpath(path.dirname(path.dirname(source)));
+    if(isWithin(clientRoot,bundle)||isWithin(clientRoot,output))throw Error('BSP outputs must be outside original client directory');
+    let policy;
+    if(a.policyFile){
+        policy=await fs.realpath(a.policyFile);
+    }else if(path.parse(source).name.toLowerCase()==='17_22'){
+        policy=path.join(root,'tools/l2-world-extractor/legacy/bsp-policy-17_22.experimental.json');
+    }else{
+        throw Error('This map needs an explicit experimental CSG policy and per-region origin');
+    }
+    const policyJson=JSON.parse(await fs.readFile(policy,'utf8'));
+    if(!policyJson||typeof policyJson!=='object')throw Error('Invalid BSP policy');
+    if(path.parse(source).name.toLowerCase()!=='17_22'&&!Object.hasOwn(policyJson,'origin'))throw Error('Non-17_22 region requires policy.origin');
+    progress({phase:'bsp-prepare',tail:'Preparing selected UNR: '+path.basename(source)});
+    const result=await runProcess(process.execPath,[path.join(root,'tools/l2-world-extractor/legacy/bsp-prepare.mjs'),source,policy,bundle,'--experimental'],'bsp-prepare',progress);
+    if(result.code!==0)throw Error('BSP preparation failed; inspect incomplete destination '+bundle+': '+result.tail);
+    const manifest=JSON.parse(await fs.readFile(path.join(bundle,'manifest.json'),'utf8'));
+    if(manifest.experimental!==true||manifest.sourceSha256!==digest(await fs.readFile(source)))throw Error('BSP preparation source binding mismatch');
+    for(const name of ['editable.json','geometry.bsp1','reviewed.bse1','operations.bin']){
+        const bytes=await fs.readFile(path.join(bundle,name));
+        const meta=manifest.files?.[name];
+        if(!bytes.length||meta?.bytes!==bytes.length||meta?.sha256!==digest(bytes))throw Error('BSP preparation manifest mismatch: '+name);
+    }
+    progress({phase:'bsp-prepared',tail:'Prepared '+bundle});
+    return bundle;
+}
+
 export async function runBsp(a,progress=()=>{}){
     if(process.platform!=='win32')throw Error('Experimental BSP adapter currently requires Windows PowerShell');
     if(a.mode!=='experimental')throw Error('Production BSP export is disabled');
+    if(a.auto===true)a={...a,bundle:await prepareBsp(a,progress)};
     for(const key of ['bundle','output']){
         if(typeof a[key]!=='string'||!a[key].trim())throw Error('Missing '+key);
     }
@@ -38,7 +99,7 @@ export async function runBsp(a,progress=()=>{}){
     await fs.access(path.join(packageDir,'DIAGNOSTIC_ONLY.txt'));
     await fs.access(path.join(packageDir,'index.bsi1'));
     if(result.code!==0&&!result.tail.includes('contact collision precision loss'))throw Error('BSP compiler failed: '+result.tail);
-    return {packageDir,compileExit:result.code,diagnosticOnly:true,tail:result.tail};
+    return {packageDir,bundle,source:a.auto?a.source:null,compileExit:result.code,diagnosticOnly:true,tail:result.tail};
 }
 
 export async function installBsp(packageDir){
