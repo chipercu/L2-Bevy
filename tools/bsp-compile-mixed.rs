@@ -9,6 +9,8 @@ fn read(p:&str,max:u64)->Result<Vec<u8>,Box<dyn std::error::Error>>{
 }
 fn main()->Result<(),Box<dyn std::error::Error>>{
  let mut a:Vec<_>=std::env::args().collect();
+ let budget:u32=match std::env::var("L2_BSP_DIAGNOSTIC_BUDGET"){Ok(v)=>v.parse()?,Err(std::env::VarError::NotPresent)=>10_000_000,Err(e)=>return Err(e.into())};
+ if !(1..=100_000_000).contains(&budget){return Err("diagnostic budget limits".into());}
  if a.len()==4&&a[1]=="--inspect-brush"{
  let id:i32=a[3].parse()?;
  let brushes=bsp::import::decode_geometry(&read(&a[2],64*1024*1024)?)?;
@@ -42,13 +44,14 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  let out=Path::new(&a[5]);if out.exists(){return Err("destination exists".into());}
  let mut identity=[0u8;32];
  let mut resume=None;
+ if a.len()>=11&&budget!=10_000_000{return Err("custom budget requires no checkpoints".into());}
  if a.len()>=11{
  if a[8]!="--checkpoint"||a[9].len()!=64||!a[9].is_ascii(){return Err("invalid checkpoint arguments".into());}
  for (i,x) in identity.iter_mut().enumerate(){*x=u8::from_str_radix(&a[9][2*i..2*i+2],16)?;}
  fs::create_dir_all(&a[10])?;
  if a.len()==12{resume=Some(bsp::checkpoint::decode(&read(&a[11],64*1024*1024)?,identity)?);}
  }
- let m=compile::compile_mixed_observed_with_cap(&read(&a[1],64*1024*1024)?,&read(&a[2],1_000_064)?,&read(&a[3],10_000)?,&read(&a[4],10_000)?,10_000_000,50_000_000,a.len()>=8,resume,cap.as_ref(),|step,remaining,groups|{
+ let m=compile::compile_mixed_observed_with_cap(&read(&a[1],64*1024*1024)?,&read(&a[2],1_000_064)?,&read(&a[3],10_000)?,&read(&a[4],10_000)?,budget,50_000_000,a.len()>=8,resume,cap.as_ref(),|step,remaining,groups|{
  if a.len()<11||step%10!=0{return Ok(());}
  let c=bsp::checkpoint::Checkpoint{identity,step:step as u32,remaining:remaining as u32,groups:groups.to_vec()};
  let bytes=bsp::checkpoint::encode(&c)?;
