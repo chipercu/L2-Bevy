@@ -337,6 +337,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   let mut rounded_only=0usize;
   let mut max_rounding=0.0_f64;
   let mut contracted_invalid=0usize;
+  let mut relaxed_valid=0usize;
   for (f,&source) in contours.iter().zip(&source_ids){
    let p=&ps[source];
    let mut q=p.clone();
@@ -351,10 +352,18 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
     let mut exact=q.clone();
     exact.vertices=f.iter().map(|&i|t.positions[i]).collect();
     if exact.validate_boundary(epsilon,true){rounded_only+=1;}else{contracted_invalid+=1;}
+    // Diagnostic only: quantify sensitivity to the measured displacement.
+    // Never use this relaxed result as an acceptance gate.
+    let displacement=f.iter().map(|&i|{
+     let p=t.positions[i];let q=p.map(|x|x as f32 as f64);
+     (p[0]-q[0]).hypot(p[1]-q[1]).hypot(p[2]-q[2])
+    }).fold(0.0_f64,f64::max);
+    if q.validate_boundary(epsilon+displacement*2.,true){relaxed_valid+=1;}
    }
    derived.push(q);
   }
   eprintln!("V56 derived polygon validation: rejected {rejected}");
+  eprintln!("V69 displacement-scaled validation trial: recovered {relaxed_valid} of {rejected}; diagnostic only");
   eprintln!("V68 maximum derived corner rounding displacement: {max_rounding:e}");
   eprintln!("V67 rejection classification: rounding only {rounded_only}, contracted invalid {contracted_invalid}");
   if rejected==0{
