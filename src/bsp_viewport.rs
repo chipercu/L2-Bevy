@@ -202,7 +202,7 @@ impl AssetLoader for CanonicalLoader{
  fn extensions(&self)->&[&str]{&["bci1"]}
 }
 #[derive(Resource,Default)]
-struct CanonicalLayer{handle:Option<Handle<CanonicalAsset>>,reported:bool,world:Option<l2_bevy::bsp::collision_world::CollisionWorld>}
+struct CanonicalLayer{handle:Option<Handle<CanonicalAsset>>,reported:bool,world:Option<l2_bevy::bsp::collision_world::CollisionWorld>,probe:Option<(Vec3,Vec3,bool)>}
 fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<CanonicalAsset>>,mut state:ResMut<CanonicalLayer>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut gizmos:Gizmos){
  if keys.just_pressed(KeyCode::F2){
  // F2 follows the visual layer; canonical queries remain diagnostic.
@@ -218,11 +218,24 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
  let Ok(camera)=cameras.single()else{return;};
  let o=camera.translation();let d=*camera.forward();
  if keys.just_pressed(KeyCode::KeyP){if let Some(world)=&state.world{match world.ground(o.to_array().map(f64::from),2000.,100_000){Ok(l2_bevy::bsp::collision_world::Query::Known(Some((_,h))))=>info!("Canonical ground: {:?}",h.position),Ok(l2_bevy::bsp::collision_world::Query::Known(None))=>info!("Canonical ground: miss in diagnostic region"),Ok(l2_bevy::bsp::collision_world::Query::Unknown(_))=>info!("Canonical ground: unknown"),Err(e)=>warn!("Canonical ground: {e}")}}}
+ if keys.just_pressed(KeyCode::KeyP){
  match asset.0.raycast(o.to_array().map(f64::from),d.to_array().map(f64::from),2000.,100_000){
- Ok(Some(hit))=>{let p=Vec3::from_array(hit.position.map(|x|x as f32));gizmos.line(o+d*0.2,p,Color::srgb(0.2,1.,0.3));for axis in [Vec3::X,Vec3::Y,Vec3::Z]{gizmos.line(p-axis*0.25,p+axis*0.25,Color::srgb(1.,0.4,0.1));}
- if keys.just_pressed(KeyCode::KeyP){info!("Canonical ray hit: triangle {}, distance {:.6}, position {:?}",hit.triangle,hit.distance,hit.position);super::editor::publish("bsp-ray",&format!("Hit #{} at {:.3} m; {:?}",hit.triangle,hit.distance,hit.position));}
+ Ok(Some(hit))=>{
+ let p=Vec3::from_array(hit.position.map(|x|x as f32));
+ state.probe=Some((o,p,true));
+ info!("Canonical ray hit: triangle {}, distance {:.6}, position {:?}",hit.triangle,hit.distance,hit.position);
+ super::editor::publish("bsp-ray",&format!("Hit #{} at {:.3} m; {:?}; frozen probe",hit.triangle,hit.distance,hit.position));
  },
- Ok(None)=>{if keys.just_pressed(KeyCode::KeyP){info!("Canonical ray: miss");super::editor::publish("bsp-ray","Miss (diagnostic region only)");}},
- Err(e)=>{if keys.just_pressed(KeyCode::KeyP){warn!("Canonical ray: {e}");super::editor::publish("bsp-ray",&format!("Query error: {e}"));}}
+ Ok(None)=>{state.probe=Some((o,o+d*100.,false));info!("Canonical ray: miss");super::editor::publish("bsp-ray","Miss (diagnostic region only); frozen probe");},
+ Err(e)=>{state.probe=None;warn!("Canonical ray: {e}");super::editor::publish("bsp-ray",&format!("Query error: {e}"));}
+ }
+ }
+ if let Some((origin,end,hit))=state.probe{
+ let color=if hit{Color::srgb(0.2,1.,0.3)}else{Color::srgb(1.,0.2,0.2)};
+ gizmos.line(origin,end,color);
+ for axis in [Vec3::X,Vec3::Y,Vec3::Z]{
+ gizmos.line(origin-axis*0.4,origin+axis*0.4,color);
+ gizmos.line(end-axis*0.5,end+axis*0.5,Color::srgb(1.,0.4,0.1));
+ }
  }
 }
