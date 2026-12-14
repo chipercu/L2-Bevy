@@ -318,3 +318,41 @@ impl CollisionMesh{
 }
 
 impl CollisionMesh{pub fn bounds(&self)->Option<[[f64;3];2]>{self.nodes.first().map(|n|n.bounds)}}
+
+impl CollisionMesh {
+    /// Explicitly selected open surfaces; never implies solid occupancy.
+    /// The caller must establish collision policy before supplying triangles.
+    pub fn from_open_triangles(triangles: Vec<Triangle>, limit: usize) -> Result<Self, &'static str> {
+        if triangles.len() > limit.min(1_000_000) {
+            return Err("collision triangle limit");
+        }
+        for t in &triangles {
+            if !t.vertices.iter().flatten().all(|v| v.is_finite()) {
+                return Err("invalid vertex");
+            }
+            let [a,b,c] = t.vertices;
+            let n = cross(sub(b,a), sub(c,a));
+            let area = n[0].hypot(n[1]).hypot(n[2]);
+            if !area.is_finite() || area == 0. {
+                return Err("invalid open triangle");
+            }
+        }
+        let mut out = Self { order: (0..triangles.len()).collect(), triangles, nodes: Vec::new() };
+        if !out.order.is_empty() {
+            out.build(0, out.order.len());
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn explicit_open_surface_collision() {
+    let t = Triangle { vertices: [[0.,0.,0.],[0.,1.,0.],[0.,0.,1.]], material: 7 };
+    let mesh = CollisionMesh::from_open_triangles(vec![t], 1).unwrap();
+    for (origin, direction) in [([-1.,0.2,0.2],[1.,0.,0.]),([1.,0.2,0.2],[-1.,0.,0.])] {
+        let hit = mesh.raycast(origin, direction, 2., 100).unwrap().unwrap();
+        assert!((hit.distance - 1.).abs() < 1e-10);
+    }
+    assert!(CollisionMesh::from_open_triangles(vec![Triangle { vertices: [[0.;3];3], material: 7 }], 1).is_err());
+}
