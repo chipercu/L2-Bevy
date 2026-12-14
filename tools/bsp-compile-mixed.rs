@@ -17,6 +17,10 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  for p in &b.polygons{
  println!("surface {:?}; vertices={:?}",p.surface,p.vertices);
  }
+ match bsp::repair::open_contours(&b.polygons,100_000){
+ Ok(loops)=>{println!("exact open contours: {}",loops.len());for (i,p) in loops.iter().enumerate(){println!("contour {i}: {:?}",p);}},
+ Err(e)=>println!("exact contour inspection rejected: {e}")
+ }
  return Ok(());
  }
  let cap=if a.len()>=2&&a[a.len()-2]=="--reviewed-cap"{
@@ -25,7 +29,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  Some(parse_cap(std::str::from_utf8(&bytes)?)?)
  }else{None};
  if cap.is_some()&&(a.len()!=8||a[7]!="--repair-source"){return Err("reviewed cap requires --repair-source without checkpoints".into());}
- if !(a.len()==7||a.len()==8||a.len()==11||a.len()==12)||a[6]!="--experimental"||(a.len()>=8&&a[7]!="--repair-source"){return Err("usage: bsp_compile_mixed geometry.bsp1 reviewed.bse1 operations.bin roles.bin new-directory --experimental [--repair-source]".into());}
+ if !(a.len()==7||a.len()==8||a.len()==11||a.len()==12)||a[6]!="--experimental"||(a.len()>=8&&a[7]!="--repair-source"){return Err("usage: bsp_compile_mixed geometry.bsp1 reviewed.bse1 operations.bin roles.bin new-directory --experimental [--repair-source] [--reviewed-cap file (no checkpoints)]".into());}
  let out=Path::new(&a[5]);if out.exists(){return Err("destination exists".into());}
  let mut identity=[0u8;32];
  let mut resume=None;
