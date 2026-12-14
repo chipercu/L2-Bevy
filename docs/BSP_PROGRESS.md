@@ -87,3 +87,6 @@ Adaptive shared anchors and edge-vector discrepancy audit; translated f32 frame 
 
 ## V107–V112
 V106 adaptive shared anchors: zero local defects, 428 translated defects, edge discrepancy 3.814697265625e-6 m. V107–108 inspect oriented contact rays; V109–111 compare shell signed volumes and canonical payload. These are necessary diagnostics, not source occupancy, cavity nesting or runtime collision proof. V112 local gate: fresh bsp-diagnostic-cap78-v112. Strict export retained. No remote compilation.
+
+## Source occupancy and contact topology gate (V118)
+Prepared source operands are classified in operation order using three-valued point queries. Repaired face centers are sampled on both sides; contact cross-sections sample four angular sectors at three radii and pair halfedges around occupied sectors. These finite samples are not a proof of global occupancy. Native diagnostic path uses the new pairing; strict export remains unchanged. Added ordered Union/Subtract/Intersect regression. Owner: run cargo test --lib ordered_occupancy_queries and a fresh bsp-diagnostic-cap78-v118. Inspect Source occupancy face audit, Source contact occupancy, indexed topology and precision diagnostics. No remote compilation or acceptance.
