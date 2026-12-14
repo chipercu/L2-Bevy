@@ -71,6 +71,19 @@ mod tests{
  Brush{source_ref:id,order_index,raw_operation:None,polygons:faces.into_iter().enumerate().map(|(i,(ids,normal))|Polygon{vertices:ids.map(|j|v[j]).to_vec(),surface:Surface{brush_ref:id,polygon_index:i as u32,material_ref:-id,flags:0,base:[0.;3],normal,texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}).collect()}
  }
  #[test]
+ fn disjoint_groups_and_bridge(){
+ let a=cube(1,0);let b=cube(2,1);let c=cube(3,2);
+ let identity=Affine::scale([1.;3]).unwrap();
+ let far=Affine{linear:identity.linear,translation:[3.,0.,0.]};
+ let bridge=Affine{linear:[[4.,0.,0.],[0.,1.,0.],[0.,0.,1.]],translation:[0.;3]};
+ for (op,want) in [(Operation::Union,4.),(Operation::Subtract,0.),(Operation::Intersect,2.)]{
+ let seq=[ResolvedBrush{brush:&a,operation:Operation::Union,transform:&identity},ResolvedBrush{brush:&b,operation:Operation::Union,transform:&far},ResolvedBrush{brush:&c,operation:op,transform:&bridge}];
+ let out=rebuild(&seq,1e-8,1000000).unwrap();
+ let volume=if out.is_empty(){0.}else{super::super::repair::signed_volume(&out).unwrap()};
+ assert!((volume-want).abs()<1e-8,"{op:?}: {volume}");
+ }
+ }
+ #[test]
  fn rebuild_order_and_edit(){
  let a=cube(1,0);let b=cube(2,1);
  let identity=Affine::scale([1.;3]).unwrap();

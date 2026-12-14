@@ -5,7 +5,36 @@ pub fn build(mut polygons:Vec<Polygon>,epsilon:f64,depth:usize,budget:&mut usize
  if polygons.is_empty(){return Ok(None);}
  if depth==0 || depth>128 || *budget<polygons.len(){return Err("BSP budget exceeded");}
  *budget-=polygons.len();
- let first=polygons.pop().unwrap();
+ // Bounded deterministic sampling: prefer fewer splits, then balanced sides.
+ let n=polygons.len();
+ let mut best=n-1;
+ let mut best_score=usize::MAX;
+ if n>=8 {
+ let samples=n.min(8);
+ for i in 0..samples{
+ let idx=i*(n-1)/(samples-1);
+ let candidate=&polygons[idx];
+ let Some(plane)=candidate.vertices.first().and_then(|v|Plane::from_point_normal(*v,candidate.surface.normal)) else{continue};
+ let(mut front,mut back,mut split)=(0usize,0usize,0usize);
+ // Sample at most 64 polygons; charge classification work to shared budget.
+ let count=n.min(64);
+ for j in 0..count{
+ let p=&polygons[j*(n-1)/(count-1)];
+ let(mut f,mut b)=(false,false);
+ for &v in &p.vertices{
+ *budget=budget.checked_sub(1).ok_or("BSP splitter budget exceeded")?;
+ match plane.classify(v,epsilon).ok_or("invalid splitter sample")?{
+ super::plane::Side::Front=>f=true,super::plane::Side::Back=>b=true,_=>{}
+ }
+ if f&&b{break;}
+ }
+ match(f,b){(true,true)=>split+=1,(true,false)=>front+=1,(false,true)=>back+=1,_=>{}}
+ }
+ let score=split*8+front.abs_diff(back);
+ if score<best_score{best_score=score;best=idx;}
+ }
+ }
+ let first=polygons.swap_remove(best);
  let plane=Plane::from_point_normal(*first.vertices.first().ok_or("empty polygon")?,first.surface.normal).ok_or("invalid plane")?;
  if !first.vertices.iter().all(|&v|plane.classify(v,epsilon)==Some(super::plane::Side::Coplanar)){return Err("invalid splitter polygon");}
  let(mut coplanar,mut front,mut back)=(vec![first],Vec::new(),Vec::new());
