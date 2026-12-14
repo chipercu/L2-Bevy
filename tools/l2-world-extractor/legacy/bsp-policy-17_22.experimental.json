@@ -1,0 +1,10 @@
+{
+  "rotation": "assume-zero",
+  "pivot": "location-minus-prepivot",
+  "order": "level-array",
+  "operations": {
+    "1": "union",
+    "2": "subtract",
+    "null": "union"
+  }
+}

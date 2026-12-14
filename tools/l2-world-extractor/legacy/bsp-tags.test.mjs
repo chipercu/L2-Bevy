@@ -18,3 +18,11 @@ test("Boolean uses declared payload size and preserves opaque bytes",()=>{
  for(let n=1;n<data.length;n++)assert.throws(()=>readBrushTags(pkg,{dataOffset:0,size:n}));
  }
 });
+
+test("Salvation 123/37 zero-length Boolean 0xd3 before object link",()=>{
+ const data=Buffer.from([...Array(15).fill(0),2,0xd3,0,1,5,1,0]);
+ const pkg={version:123,license:37,data,names:["None","Brush","bDynamicActorFilterState"],exports:[{}],imports:[]};
+ const r=readBrushTags(pkg,{dataOffset:0,size:data.length});
+ assert.equal(r.tags[0].rawHex,"");assert.equal(r.tags[0].boolean,true);assert.equal(r.tags[0].sizeCode,5);assert.equal(r.tags[1].objectRef,1);
+ for(let n=1;n<data.length;n++)assert.throws(()=>readBrushTags(pkg,{dataOffset:0,size:n}));
+});
