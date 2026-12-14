@@ -515,3 +515,35 @@ fn bake_reviewed_surface_policy(){
     let bytes=SurfaceCollisionPolicy::parse("block 08000109").unwrap().bake(csv,1).unwrap();
     assert_eq!(CollisionMesh::decode_collision(&bytes,1).unwrap().len(),1);
 }
+
+impl CollisionMesh {
+    /// Assign each exact triangle to one XZ centroid cell without clipping.
+    pub fn partition_collision(&self,size:f64,limit:usize)
+        ->Result<std::collections::BTreeMap<super::spatial::Cell,CollisionMesh>,&'static str>{
+        use super::spatial::Cell;
+        if !size.is_finite()||size<=0.{return Err("invalid cell size");}
+        if self.len()>limit.min(1_000_000){return Err("collision partition limit");}
+        let mut groups=std::collections::BTreeMap::<Cell,Vec<Triangle>>::new();
+        for t in &self.triangles{
+            let coord=|axis:usize|->Result<i32,&'static str>{
+                let v=(t.vertices.iter().map(|p|p[axis]/3.).sum::<f64>()/size).floor();
+                if !v.is_finite()||v<i32::MIN as f64||v>i32::MAX as f64{return Err("cell overflow");}
+                Ok(v as i32)
+            };
+            groups.entry(Cell(coord(0)?,coord(2)?)).or_default().push(*t);
+        }
+        groups.into_iter().map(|(id,ts)|Ok((id,Self::from_open_triangles(ts,limit)?))).collect()
+    }
+}
+#[cfg(test)]
+#[test]
+fn collision_partition_crossing_triangle(){
+    use super::spatial::Cell;
+    let t=Triangle{vertices:[[-10.,0.,0.],[20.,0.,0.],[20.,0.,1.]],material:7};
+    let mesh=CollisionMesh::from_open_triangles(vec![t],1).unwrap();
+    let chunks=mesh.partition_collision(5.,1).unwrap();
+    assert_eq!(chunks.len(),1);
+    let chunk=&chunks[&Cell(2,0)];
+    assert_eq!(chunk.triangle(0).unwrap().vertices,t.vertices);
+    assert_eq!(chunk.bounds().unwrap()[0][0],-10.);
+}
