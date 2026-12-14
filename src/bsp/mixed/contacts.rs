@@ -138,6 +138,18 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   }
  }
  for (&(a,b),&n) in &edges{if n!=1||edges.get(&(b,a))!=Some(&1){return Err("open contact triangles");}}
+ // Check the precision used by the renderer and typical collision backends.
+ let mut collapsed=0usize;
+ for &tri in &triangles{
+  let [a,b,c]=tri.map(|i|vertices[i].map(|x|x as f32 as f64));
+  let u:[f64;3]=std::array::from_fn(|i|b[i]-a[i]);
+  let v:[f64;3]=std::array::from_fn(|i|c[i]-a[i]);
+  let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+  let area=n[0].hypot(n[1]).hypot(n[2]);
+  if !area.is_finite()||area==0.{collapsed+=1;}
+ }
+ eprintln!("V41 f32 collision precision: collapsed triangles {collapsed}");
+ if collapsed!=0{return Err("contact collision precision loss");}
  eprintln!("V39 indexed triangles: vertices {}, triangles {}",vertices.len(),triangles.len());
  Ok((vertices,triangles))
 }
