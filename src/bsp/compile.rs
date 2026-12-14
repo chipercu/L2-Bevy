@@ -23,6 +23,9 @@ pub fn compile(geometry:&[u8],overlay:&[u8],operations:&[u8],budget:u32,repair_b
 }
 /// Roles are explicit and aligned to BSP1 brush order: 0 solid, 1 independent surface.
 pub fn compile_mixed(geometry:&[u8],overlay:&[u8],operations:&[u8],roles:&[u8],budget:u32,repair_budget:u32)->Result<super::mixed::MixedMeshes,&'static str>{
+ compile_mixed_with_repair(geometry,overlay,operations,roles,budget,repair_budget,false)
+}
+pub fn compile_mixed_with_repair(geometry:&[u8],overlay:&[u8],operations:&[u8],roles:&[u8],budget:u32,repair_budget:u32,experimental:bool)->Result<super::mixed::MixedMeshes,&'static str>{
  let (placements,ops,origin)=request(overlay,operations,budget,repair_budget)?;
  let brushes=super::import::decode_geometry(geometry)?;
  if brushes.len()!=placements.len()||roles.len()!=brushes.len(){return Err("mixed count mismatch");}
@@ -34,5 +37,5 @@ pub fn compile_mixed(geometry:&[u8],overlay:&[u8],operations:&[u8],roles:&[u8],b
  kinds.push(match role{0=>super::mixed::Role::Solid,1=>super::mixed::Role::Surface,_=>return Err("invalid role")});
  }
  let entries:Vec<_>=brushes.iter().zip(&transforms).zip(ops).map(|((brush,transform),(_,operation))|super::brush::ResolvedBrush{brush,transform,operation}).collect();
- super::mixed::compile(&entries,&kinds,1e-8,budget as usize,repair_budget as usize)
+ super::mixed::compile_with_repair(&entries,&kinds,1e-8,budget as usize,repair_budget as usize,experimental)
 }

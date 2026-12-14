@@ -5,6 +5,10 @@ pub enum Role{Solid,Surface}
 pub struct MixedMeshes{pub solids:RebuiltMeshes,pub surfaces:RebuiltMeshes}
 /// Independent surfaces are not clipped by CSG and are not collision solids.
 pub fn compile(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,budget:usize,repair_budget:usize)->Result<MixedMeshes,&'static str>{
+ compile_with_repair(entries,roles,epsilon,budget,repair_budget,false)
+}
+pub fn compile_with_repair(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,budget:usize,repair_budget:usize,experimental:bool)->Result<MixedMeshes,&'static str>{
+ if experimental&&epsilon!=1e-8{return Err("experimental epsilon mismatch");}
  if entries.len()!=roles.len()||entries.len()>10000||!epsilon.is_finite()||epsilon<=0.||budget==0||budget>10_000_000||repair_budget>50_000_000{return Err("mixed request limits");}
  let mut seen=std::collections::BTreeSet::new();let mut previous=None;
  let mut solids=Vec::new();let mut prepared=Vec::new();let mut input_repair=repair_budget/2;let mut surfaces:Vec<Polygon>=Vec::new();let mut remaining=budget;
@@ -16,7 +20,14 @@ pub fn compile(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,budget:usi
  let n=e.brush.polygons.iter().try_fold(0usize,|a,p|a.checked_add(p.vertices.len())).ok_or("vertex overflow")?;
  let cost=n.checked_mul(n).and_then(|v|v.checked_mul(4)).ok_or("repair overflow")?;
  input_repair=input_repair.checked_sub(cost).ok_or("input repair budget exceeded")?;
- let polygons=super::repair::strict_candidate(&e.brush.polygons,epsilon,None,cost)?;
+ let polygons=if experimental{
+ let attempt=cost.max(1000).min(100_000);
+ input_repair=input_repair.checked_sub(attempt.checked_mul(10).ok_or("repair overflow")?).ok_or("experimental repair budget exceeded")?;
+ match super::repair::diagnose_candidate(&e.brush.polygons,attempt){
+ Ok((method,q))=>{eprintln!("brush {}: {:?}",e.brush.source_ref,method);q},
+ Err(err)=>{eprintln!("brush {}: {}",e.brush.source_ref,err);return Err(err);}
+ }
+ }else{super::repair::strict_candidate(&e.brush.polygons,epsilon,None,cost)?};
  prepared.push((Brush{source_ref:e.brush.source_ref,order_index:e.brush.order_index,raw_operation:e.brush.raw_operation,polygons},e.transform,e.operation));
  },
  Role::Surface=>{

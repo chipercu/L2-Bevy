@@ -9,9 +9,9 @@ fn read(p:&str,max:u64)->Result<Vec<u8>,Box<dyn std::error::Error>>{
 }
 fn main()->Result<(),Box<dyn std::error::Error>>{
  let a:Vec<_>=std::env::args().collect();
- if a.len()!=7||a[6]!="--experimental"{return Err("usage: bsp_compile_mixed geometry.bsp1 reviewed.bse1 operations.bin roles.bin new-directory --experimental".into());}
+ if !(a.len()==7||a.len()==8)||a[6]!="--experimental"||(a.len()==8&&a[7]!="--repair-source"){return Err("usage: bsp_compile_mixed geometry.bsp1 reviewed.bse1 operations.bin roles.bin new-directory --experimental [--repair-source]".into());}
  let out=Path::new(&a[5]);if out.exists(){return Err("destination exists".into());}
- let m=compile::compile_mixed(&read(&a[1],64*1024*1024)?,&read(&a[2],1_000_064)?,&read(&a[3],10_000)?,&read(&a[4],10_000)?,10_000_000,50_000_000)?;
+ let m=compile::compile_mixed_with_repair(&read(&a[1],64*1024*1024)?,&read(&a[2],1_000_064)?,&read(&a[3],10_000)?,&read(&a[4],10_000)?,10_000_000,50_000_000,a.len()==8)?;
  let solids=mesh_wire::encode(&m.solids)?;let surfaces=mesh_wire::encode(&m.surfaces)?;
  fs::create_dir(out)?;
  for (name,bytes) in [("solids.bsm1",solids),("surfaces.bsm1",surfaces)]{fs::OpenOptions::new().write(true).create_new(true).open(out.join(name))?.write_all(&bytes)?;}
