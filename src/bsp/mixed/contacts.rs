@@ -369,6 +369,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   let mut link_duplicates=0usize;
   let mut trial_bad=0usize;
   let mut bad_faces=0usize;
+  let mut anchor_recovered=0usize;
   let mut boundary_only_bad=0usize;
   let mut trial_count=0usize;
   let mut trial_buffers=BTreeMap::<i32,super::super::mesh::RenderBuffers>::new();
@@ -402,6 +403,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
     }
    }
    if chosen!=center{adaptive+=1;}
+   let mut anchor_choice=None;
    if best>0{
     bad_faces+=1;
     let mut best_anchor=usize::MAX;
@@ -413,9 +415,15 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
       if !d.is_finite()||d<=0.{bad+=1;}
      }
      best_anchor=best_anchor.min(bad);
+     if bad==0{anchor_choice=Some(anchor);break;}
     }
     if best_anchor!=0{boundary_only_bad+=1;}
    }
+   let local_tris:Vec<[usize;3]>=if let Some(anchor)=anchor_choice{
+    anchor_recovered+=1;
+    (1..points.len()-1).map(|j|[1+anchor,1+(anchor+j)%points.len(),1+(anchor+j+1)%points.len()]).collect()
+   }else{(0..points.len()).map(|j|[0,1+j,1+(j+1)%points.len()]).collect()};
+   let local_points:Vec<_>=std::iter::once(chosen).chain(points.iter().copied()).collect();
    let g=trial_buffers.entry(p.surface.material_ref).or_default();
    let base=u32::try_from(g.positions.len()).map_err(|_|"derived index overflow")?;
    let count=u32::try_from(points.len()+1).map_err(|_|"derived index overflow")?;
@@ -431,18 +439,17 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
     if !position.iter().chain(&normal).chain(&uv).all(|x|x.is_finite()){attribute_errors+=1;}
     g.positions.push(position);g.normals.push(normal);g.uv.push(uv);
    }
-   for j in 0..points.len(){g.indices.extend([base,base+1+j as u32,base+1+((j+1)%points.len()) as u32]);}
+   for tri in &local_tris{g.indices.extend(tri.map(|i|base+i as u32));}
 
    for &i in f{
     let p=t.positions[i];let q=p.map(|x|x as f32 as f64);
     max_displacement=max_displacement.max((p[0]-q[0]).hypot(p[1]-q[1]).hypot(p[2]-q[2]));
    }
-   for j in 0..f.len(){
-    let next=(j+1)%f.len();
-    let n=local_normal64([chosen,points[j],points[next]]);
+   for tri in local_tris{
+    let n=local_normal64(tri.map(|i|local_points[i]));
     let dot=n.iter().zip(reference).map(|(a,b)|a*b).sum::<f64>();
     if !dot.is_finite()||dot<=0.{trial_bad+=1;}
-    let ids=[t.positions.len()+fi,f[j],f[next]];
+    let ids=tri.map(|i|if i==0{t.positions.len()+fi}else{f[i-1]});
     for k in 0..3{
      *trial_edges.entry((ids[k],ids[(k+1)%3])).or_default()+=1;
      if links.entry(ids[k]).or_default().insert(ids[(k+1)%3],ids[(k+2)%3]).is_some(){link_duplicates+=1;}
@@ -470,6 +477,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   eprintln!("V74 direct buffers: batches {}, triangles {buffer_triangles}, attribute errors {attribute_errors}, topology and orientation valid {}, publication disabled",trial_buffers.len(),trial_bad==0&&trial_open==0&&bad_links==0&&link_duplicates==0&&attribute_errors==0&&buffer_triangles==trial_count);
   eprintln!("V72 derived vertex links: invalid {bad_links}, duplicate arcs {link_duplicates}");
   eprintln!("V71 adaptive fan centers: {adaptive}; V73 retained corner displacement {max_displacement:e}");
+  eprintln!("V77 boundary anchor recovered faces {anchor_recovered}");
   eprintln!("V76 failed fan faces {bad_faces}, also rejected by every boundary anchor {boundary_only_bad}");
   eprintln!("V70 direct rounded fan trial: triangles {trial_count}, collapsed or flipped {trial_bad}, edge defects {trial_open}");
   eprintln!("V56 derived polygon validation: rejected {rejected}");
