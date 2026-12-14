@@ -82,6 +82,14 @@ export async function runBsp(a,progress=()=>{}){
     const [editable,geometry,reviewed,operations]=await Promise.all(['editable.json','geometry.bsp1','reviewed.bse1','operations.bin'].map(name=>fs.readFile(path.join(bundle,name))));
     let manifest=null;
     try{manifest=JSON.parse(await fs.readFile(path.join(bundle,'manifest.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
+    if(manifest!==null){
+        if(!manifest.files||typeof manifest.files!=='object'||Array.isArray(manifest.files))throw Error('Invalid BSP manifest files');
+        for(const [name,meta] of Object.entries(manifest.files)){
+            if(!/^[A-Za-z0-9._-]+$/.test(name)||name==='manifest.json')throw Error('Invalid BSP manifest member name: '+name);
+            const bytes=await fs.readFile(path.join(bundle,name));
+            if(!bytes.length||meta?.bytes!==bytes.length||meta?.sha256!==digest(bytes))throw Error('BSP manifest content mismatch: '+name);
+        }
+    }
     const checked=validateBspContents({editable,geometry,reviewed,operations,manifest});
     progress({phase:'bsp-validated',tail:'Validated '+checked.brushes+' brushes / '+checked.geometrySha256});
     const parent=await fs.realpath(path.dirname(output));
