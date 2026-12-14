@@ -40,7 +40,13 @@ export function readTextureMetadata(data, names, exp, version, license) {
       continue;
     }
     const size=code<5?[1,2,4,12,16][code]:code===5?c.byte():code===6?c.take(2).readUInt16LE():c.int();
-    if(flag)throw Error("indexed texture property not supported");
+    if(flag){
+      // Original GL_CV_LOD_T: InternalTime tag 0xa2, index byte 1.
+      // Longer index encodings are not established by this fixture.
+      const index=c.byte();
+      if(index>=128)throw Error("unsupported extended texture property index");
+      if(["Format","USize","VSize"].includes(k))throw Error("unexpected indexed scalar texture tag "+k);
+    }
     const bytes=c.take(size);
     if(["Format","USize","VSize"].includes(k)){
       if(Object.hasOwn(tags,k))throw Error("duplicate texture tag "+k);
