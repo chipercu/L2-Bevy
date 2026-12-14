@@ -146,6 +146,8 @@ GrassSurfaceMap — ссылки на исходную height texture, density/s
 TreeRenderer/ShrubRenderer/GrassRenderer используют общие буферы и streaming. Базовые tree impostors обязательны в M1.6, octahedral advanced — M6. Пример мобильного LOD: 0–15м full, 15–40 simplified, 40–80 very low, 80+ billboard; уточнить по projected size, hysteresis и визуальным тестам. Impostor из конкретного вида дерева, не универсальная картинка. Не удалять деревья density LOD; траву прореживать стабильной выборкой с сохранением зон. Original/Enhanced debug toggle, сравнение одинаковых камер, species counts/positions/transforms, silhouettes, boundaries, LOD transitions и mobile overdraw. Отсутствие исходных данных фиксировать в отчёте.
 
 ## 9. M1.7 — PBR и освещение
+**Уточнение 14.12.2026:** [M1.7 Material System + Material Editor](M1.7_MATERIAL_PLAN.md) — согласованный расширенный план; [аудит](M1.7_MATERIAL_AUDIT.md). Общая библиотека графов, Legacy/Enhanced, редактирование импортированных и новых материалов без изменения исходников, overrides/instances, hot reload и M1.SEC. Старые примеры слоёв ниже иллюстративны, не заменяют канонические слои Salvation.
+
 4 стартовых слоя grass/dirt/rock/sand; splatmap или slope fallback, albedo/normal/roughness, texture arrays, detail normals, macro variation. Не менять исходную геометрию. ExtendedMaterial<StandardMaterial,TerrainExtension> кандидат; пример bindings 100 uniform Vec4, 101/102 weightmap/sampler, 103/104 albedo array/sampler, 105/106 normal array/sampler — проверить фактический API и конфликты. Directional shadows, basic sky, fog, optional SSAO/bloom только при бюджете. Advanced water/weather/GI вне M1.
 
 ## 10. M1.8 — браузер и диагностика

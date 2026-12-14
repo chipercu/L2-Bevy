@@ -9,7 +9,7 @@
 | M1.4 | GPU Terrain Rendering |
 | M1.5 | Static Mesh Rendering |
 | M1.6 | GPU Vegetation Engine |
-| M1.7 | PBR материалы и освещение |
+| M1.7 | Общая система материалов, Material Editor, PBR и освещение |
 | M1.8 | Оптимизация WebGPU/WASM |
 | M1.9 | Приёмка World Viewer |
 | M2 | Персонажи и скелетные анимации |
@@ -40,3 +40,6 @@ Windows desktop, обязательная Strict CSP, локальный HTTPS �
 
 ## M1.5 / M1.7 — разделение геометрии и материалов
 M1.5: BSP original geometry, explicit collision semantics, static mesh import and placement. BMT1/PNG is diagnostic only. M1.7: shared UTX/material audit, texture and material extraction, compiler, common material library for Terrain/BSP/Static Mesh (later characters), GPU texture compression and PBR. Do not build separate production BSP material system. Original formats and supported classes require evidence.
+
+### M1.7 — согласованный план 14.12.2026
+[Система материалов и Material Editor](M1.7_MATERIAL_PLAN.md) — обязательный план M1.7. [Аудит Salvation](M1.7_MATERIAL_AUDIT.md). Импорт графов, неизменяемые оригиналы, редактируемые overrides/instances/custom, Legacy/Enhanced, полноценный визуальный редактор и интеграция Asset Manager/L2PACK. Независимые задачи допускаются параллельно BSP; интеграцию согласовать после стабилизации геометрии. Реализация не начата.

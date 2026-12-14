@@ -132,3 +132,11 @@ Windows desktop, обязательная Strict CSP, локальный HTTPS �
 - [ ] Строгая приёмка заблокирована также тремя контактными рёбрами. Сохранить строгий отказ на контакте 151/299 по решению владельца.
 
 Точка продолжения и команды в [BSP_PROGRESS.md](BSP_PROGRESS.md).
+
+## M1.7 — система материалов и Material Editor (согласовано 14.12.2026)
+[Подробный план M1.7.0–M1.7.22](M1.7_MATERIAL_PLAN.md), [аудит оригинала](M1.7_MATERIAL_AUDIT.md). Документация зафиксирована; реализация и приёмка не начаты.
+- [ ] M1.7.0–3: закончить аудит, inventory, strict property decoder/resolver, graph export.
+- [ ] M1.7.4–8: IR, compiler, shared library, базовые материалы, combiner и UV.
+- [ ] M1.7.9–15: библиотека, визуальный редактор, properties, preview, overrides/instances, история/сохранение и импорт текстур.
+- [ ] M1.7.16–19: Legacy lightmaps, Enhanced PBR, Scene Viewport, интеграция BSP/Static Mesh после стабильного контракта.
+- [ ] M1.7.20–22: Hot Reload, streaming/compression/L2PACK, измерения и приёмка.
