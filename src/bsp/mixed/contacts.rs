@@ -326,6 +326,17 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    *incidence.entry((tri[j],tri[(j+1)%3])).or_default()+=1;
   }
  }
+ // V95: bound all pairwise reconstruction gaps per canonical vertex.
+ let mut bounds=BTreeMap::<usize,([f64;3],[f64;3])>::new();
+ for (ti,tri) in triangles.iter().enumerate(){
+  for j in 0..3{
+   let v=std::array::from_fn::<_,3,_>(|k|local_origins[ti][k]+local_positions[ti*3+j][k] as f64);
+   let (lo,hi)=bounds.entry(tri[j]).or_insert((v,v));
+   for k in 0..3{lo[k]=lo[k].min(v[k]);hi[k]=hi[k].max(v[k]);}
+  }
+ }
+ let pair_bound=bounds.values().map(|(lo,hi)|(hi[0]-lo[0]).hypot(hi[1]-lo[1]).hypot(hi[2]-lo[2])).fold(0.0_f64,f64::max);
+ eprintln!("V95 shared reconstruction: pairwise gap upper bound {pair_bound:e}, canonical IDs {}",bounds.len());
  let edge_errors=incidence.iter().filter(|&(&(a,b),&n)|n!=1||incidence.get(&(b,a))!=Some(&1)).count();
  eprintln!("V90 adaptive triangle frames: defects {defects}, local reconstruction error {error:e}");
  eprintln!("V91 shared corner reference gap {seam:e}; CPU reconstruction only");
