@@ -79,3 +79,34 @@ pub fn weld_vertices(polygons:&[Polygon],tolerance:f64,epsilon:f64,mut budget:us
  }
  Ok(out)
 }
+
+#[derive(Debug,PartialEq,Eq)]
+pub enum RepairKind{AlreadyClosed,ExactSubdivision,WeldedSubdivision}
+/// Diagnostic derived boundary only. Collinear vertices may remain; not CSG-ready.
+pub fn closed_candidate(polygons:&[Polygon],epsilon:f64,weld:Option<f64>,budget:usize)->Result<(RepairKind,Vec<Polygon>), &'static str>{
+ if !epsilon.is_finite()||epsilon<=0.||budget==0||budget>50_000_000{return Err("invalid repair limits");}
+ if weld.is_some_and(|t|!t.is_finite()||t<=0.){return Err("invalid weld tolerance");}
+ if super::csg::validate_closed_edges(polygons,epsilon){return Ok((RepairKind::AlreadyClosed,polygons.to_vec()));}
+ let exact_budget=if weld.is_some(){budget/3}else{budget};
+ let exact=subdivide_edges(polygons,exact_budget)?;
+ if super::csg::validate_closed_edges(&exact,epsilon){return Ok((RepairKind::ExactSubdivision,exact));}
+ if let Some(t)=weld{
+ let snapped=weld_vertices(polygons,t,epsilon,budget/3)?;
+ let repaired=subdivide_edges(&snapped,budget-2*(budget/3))?;
+ if super::csg::validate_closed_edges(&repaired,epsilon){return Ok((RepairKind::WeldedSubdivision,repaired));}
+ }
+ Err("boundary remains open")
+}
+#[cfg(test)]
+#[test]
+fn closed_candidate_repairs_split_edge(){
+ use super::polygon::Surface;
+ let a=[0.,0.,0.];let b=[2.,0.,0.];let c=[0.,2.,0.];let d=[0.,0.,2.];let m=[1.,0.,0.];
+ let faces=[(vec![a,c,b],[0.,0.,-1.]),(vec![a,m,b,d],[0.,-1.,0.]),(vec![b,c,d],[1.,1.,1.]),(vec![c,a,d],[-1.,0.,0.])];
+ let ps:Vec<_>=faces.into_iter().enumerate().map(|(i,(vertices,normal))|Polygon{vertices,surface:Surface{brush_ref:1,polygon_index:i as u32,material_ref:-1,flags:0,base:[0.;3],normal,texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}).collect();
+ // Surface base must lie on its own plane.
+ let mut ps=ps;for p in &mut ps{p.surface.base=p.vertices[0];}
+ let (kind,out)=closed_candidate(&ps,1e-8,None,10000).unwrap();
+ assert_eq!(kind,RepairKind::ExactSubdivision);assert_eq!(ps[0].vertices.len(),3);assert_eq!(out[0].vertices.len(),4);
+ assert!(closed_candidate(&ps[..1],1e-8,None,10000).is_err());
+}
