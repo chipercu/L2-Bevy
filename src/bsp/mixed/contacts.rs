@@ -47,7 +47,7 @@ pub(super) fn build_with_occupancy(ps:&[Polygon],epsilon:f64,budget:usize,occupa
    let seed=if u[0].abs()<0.8{[1.,0.,0.]}else{[0.,1.,0.]};
    let cross=|a:[f64;3],b:[f64;3]|[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
    let dot=|a:[f64;3],b:[f64;3]|a.iter().zip(b).map(|(x,y)|x*y).sum::<f64>();
-   let v=cross(u,seed);let w=cross(u,v);
+   let v=cross(u,seed);let vlen=dot(v,v).sqrt();let v=v.map(|x|x/vlen);let w=cross(u,v);
    let mut rays=Vec::new();
    for (&h,forward) in f.iter().map(|h|(h,true)).chain(r.iter().map(|h|(h,false))){
     let p=&ps[h.0];
@@ -73,7 +73,10 @@ pub(super) fn build_with_occupancy(ps:&[Polygon],epsilon:f64,budget:usize,occupa
      let mut state=None;
      for scale in [1.,0.25,0.0625]{
       let p=std::array::from_fn(|k|mid[k]+radius*scale*(v[k]*angle.cos()+w[k]*angle.sin()));
-      let q=occupancy.query(p,epsilon,&mut query_budget)?;
+      let clearance=radius*scale*((rays[(j+1)%4].0-rays[j].0).rem_euclid(std::f64::consts::TAU)*0.5).sin().abs();
+      let tolerance=epsilon.min(clearance*0.125);
+      let q=occupancy.query(p,tolerance,&mut query_budget)?;
+      eprintln!("V121 contact probe: edge {start:?} .. {end:?}, sector {j}, radius {:e}, clearance {clearance:e}, tolerance {tolerance:e}, state {q:?}",radius*scale);
       if let Some(q)=q{if state.is_some_and(|prior|prior!=q){return Err("unstable contact occupancy");}state=Some(q);}
      }
      states[j]=state.ok_or("ambiguous contact occupancy")?;
