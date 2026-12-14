@@ -78,3 +78,6 @@ V82 local: native 294, derived 38, high-low CPU 0 defects; 33 faces recovered by
 
 ## V89–V94
 Spatial frame sweep and adaptive triangle-local diagnostic buffers. V91 measures gap against first reconstruction per canonical ID, not maximum pairwise gap. V92 checks canonical incidence, not GPU seam closure. V94 owner gate: fresh bsp-diagnostic-cap78-v94; inspect V89–V93. No GPU execution, publication, or remote compilation. Strict export retained.
+
+## V95–V100
+V94 confirmed 9540 triangles, adaptive local defects 0, reference seam gap 1.5587351652515237e-6 m. V95 pairwise bound; V96–99 shared indexed high-low CPU reference, differences evaluated in f64 before rounding. Not GPU execution or collision acceptance. V100 owner gate: fresh bsp-diagnostic-cap78-v100, inspect V95–99. Strict export retained; no remote compilation.
