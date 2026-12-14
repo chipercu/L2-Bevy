@@ -370,7 +370,21 @@ fn residual_snap(ps:&[Polygon],from:VertexKey,to:VertexKey,epsilon:f64)->Option<
 }
 // Native diagnostic only. Candidate proposals are restricted to residual endpoints.
 // Strict score descent and full incident-face validation prevent arbitrary face deletion.
-fn residual_repair(ps:&[Polygon],epsilon:f64,mut budget:usize)->Result<Vec<Polygon>, &'static str>{
+fn residual_repair(ps:&[Polygon],epsilon:f64,budget:usize)->Result<Vec<Polygon>, &'static str>{
+ let first=residual_strategy(ps,epsilon,budget,false)?;
+ if super::csg::validate_closed_edges(&first,epsilon)||budget==0{return Ok(first);}
+ let second=residual_strategy(ps,epsilon,budget,true)?;
+ let best=best_residual(first,second,epsilon);
+ let mut locked=std::collections::BTreeSet::new();
+ // Independent group strategy starts from the original candidate, not an already displaced mesh.
+ let grouped=grouped_residual(ps,epsilon,budget/2,&mut locked);
+ Ok(best_residual(best,grouped,epsilon))
+}
+fn best_residual(a:Vec<Polygon>,b:Vec<Polygon>,epsilon:f64)->Vec<Polygon>{
+ if b.iter().all(|p|p.validate_boundary(epsilon,true))&&
+ (super::csg::validate_closed_edges(&b,epsilon)||residual_score(&b)<residual_score(&a)){b}else{a}
+}
+fn residual_strategy(ps:&[Polygon],epsilon:f64,mut budget:usize,pair_first:bool)->Result<Vec<Polygon>, &'static str>{
  use std::collections::BTreeSet;
  let mut out=ps.to_vec();
  let mut score=residual_score(&out);
@@ -381,29 +395,30 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,mut budget:usize)->Result<Vec<Polyg
  for tolerance in [1e-7,1e-6,1e-5]{
  budget=if tolerance==1e-7{total_budget}else{total_budget/4};
  eprintln!("V11 residual stage tolerance {tolerance:e}: allowance {budget}");
+ if pair_first{
+ let (q,n)=paired_residual_snap(&out,epsilon,tolerance,total_budget/6,&mut locked);
+ if n>0{out=q;score=residual_score(&out);}
+ }
  let m=residual_edges(&out);
  let bad:Vec<_>=m.iter().filter(|&(&(a,b),&n)|n!=1||m.get(&(b,a)).copied()!=Some(1)).map(|(&e,_)|e).collect();
  let vertices:BTreeSet<_>=bad.iter().flat_map(|&(a,b)|[a,b]).collect();
  if vertices.len()>2048{return Ok(out);}
  let vertices:Vec<_>=vertices.into_iter().collect();
+ let mut incoming=std::collections::BTreeMap::<VertexKey,Vec<VertexKey>>::new();
+ let mut outgoing=std::collections::BTreeMap::<VertexKey,Vec<VertexKey>>::new();
+ for &(a,b) in &bad{outgoing.entry(a).or_default().push(b);incoming.entry(b).or_default().push(a);}
  let mut proposals=Vec::new();
  'proposals: for (i,&a) in vertices.iter().enumerate(){for &b in &vertices[i+1..]{
  if budget==0{break 'proposals;}budget-=1;
  if locked.contains(&a)||locked.contains(&b){continue;}
  let gap=vertex_distance(a,b);
  if gap>0.&&gap<=tolerance{
- let cost=bad.len().saturating_mul(8).saturating_add(1);
+ let empty=Vec::new();
+ let ao=outgoing.get(&a).unwrap_or(&empty);let ai=incoming.get(&a).unwrap_or(&empty);
+ let bo=outgoing.get(&b).unwrap_or(&empty);let bi=incoming.get(&b).unwrap_or(&empty);
+ let cost=ao.len().saturating_mul(bi.len()).saturating_add(bo.len().saturating_mul(ai.len())).saturating_add(ao.len()).saturating_add(bo.len()).saturating_add(1);
  if budget<cost{break 'proposals;}budget-=cost;
- let supported=bad.iter().any(|&(x,y)|{
- if (x==a&&y==b)||(x==b&&y==a){return true;}
- if x!=a&&x!=b{return false;}
- let other=if x==a{b}else{a};
- bad.iter().any(|&(u,v)|v==other&&vertex_distance(y,u)<=tolerance)
- })||bad.iter().any(|&(x,y)|{
- if y!=a&&y!=b{return false;}
- let other=if y==a{b}else{a};
- bad.iter().any(|&(u,v)|u==other&&vertex_distance(x,v)<=tolerance)
- });
+ let supported=ao.contains(&b)||bo.contains(&a)||ao.iter().any(|&x|bi.iter().any(|&y|vertex_distance(x,y)<=tolerance))||bo.iter().any(|&x|ai.iter().any(|&y|vertex_distance(x,y)<=tolerance));
  if supported{proposals.push((gap,a,b));}
  }
  }}
@@ -568,4 +583,59 @@ fn cross_brush_duplicate_resolution_requires_closed_positive_volume(){
  assert_eq!(closed_duplicate_resolution(&input,1e-8,1000),input);
  let open=vec![ps[0].clone(),ps[0].clone()];
  assert_eq!(closed_duplicate_resolution(&open,1e-8,1000),open);
+}
+
+ // Group reverse seam endpoints and short boundary edges into bounded components.
+ // Each component is tried atomically; every displacement is measured from the input.
+fn grouped_residual(ps:&[Polygon],epsilon:f64,mut budget:usize,locked:&mut std::collections::BTreeSet<VertexKey>)->Vec<Polygon>{
+ use std::collections::{BTreeMap,BTreeSet};
+ let mut out=ps.to_vec();
+ let m=residual_edges(ps);
+ let bad:Vec<_>=m.keys().filter(|&&(a,b)|!m.contains_key(&(b,a))).copied().collect();
+ if bad.len()>2048{return out;}
+ let mut graph=BTreeMap::<VertexKey,BTreeSet<VertexKey>>::new();
+ let tolerance=1e-5;
+ let mut link=|a:VertexKey,b:VertexKey|{if a!=b&&vertex_distance(a,b)<=tolerance{graph.entry(a).or_default().insert(b);graph.entry(b).or_default().insert(a);}};
+ 'scan: for (i,&(a,b)) in bad.iter().enumerate(){
+ link(a,b);
+ for &(c,d) in &bad[i+1..]{
+ if budget==0{break 'scan;}budget-=1;
+ if vertex_distance(a,d)<=tolerance&&vertex_distance(b,c)<=tolerance{link(a,d);link(b,c);}
+ }}
+ let mut visited=BTreeSet::new();
+ for &root in graph.keys(){
+ if !visited.insert(root){continue;}
+ let mut stack=vec![root];let mut component=Vec::new();
+ while let Some(k)=stack.pop(){component.push(k);for &n in &graph[&k]{if visited.insert(n){stack.push(n);}}}
+ if component.len()>16||component.iter().any(|k|locked.contains(k)){continue;}
+ component.sort_unstable();
+ for &target in &component{
+ if component.iter().any(|&k|vertex_distance(k,target)>tolerance){continue;}
+ let cost=out.iter().map(|p|p.vertices.len()).sum::<usize>().saturating_mul(16);
+ if budget<cost{return out;}budget-=cost;
+ let mut q=out.clone();let mut valid=true;
+ for p in &mut q{
+ for v in &mut p.vertices{if component.binary_search(&vertex_key(*v)).is_ok(){*v=target.map(f64::from_bits);}}
+ p.vertices.dedup_by(|a,b|vertex_key(*a)==vertex_key(*b));
+ if p.vertices.len()>1&&vertex_key(p.vertices[0])==vertex_key(*p.vertices.last().unwrap()){p.vertices.pop();}
+ if !p.validate_boundary(epsilon,true){valid=false;break;}
+ }
+ if valid&&residual_score(&q)<residual_score(&out){out=q;locked.extend(component.iter().copied());break;}
+ }
+ }
+ // Reconcile partial overlaps by splitting at existing on-edge vertices, without moving them.
+ if budget>0{if let Ok(q)=super::repair::subdivide_edges_near(&out,budget,epsilon){out=best_residual(out,q,epsilon);}}
+ eprintln!("V12 grouped residual score {}",residual_score(&out));
+ out
+}
+#[cfg(test)]
+#[test]
+fn v12_best_candidate_never_regresses(){
+ use super::polygon::Surface;
+ let p=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}};
+ let a=vec![p.clone()];let b=vec![p.clone(),p.clone()];
+ assert_eq!(best_residual(a.clone(),b.clone(),1e-8),a);
+ assert_eq!(best_residual(b,a.clone(),1e-8),a);
+ let mut invalid=p.clone();invalid.vertices[1]=invalid.vertices[0];
+ assert_eq!(best_residual(a.clone(),vec![invalid],1e-8),a);
 }
