@@ -9,9 +9,28 @@ fn read(p:&str,max:u64)->Result<Vec<u8>,Box<dyn std::error::Error>>{
 }
 fn main()->Result<(),Box<dyn std::error::Error>>{
  let a:Vec<_>=std::env::args().collect();
- if !(a.len()==7||a.len()==8)||a[6]!="--experimental"||(a.len()==8&&a[7]!="--repair-source"){return Err("usage: bsp_compile_mixed geometry.bsp1 reviewed.bse1 operations.bin roles.bin new-directory --experimental [--repair-source]".into());}
+ if !(a.len()==7||a.len()==8||a.len()==11||a.len()==12)||a[6]!="--experimental"||(a.len()>=8&&a[7]!="--repair-source"){return Err("usage: bsp_compile_mixed geometry.bsp1 reviewed.bse1 operations.bin roles.bin new-directory --experimental [--repair-source]".into());}
  let out=Path::new(&a[5]);if out.exists(){return Err("destination exists".into());}
- let m=compile::compile_mixed_with_repair(&read(&a[1],64*1024*1024)?,&read(&a[2],1_000_064)?,&read(&a[3],10_000)?,&read(&a[4],10_000)?,10_000_000,50_000_000,a.len()==8)?;
+ let mut identity=[0u8;32];
+ let mut resume=None;
+ if a.len()>=11{
+ if a[8]!="--checkpoint"||a[9].len()!=64||!a[9].is_ascii(){return Err("invalid checkpoint arguments".into());}
+ for (i,x) in identity.iter_mut().enumerate(){*x=u8::from_str_radix(&a[9][2*i..2*i+2],16)?;}
+ fs::create_dir_all(&a[10])?;
+ if a.len()==12{resume=Some(bsp::checkpoint::decode(&read(&a[11],64*1024*1024)?,identity)?);}
+ }
+ let m=compile::compile_mixed_observed(&read(&a[1],64*1024*1024)?,&read(&a[2],1_000_064)?,&read(&a[3],10_000)?,&read(&a[4],10_000)?,10_000_000,50_000_000,a.len()>=8,resume,|step,remaining,groups|{
+ if a.len()<11||step%10!=0{return Ok(());}
+ let c=bsp::checkpoint::Checkpoint{identity,step:step as u32,remaining:remaining as u32,groups:groups.to_vec()};
+ let bytes=bsp::checkpoint::encode(&c)?;
+ let dir=Path::new(&a[10]);let final_path=dir.join(format!("step-{step:05}.bsc1"));
+ if final_path.exists(){return Err("checkpoint already exists");}
+ let tmp=dir.join(format!("step-{step:05}.tmp"));
+ let mut f=fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|_|"checkpoint create failed")?;
+ f.write_all(&bytes).and_then(|_|f.sync_all()).map_err(|_|"checkpoint write failed")?;drop(f);
+ fs::rename(&tmp,&final_path).map_err(|_|"checkpoint rename failed")?;
+ eprintln!("CSG checkpoint saved: {}",final_path.display());Ok(())
+ })?;
  let solids=mesh_wire::encode(&m.solids)?;let surfaces=mesh_wire::encode(&m.surfaces)?;
  fs::create_dir(out)?;
  for (name,bytes) in [("solids.bsm1",solids),("surfaces.bsm1",surfaces)]{fs::OpenOptions::new().write(true).create_new(true).open(out.join(name))?.write_all(&bytes)?;}

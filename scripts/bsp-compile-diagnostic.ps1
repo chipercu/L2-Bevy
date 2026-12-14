@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output,[int[]]$SurfaceRef=@())
+param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output,[int[]]$SurfaceRef=@(),[string]$Resume='')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $Bundle = (Resolve-Path -LiteralPath $Bundle).Path
@@ -16,7 +16,18 @@ if ($LASTEXITCODE -ne 0) { throw 'Role candidate failed' }
 & node (Join-Path $legacy 'bsp-roles.mjs') $report $geometry $review $roles
 if ($LASTEXITCODE -ne 0) { throw 'Role encoding failed' }
 $exe = Join-Path $Output 'bsp-compile-mixed.exe'
-& rustc --edition=2024 (Join-Path $root 'tools/bsp-compile-mixed.rs') -o $exe
+& rustc -O --edition=2024 (Join-Path $root 'tools/bsp-compile-mixed.rs') -o $exe
 if ($LASTEXITCODE -ne 0) { throw 'Compiler build failed' }
-& $exe $geometry (Join-Path $Bundle 'reviewed.bse1') (Join-Path $Bundle 'operations.bin') $roles (Join-Path $Output 'meshes') --experimental --repair-source
+$inputs = @($geometry,(Join-Path $Bundle 'reviewed.bse1'),(Join-Path $Bundle 'operations.bin'),$roles)
+$sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'src/bsp') -Recurse -File -Filter '*.rs' | Sort-Object FullName)
+$hashes = @($inputs | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash })
+$hashes += @($sourceFiles | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash })
+$hashes += (Get-FileHash -LiteralPath (Join-Path $root 'tools/bsp-compile-mixed.rs') -Algorithm SHA256).Hash
+$hashes += (& rustc --version)
+$hashes += 'BSC1:optimized:10000000:50000000:repair-source'
+$sha = [Security.Cryptography.SHA256]::Create()
+try { $identity = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($hashes -join "`n")))).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
+$checkpointArgs = @('--checkpoint',$identity,(Join-Path $Output 'checkpoints'))
+if ($Resume) { $checkpointArgs += (Resolve-Path -LiteralPath $Resume).Path }
+& $exe $geometry (Join-Path $Bundle 'reviewed.bse1') (Join-Path $Bundle 'operations.bin') $roles (Join-Path $Output 'meshes') --experimental --repair-source @checkpointArgs
 if ($LASTEXITCODE -ne 0) { throw 'Experimental CSG failed; retain console output' }
