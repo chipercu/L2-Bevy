@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
+import {validateBspContents} from './bsp-validation.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 
@@ -78,6 +79,11 @@ export async function runBsp(a,progress=()=>{}){
         const stat=await fs.stat(path.join(bundle,name));
         if(!stat.isFile()||!stat.size)throw Error('Invalid bundle member: '+name);
     }
+    const [editable,geometry,reviewed,operations]=await Promise.all(['editable.json','geometry.bsp1','reviewed.bse1','operations.bin'].map(name=>fs.readFile(path.join(bundle,name))));
+    let manifest=null;
+    try{manifest=JSON.parse(await fs.readFile(path.join(bundle,'manifest.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
+    const checked=validateBspContents({editable,geometry,reviewed,operations,manifest});
+    progress({phase:'bsp-validated',tail:'Validated '+checked.brushes+' brushes / '+checked.geometrySha256});
     const parent=await fs.realpath(path.dirname(output));
     const target=path.join(parent,path.basename(output));
     try{await fs.lstat(target);throw Error('Output already exists');}catch(e){if(e.code!=='ENOENT')throw e;}
