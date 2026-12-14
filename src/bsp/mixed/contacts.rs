@@ -1,0 +1,86 @@
+//! Diagnostic topology: pair directed half-edges without moving geometry.
+use super::{Polygon,VertexKey,vertex_key};
+use std::collections::{BTreeMap,BTreeSet};
+type Edge=(VertexKey,VertexKey);
+type Half=(usize,usize);
+pub(super) fn audit(ps:&[Polygon],epsilon:f64,budget:usize)->Result<usize,&'static str>{
+ let mut edges=BTreeMap::<Edge,Vec<Half>>::new();
+ let mut count=0usize;
+ for (i,p) in ps.iter().enumerate(){
+  count=count.checked_add(p.vertices.len()).ok_or("contact budget")?;
+  if count>budget/16{return Err("contact budget");}
+  if !p.validate_boundary(epsilon,true){return Err("invalid contact polygon");}
+  for j in 0..p.vertices.len(){
+   let a=vertex_key(p.vertices[j]);let b=vertex_key(p.vertices[(j+1)%p.vertices.len()]);
+   if a==b{return Err("collapsed contact edge");}
+   edges.entry((a,b)).or_default().push((i,j));
+  }
+ }
+ let mut twins=BTreeMap::<Half,Half>::new();
+ let mut contacts=0;
+ for (&(a,b),f) in &edges{
+  let r=edges.get(&(b,a)).ok_or("open contact edge")?;
+  if f.len()!=r.len(){return Err("unbalanced contact edge");}
+  if a>b{continue;}
+  if f.len()>2{return Err("unsupported contact multiplicity");}
+  if f.len()==2{contacts+=1;}
+  let mut used=BTreeSet::new();
+  for &h in f{
+   let candidates:Vec<_>=r.iter().copied().filter(|&k|h.0!=k.0&&(f.len()==1||ps[h.0].surface.brush_ref==ps[k.0].surface.brush_ref)).collect();
+   if candidates.len()!=1{return Err("ambiguous contact pairing");}
+   let k=candidates[0];
+   if !used.insert(k){return Err("duplicate contact pairing");}
+   twins.insert(h,k);twins.insert(k,h);
+   if f.len()==2{eprintln!("V32 contact {:?} -> {:?}: source faces ({}, {}) / ({}, {})",a.map(f64::from_bits),b.map(f64::from_bits),ps[h.0].surface.brush_ref,ps[h.0].surface.polygon_index,ps[k.0].surface.brush_ref,ps[k.0].surface.polygon_index);}
+  }
+ }
+ // The successor around a corner crosses its outgoing edge, then advances
+ // to the corresponding corner of the opposite face. Every orbit is a sheet vertex.
+ let mut visited=BTreeSet::new();
+ let mut fans=BTreeMap::<VertexKey,usize>::new();
+ for &root in twins.keys(){
+  if visited.contains(&root){continue;}
+  let key=vertex_key(ps[root.0].vertices[root.1]);
+  let mut h=root;let mut size=0;
+  loop{
+   if !visited.insert(h){if h!=root{return Err("invalid corner orbit");}break;}
+   if vertex_key(ps[h.0].vertices[h.1])!=key{return Err("corner coordinate mismatch");}
+   size+=1;
+   let k=*twins.get(&h).ok_or("missing twin")?;
+   h=(k.0,(k.1+1)%ps[k.0].vertices.len());
+  }
+  if size<3{return Err("degenerate corner orbit");}
+  *fans.entry(key).or_default()+=1;
+ }
+ let split=fans.values().filter(|&&n|n>1).count();
+ let volume=super::super::repair::signed_volume(ps)?;
+ if !volume.is_finite()||volume<=0.{return Err("invalid contact volume");}
+ // Exercise the existing triangulation and attribute conversion without exporting.
+ for p in ps{super::super::mesh::boundary_mesh(p,epsilon).ok_or("contact mesh conversion")?;}
+ eprintln!("V35 contact audit: paired half edges {}, contact edges {contacts}, split coordinate fans {split}, signed volume {volume}",twins.len());
+ Ok(contacts)
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ use super::super::super::polygon::Surface;
+ fn tetra(v:[[f64;3];4],brush:i32)->Vec<Polygon>{
+  [[0,2,1],[0,1,3],[0,3,2],[1,2,3]].into_iter().enumerate().map(|(i,f)|{
+   let vertices=f.map(|j|v[j]).to_vec();
+   let a:[f64;3]=std::array::from_fn(|k|vertices[1][k]-vertices[0][k]);
+   let b:[f64;3]=std::array::from_fn(|k|vertices[2][k]-vertices[0][k]);
+   let n=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+   let l=n[0].hypot(n[1]).hypot(n[2]);
+   Polygon{vertices,surface:Surface{brush_ref:brush,polygon_index:i as u32,material_ref:-1,flags:0,base:[0.;3],normal:n.map(|x|x/l),texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}
+  }).collect()
+ }
+ #[test]fn edge_contact_and_open_boundary(){
+  let mut p=tetra([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]],1);
+  p.extend(tetra([[0.,0.,0.],[1.,0.,0.],[0.,-1.,0.],[0.,0.,-1.]],2));
+  let original=p.clone();
+  assert_eq!(audit(&p,1e-8,10000),Ok(1));
+  assert_eq!(p,original);
+  assert!(audit(&p,1e-8,0).is_err());
+  p.pop();assert!(audit(&p,1e-8,10000).is_err());
+ }
+}
