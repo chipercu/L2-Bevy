@@ -102,10 +102,12 @@ export async function runBsp(a,progress=()=>{}){
     });
     const packageDir=path.join(target,'visual-preview','diagnostic-chunks');
     if(result.code===null)throw Error('BSP compiler terminated');
-    await fs.access(path.join(packageDir,'DIAGNOSTIC_ONLY.txt'));
-    await fs.access(path.join(packageDir,'index.bsi1'));
+    for(const name of ['DIAGNOSTIC_ONLY.txt','index.bsi1']){
+        const stat=await fs.stat(path.join(packageDir,name));
+        if(!stat.isFile()||!stat.size)throw Error('Missing or empty diagnostic output: '+name);
+    }
     if(result.code!==0&&!result.tail.includes('contact collision precision loss'))throw Error('BSP compiler failed: '+result.tail);
-    return {packageDir,bundle,source:a.auto?a.source:null,compileExit:result.code,diagnosticOnly:true,tail:result.tail};
+    return {packageDir,bundle,source:a.auto?a.source:null,compileExit:result.code,strictCompilePass:result.code===0,diagnosticOnly:true,tail:result.tail};
 }
 
 export async function installBsp(packageDir){
