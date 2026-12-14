@@ -146,3 +146,7 @@ impl Walker{
  for _ in 0..180{w.step(&world,[2.,1.],1./60.).unwrap();}
  assert!(w.center[0]<=1.701);assert!(w.center[1]>=0.849);assert!(w.center[2]>1.);assert!(w.grounded);
 }
+
+impl CollisionWorld {
+    pub fn is_resident(&self,id:Cell)->bool { self.resident.contains_key(&id) }
+}
