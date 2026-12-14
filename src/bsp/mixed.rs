@@ -76,7 +76,23 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  for (brush,transform,operation) in &prepared{solids.push(ResolvedBrush{brush,transform,operation:*operation});}
  let solid=super::brush::rebuild_resume(&solids,epsilon,remaining,resume,observe)?;
  let solid=if solid.is_empty(){solid}else{
- let repaired=super::repair::subdivide_edges(&solid,repair_budget-repair_budget/2)?;
+ let mut repaired=super::repair::subdivide_edges(&solid,repair_budget-repair_budget/2)?;
+ if experimental&&!super::csg::validate_closed_edges(&repaired,epsilon){
+ // Independent trials; reserve the other half of the final repair allowance.
+ let allowance=(repair_budget/2)/4;
+ for tolerance in [1e-10,1e-9,1e-8,1e-7]{
+ let candidate=super::repair::weld_spatial(&solid,tolerance,epsilon,allowance/4)
+ .and_then(|welded|super::repair::subdivide_edges(&welded,allowance-allowance/4));
+ match candidate{
+ Ok(candidate)=>{
+ let closed=super::csg::validate_closed_edges(&candidate,epsilon);
+ eprintln!("spatial boundary trial tolerance {tolerance:e}: polygons {}, closed {closed}",candidate.len());
+ if closed{repaired=candidate;break;}
+ }
+ Err(reason)=>eprintln!("spatial boundary trial tolerance {tolerance:e}: rejected {reason}"),
+ }
+ }
+ }
  if !super::csg::validate_closed_edges(&repaired,epsilon){
  if experimental{
  use std::collections::BTreeMap;
