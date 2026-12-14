@@ -356,3 +356,35 @@ fn explicit_open_surface_collision() {
     }
     assert!(CollisionMesh::from_open_triangles(vec![Triangle { vertices: [[0.;3];3], material: 7 }], 1).is_err());
 }
+
+impl CollisionMesh {
+    /// Diagnostic CSV selection by exact original flags. Empty selection blocks nothing.
+    pub fn from_surface_csv(csv: &str, include: impl Fn(u32) -> bool, limit: usize) -> Result<Self, &'static str> {
+        let mut lines = csv.lines();
+        if lines.next() != Some("brush_ref,polygon_index,material_ref,flags_hex,ax,ay,az,bx,by,bz,cx,cy,cz") {
+            return Err("invalid surface header");
+        }
+        let mut triangles = Vec::new();
+        for (row, line) in lines.enumerate() {
+            if row >= limit.min(1_000_000) { return Err("surface row limit"); }
+            let fields: Vec<_> = line.split(',').collect();
+            if fields.len() != 13 { return Err("invalid surface row"); }
+            let flags = u32::from_str_radix(fields[3], 16).map_err(|_| "invalid surface flags")?;
+            let material = fields[2].parse::<i32>().map_err(|_| "invalid surface material")?;
+            let mut vertices = [[0.;3];3];
+            for i in 0..9 {
+                vertices[i/3][i%3] = fields[4+i].parse::<f64>().map_err(|_| "invalid surface coordinate")?;
+            }
+            if include(flags) { triangles.push(Triangle { vertices, material }); }
+        }
+        Self::from_open_triangles(triangles, limit)
+    }
+}
+#[cfg(test)]
+#[test]
+fn surface_csv_explicit_selection() {
+    let csv = "brush_ref,polygon_index,material_ref,flags_hex,ax,ay,az,bx,by,bz,cx,cy,cz\n1,0,7,08000109,0,0,0,0,1,0,0,0,1\n";
+    assert_eq!(CollisionMesh::from_surface_csv(csv, |_| false, 1).unwrap().len(), 0);
+    assert_eq!(CollisionMesh::from_surface_csv(csv, |f| f == 0x08000109, 1).unwrap().len(), 1);
+    assert!(CollisionMesh::from_surface_csv(csv, |_| true, 0).is_err());
+}
