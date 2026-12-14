@@ -264,6 +264,25 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   cursor+=face.len();
  }
  if cursor!=triangles.len(){return Err("high-low triangle count");}
+ // V87: emulate camera-relative f32 arithmetic, not a GPU execution.
+ let mut camera_bad=0usize;
+ let mut camera_error=0.0_f64;
+ for &origin in &[[0.;3],[32.,32.,32.],[-64.,16.,64.]]{
+  for &tri in &triangles{
+   let exact=tri.map(|id|std::array::from_fn::<_,3,_>(|k|vertices[id][k]-origin[k]));
+   let q=tri.map(|id|std::array::from_fn::<_,3,_>(|k|{
+    let (hi,lo)=split[id];
+    let oh=origin[k] as f32;
+    let ol=(origin[k]-oh as f64) as f32;
+    ((hi[k]-oh)+(lo[k]-ol)) as f64
+   }));
+   for (a,b) in exact.iter().zip(&q){camera_error=camera_error.max((a[0]-b[0]).hypot(a[1]-b[1]).hypot(a[2]-b[2]));}
+   let a=local_normal64(exact);let b=local_normal64(q);
+   let dot=a.iter().zip(b).map(|(x,y)|x*y).sum::<f64>();
+   if !dot.is_finite()||dot<=0.{camera_bad+=1;}
+  }
+ }
+ eprintln!("V87 camera-relative f32 emulation: defects {camera_bad}, max error {camera_error:e}; three synthetic origins, GPU unverified");
  eprintln!("V79 high-low attribute batches: {}, triangles {}, V80 CPU decoded error {gpu_error:e}, collapsed or flipped {gpu_bad}; shader unverified",gpu.len(),gpu.values().map(|g|g.4.len()/3).sum::<usize>());
  // V49/V50: deterministic diagnostic binary round trip, independent of renderer.
  let bytes=encode_indexed(&vertices,&triangles)?;
