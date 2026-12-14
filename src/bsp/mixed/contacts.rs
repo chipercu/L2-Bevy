@@ -305,6 +305,32 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  }
  let bad_edges=contour_edges.iter().filter(|&(&(a,b),&n)|n!=1||contour_edges.get(&(b,a))!=Some(&1)).count();
  eprintln!("V54 derived contour collapse: merged {merged}, invalid faces {invalid}, bad directed edges {bad_edges}");
+ if invalid==0&&bad_edges==0{
+  let mut derived=Vec::with_capacity(ps.len());
+  let mut rejected=0usize;
+  for (f,p) in contours.iter().zip(ps){
+   let mut q=p.clone();
+   q.vertices=f.iter().map(|&i|t.positions[i].map(|x|x as f32 as f64)).collect();
+   if !q.validate_boundary(epsilon,true){rejected+=1;}
+   derived.push(q);
+  }
+  eprintln!("V56 derived polygon validation: rejected {rejected}");
+  if rejected==0{
+   let mut count=0usize;let mut bad=0usize;let mut failed=0usize;
+   for (q,p) in derived.iter().zip(ps){
+    if let Some(m)=super::super::mesh::boundary_mesh(q,epsilon){
+     let reference=local_normal64([p.vertices[0],p.vertices[1],p.vertices.iter().copied().fold([0.;3],|a,b|std::array::from_fn(|k|a[k]+b[k]/p.vertices.len() as f64))]);
+     for tri in m.triangles{
+      let n=local_normal64(tri.map(|i|m.positions[i as usize].map(|x|x as f32 as f64)));
+      let dot=n.iter().zip(reference).map(|(a,b)|a*b).sum::<f64>();
+      if !dot.is_finite()||dot<=0.{bad+=1;}
+      count+=1;
+     }
+    }else{failed+=1;}
+   }
+   eprintln!("V57 derived triangulation: triangles {count}, invalid orientation or area {bad}, failed faces {failed}");
+  }
+ }
  // Do not discard invalid faces or publish this candidate.
  // Check the precision used by the renderer and typical collision backends.
  let mut collapsed=0usize;
