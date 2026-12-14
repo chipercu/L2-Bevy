@@ -329,11 +329,15 @@ pub(super) fn compile_in_frame(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilo
   let length=n[0].hypot(n[1]).hypot(n[2]);
   if !length.is_finite()||length==0.{ambiguous+=1;continue;}
   let mut result=None;
-  for distance in [epsilon*4.,epsilon*16.,epsilon*64.]{
+  for distance in [epsilon*0.25,epsilon*0.5,epsilon,epsilon*2.,epsilon*4.,epsilon*16.,epsilon*64.]{
    let front=std::array::from_fn(|k|center[k]+n[k]/length*distance);
    let back=std::array::from_fn(|k|center[k]-n[k]/length*distance);
-   let pair=(occupancy.query(front,epsilon,&mut query_budget)?,occupancy.query(back,epsilon,&mut query_budget)?);
-   if let (Some(f),Some(b))=pair{result=Some((f,b));break;}
+   let tolerance=epsilon.min(distance*0.125);
+   let pair=(occupancy.query(front,tolerance,&mut query_budget)?,occupancy.query(back,tolerance,&mut query_budget)?);
+   if let (Some(f),Some(b))=pair{
+    if result.is_none(){result=Some((f,b));}
+    if result!=Some((f,b)){eprintln!("Occupancy scale disagreement: brush {}, face {}, distance {distance:e}, nearest {result:?}, current {:?}",p.surface.brush_ref,p.surface.polygon_index,(f,b));break;}
+   }
   }
   match result{Some((false,true))=>verified+=1,Some(pair)=>{mismatched+=1;eprintln!("Source occupancy mismatch: brush {}, face {}, center {center:?}, sides {pair:?}",p.surface.brush_ref,p.surface.polygon_index);},None=>ambiguous+=1}
  }
