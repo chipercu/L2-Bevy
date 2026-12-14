@@ -408,6 +408,8 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   let mut anchor_recovered=0usize;
   let mut dp_recovered=0usize;
   let mut projected_conflicts=0usize;
+  let mut max_plane_offset=0.0_f64;
+  let mut max_area_delta=0.0_f64;
   let mut boundary_only_bad=0usize;
   let mut trial_count=0usize;
   let mut trial_buffers=BTreeMap::<i32,super::super::mesh::RenderBuffers>::new();
@@ -491,6 +493,20 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    }else{(0..points.len()).map(|j|[0,1+j,1+(j+1)%points.len()]).collect()};
    let local_points:Vec<_>=std::iter::once(chosen).chain(points.iter().copied()).collect();
    if !projected_mesh_clear(&local_points,&local_tris,reference){projected_conflicts+=1;}
+   let norm=reference[0].hypot(reference[1]).hypot(reference[2]);
+   if norm>0.&&norm.is_finite(){
+    let mut area=0.;
+    for tri in &local_tris{
+     let pts=tri.map(|i|local_points[i]);
+     let n=local_normal64(pts);
+     area+=n.iter().zip(reference).map(|(a,b)|a*b).sum::<f64>()/norm;
+     for v in pts{
+      let d=(0..3).map(|k|(v[k]-p.vertices[0][k])*reference[k]/norm).sum::<f64>().abs();
+      max_plane_offset=max_plane_offset.max(d);
+     }
+    }
+    max_area_delta=max_area_delta.max((area-norm).abs()*0.5);
+   }
    let g=trial_buffers.entry(p.surface.material_ref).or_default();
    let base=u32::try_from(g.positions.len()).map_err(|_|"derived index overflow")?;
    let count=u32::try_from(points.len()+1).map_err(|_|"derived index overflow")?;
@@ -545,6 +561,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   eprintln!("V81 comparison: native f32 defects {render_degenerate}, derived f32 defects {trial_bad}, high-low CPU defects {gpu_bad}; high-low triangles {}, derived triangles {trial_count}; no GPU acceptance",triangles.len());
   eprintln!("V72 derived vertex links: invalid {bad_links}, duplicate arcs {link_duplicates}");
   eprintln!("V71 adaptive fan centers: {adaptive}; V73 retained corner displacement {max_displacement:e}");
+  eprintln!("V86 derived surface audit: maximum source plane offset {max_plane_offset:e}, maximum projected area delta {max_area_delta:e}; not a Hausdorff bound");
   eprintln!("V84 projected edge conflicts: faces {projected_conflicts}");
   eprintln!("V83 interval triangulation recovered faces {dp_recovered}; diagnostic only");
   eprintln!("V77 boundary anchor recovered faces {anchor_recovered}");
