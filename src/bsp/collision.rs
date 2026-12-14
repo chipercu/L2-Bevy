@@ -547,3 +547,38 @@ fn collision_partition_crossing_triangle(){
     assert_eq!(chunk.triangle(0).unwrap().vertices,t.vertices);
     assert_eq!(chunk.bounds().unwrap()[0][0],-10.);
 }
+
+impl CollisionMesh {
+    /// Union of render and collision ownership cells; bounds conservatively enclose both.
+    pub fn combined_chunk_index(
+        render:&std::collections::BTreeMap<super::spatial::Cell,super::spatial::Chunk>,
+        collision:&std::collections::BTreeMap<super::spatial::Cell,Self>,
+    )->Result<super::chunk_index::Index,&'static str>{
+        let mut index=super::chunk_index::Index::new();
+        for (&id,chunk) in render {index.insert(id,chunk.bounds);}
+        for (&id,mesh) in collision {
+            let b=mesh.bounds().ok_or("empty collision chunk")?;
+            let mut bounds=[[0f32;3];2];
+            for k in 0..3 {
+                let lo=b[0][k] as f32;let hi=b[1][k] as f32;
+                bounds[0][k]=if f64::from(lo)>b[0][k]{lo.next_down()}else{lo};
+                bounds[1][k]=if f64::from(hi)<b[1][k]{hi.next_up()}else{hi};
+            }
+            if !bounds.iter().flatten().all(|v|v.is_finite()){return Err("collision bounds overflow");}
+            index.entry(id).and_modify(|old|{
+                for k in 0..3{old[0][k]=old[0][k].min(bounds[0][k]);old[1][k]=old[1][k].max(bounds[1][k]);}
+            }).or_insert(bounds);
+        }
+        if index.len()>10000{return Err("chunk index limit");}
+        Ok(index)
+    }
+}
+#[cfg(test)]
+#[test]
+fn combined_index_keeps_collision_only_cells(){
+    let mesh=CollisionMesh::from_open_triangles(vec![Triangle{vertices:[[100.+1e-10,0.,0.],[101.,0.,0.],[100.,1.,0.]],material:1}],1).unwrap();
+    let chunks=mesh.partition_collision(10.,1).unwrap();
+    let index=CollisionMesh::combined_chunk_index(&Default::default(),&chunks).unwrap();
+    assert_eq!(index.len(),1);
+    assert!(f64::from(index.values().next().unwrap()[0][0])<=100.);
+}
