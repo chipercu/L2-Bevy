@@ -135,3 +135,71 @@ impl CollisionMesh{
  assert!(c.capsule_candidates([0.;3],1.,1.,0).is_err());
  let (h,n)=c.ground([0.5,2.,0.5],3.,10).unwrap().unwrap();assert_eq!(h.distance,2.);assert_eq!(n,[0.,1.,0.]);
 }
+
+/// Closest points on two closed segments, including degenerate segments.
+fn segment_pair(p:[f64;3],q:[f64;3],a:[f64;3],b:[f64;3])->([f64;3],[f64;3]){
+ let u=sub(q,p);let v=sub(b,a);let w=sub(p,a);
+ let aa=dot(u,u);let bb=dot(u,v);let cc=dot(v,v);let dd=dot(u,w);let ee=dot(v,w);
+ let det=aa*cc-bb*bb;
+ let mut s=if det>1e-14*aa*cc{((bb*ee-cc*dd)/det).clamp(0.,1.)}else{0.};
+ let t=if cc>0.{((bb*s+ee)/cc).clamp(0.,1.)}else{0.};
+ if aa>0.{s=((bb*t-dd)/aa).clamp(0.,1.);}
+ (std::array::from_fn(|i|p[i]+s*u[i]),std::array::from_fn(|i|a[i]+t*v[i]))
+}
+fn closest_triangle(p:[f64;3],v:[[f64;3];3])->[f64;3]{
+ let [a,b,c]=v;let e=sub(b,a);let f=sub(c,a);let n=cross(e,f);let nn=dot(n,n);
+ let d=dot(sub(p,a),n)/nn;
+ let projected=std::array::from_fn(|i|p[i]-d*n[i]);
+ if inside(projected,v,n){return projected;}
+ let mut best=a;let mut dist=f64::INFINITY;
+ for (a,b) in [(a,b),(b,c),(c,a)]{let (_,q)=segment_pair(p,p,a,b);let delta=sub(p,q);let ds=dot(delta,delta);if ds<dist{dist=ds;best=q;}}
+ best
+}
+fn inside(p:[f64;3],v:[[f64;3];3],n:[f64;3])->bool{
+ (0..3).all(|i|dot(cross(sub(v[(i+1)%3],v[i]),sub(p,v[i])),n)>=0.)
+}
+fn segment_triangle(p:[f64;3],q:[f64;3],v:[[f64;3];3])->([f64;3],[f64;3]){
+ let n=cross(sub(v[1],v[0]),sub(v[2],v[0]));let d=sub(q,p);let den=dot(n,d);
+ if den!=0.{let t=dot(n,sub(v[0],p))/den;if (0. ..=1.).contains(&t){let x=std::array::from_fn(|i|p[i]+t*d[i]);if inside(x,v,n){return (x,x);}}}
+ let mut best=(p,closest_triangle(p,v));let mut dist=dot(sub(best.0,best.1),sub(best.0,best.1));
+ for pair in std::iter::once((q,closest_triangle(q,v))).chain((0..3).map(|i|segment_pair(p,q,v[i],v[(i+1)%3]))){
+ let delta=sub(pair.0,pair.1);let ds=dot(delta,delta);if ds<dist{best=pair;dist=ds;}
+ }best
+}
+#[derive(Clone,Copy,Debug)]
+pub struct Contact{pub triangle:usize,pub material:i32,pub point:[f64;3],pub normal:[f64;3],pub penetration:f64}
+impl CollisionMesh{
+ /// Static vertical capsule overlap; not a continuous sweep.
+ pub fn capsule_contacts(&self,center:[f64;3],half:f64,radius:f64,budget:usize)->Result<Vec<Contact>,&'static str>{
+ let candidates=self.capsule_candidates(center,half,radius,budget)?;
+ let mut p=center;let mut q=center;p[1]-=half;q[1]+=half;
+ let mut out=Vec::new();
+ for id in candidates{
+ let t=self.triangles[id];let (a,b)=segment_triangle(p,q,t.vertices);let delta=sub(a,b);let distance=delta[0].hypot(delta[1]).hypot(delta[2]);
+ if distance>radius{continue;}
+ let normal=if distance>0.{delta.map(|v|v/distance)}else{
+ let n=cross(sub(t.vertices[1],t.vertices[0]),sub(t.vertices[2],t.vertices[0]));let len=n[0].hypot(n[1]).hypot(n[2]);let sign=if dot(sub(center,b),n)<0.{-1.}else{1.};n.map(|v|sign*v/len)
+ };
+ out.push(Contact{triangle:id,material:t.material,point:b,normal,penetration:radius-distance});
+ }
+ Ok(out)
+ }
+}
+/// Remove motion directed into a contact plane. Caller must perform a sweep before moving.
+pub fn slide_delta(delta:[f64;3],normal:[f64;3])->Result<[f64;3],&'static str>{
+ let len=normal[0].hypot(normal[1]).hypot(normal[2]);
+ if !delta.iter().all(|v|v.is_finite())||!len.is_finite()||len==0.{return Err("invalid contact");}
+ let n=normal.map(|v|v/len);let into=dot(delta,n).min(0.);
+ let result=std::array::from_fn(|i|delta[i]-into*n[i]);if !result.iter().all(|v|v.is_finite()){return Err("motion overflow");}Ok(result)
+}
+#[cfg(test)]
+#[test]fn narrow_phase_and_slide(){
+ use super::{edit::RebuiltMeshes,mesh::RenderBuffers};
+ let mut m=RebuiltMeshes::new();m.insert(1,RenderBuffers{positions:vec![[0.,0.,0.],[0.,0.,2.],[2.,0.,0.]],indices:vec![0,1,2],..Default::default()});
+ let c=CollisionMesh::from_meshes(&m,|_|true,1).unwrap();
+ let contacts=c.capsule_contacts([0.5,0.75,0.5],0.5,0.5,10).unwrap();
+ assert_eq!(contacts.len(),1);assert!((contacts[0].penetration-0.25).abs()<1e-10);
+ assert_eq!(contacts[0].normal,[0.,1.,0.]);
+ assert!(c.capsule_contacts([1.9,0.2,1.9],0.,0.3,10).unwrap().is_empty());
+ assert_eq!(slide_delta([2.,-3.,1.],[0.,1.,0.]).unwrap(),[2.,0.,1.]);
+}

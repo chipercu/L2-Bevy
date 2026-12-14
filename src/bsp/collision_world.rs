@@ -32,3 +32,18 @@ impl CollisionWorld{
  assert!(matches!(world.ground([1.,3.,1.],4.,10).unwrap(),Query::Known(None)));
  world.remove(id);assert!(matches!(world.ground([1.,3.,1.],4.,10).unwrap(),Query::Unknown(_)));
 }
+
+pub enum CapsuleQuery{Unknown(Vec<Cell>),Known(Vec<(Cell,super::collision::Contact)>)}
+impl CollisionWorld{
+ pub fn capsule(&self,center:[f64;3],half:f64,radius:f64,budget_per_chunk:usize)->Result<CapsuleQuery,&'static str>{
+ if !center.iter().all(|v|v.is_finite())||!half.is_finite()||half<0.||!radius.is_finite()||radius<=0.{return Err("invalid capsule");}
+ let e=[radius,half+radius,radius];
+ if !(0..3).all(|i|(center[i]+e[i]).is_finite()&&(center[i]-e[i]).is_finite()){return Err("capsule overflow");}
+ let relevant:Vec<_>=self.index.iter().filter(|(_,b)|(0..3).all(|i|center[i]+e[i]>=f64::from(b[0][i])&&center[i]-e[i]<=f64::from(b[1][i]))).map(|(&id,_)|id).collect();
+ let missing:Vec<_>=relevant.iter().filter(|id|!self.resident.contains_key(id)).copied().collect();
+ if !missing.is_empty(){return Ok(CapsuleQuery::Unknown(missing));}
+ let mut contacts=Vec::new();
+ for id in relevant{contacts.extend(self.resident[&id].capsule_contacts(center,half,radius,budget_per_chunk)?.into_iter().map(|c|(id,c)));}
+ Ok(CapsuleQuery::Known(contacts))
+ }
+}
