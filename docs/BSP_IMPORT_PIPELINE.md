@@ -88,3 +88,5 @@ Owner failure inspection v2: 239/240 solid candidates pass at per-brush budget 1
 Owner build-v4 prepared all 292 brushes (239 solids, 53 surfaces) then failed CSG invalid input polygon. Boolean output now triangulates valid convex boundaries containing collinear vertices, preserving segments and provenance; other invalid outputs fail with source identity. Rebuild logs operation, accumulator size and budget. Cause of original failure not yet confirmed. No full map success claimed.
 
 Owner build-v5 failed at union brush 335/order 32, source brush 228 polygon 4, short edge. Derived CSG output now collapses adjacent edges no longer than existing epsilon only when at least three vertices remain and the resulting boundary validates. No whole-face deletion or tolerance increase. Final exact closure still required. Test pending.
+
+Build-v6 short-edge cleanup rejected the same face. Canonical edge interpolation now uses consistent endpoint order and removes exact adjacent duplicates at split time; rejected cleanup reports original and remaining coordinates and normal. No degenerate face silently discarded. Real-map result pending.

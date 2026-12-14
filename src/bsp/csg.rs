@@ -50,6 +50,7 @@ pub fn boolean_with_budget(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f6
  for mut p in out{
  if p.boundary_error(epsilon,true)==Some("short edge"){
  let original=p.vertices.len();
+ let original_vertices=p.vertices.clone();
  let mut i=0;
  while i<p.vertices.len()&&p.vertices.len()>3{
  let j=(i+1)%p.vertices.len();
@@ -61,7 +62,7 @@ pub fn boolean_with_budget(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f6
  if p.validate_boundary(epsilon,true){
  eprintln!("CSG short-edge cleanup brush {} polygon {}: {} -> {} vertices",p.surface.brush_ref,p.surface.polygon_index,original,p.vertices.len());
  }else{
- eprintln!("CSG short-edge cleanup rejected brush {} polygon {}",p.surface.brush_ref,p.surface.polygon_index);
+ eprintln!("CSG short-edge cleanup rejected brush {} polygon {}: {:?}; original {:?}; remaining {:?}; normal {:?}",p.surface.brush_ref,p.surface.polygon_index,p.boundary_error(epsilon,true),original_vertices,p.vertices,p.surface.normal);
  return Err("unrepairable short edge");
  }
  }

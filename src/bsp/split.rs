@@ -32,10 +32,18 @@ pub fn split_convex(vertices: &[[f64;3]], plane: &Plane, epsilon: f64) -> Option
             let denom=da-db;
             if !denom.is_finite() {return None;}
             let t=da/denom;
-            let v=std::array::from_fn(|k| a[k]*(1.0-t)+b[k]*t);
+            // Canonical edge direction makes shared-edge intersections bit-identical.
+            let (a,b,t)=if a.map(f64::to_bits)<=b.map(f64::to_bits){(a,b,t)}else{(b,a,db/(db-da))};
+            let v=std::array::from_fn(|k| a[k]+(b[k]-a[k])*t);
             if !v.iter().all(|x|x.is_finite()) {return None;}
             front.push(v);back.push(v);
         }
+    }
+    // Remove only exactly repeated adjacent points, including the closing edge.
+    for ring in [&mut front,&mut back] {
+        ring.dedup();
+        if ring.len()>1 && ring.first()==ring.last(){ring.pop();}
+        if ring.len()<3{return None;}
     }
     Some(Split::Spanning{front,back})
 }
