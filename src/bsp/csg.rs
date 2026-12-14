@@ -48,6 +48,10 @@ pub fn boolean_with_budget(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f6
  // by triangulating the convex boundary, rather than dropping vertices.
  let mut strict=Vec::new();
  for mut p in out{
+ if negligible_triangle(&p,epsilon){
+ eprintln!("CSG discarded numerical sliver brush {} polygon {}",p.surface.brush_ref,p.surface.polygon_index);
+ continue;
+ }
  if p.boundary_error(epsilon,true)==Some("short edge"){
  let original=p.vertices.len();
  let original_vertices=p.vertices.clone();
@@ -177,4 +181,28 @@ pub fn validate_closed_edges(polygons:&[Polygon],epsilon:f64)->bool {
   }
  }
  edges.values().all(|&(a,b)|a==1 && b==1)
+}
+
+fn negligible_triangle(p:&Polygon,epsilon:f64)->bool{
+ if p.vertices.len()!=3||!epsilon.is_finite()||epsilon<=0.||!p.vertices.iter().flatten().all(|x|x.is_finite()){return false;}
+ let [a,b,c]=[p.vertices[0],p.vertices[1],p.vertices[2]];
+ let u:[f64;3]=std::array::from_fn(|k|b[k]-a[k]);
+ let v:[f64;3]=std::array::from_fn(|k|c[k]-a[k]);
+ let len=|x:[f64;3]|x[0].hypot(x[1]).hypot(x[2]);
+ let w=std::array::from_fn(|k|c[k]-b[k]);
+ let lengths=[len(u),len(v),len(w)];
+ let longest=lengths.into_iter().fold(0.,f64::max);
+ let shortest=lengths.into_iter().fold(f64::INFINITY,f64::min);
+ let cross=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+ shortest<=epsilon&&(longest==0.||len(cross)/longest<=epsilon)
+}
+#[cfg(test)]
+#[test]
+fn real_map_sliver_regression(){
+ use super::polygon::Surface;
+ let mut p=Polygon{vertices:vec![[-118.20880004882812,-36.535,13.255937500000128],[-118.21220284693274,-36.535,13.245937499999982],[-118.21220284963671,-36.535,13.245937499999982]],surface:Surface{brush_ref:228,polygon_index:4,material_ref:0,flags:0,base:[0.;3],normal:[0.,1.,0.],texture_u:[1.,0.,0.],texture_v:[0.,0.,1.]}};
+ assert!(negligible_triangle(&p,1e-8));
+ assert!(!negligible_triangle(&p,1e-10));
+ p.vertices[2][0]-=0.001;
+ assert!(!negligible_triangle(&p,1e-8));
 }
