@@ -108,7 +108,7 @@ fn reviewed_cap_uv_survives_world_transform(){
  let q=transform.polygon(&p).unwrap();
  assert!(q.validate_convex(1e-8));
  for v in p.vertices{
- let a=source_uv(&p.surface,v);let b=source_uv(&q.surface,transform.point(v).unwrap());
+ let a=source_uv(&p.surface,v).unwrap();let b=source_uv(&q.surface,transform.point(v).unwrap()).unwrap();
  assert!((a[0]-b[0]).abs()<1e-8);assert!((a[1]-b[1]).abs()<1e-8);
  }
  }
