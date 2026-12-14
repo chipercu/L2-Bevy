@@ -32,7 +32,8 @@ pub fn compile_mixed_observed(geometry:&[u8],overlay:&[u8],operations:&[u8],role
  compile_mixed_observed_with_cap(geometry,overlay,operations,roles,budget,repair_budget,experimental,resume,None,observe)
 }
 pub fn compile_mixed_observed_with_cap(geometry:&[u8],overlay:&[u8],operations:&[u8],roles:&[u8],budget:u32,repair_budget:u32,experimental:bool,resume:Option<super::checkpoint::Checkpoint>,cap:Option<&super::polygon::Surface>,observe:impl FnMut(usize,usize,&[Vec<super::polygon::Polygon>])->Result<(), &'static str>)->Result<super::mixed::MixedMeshes,&'static str>{
- let (placements,ops,origin)=request(overlay,operations,budget,repair_budget)?;
+ if budget>10_000_000&&(!experimental||cfg!(target_arch="wasm32")||budget>100_000_000){return Err("diagnostic budget limits");}
+ let (placements,ops,origin)=request(overlay,operations,budget.min(10_000_000),repair_budget)?;
  let brushes=super::import::decode_geometry(geometry)?;
  if brushes.len()!=placements.len()||roles.len()!=brushes.len(){return Err("mixed count mismatch");}
  let axes=super::transform::Affine::ue_to_local(origin).ok_or("invalid origin")?;
