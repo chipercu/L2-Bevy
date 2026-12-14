@@ -86,6 +86,7 @@ pub enum RepairKind{AlreadyClosed,ExactSubdivision,WeldedSubdivision}
 pub fn closed_candidate(polygons:&[Polygon],epsilon:f64,weld:Option<f64>,budget:usize)->Result<(RepairKind,Vec<Polygon>), &'static str>{
  if !epsilon.is_finite()||epsilon<=0.||budget==0||budget>50_000_000{return Err("invalid repair limits");}
  if weld.is_some_and(|t|!t.is_finite()||t<=0.){return Err("invalid weld tolerance");}
+ for p in polygons{if let Some(e)=p.boundary_error(epsilon,true){return Err(e);}}
  if super::csg::validate_closed_edges(polygons,epsilon){return Ok((RepairKind::AlreadyClosed,polygons.to_vec()));}
  let exact_budget=if weld.is_some(){budget/3}else{budget};
  let exact=subdivide_edges(polygons,exact_budget)?;

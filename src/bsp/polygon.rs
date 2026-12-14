@@ -37,10 +37,13 @@ impl Polygon {
     }
 
     pub fn validate_boundary(&self, epsilon:f64, allow_collinear:bool)->bool {
+        self.boundary_error(epsilon,allow_collinear).is_none()
+    }
+    pub fn boundary_error(&self,epsilon:f64,allow_collinear:bool)->Option<&'static str>{
         let v = &self.vertices;
-        if v.len() < 3 || !epsilon.is_finite() || epsilon <= 0.0 { return false; }
-        let Some(plane) = Plane::from_point_normal(v[0], self.surface.normal) else { return false; };
-        if !v.iter().all(|&p| plane.classify(p, epsilon) == Some(super::plane::Side::Coplanar)) { return false; }
+        if v.len() < 3 || !epsilon.is_finite() || epsilon <= 0.0 { return Some("invalid boundary limits"); }
+        let Some(plane) = Plane::from_point_normal(v[0], self.surface.normal) else { return Some("invalid normal"); };
+        if !v.iter().all(|&p| plane.classify(p, epsilon) == Some(super::plane::Side::Coplanar)) { return Some("nonplanar face"); }
         let n = self.surface.normal;
         let len = n[0].hypot(n[1]).hypot(n[2]);
         let n = n.map(|x| x / len);
@@ -50,20 +53,20 @@ impl Polygon {
             let b = v[(i+1)%v.len()];
             let e: [f64;3] = std::array::from_fn(|k| b[k]-a[k]);
             let length = e[0].hypot(e[1]).hypot(e[2]);
-            if !length.is_finite() || length <= epsilon { return false; }
+            if !length.is_finite() || length <= epsilon { return Some("short edge"); }
             let e = e.map(|x| x/length);
             for j in 0..v.len() {
                 if j == i || j == (i+1)%v.len() { continue; }
                 let d: [f64;3] = std::array::from_fn(|k| v[j][k]-a[k]);
                 let c = [e[1]*d[2]-e[2]*d[1],e[2]*d[0]-e[0]*d[2],e[0]*d[1]-e[1]*d[0]];
                 let side = (0..3).map(|k| c[k]*n[k]).sum::<f64>();
-                if !side.is_finite() { return false; }
-                if side.abs() <= epsilon { if allow_collinear { continue; } else { return false; } }
+                if !side.is_finite() { return Some("nonfinite side"); }
+                if side.abs() <= epsilon { if allow_collinear { continue; } else { return Some("collinear vertex"); } }
                 if sign == 0.0 { sign = side.signum(); }
-                if side.signum() != sign { return false; }
+                if side.signum() != sign { return Some("nonconvex face"); }
             }
         }
-        sign != 0.0
+        if sign == 0.0 { Some("zero area") } else { None }
     }
 
     /// Input must be ordered, planar and convex. Metadata remains in source space.
