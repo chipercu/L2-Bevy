@@ -320,7 +320,12 @@ pub(super) fn compile_in_frame(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilo
  let (mut verified,mut ambiguous,mut mismatched)=(0usize,0usize,0usize);
  for p in &repaired{
   let center=std::array::from_fn::<_,3,_>(|k|p.vertices.iter().map(|v|v[k]).sum::<f64>()/p.vertices.len() as f64);
-  let n=p.surface.normal;
+  let mut n=[0.;3];
+  for j in 0..p.vertices.len(){
+   let a=std::array::from_fn::<_,3,_>(|k|p.vertices[j][k]-center[k]);
+   let b=std::array::from_fn::<_,3,_>(|k|p.vertices[(j+1)%p.vertices.len()][k]-center[k]);
+   n[0]+=a[1]*b[2]-a[2]*b[1];n[1]+=a[2]*b[0]-a[0]*b[2];n[2]+=a[0]*b[1]-a[1]*b[0];
+  }
   let length=n[0].hypot(n[1]).hypot(n[2]);
   if !length.is_finite()||length==0.{ambiguous+=1;continue;}
   let mut result=None;
@@ -330,7 +335,7 @@ pub(super) fn compile_in_frame(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilo
    let pair=(occupancy.query(front,epsilon,&mut query_budget)?,occupancy.query(back,epsilon,&mut query_budget)?);
    if let (Some(f),Some(b))=pair{result=Some((f,b));break;}
   }
-  match result{Some((false,true))=>verified+=1,Some(_)=>mismatched+=1,None=>ambiguous+=1}
+  match result{Some((false,true))=>verified+=1,Some(pair)=>{mismatched+=1;eprintln!("Source occupancy mismatch: brush {}, face {}, center {center:?}, sides {pair:?}",p.surface.brush_ref,p.surface.polygon_index);},None=>ambiguous+=1}
  }
  eprintln!("Source occupancy face audit: verified {verified}, ambiguous {ambiguous}, mismatched {mismatched}; sampled centers only");
  match contacts::build_with_occupancy(&repaired,epsilon,repair_budget/2,Some(&occupancy)) {
