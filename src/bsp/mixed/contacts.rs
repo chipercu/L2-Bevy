@@ -407,6 +407,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   let mut bad_faces=0usize;
   let mut anchor_recovered=0usize;
   let mut dp_recovered=0usize;
+  let mut projected_conflicts=0usize;
   let mut boundary_only_bad=0usize;
   let mut trial_count=0usize;
   let mut trial_buffers=BTreeMap::<i32,super::super::mesh::RenderBuffers>::new();
@@ -489,6 +490,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
     (1..points.len()-1).map(|j|[1+anchor,1+(anchor+j)%points.len(),1+(anchor+j+1)%points.len()]).collect()
    }else{(0..points.len()).map(|j|[0,1+j,1+(j+1)%points.len()]).collect()};
    let local_points:Vec<_>=std::iter::once(chosen).chain(points.iter().copied()).collect();
+   if !projected_mesh_clear(&local_points,&local_tris,reference){projected_conflicts+=1;}
    let g=trial_buffers.entry(p.surface.material_ref).or_default();
    let base=u32::try_from(g.positions.len()).map_err(|_|"derived index overflow")?;
    let count=u32::try_from(points.len()+1).map_err(|_|"derived index overflow")?;
@@ -539,10 +541,11 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    if g.positions.len()!=g.normals.len()||g.positions.len()!=g.uv.len()||g.indices.len()%3!=0||g.indices.iter().any(|&i|i as usize>=g.positions.len()){attribute_errors+=1;}
    buffer_triangles+=g.indices.len()/3;
   }
-  eprintln!("V74 direct buffers: batches {}, triangles {buffer_triangles}, attribute errors {attribute_errors}, topology and orientation valid {}, publication disabled",trial_buffers.len(),trial_bad==0&&trial_open==0&&bad_links==0&&link_duplicates==0&&attribute_errors==0&&buffer_triangles==trial_count);
+  eprintln!("V74 direct buffers: batches {}, triangles {buffer_triangles}, attribute errors {attribute_errors}, topology and orientation valid {}, publication disabled",trial_buffers.len(),projected_conflicts==0&&trial_bad==0&&trial_open==0&&bad_links==0&&link_duplicates==0&&attribute_errors==0&&buffer_triangles==trial_count);
   eprintln!("V81 comparison: native f32 defects {render_degenerate}, derived f32 defects {trial_bad}, high-low CPU defects {gpu_bad}; high-low triangles {}, derived triangles {trial_count}; no GPU acceptance",triangles.len());
   eprintln!("V72 derived vertex links: invalid {bad_links}, duplicate arcs {link_duplicates}");
   eprintln!("V71 adaptive fan centers: {adaptive}; V73 retained corner displacement {max_displacement:e}");
+  eprintln!("V84 projected edge conflicts: faces {projected_conflicts}");
   eprintln!("V83 interval triangulation recovered faces {dp_recovered}; diagnostic only");
   eprintln!("V77 boundary anchor recovered faces {anchor_recovered}");
   eprintln!("V76 failed fan faces {bad_faces}, also rejected by every boundary anchor {boundary_only_bad}");
@@ -639,6 +642,29 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  eprintln!("V39 indexed triangles: vertices {}, triangles {}",vertices.len(),triangles.len());
  Ok((vertices,triangles))
 }
+
+// Conservative projected contour audit. Touching nonincident edges are rejected.
+fn projected_mesh_clear(points:&[[f64;3]],tris:&[[usize;3]],normal:[f64;3])->bool{
+ let axis=(0..3).max_by(|&a,&b|normal[a].abs().total_cmp(&normal[b].abs())).unwrap();
+ let p:Vec<_>=points.iter().map(|v|[v[(axis+1)%3],v[(axis+2)%3]]).collect();
+ fn orient(a:[f64;2],b:[f64;2],c:[f64;2])->f64{(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])}
+ let mut edges=BTreeSet::new();
+ for t in tris{for j in 0..3{let a=t[j];let b=t[(j+1)%3];edges.insert((a.min(b),a.max(b)));}}
+ if edges.len()>4096{return false;}
+ let edges:Vec<_>=edges.into_iter().collect();
+ for (i,&(a,b)) in edges.iter().enumerate(){
+  for &(c,d) in &edges[i+1..]{
+   if a==c||a==d||b==c||b==d{continue;}
+   let (a,b,c,d)=(p[a],p[b],p[c],p[d]);
+   if (0..2).any(|k|a[k].max(b[k])<c[k].min(d[k])||c[k].max(d[k])<a[k].min(b[k])){continue;}
+   let (u,v,w,z)=(orient(a,b,c),orient(a,b,d),orient(c,d,a),orient(c,d,b));
+   if ![u,v,w,z].iter().all(|x|x.is_finite()){return false;}
+   if ((u<=0.&&v>=0.)||(v<=0.&&u>=0.))&&((w<=0.&&z>=0.)||(z<=0.&&w>=0.)){return false;}
+  }
+ }
+ true
+}
+
 // Internal diagnostic format: magic, counts, little-endian f64 positions and u32 indices.
 fn encode_indexed(v:&[[f64;3]],t:&[[usize;3]])->Result<Vec<u8>,&'static str>{
  let mut b=b"BSPIDX01".to_vec();
@@ -670,6 +696,7 @@ fn decode_indexed(b:&[u8],max_v:usize,max_t:usize)->Result<(Vec<[f64;3]>,Vec<[us
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]fn projected_crossing_rejected(){let p=[[0.,0.,0.],[1.,1.,0.],[0.,1.,0.],[1.,0.,0.]];assert!(!projected_mesh_clear(&p,&[[0,1,2],[0,2,3]],[0.,0.,1.]));assert!(projected_mesh_clear(&p,&[[0,3,1],[0,1,2]],[0.,0.,1.]));}
  #[test]fn indexed_roundtrip_rejects_truncation(){let v=[[0.,0.,0.],[1e-12,0.,0.],[0.,1.,0.]];let t=[[0,1,2]];let b=encode_indexed(&v,&t).unwrap();assert_eq!(decode_indexed(&b,3,1).unwrap(),(v.to_vec(),t.to_vec()));assert!(decode_indexed(&b[..b.len()-1],3,1).is_err());assert!(decode_indexed(&b,2,1).is_err());}
  use super::super::super::polygon::Surface;
  fn tetra(v:[[f64;3];4],brush:i32)->Vec<Polygon>{
