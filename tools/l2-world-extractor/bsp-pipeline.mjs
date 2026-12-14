@@ -137,12 +137,12 @@ export async function runBsp(a,progress=()=>{}){
     }
     // A compiler failure can still produce a separately flagged diagnostic package.
     // Never hide the compiler's error behind a secondary ENOENT.
-    const diagnosticPrecisionFailure=/contact collision precision loss/i.test(compileTail+'\\n'+result.tail);
-    const tail=[compileTail,result.tail].filter(Boolean).join('\\n').slice(-10000);
-    if(result.code===null)throw Error('BSP compiler terminated; '+compileLog+'\\n'+tail);
+    const diagnosticPrecisionFailure=/contact collision precision loss/i.test(compileTail+'\n'+result.tail);
+    const tail=[compileTail,result.tail].filter(Boolean).join('\n').slice(-10000);
+    if(result.code===null)throw Error('BSP compiler terminated; '+compileLog+'\n'+tail);
     if(missing.length||result.code!==0&&!diagnosticPrecisionFailure){
         const reason=result.code!==0?'BSP experimental compiler exit '+result.code:'BSP compiler returned success without required diagnostic package';
-        throw Error(reason+'. '+(missing.length?'Missing: '+missing.join(', ')+'. ':'')+'See '+compileLog+'\\n'+tail);
+        throw Error(reason+'. '+(missing.length?'Missing: '+missing.join(', ')+'. ':'')+'See '+compileLog+'\n'+tail);
     }
     return {packageDir,bundle,source:a.auto?a.source:null,compileLog,reviewedCap:cap,compileExit:result.code,strictCompilePass:result.code===0,diagnosticOnly:true,tail:result.tail};
 }
