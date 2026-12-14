@@ -114,8 +114,11 @@ fn closed_candidate_repairs_split_edge(){
  assert!(super::csg::validate_closed_edges(&strict,1e-8));
  assert!(strict.iter().all(|p|ps.iter().any(|q|q.surface==p.surface)));
  assert!((signed_volume(&strict).unwrap()-8./6.).abs()<1e-10);
+ assert_eq!(diagnose_candidate(&ps,10000).unwrap().0,CandidateMethod::Strict);
+ assert!(diagnose_candidate(&ps,0).is_err());
  let mut reversed=strict.clone();for p in &mut reversed{p.flip();}
  assert!((signed_volume(&reversed).unwrap()+8./6.).abs()<1e-10);
+ assert!(diagnose_candidate(&reversed,10000).is_err());
  assert!(closed_candidate(&ps[..1],1e-8,None,10000).is_err());
 }
 
@@ -207,4 +210,25 @@ fn warped_face_preserves_vertices_and_uv(){
  assert_eq!(q.len(),2);
  assert!(q.iter().all(|t|t.validate_convex(1e-8)&&t.vertices.iter().all(|v|p.vertices.contains(v))&&t.surface.base==p.surface.base&&t.surface.texture_u==p.surface.texture_u&&t.surface.material_ref==7));
  assert!(warped_candidate(&[p],1e-8,0.01,10000).is_err());
+}
+
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum CandidateMethod{Strict,WarpSmall,WarpLarge,WeldSmall,WeldLarge}
+/// Diagnostic policy in source UE units. Each attempt has its own bounded budget.
+/// Never changes source geometry; never relaxes the strict output epsilon.
+pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMethod,Vec<Polygon>), &'static str>{
+ if budget==0||budget>1_000_000{return Err("diagnostic budget");}
+ if polygons.len()<2{return Err("not a solid candidate");}
+ let epsilon=1e-8;
+ let accept=|q:&[Polygon]|signed_volume(q).is_ok_and(|v|v>0.);
+ if let Ok(q)=strict_candidate(polygons,epsilon,None,budget){if accept(&q){return Ok((CandidateMethod::Strict,q));}}
+ for (method,t) in [(CandidateMethod::WarpSmall,0.0001),(CandidateMethod::WarpLarge,0.01)]{
+ if let Ok(q)=warped_candidate(polygons,epsilon,t,budget){if accept(&q){return Ok((method,q));}}
+ }
+ for (method,t) in [(CandidateMethod::WeldSmall,0.0001),(CandidateMethod::WeldLarge,0.01)]{
+ if let Ok(snapped)=weld_vertices(polygons,t,epsilon,budget){
+ if let Ok(q)=strict_candidate(&snapped,epsilon,None,budget){if accept(&q){return Ok((method,q));}}
+ }
+ }
+ Err("no positive closed candidate")
 }
