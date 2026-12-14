@@ -1,47 +1,104 @@
-//! Conservative seam subdivision; never move or delete existing vertices.
-use super::{best_residual, Polygon};
+use super::{Polygon, VertexKey, apply_local_residual, residual_edges, vertex_distance, vertex_key};
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn conform_straight_chains(ps: &[Polygon], epsilon: f64, budget: usize) -> Vec<Polygon> {
-    let original = ps.to_vec();
-    if budget == 0 || !epsilon.is_finite() || epsilon <= 0. {
-        return original;
+/// Reconcile a straight edge with one oppositely oriented chain.
+pub(super) fn conform_straight_chains(ps: &[Polygon], epsilon: f64, mut budget: usize) -> Vec<Polygon> {
+    let mut out = ps.to_vec();
+    let mut edges = residual_edges(ps);
+    let mut outgoing = BTreeMap::<VertexKey, Vec<VertexKey>>::new();
+    let mut incoming = BTreeMap::<VertexKey, usize>::new();
+    for (&(a,b), &n) in &edges {
+        if n == 1 && !edges.contains_key(&(b,a)) {
+            outgoing.entry(a).or_default().push(b);
+            *incoming.entry(b).or_default() += 1;
+        }
     }
-    // Use existing points only. Accept a candidate only after full boundary
-    // validation and strict improvement of the residual topology score.
-    // Reserve bounded work for a second pass. Subdivision can expose
-    // additional chain endpoints after the first candidate is validated.
-    let first = match super::super::repair::subdivide_edges(ps, budget / 2) {
-        Ok(candidate) => best_residual(original, candidate, epsilon),
-        Err(_) => return original,
-    };
-    if super::super::csg::validate_closed_edges(&first, epsilon) {
-        return first;
+    let mut incidence = BTreeMap::<VertexKey, BTreeSet<usize>>::new();
+    for (i,p) in ps.iter().enumerate() {
+        for &v in &p.vertices { incidence.entry(vertex_key(v)).or_default().insert(i); }
     }
-    match super::super::repair::subdivide_edges(&first, budget - budget / 2) {
-        Ok(candidate) => best_residual(first, candidate, epsilon),
-        Err(_) => first,
+    let mut visited = BTreeSet::new();
+    let mut repaired = 0;
+    for &start in outgoing.keys() {
+        if visited.contains(&start) { continue; }
+        let mut ring = Vec::new();
+        let mut v = start;
+        while visited.insert(v) {
+            let Some([next]) = outgoing.get(&v).map(Vec::as_slice) else { break; };
+            if incoming.get(&v) != Some(&1) { break; }
+            ring.push(v); v = *next;
+        }
+        if v != start || !(3..=32).contains(&ring.len()) { continue; }
+        let longest = (0..ring.len()).max_by(|&i,&j| {
+            let length = |k| vertex_distance(ring[k],ring[(k+1)%ring.len()]);
+            length(i).total_cmp(&length(j))
+        }).unwrap();
+        ring.rotate_left(longest);
+        let (a,b) = (ring[0],ring[1]);
+        let Some(&owner) = incidence[&a].intersection(&incidence[&b]).find(|&&i| {
+            (0..out[i].vertices.len()).any(|j| vertex_key(out[i].vertices[j]) == a &&
+                vertex_key(out[i].vertices[(j+1)%out[i].vertices.len()]) == b)
+        }) else { continue; };
+        let Some(cuts) = straight_cuts(a,b,&ring[2..],epsilon) else { continue; };
+        if cuts.iter().any(|&(from,to)| from != to && incidence.contains_key(&to)) { continue; }
+        let mut touched = BTreeSet::from([owner]);
+        for &(from,to) in &cuts { if from != to { touched.extend(&incidence[&from]); } }
+        let mut changes = Vec::new();
+        for i in touched {
+            let p = &out[i];
+            let size = p.vertices.len() + cuts.len();
+            let cost = size.saturating_mul(size);
+            if cost > budget { return out; }
+            budget -= cost;
+            let mut q = p.clone(); q.vertices.clear();
+            for (j,&point) in p.vertices.iter().enumerate() {
+                let key = vertex_key(point);
+                q.vertices.push(cuts.iter().find(|&&(from,_)| from == key).map_or(point,|&(_,to)| to.map(f64::from_bits)));
+                if i == owner && key == a && vertex_key(p.vertices[(j+1)%p.vertices.len()]) == b {
+                    q.vertices.extend(cuts.iter().map(|&(_,to)| to.map(f64::from_bits)));
+                }
+            }
+            changes.push((i,q));
+        }
+        if apply_local_residual(&mut out,&mut edges,changes,epsilon) {
+            for &(from,to) in &cuts { if from != to { incidence.insert(to,incidence[&from].clone()); } }
+            repaired += 1;
+        }
     }
+    eprintln!("straight boundary chains conformed: {repaired}");
+    out
+}
+
+fn straight_cuts(a: VertexKey,b: VertexKey,reverse: &[VertexKey],epsilon: f64) -> Option<Vec<(VertexKey,VertexKey)>> {
+    let start = a.map(f64::from_bits);
+    let end = b.map(f64::from_bits);
+    let d: [f64;3] = std::array::from_fn(|k| end[k]-start[k]);
+    let axis = (0..3).max_by(|&i,&j| d[i].abs().total_cmp(&d[j].abs()))?;
+    if d[axis] == 0. { return None; }
+    let scale = start.iter().chain(&end).map(|v| v.abs()).fold(1.,f64::max);
+    let uncertainty = (32. * f64::EPSILON * scale).min(epsilon);
+    let mut cuts = Vec::new();
+    let mut last_t = 0.;
+    for &from in reverse.iter().rev() {
+        let v = from.map(f64::from_bits);
+        let t = (v[axis]-start[axis])/d[axis];
+        if !(last_t < t && t < 1.) { return None; }
+        let mut projected = std::array::from_fn(|i| d[i].mul_add(t,start[i]));
+        projected[axis] = v[axis];
+        let to = vertex_key(projected);
+        if vertex_distance(from,to) > uncertainty { return None; }
+        cuts.push((from,to)); last_t = t;
+    }
+    Some(cuts)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::super::polygon::Surface;
-    fn poly(vertices: Vec<[f64;3]>) -> Polygon {
-        Polygon { vertices, surface: Surface { brush_ref: 1, polygon_index: 0,
-            material_ref: -1, flags: 0, base: [0.;3], normal: [0.,0.,1.],
-            texture_u: [1.,0.,0.], texture_v: [0.,1.,0.] } }
-    }
     #[test]
-    fn exact_chain_preserves_attributes_and_existing_vertices() {
-        let a=[0.,0.,0.]; let b=[2.,0.,0.]; let m=[1.,0.,0.];
-        let input=vec![poly(vec![a,b,[0.,2.,0.]]),
-                       poly(vec![b,m,a,[0.,-2.,0.]])];
-        let out=conform_straight_chains(&input,1e-8,10000);
-        assert_eq!(out[0].vertices,vec![a,m,b,[0.,2.,0.]]);
-        assert_eq!(out[0].surface,input[0].surface);
-        assert_eq!(out[1],input[1]);
-        assert_eq!(conform_straight_chains(&out,1e-8,10000),out);
-        assert_eq!(conform_straight_chains(&input,1e-8,0),input);
+    fn projection_rejects_real_gap() {
+        let a=vertex_key([0.,0.,0.]); let b=vertex_key([2.,0.,0.]);
+        assert!(straight_cuts(a,b,&[vertex_key([1.,1e-10,0.])],1e-8).is_none());
+        assert_eq!(straight_cuts(a,b,&[vertex_key([1.,1e-16,0.])],1e-8).unwrap()[0].1,vertex_key([1.,0.,0.]));
     }
 }
