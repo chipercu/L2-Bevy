@@ -89,3 +89,49 @@ impl CollisionWorld{
  let mut world=Self::new(index);world.insert_shared(id,mesh)?;Ok(world)
  }
 }
+
+/// Diagnostic capsule controller. The caller owns spawn validation and terrain policy.
+#[derive(Clone,Copy,Debug)]
+pub struct Walker{pub center:[f64;3],pub vertical_speed:f64,pub grounded:bool}
+impl Walker{
+ pub const HALF:f64=0.55;
+ pub const RADIUS:f64=0.30;
+ pub const SKIN:f64=0.002;
+ pub fn step(&mut self,world:&CollisionWorld,horizontal:[f64;2],dt:f64)->Result<(),&'static str>{
+ use super::collision::{Sweep,constrain_motion};
+ if !dt.is_finite()||dt<=0.||dt>0.05||!horizontal.iter().all(|v|v.is_finite()&&v.abs()<=10.){return Err("invalid walker step");}
+ let mut next=*self;
+ next.vertical_speed=(next.vertical_speed-9.81*dt).max(-30.);
+ let mut delta=[horizontal[0]*dt,next.vertical_speed*dt,horizontal[1]*dt];
+ next.grounded=false;
+ for _ in 0..4{
+ let length=delta[0].hypot(delta[1]).hypot(delta[2]);if length<1e-8{break;}
+ let fraction=match world.sweep(next.center,Self::HALF,Self::RADIUS,delta,100_000)?{
+ WorldSweep::Unknown(_)=>return Err("walker collision unavailable"),
+ WorldSweep::Known(Sweep::Clear)=>{for k in 0..3{next.center[k]+=delta[k];}break;},
+ WorldSweep::Known(Sweep::Blocked{fraction,..}|Sweep::Unresolved{fraction})=>fraction,
+ };
+ let safe=(fraction-Self::SKIN/length).max(0.);
+ for k in 0..3{next.center[k]+=delta[k]*safe;}
+ let contacts=match world.capsule(next.center,Self::HALF,Self::RADIUS+Self::SKIN*2.,100_000)?{
+ CapsuleQuery::Unknown(_)=>return Err("walker contacts unavailable"),CapsuleQuery::Known(c)=>c,
+ };
+ let normals:Vec<_>=contacts.iter().map(|(_,c)|c.normal).collect();
+ if normals.is_empty(){break;}
+ if next.vertical_speed<0.&&normals.iter().any(|n|n[1]>=0.707){next.grounded=true;next.vertical_speed=0.;}
+ if next.vertical_speed>0.&&normals.iter().any(|n|n[1]< -0.5){next.vertical_speed=0.;}
+ delta=constrain_motion(delta.map(|v|v*(1.-safe)),&normals,8)?;
+ }
+ *self=next;Ok(())
+ }
+}
+#[cfg(test)]
+#[test]fn walker_floor_and_wall(){
+ use super::mesh::RenderBuffers;
+ let mut meshes=super::edit::RebuiltMeshes::new();
+ meshes.insert(1,RenderBuffers{positions:vec![[-10.,0.,-10.],[-10.,0.,10.],[10.,0.,10.],[10.,0.,-10.],[2.,0.,-10.],[2.,4.,-10.],[2.,4.,10.],[2.,0.,10.]],indices:vec![0,1,2,0,2,3,4,5,6,4,6,7],..Default::default()});
+ let world=CollisionWorld::diagnostic_region(Cell(0,0),std::sync::Arc::new(CollisionMesh::from_meshes(&meshes,|_|true,4).unwrap())).unwrap();
+ let mut w=Walker{center:[0.,2.,0.],vertical_speed:0.,grounded:false};
+ for _ in 0..180{w.step(&world,[2.,1.],1./60.).unwrap();}
+ assert!(w.center[0]<=1.701);assert!(w.center[1]>=0.849);assert!(w.center[2]>1.);assert!(w.grounded);
+}
