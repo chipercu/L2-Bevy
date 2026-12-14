@@ -1,9 +1,10 @@
 import {icon,packageView,terrainView} from './views/studio.js';
 import {textureView} from './views/textures.js';
+import {importantLog} from '../log-summary.mjs';
 const $=id=>document.getElementById(id),token=document.querySelector('meta[name=token]').content;async function api(url,data,signal){const r=await fetch(url,{signal,method:data?'POST':'GET',headers:{'x-token':token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});const j=await r.json();if(!r.ok)throw Error(j.error||r.status);return j}function show(x){
  $('bspInstall').disabled=!(x?.kind==='bsp'&&x.state==='done'&&x.packageDir&&!x.installed);
  if(x?.kind==='bsp'){
-  $('bspSummary').textContent=[x.state,x.phase,x.compileExit===undefined?null:'compiler exit '+x.compileExit,x.strictCompilePass===false?'STRICT NOT PASSED':'',x.diagnosticOnly?'DIAGNOSTIC_ONLY':'',x.error].filter(Boolean).join(' · ');
+  $('bspSummary').textContent=[x.state==='done'&&x.diagnosticOnly?'Диагностические чанки готовы к локальной проверке (НЕ production)':x.state,x.phase,x.compileExit===undefined?null:'compiler exit '+x.compileExit,x.strictCompilePass===false?'Строгая компиляция не пройдена':'',x.error].filter(Boolean).join(' · ');
   return;
  }
  $('extractSummary').textContent=typeof x==='string'?x:
@@ -26,6 +27,7 @@ $('activityToggle').onclick=()=>{
 };
 $('activityClear').onclick=()=>{visibleLog='';$('activityLog').textContent='Журнал очищен. Новые события появятся здесь.';};
 $('activityCopy').onclick=async()=>{try{await navigator.clipboard.writeText(visibleLog);$('activityStatus').textContent='Журнал скопирован';}catch(e){localActivity('Не удалось скопировать: '+e.message);}};
+$('activityCopyImportant').onclick=async()=>{try{await navigator.clipboard.writeText(importantLog(visibleLog));$('activityStatus').textContent='Скопирован краткий итог';}catch(e){localActivity('Не удалось скопировать итог: '+e.message);}};
 async function pollActivity(){
  try{
   const page=await api('/logs?after='+logCursor);
