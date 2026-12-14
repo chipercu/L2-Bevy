@@ -150,3 +150,5 @@ Windows desktop, обязательная Strict CSP, локальный HTTPS �
 - [ ] M1.7.9–15: библиотека, визуальный редактор, properties, preview, overrides/instances, история/сохранение и импорт текстур.
 - [ ] M1.7.16–19: Legacy lightmaps, Enhanced PBR, Scene Viewport, интеграция BSP/Static Mesh после стабильного контракта.
 - [ ] M1.7.20–22: Hot Reload, streaming/compression/L2PACK, измерения и приёмка.
+
+- [x] M1.7.1: выявлен и подтверждён индекс InternalTime; CI прочитал 733/846 Texture. Остальные отказали на BoolProperty; проверка следующего исправления открыта.
