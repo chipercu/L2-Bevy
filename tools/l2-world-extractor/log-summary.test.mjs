@@ -29,7 +29,7 @@ test('short summary keeps the diagnostic outcome but removes repetitive CSG brus
 test('summary is bounded and retains newest relevant lines',()=>{
  const all=Array.from({length:200},(_,i)=>'warning: item '+i).join('\n');
  const result=importantLog(all,5);
- assert.match(result,/last 5 of 200/i);
+ assert.match(result,/Показаны последние 5 из 200/);
  assert.match(result,/item 199/);
  assert.doesNotMatch(result,/item 0\n/);
  assert.throws(()=>importantLog(1),/text/);
