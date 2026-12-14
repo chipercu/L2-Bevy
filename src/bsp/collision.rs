@@ -282,3 +282,37 @@ impl CollisionMesh{
  assert!(!walkable([1.,0.,0.],0.7).unwrap());
  assert!(constrain_motion([1.;3],&[[0.;3]],8).is_err());
 }
+
+impl CollisionMesh{
+ /// Diagnostic canonical solid geometry, not a production collision policy.
+ /// Material provenance is unavailable in BSPIDX01; use sentinel -1.
+ pub fn from_canonical_bytes(bytes:&[u8],limit:usize)->Result<Self,&'static str>{
+ let (v,t)=super::mixed::contacts::decode_indexed(bytes,1_000_000,limit.min(1_000_000))?;
+ if t.is_empty(){return Err("empty canonical collision");}
+ let mut triangles=Vec::with_capacity(t.len());
+ let mut edges=std::collections::BTreeMap::new();
+ for ids in t{
+ let vertices=ids.map(|i|v[i]);
+ let n=cross(sub(vertices[1],vertices[0]),sub(vertices[2],vertices[0]));
+ let area=n[0].hypot(n[1]).hypot(n[2]);
+ if !area.is_finite()||area==0.{return Err("invalid canonical triangle");}
+ for j in 0..3{if edges.insert((ids[j],ids[(j+1)%3]),()).is_some(){return Err("duplicate canonical edge");}}
+ triangles.push(Triangle{vertices,material:-1});
+ }
+ if edges.keys().any(|&(a,b)|!edges.contains_key(&(b,a))){return Err("open canonical collision");}
+ let mut out=Self{order:(0..triangles.len()).collect(),triangles,nodes:Vec::new()};
+ out.build(0,out.order.len());Ok(out)
+ }
+}
+#[cfg(test)]
+#[test]fn canonical_collision_preserves_f64(){
+ let v=[[100.,0.,0.],[100.+1e-10,0.,0.],[100.,1.,0.],[100.,0.,1.]];
+ let mut b=b"BSPIDX01".to_vec();
+ b.extend(4u32.to_le_bytes());b.extend(4u32.to_le_bytes());
+ for p in v{for x in p{b.extend(f64::to_le_bytes(x));}}
+ for t in [[0u32,2,1],[0,1,3],[0,3,2],[1,2,3]]{for i in t{b.extend(i.to_le_bytes());}}
+ let c=CollisionMesh::from_canonical_bytes(&b,4).unwrap();
+ assert_eq!(c.len(),4);assert_eq!(c.triangle(0).unwrap().vertices[2],v[1]);
+ assert!(CollisionMesh::from_canonical_bytes(&b,3).is_err());
+ assert!(CollisionMesh::from_canonical_bytes(&b[..b.len()-1],4).is_err());
+}
