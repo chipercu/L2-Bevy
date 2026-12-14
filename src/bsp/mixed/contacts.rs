@@ -256,6 +256,16 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  let mut bounds=([f64::INFINITY;3],[f64::NEG_INFINITY;3]);
  for p in &cv{for k in 0..3{bounds.0[k]=bounds.0[k].min(p[k]);bounds.1[k]=bounds.1[k].max(p[k]);}}
  eprintln!("V122 canonical collision candidate: vertices {}, triangles {}, bounds {bounds:?}; independent of f32 render gate",cv.len(),ct.len());
+ let index=CollisionIndex::new(&cv,&ct)?;
+ let mut hits=0usize;
+ for (id,tri) in ct.iter().enumerate(){
+  let p=tri.map(|j|cv[j]);
+  let center=std::array::from_fn(|k|p[0][k]+((p[1][k]-p[0][k])+(p[2][k]-p[0][k]))/3.);
+  let candidates=index.candidates(center,epsilon);
+  if !candidates.contains(&id){return Err("collision index missed triangle");}
+  hits+=candidates.len();
+ }
+ eprintln!("V123 collision BVH: nodes {}, triangle center queries {}, total candidates {hits}",index.nodes.len(),ct.len());
  // A shared high/low representation keeps each indexed position identical
  // across faces. Reconstruct in f64 before subtraction; not a native f32 collider.
  let split:Vec<_>=vertices.iter().map(|p|{
@@ -1004,4 +1014,54 @@ mod shared_frame_regression {
   assert_eq!(p[0][0] as f32,p[1][0] as f32);
   assert!(local_normal64(q)[2]>0.);
  }
+}
+
+#[derive(Clone,Copy)]
+struct CollisionNode { lo:[f64;3], hi:[f64;3], children:Option<[usize;2]>, start:usize,end:usize }
+struct CollisionIndex { nodes:Vec<CollisionNode>, ids:Vec<usize> }
+impl CollisionIndex {
+ fn new(v:&[[f64;3]],t:&[[usize;3]])->Result<Self,&'static str>{
+  if t.is_empty(){return Err("empty collision index");}
+  if t.iter().flatten().any(|&i|i>=v.len())||v.iter().flatten().any(|x|!x.is_finite()){return Err("invalid collision index input");}
+  let boxes:Vec<_>=t.iter().map(|tri|{
+   let p=tri.map(|i|v[i]);
+   (std::array::from_fn::<_,3,_>(|k|p[0][k].min(p[1][k]).min(p[2][k])),std::array::from_fn::<_,3,_>(|k|p[0][k].max(p[1][k]).max(p[2][k])))
+  }).collect();
+  let mut out=Self{nodes:Vec::new(),ids:(0..t.len()).collect()};
+  out.build_node(&boxes,0,t.len());Ok(out)
+ }
+ fn build_node(&mut self,boxes:&[([f64;3],[f64;3])],start:usize,end:usize)->usize{
+  let mut lo=[f64::INFINITY;3];let mut hi=[f64::NEG_INFINITY;3];
+  for &id in &self.ids[start..end]{for k in 0..3{lo[k]=lo[k].min(boxes[id].0[k]);hi[k]=hi[k].max(boxes[id].1[k]);}}
+  let node=self.nodes.len();self.nodes.push(CollisionNode{lo,hi,children:None,start,end});
+  if end-start>8{
+   let axis=(0..3).max_by(|&a,&b|(hi[a]-lo[a]).total_cmp(&(hi[b]-lo[b]))).unwrap();
+   self.ids[start..end].sort_unstable_by(|&a,&b|{
+    let center=|i:usize|boxes[i].0[axis]*0.5+boxes[i].1[axis]*0.5;
+    center(a).total_cmp(&center(b)).then(a.cmp(&b))
+   });
+   let mid=start+(end-start)/2;
+   let a=self.build_node(boxes,start,mid);let b=self.build_node(boxes,mid,end);
+   self.nodes[node].children=Some([a,b]);
+  }
+  node
+ }
+ fn candidates(&self,p:[f64;3],margin:f64)->Vec<usize>{
+  let mut out=Vec::new();let mut stack=vec![0];
+  while let Some(i)=stack.pop(){
+   let n=self.nodes[i];
+   if (0..3).any(|k|p[k]<n.lo[k]-margin||p[k]>n.hi[k]+margin){continue;}
+   if let Some(children)=n.children{stack.extend(children);}else{out.extend_from_slice(&self.ids[n.start..n.end]);}
+  }
+  out
+ }
+}
+#[cfg(test)]
+#[test]
+fn collision_index_preserves_sub_f32_triangles(){
+ let v=[[80.,0.,0.],[80.+1e-8,0.,0.],[80.,1e-8,0.]];
+ let t=vec![[0,1,2];17];
+ let index=CollisionIndex::new(&v,&t).unwrap();
+ assert_eq!(index.candidates(v[0],0.).len(),17);
+ assert!(index.candidates([81.,0.,0.],0.).is_empty());
 }
