@@ -229,6 +229,42 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  }
  eprintln!("V48 shared encoding: distinct point aliases {aliases}, max relative edge error {max_edge_error:e}");
  eprintln!("V47 shared high-low candidate: vertices {}, max error {split_error:e}, collapsed or flipped {split_bad}",decoded.len());
+ // V79: material batches with paired f32 attributes and canonical indices.
+ // CPU diagnostic layout only; shader reconstruction is not yet implemented.
+ let mut gpu=BTreeMap::<i32,(Vec<[f32;3]>,Vec<[f32;3]>,Vec<[f32;3]>,Vec<[f32;2]>,Vec<u32>)>::new();
+ let mut gpu_error=0.0_f64;
+ let mut gpu_bad=0usize;
+ let mut cursor=0usize;
+ for (face,p) in t.faces.iter().zip(ps){
+  let g=gpu.entry(p.surface.material_ref).or_default();
+  let n=p.surface.normal;let len=n[0].hypot(n[1]).hypot(n[2]);
+  if !len.is_finite()||len==0.{return Err("high-low normal");}
+  let mut ids=BTreeMap::<usize,u32>::new();
+  for &tri in triangles.get(cursor..cursor+face.len()).ok_or("high-low face range")?{
+   let mut local=[0u32;3];
+   for (j,id) in tri.into_iter().enumerate(){
+    local[j]=if let Some(&v)=ids.get(&id){v}else{
+     let v=u32::try_from(g.0.len()).map_err(|_|"high-low index overflow")?;
+     let (hi,lo)=split[id];
+     let uv=super::super::material::source_uv(&p.surface,vertices[id]).ok_or("high-low UV")?.map(|x|x as f32);
+     let normal=n.map(|x|(x/len) as f32);
+     if !hi.iter().chain(&lo).chain(&normal).chain(&uv).all(|x|x.is_finite()){return Err("high-low attribute overflow");}
+     g.0.push(hi);g.1.push(lo);g.2.push(normal);g.3.push(uv);ids.insert(id,v);v
+    };
+   }
+   let q=local.map(|id|std::array::from_fn::<_,3,_>(|k|g.0[id as usize][k] as f64+g.1[id as usize][k] as f64));
+   for (a,b) in tri.map(|id|vertices[id]).iter().zip(&q){
+    gpu_error=gpu_error.max((a[0]-b[0]).hypot(a[1]-b[1]).hypot(a[2]-b[2]));
+   }
+   let a=local_normal64(tri.map(|id|vertices[id]));let b=local_normal64(q);
+   let dot=a.iter().zip(b).map(|(x,y)|x*y).sum::<f64>();
+   if !dot.is_finite()||dot<=0.{gpu_bad+=1;}
+   g.4.extend(local);
+  }
+  cursor+=face.len();
+ }
+ if cursor!=triangles.len(){return Err("high-low triangle count");}
+ eprintln!("V79 high-low attribute batches: {}, triangles {}, V80 CPU decoded error {gpu_error:e}, collapsed or flipped {gpu_bad}; shader unverified",gpu.len(),gpu.values().map(|g|g.4.len()/3).sum::<usize>());
  // V49/V50: deterministic diagnostic binary round trip, independent of renderer.
  let bytes=encode_indexed(&vertices,&triangles)?;
  let (round_positions,round_triangles)=decode_indexed(&bytes,vertices.len(),triangles.len())?;
