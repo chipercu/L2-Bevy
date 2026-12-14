@@ -62,6 +62,7 @@ impl AssetLoader for BspIndexLoader{
 }
 #[derive(Default,Resource)]
 struct Streaming{
+ collision:Option<l2_bevy::bsp::collision_world::CollisionWorld>,
  catalog:Option<Handle<BspCatalogAsset>>,
  index:Option<Handle<BspIndexAsset>>,
  pending:BTreeMap<Cell,Handle<BspMeshAsset>>,
@@ -84,6 +85,7 @@ fn stream(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,s
  return;
  };
  if state.catalog.as_ref().is_some_and(|h|catalogs.get(h).is_none()&&!matches!(server.get_load_state(h.id()),Some(LoadState::Failed(_)))){super::editor::publish("bsp-stream","loading material catalog");return;}
+ if state.collision.is_none(){state.collision=Some(l2_bevy::bsp::collision_world::CollisionWorld::new(index.0.clone()));}
  let Ok(camera)=cameras.single() else{return;};
  let retained=state.resident.keys().chain(state.pending.keys()).copied().collect();
  let desired=chunk_index::select_hysteresis(&index.0,camera.translation().to_array().map(f64::from),384.,448.,32,&retained);
@@ -92,7 +94,7 @@ fn stream(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,s
  state.failed.retain(|id|wanted.contains(id));
  state.deferred.retain(|id,_|wanted.contains(id));
  let evict:Vec<_>=state.resident.keys().filter(|id|!wanted.contains(id)).copied().collect();
- for id in evict{if let Some((mut scene,_))=state.resident.remove(&id){scene.clear(&mut commands,&mut meshes,&mut materials);}}
+ for id in evict{if let Some(world)=state.collision.as_mut(){world.remove(id);}if let Some((mut scene,_))=state.resident.remove(&id){scene.clear(&mut commands,&mut meshes,&mut materials);}}
  // At most two GPU scene uploads per frame.
  let mut uploads=0;
  for id in &desired{
@@ -103,10 +105,17 @@ fn stream(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,s
  let used=state.resident.values().map(|(_,b)|*b).sum::<u64>();
  if bytes>64*1024*1024{state.failed.insert(*id);state.pending.remove(id);continue;}
  if used+bytes>128*1024*1024{state.deferred.insert(*id,bytes);state.pending.remove(id);continue;}
+ // Diagnostic all-surface collision, bounded independently of render residency.
+ let collision=l2_bevy::bsp::collision::CollisionMesh::from_meshes(&asset.0,|_|true,250_000);
+ if let Ok(c)=collision{
+ if let Some(world)=state.collision.as_mut(){
+ if world.estimated_bytes()+c.estimated_bytes()<=64*1024*1024{let _=world.insert(*id,c);}
+ }
+ }
  let mut scene=RebuiltBspScene::default();
  match scene.apply_catalog(1,&asset.0,state.catalog.as_ref().and_then(|h|catalogs.get(h)).map(|c|(&c.0,&*server)),&mut commands,&mut meshes,&mut materials){
  Ok(_)=>{state.resident.insert(*id,(scene,bytes));uploads+=1;},
- Err(e)=>{warn!("BSP chunk {id:?}: {e}");state.failed.insert(*id);}
+ Err(e)=>{if let Some(world)=state.collision.as_mut(){world.remove(*id);}warn!("BSP chunk {id:?}: {e}");state.failed.insert(*id);}
  }
  state.pending.remove(id);
  }else if let Some(LoadState::Failed(e))=server.get_load_state(handle.id()){
@@ -121,7 +130,7 @@ fn stream(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,s
  state.deferred.remove(&id);
  state.pending.insert(id,server.load(format!("world/bsp/chunks/{}_{}.bsm1",id.0,id.1)));
  }
- super::editor::publish("bsp-stream",&format!("resident {} | pending {} | failed {} | total {} | deferred {} | mesh bytes {}",state.resident.len(),state.pending.len(),state.failed.len(),index.0.len(),state.deferred.len(),state.resident.values().map(|(_,b)|*b).sum::<u64>()));
+ super::editor::publish("bsp-stream",&format!("resident {} | pending {} | failed {} | total {} | deferred {} | mesh bytes {} | collision resident {} | collision bytes {}",state.resident.len(),state.pending.len(),state.failed.len(),index.0.len(),state.deferred.len(),state.resident.values().map(|(_,b)|*b).sum::<u64>(),state.collision.as_ref().map_or(0,|w|w.resident_count()),state.collision.as_ref().map_or(0,|w|w.estimated_bytes())));
 }
 
 #[derive(Asset,TypePath)]

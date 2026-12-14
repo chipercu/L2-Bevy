@@ -67,3 +67,8 @@ impl CollisionWorld{
  Ok(WorldSweep::Known(if limited{Sweep::Unresolved{fraction}}else{Sweep::Clear}))
  }
 }
+
+impl CollisionWorld{
+ pub fn resident_count(&self)->usize{self.resident.len()}
+ pub fn estimated_bytes(&self)->u64{self.resident.values().map(CollisionMesh::estimated_bytes).sum()}
+}

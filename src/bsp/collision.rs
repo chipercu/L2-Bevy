@@ -252,3 +252,33 @@ impl CollisionMesh{
  assert_eq!(c.sweep_capsule([-5.,0.,0.],0.5,0.5,[-10.,0.,0.],1000).unwrap(),Sweep::Clear);
  assert!(c.sweep_capsule([-5.,0.,0.],0.5,0.5,[10.,0.,0.],0).is_err());
 }
+
+/// Project against multiple contact planes without reintroducing inward motion.
+/// Conservative fallback to zero when the iteration cap is reached.
+pub fn constrain_motion(mut delta:[f64;3],normals:&[[f64;3]],iterations:usize)->Result<[f64;3],&'static str>{
+ if !delta.iter().all(|v|v.is_finite())||normals.len()>256{return Err("invalid motion");}
+ let mut unit=Vec::new();
+ for &n in normals{let len=n[0].hypot(n[1]).hypot(n[2]);if !len.is_finite()||len==0.{return Err("invalid normal");}unit.push(n.map(|v|v/len));}
+ for _ in 0..iterations.min(64){
+ for &n in &unit{delta=slide_delta(delta,n)?;}
+ if unit.iter().all(|&n|dot(delta,n)>=-1e-10){return Ok(delta);}
+ }
+ if unit.iter().all(|&n|dot(delta,n)>=-1e-10){Ok(delta)}else{Ok([0.;3])}
+}
+pub fn walkable(normal:[f64;3],max_slope_radians:f64)->Result<bool,&'static str>{
+ let len=normal[0].hypot(normal[1]).hypot(normal[2]);
+ if !len.is_finite()||len==0.||!(0. ..=std::f64::consts::FRAC_PI_2).contains(&max_slope_radians){return Err("invalid slope");}
+ Ok(normal[1]/len>=max_slope_radians.cos())
+}
+impl CollisionMesh{
+ pub fn estimated_bytes(&self)->u64{
+ (self.triangles.capacity()*std::mem::size_of::<Triangle>()+self.order.capacity()*std::mem::size_of::<usize>()+self.nodes.capacity()*std::mem::size_of::<Node>()) as u64
+ }
+}
+#[cfg(test)]
+#[test]fn contact_constraints(){
+ assert_eq!(constrain_motion([-1.,-2.,3.],&[[1.,0.,0.],[0.,1.,0.]],8).unwrap(),[0.,0.,3.]);
+ assert!(walkable([0.,1.,0.],0.7).unwrap());
+ assert!(!walkable([1.,0.,0.],0.7).unwrap());
+ assert!(constrain_motion([1.;3],&[[0.;3]],8).is_err());
+}
