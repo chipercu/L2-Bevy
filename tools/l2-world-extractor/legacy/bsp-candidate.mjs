@@ -2,7 +2,8 @@ import {readFileSync,writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {pathToFileURL} from "node:url";
 import {encodeGeometry} from "./bsp-binary.mjs";
-export function candidateReview(report,geometry,audit,policy){
+export function candidateReview(report,geometry,audit,policy,origin=[-81920,147456,0]){
+ if(!Array.isArray(origin)||origin.length!==3||!origin.every(Number.isFinite))throw Error('invalid regional origin');
  if(!report.complete||!audit.complete||report.sourceSha256!==audit.sourceSha256||!/^[a-f0-9]{64}$/.test(report.sourceSha256)||audit.version!==123||audit.license!==37)throw Error("incomplete or mismatched source");
  if(!encodeGeometry(report).equals(geometry))throw Error("geometry mismatch");
  if(policy?.rotation!=="assume-zero"||policy?.pivot!=="location-minus-prepivot"||policy?.order!=="level-array"||!policy.operations)throw Error("explicit experimental policy required");
@@ -20,7 +21,7 @@ export function candidateReview(report,geometry,audit,policy){
  if(!["union","subtract","intersect"].includes(operation))throw Error("missing CSG decision "+key);
  return {ref:b.ref,operation,affine:[1,0,0,0,1,0,0,0,1,...t.location.map((v,j)=>v-t.prePivot[j])]};
  });
- return {experimental:true,transformsVerified:false,csgOrderVerified:false,policy,sourceSha256:report.sourceSha256,geometrySha256:createHash("sha256").update(geometry).digest("hex"),origin:[-81920,147456,0],brushes};
+ return {experimental:true,transformsVerified:false,csgOrderVerified:false,policy,sourceSha256:report.sourceSha256,geometrySha256:createHash("sha256").update(geometry).digest("hex"),origin:[...origin],brushes};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const [report,geometry,audit,policy,out,...extra]=process.argv.slice(2);
