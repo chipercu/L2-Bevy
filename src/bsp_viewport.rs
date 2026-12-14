@@ -203,7 +203,7 @@ impl AssetLoader for CanonicalLoader{
 }
 #[derive(Resource,Default)]
 struct CanonicalLayer{handle:Option<Handle<CanonicalAsset>>,reported:bool,world:Option<l2_bevy::bsp::collision_world::CollisionWorld>,probe:Option<(Vec3,Vec3,bool)>,walker:Option<l2_bevy::bsp::collision_world::Walker>}
-fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<CanonicalAsset>>,mut state:ResMut<CanonicalLayer>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut gizmos:Gizmos,time:Res<Time>){
+fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<CanonicalAsset>>,mut state:ResMut<CanonicalLayer>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut gizmos:Gizmos,time:Res<Time>,terrain:Res<super::TerrainState>){
  if keys.just_pressed(KeyCode::F2){
  // F2 follows the visual layer; canonical queries remain diagnostic.
  if state.handle.is_some(){*state=CanonicalLayer::default();super::editor::publish("bsp-canonical","Disabled");super::editor::publish("bsp-ray","");}else{
@@ -253,7 +253,26 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
  let len=x.hypot(z).max(1.);
  if let Some(world)=&state.world{
  let dt=f64::from(time.delta_secs()).min(0.05);
- if dt>0.{if let Err(e)=walker.step(world,[x*3./len,z*3./len],dt){warn!("Diagnostic walker stopped: {e}");state.walker=None;return;}}
+ if dt>0.{
+ let previous=walker;
+ if let Err(e)=walker.step(world,[x*3./len,z*3./len],dt){warn!("Diagnostic walker stopped: {e}");state.walker=None;return;}
+ // Heightfield support only; not a continuous terrain capsule sweep.
+ let height=|x,z|terrain.fields.iter().find_map(|h|super::reference::height_at_with(h,super::REFERENCE_ORIGIN,x,z,terrain.options)).or_else(||terrain.seam_data.as_ref().and_then(|m|super::seam::height_at(m,x,z)));
+ let foot=Walker::HALF+Walker::RADIUS;
+ if let Some(h)=height(walker.center[0],walker.center[2]){
+ if walker.center[1]-foot<h{
+ let old_floor=height(previous.center[0],previous.center[2]);
+ let run=(walker.center[0]-previous.center[0]).hypot(walker.center[2]-previous.center[2]);
+ let rise=h-(previous.center[1]-foot);
+ if old_floor.is_some()&&rise<=run+0.02&&walker.vertical_speed<=0.{
+ let mut supported=walker.center;supported[1]=h+foot+Walker::SKIN;
+ if matches!(world.capsule(supported,Walker::HALF,Walker::RADIUS,100_000),Ok(CapsuleQuery::Known(c)) if c.is_empty()){
+ walker.center=supported;walker.vertical_speed=0.;walker.grounded=true;
+ }else{walker=previous;}
+ }else{walker=previous;}
+ }
+ }else if height(previous.center[0],previous.center[2]).is_some(){walker=previous;}
+ }
  }
  let p=Vec3::from_array(walker.center.map(|v|v as f32));
  let color=if walker.grounded{Color::srgb(0.2,1.,0.3)}else{Color::srgb(1.,0.7,0.2)};
