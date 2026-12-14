@@ -105,3 +105,6 @@ Owner supplied Desktop and browser editor screenshots showing visual-only BSP 17
 
 ## V129–135 canonical diagnostic runtime gate
 V129 exports diagnostic-collision.bci1 (BSPIDX01) in opt-in visual-preview directory after BVH comparisons. V130 loads f64 into existing CollisionMesh; V131–132 camera ray gizmos; V133 isolated CollisionWorld with outward rounded bounds; V134 browser controls and status. Re-run diagnostic with -VisualPreview and fresh output v135, expect strict precision error after candidate files. Copy bci1 to assets/world/bsp/visual-preview/ alongside accepted bsv1 files. Run native and L2 - Run Client, F2, aim at solid, P; verify hit and miss, ground log, unload/reload, no player collision. Run cargo test --lib canonical_collision_preserves_f64. Material sentinel -1, no independent surface collision, no production acceptance. No local compilation performed by agent.
+
+## V136 browser diagnostic acceptance
+Owner screenshot confirms canonical asset load (9540 triangles), repeated visual layer reload, camera ray hits and successful ground queries in WASM. Orange hit marker visible; frozen green ray side-view not confirmed. Diagnostic query smoke test passed, not player collision or production acceptance. Desktop collision runtime and source occupancy mismatches remain outstanding.
