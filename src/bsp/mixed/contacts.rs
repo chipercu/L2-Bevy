@@ -365,6 +365,8 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   // V70: triangulate the contracted contour directly, independently of
   // strict planar polygon validation. Rounded contours need not be planar.
   let mut trial_edges=BTreeMap::<(usize,usize),usize>::new();
+  let mut links=BTreeMap::<usize,BTreeMap<usize,usize>>::new();
+  let mut link_duplicates=0usize;
   let mut trial_bad=0usize;
   let mut trial_count=0usize;
   let mut adaptive=0usize;
@@ -406,11 +408,26 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
     let dot=n.iter().zip(reference).map(|(a,b)|a*b).sum::<f64>();
     if !dot.is_finite()||dot<=0.{trial_bad+=1;}
     let ids=[t.positions.len()+fi,f[j],f[next]];
-    for k in 0..3{*trial_edges.entry((ids[k],ids[(k+1)%3])).or_default()+=1;}
+    for k in 0..3{
+     *trial_edges.entry((ids[k],ids[(k+1)%3])).or_default()+=1;
+     if links.entry(ids[k]).or_default().insert(ids[(k+1)%3],ids[(k+2)%3]).is_some(){link_duplicates+=1;}
+    }
     trial_count+=1;
    }
   }
   let trial_open=trial_edges.iter().filter(|&(&(a,b),&n)|a==b||n!=1||trial_edges.get(&(b,a))!=Some(&1)).count();
+  let mut bad_links=0usize;
+  for link in links.values(){
+   let Some(&start)=link.keys().next() else{continue;};
+   let mut seen=BTreeSet::new();
+   let mut current=start;
+   while seen.insert(current){
+    let Some(&next)=link.get(&current) else{break;};
+    current=next;
+   }
+   if current!=start||seen.len()!=link.len()||link.len()<3{bad_links+=1;}
+  }
+  eprintln!("V72 derived vertex links: invalid {bad_links}, duplicate arcs {link_duplicates}");
   eprintln!("V71 adaptive fan centers: {adaptive}; V73 retained corner displacement {max_displacement:e}");
   eprintln!("V70 direct rounded fan trial: triangles {trial_count}, collapsed or flipped {trial_bad}, edge defects {trial_open}");
   eprintln!("V56 derived polygon validation: rejected {rejected}");
