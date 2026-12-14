@@ -18,7 +18,7 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  if cap.is_some()&&!experimental{return Err("cap requires experimental mode");}
  if cap.is_some_and(|c|entries.iter().zip(roles).filter(|(e,r)|e.brush.source_ref==c.brush_ref&&**r==Role::Solid).count()!=1){return Err("cap target must be one solid");}
  if experimental&&epsilon!=1e-8{return Err("experimental epsilon mismatch");}
- if entries.len()!=roles.len()||entries.len()>10000||!epsilon.is_finite()||epsilon<=0.||budget==0||budget>10_000_000||repair_budget>50_000_000{return Err("mixed request limits");}
+ if entries.len()!=roles.len()||entries.len()>10000||!epsilon.is_finite()||epsilon<=0.||budget==0||budget>(if experimental&&!cfg!(target_arch="wasm32"){100_000_000}else{10_000_000})||repair_budget>50_000_000{return Err("mixed request limits");}
  let mut seen=std::collections::BTreeSet::new();let mut previous=None;
  let mut solids=Vec::new();let mut prepared=Vec::new();let mut input_repair=repair_budget/2;let mut surfaces:Vec<Polygon>=Vec::new();let mut remaining=budget;
  for (e,role) in entries.iter().zip(roles){
