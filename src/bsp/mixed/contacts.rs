@@ -303,6 +303,14 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   let mut f:Vec<_>=face.iter().map(|&i|root(&parent,i)).collect();
   f.dedup();
   if f.len()>1&&f.first()==f.last(){f.pop();}
+  // Cancel immediate backtracking A-B-A, preserving the directed boundary sum.
+  // More complex pinches remain rejected rather than inventing a surface.
+  loop{
+   if f.len()<3{break;}
+   let n=f.len();
+   let Some(j)=(0..n).find(|&j|f[j]==f[(j+2)%n]) else{break;};
+   f.rotate_left(j);f.drain(1..3);
+  }
   // A contour with at most two distinct rounded points has no representable
   // area. Omit only in the derived trial, subject to global edge validation.
   if f.iter().copied().collect::<BTreeSet<_>>().len()<3{
@@ -336,11 +344,14 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   eprintln!("V56 derived polygon validation: rejected {rejected}");
   if rejected==0{
    let mut count=0usize;let mut bad=0usize;let mut failed=0usize;
-   for (q,&source) in derived.iter().zip(&source_ids){
+   let mut derived_edges=BTreeMap::<(usize,usize),usize>::new();
+   for (face_index,(q,&source)) in derived.iter().zip(&source_ids).enumerate(){
     let p=&ps[source];
     if let Some(m)=super::super::mesh::boundary_mesh(q,epsilon){
      let reference=local_normal64([p.vertices[0],p.vertices[1],p.vertices.iter().copied().fold([0.;3],|a,b|std::array::from_fn(|k|a[k]+b[k]/p.vertices.len() as f64))]);
      for tri in m.triangles{
+      let ids=tri.map(|i|if (i as usize)==contours[face_index].len(){t.positions.len()+face_index}else{contours[face_index][i as usize]});
+      for j in 0..3{*derived_edges.entry((ids[j],ids[(j+1)%3])).or_default()+=1;}
       let n=local_normal64(tri.map(|i|m.positions[i as usize].map(|x|x as f32 as f64)));
       let dot=n.iter().zip(reference).map(|(a,b)|a*b).sum::<f64>();
       if !dot.is_finite()||dot<=0.{bad+=1;}
@@ -348,8 +359,10 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
      }
     }else{failed+=1;}
    }
+   let triangle_defects=derived_edges.iter().filter(|&(&(a,b),&n)|a==b||n!=1||derived_edges.get(&(b,a))!=Some(&1)).count();
+   eprintln!("V64 derived triangle edge defects: {triangle_defects}");
    // Preserve original surface descriptors and evaluate UVs at rounded positions.
-   if bad==0&&failed==0{
+   if bad==0&&failed==0&&triangle_defects==0{
     let batches=super::super::mesh::render_buffers(&derived,epsilon)?;
     let mut valid=true;
     let mut exported=0usize;
