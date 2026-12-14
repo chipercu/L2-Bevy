@@ -103,7 +103,10 @@ pub fn boolean_with_budget(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f6
  strict.push(q);
  }
  }
- Ok(strict)
+ let before=strict.len();
+ let merged=merge_fragments(strict,epsilon,budget);
+ if merged.len()!=before{eprintln!("CSG coplanar merge: {} -> {}",before,merged.len());}
+ Ok(merged)
 }
 
 #[cfg(test)]
@@ -239,3 +242,47 @@ pub(super) fn separated_bounds(a:&[Polygon],b:&[Polygon],epsilon:f64)->bool{
  let (al,ah)=bounds(a);let (bl,bh)=bounds(b);
  (0..3).any(|k|bl[k]-ah[k]>epsilon||al[k]-bh[k]>epsilon)
 }
+
+ // Exact reversed shared edge, identical provenance, strictly convex result.
+ // Optional optimization: bounded work, never consume more than 5% of remaining budget.
+ fn merge_fragments(mut ps:Vec<Polygon>,epsilon:f64,budget:&mut usize)->Vec<Polygon>{
+ use std::collections::BTreeMap;
+ let mut allowance=(*budget/20).min(200000);
+ let initial=allowance;
+ let key=|v:[f64;3]|v.map(|x|if x==0.{0}else{x.to_bits()});
+ for _ in 0..4{
+ let mut edges=BTreeMap::new();
+ let mut pairs=Vec::new();
+ for (i,p) in ps.iter().enumerate(){
+ for j in 0..p.vertices.len(){
+ if allowance==0{break;}
+ allowance-=1;
+ let a=key(p.vertices[j]);let b=key(p.vertices[(j+1)%p.vertices.len()]);
+ let prefix=(p.surface.brush_ref,p.surface.polygon_index);
+ if let Some(&(k,l))=edges.get(&(prefix,b,a)){pairs.push((k,l,i,j));}
+ edges.insert((prefix,a,b),(i,j));
+ }
+ if allowance==0{break;}
+ }
+ let mut removed=vec![false;ps.len()];
+ let mut changed=false;
+ for (i,j,k,l) in pairs{
+ if i==k||removed[i]||removed[k]||ps[i].surface!=ps[k].surface{continue;}
+ let n=ps[i].vertices.len();let m=ps[k].vertices.len();
+ if j>=n||l>=m||n+m>66{continue;}
+ if ps[i].vertices[j]!=ps[k].vertices[(l+1)%m]||ps[i].vertices[(j+1)%n]!=ps[k].vertices[l]{continue;}
+ let cost=(n+m)*(n+m);
+ if allowance<cost{break;}
+ allowance-=cost;
+ let mut v=Vec::with_capacity(n+m-2);
+ for q in 0..n{v.push(ps[i].vertices[(j+1+q)%n]);}
+ for q in 1..m-1{v.push(ps[k].vertices[(l+1+q)%m]);}
+ let candidate=Polygon{vertices:v,surface:ps[i].surface.clone()};
+ if candidate.validate_convex(epsilon){ps[i]=candidate;removed[k]=true;changed=true;}
+ }
+ let mut i=0;ps.retain(|_|{let keep=!removed[i];i+=1;keep});
+ if !changed||allowance==0{break;}
+ }
+ *budget-=initial-allowance;
+ ps
+ }
