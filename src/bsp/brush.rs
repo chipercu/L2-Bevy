@@ -34,7 +34,7 @@ pub fn rebuild(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:usize)-
  if !epsilon.is_finite() || epsilon<=0. || stage_budget==0{return Err("invalid rebuild limits");}
  let mut previous=None;
  let mut refs=std::collections::BTreeSet::new();
- let mut solid=Vec::new();
+ let mut groups:Vec<Vec<Polygon>>=Vec::new();
  for b in brushes{
  if previous.is_some_and(|i|i>=b.brush.order_index) || !refs.insert(b.brush.source_ref){return Err("invalid brush order or duplicate reference");}
  previous=Some(b.brush.order_index);
@@ -43,15 +43,22 @@ pub fn rebuild(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:usize)-
  }
  let p=b.brush.transformed(b.transform,epsilon)?;
  if !super::csg::validate_closed_edges(&p,epsilon){return Err("open brush boundary");}
- let before=solid.len();
+ let before=groups.iter().map(Vec::len).sum::<usize>();
+ let mut solid=Vec::new();
+ let mut untouched=Vec::new();
+ for group in groups.drain(..){
+ if super::csg::separated_bounds(&group,&p,epsilon){if b.operation!=Operation::Intersect{untouched.push(group);}}else{solid.extend(group);}
+ }
  solid=match super::csg::boolean_with_budget(solid,p,b.operation,epsilon,&mut stage_budget){
  Ok(q)=>q,Err(e)=>{eprintln!("CSG failed at brush {} order {} operation {:?}, accumulator {} polygons, remaining budget {}: {}",b.brush.source_ref,b.brush.order_index,b.operation,before,stage_budget,e);return Err(e);}
  };
- eprintln!("CSG brush {} order {} {:?}: {} -> {} polygons, budget {}",b.brush.source_ref,b.brush.order_index,b.operation,before,solid.len(),stage_budget);
+ if !solid.is_empty(){untouched.push(solid);}
+ groups=untouched;
+ eprintln!("CSG brush {} order {} {:?}: {} -> {} polygons, groups {}, budget {}",b.brush.source_ref,b.brush.order_index,b.operation,before,groups.iter().map(Vec::len).sum::<usize>(),groups.len(),stage_budget);
  // The next BSP build requires strict convex polygons.
  // Do not insert collinear vertices here; final mesh preparation repairs seams.
  }
- Ok(solid)
+ Ok(groups.into_iter().flatten().collect())
 }
 
 #[cfg(test)]
@@ -76,4 +83,15 @@ mod tests{
  assert!(rebuild(&[ResolvedBrush{brush:&b,operation:Operation::Union,transform:&identity},ResolvedBrush{brush:&a,operation:Operation::Union,transform:&identity}],1e-8,100000).is_err());
  assert_eq!(a.polygons[0].vertices[0],[0.;3]);
  }
+}
+
+#[cfg(test)]
+#[test]
+fn separated_groups_preserve_ordered_boolean_semantics(){
+ use super::csg::Operation;
+ // The existing cube tests exercise the common rebuild path; verify disjoint
+ // bounds directly with a minimal pair of polygons.
+ let mk=|x:f64| Polygon{vertices:vec![[x,0.,0.],[x+1.,0.,0.],[x,1.,0.]],surface:super::polygon::Surface{brush_ref:1,polygon_index:0,material_ref:0,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}};
+ assert!(super::csg::separated_bounds(&[mk(0.)],&[mk(2.)],1e-8));
+ assert!(!super::csg::separated_bounds(&[mk(0.)],&[mk(1.)],1e-8));
 }

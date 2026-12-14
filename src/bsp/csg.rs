@@ -230,7 +230,7 @@ fn real_map_sliver_regression(){
  assert!(!negligible_triangle(&p,1e-8));
 }
 
-fn separated_bounds(a:&[Polygon],b:&[Polygon],epsilon:f64)->bool{
+pub(super) fn separated_bounds(a:&[Polygon],b:&[Polygon],epsilon:f64)->bool{
  let bounds=|ps:&[Polygon]|{
  let mut lo=[f64::INFINITY;3];let mut hi=[f64::NEG_INFINITY;3];
  for v in ps.iter().flat_map(|p|&p.vertices){for k in 0..3{lo[k]=lo[k].min(v[k]);hi[k]=hi[k].max(v[k]);}}
