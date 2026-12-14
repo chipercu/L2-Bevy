@@ -50,7 +50,7 @@ export async function prepareBsp(a,progress=()=>{}){
     }
     const policyJson=JSON.parse(await fs.readFile(policy,'utf8'));
     if(!policyJson||typeof policyJson!=='object')throw Error('Invalid BSP policy');
-    if(path.parse(source).name.toLowerCase()!=='17_22'&&!Object.hasOwn(policyJson,'origin'))throw Error('Non-17_22 region requires policy.origin');
+    if(!Array.isArray(policyJson.origin)||policyJson.origin.length!==3||!policyJson.origin.every(Number.isFinite))throw Error('Automatic BSP requires an explicit finite policy.origin [x,y,z]');
     progress({phase:'bsp-prepare',tail:'Preparing selected UNR: '+path.basename(source)});
     const result=await runProcess(process.execPath,[path.join(root,'tools/l2-world-extractor/legacy/bsp-prepare.mjs'),source,policy,bundle,'--experimental'],'bsp-prepare',progress);
     if(result.code!==0)throw Error('BSP preparation failed; inspect incomplete destination '+bundle+': '+result.tail);
