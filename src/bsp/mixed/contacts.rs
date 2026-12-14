@@ -295,11 +295,22 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  let mut contours=Vec::new();
  let mut contour_edges=BTreeMap::<(usize,usize),usize>::new();
  let mut invalid=0usize;
- for face in &t.faces{
+ let mut vanished=0usize;
+ let mut pinched=0usize;
+ for (face,p) in t.faces.iter().zip(ps){
   let mut f:Vec<_>=face.iter().map(|&i|root(&parent,i)).collect();
   f.dedup();
   if f.len()>1&&f.first()==f.last(){f.pop();}
-  if f.len()<3||f.iter().copied().collect::<BTreeSet<_>>().len()!=f.len(){invalid+=1;continue;}
+  if f.len()<3||f.iter().copied().collect::<BTreeSet<_>>().len()!=f.len(){
+   invalid+=1;
+   if f.len()<3{vanished+=1;}else{pinched+=1;}
+   let area=p.vertices.iter().enumerate().map(|(j,&v)|{
+    let n=local_normal64([p.vertices[0],v,p.vertices[(j+1)%p.vertices.len()]]);
+    n[0].hypot(n[1]).hypot(n[2])*0.5
+   }).sum::<f64>();
+   eprintln!("V61 rejected contour: owner ({}, {}), original corners {}, remaining {}, original area {area:e}",p.surface.brush_ref,p.surface.polygon_index,face.len(),f.len());
+   continue;
+  }
   for j in 0..f.len(){*contour_edges.entry((f[j],f[(j+1)%f.len()])).or_default()+=1;}
   contours.push(f);
  }
@@ -346,6 +357,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    eprintln!("V57 derived triangulation: triangles {count}, invalid orientation or area {bad}, failed faces {failed}");
   }
  }
+ eprintln!("V61 contour classification: vanished {vanished}, pinched {pinched}");
  // Do not discard invalid faces or publish this candidate.
  // Check the precision used by the renderer and typical collision backends.
  let mut collapsed=0usize;
