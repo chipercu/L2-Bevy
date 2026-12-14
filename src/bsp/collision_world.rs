@@ -168,3 +168,30 @@ fn rejects_collision_outside_index(){
     assert!(world.insert(id,mesh).is_err());
     assert!(!world.is_resident(id));
 }
+
+#[cfg(test)]
+#[test]
+fn walker_crosses_resident_chunk_boundary(){
+    use super::collision::Triangle;
+    let mut index=Index::new();
+    let mut meshes=Vec::new();
+    for (id,a,b) in [(Cell(0,0),-4.,0.),(Cell(1,0),0.,4.)] {
+        index.insert(id,[[a as f32,0.,-4.],[b as f32,0.,4.]]);
+        let mesh=CollisionMesh::from_open_triangles(vec![
+            Triangle{vertices:[[a,0.,-4.],[a,0.,4.],[b,0.,4.]],material:1},
+            Triangle{vertices:[[a,0.,-4.],[b,0.,4.],[b,0.,-4.]],material:1},
+        ],2).unwrap();
+        meshes.push((id,mesh));
+    }
+    let mut world=CollisionWorld::new(index);
+    let (id,mesh)=meshes.remove(0);world.insert(id,mesh).unwrap();
+    let mut walker=Walker{center:[-0.31,0.852,0.],vertical_speed:0.,grounded:true};
+    let previous=walker;
+    assert!(walker.step(&world,[3.,0.],0.05).is_err());
+    assert_eq!(walker.center,previous.center);
+    let (id,mesh)=meshes.remove(0);world.insert(id,mesh).unwrap();
+    for _ in 0..30 {walker.step(&world,[3.,0.],1./60.).unwrap();}
+    assert!(walker.center[0]>0.5);
+    assert!(walker.center[1]>=0.849);
+    assert!(walker.grounded);
+}
