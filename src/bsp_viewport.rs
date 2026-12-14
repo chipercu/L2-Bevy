@@ -20,7 +20,7 @@ struct Layer{catalog:Option<Handle<BspCatalogAsset>>,scene:RebuiltBspScene,pendi
 pub struct BspViewportPlugin;
 impl Plugin for BspViewportPlugin{
  fn build(&self,app:&mut App){
- app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().init_asset::<BspCatalogAsset>().init_asset_loader::<BspCatalogLoader>().init_asset::<BspIndexAsset>().init_asset_loader::<BspIndexLoader>().init_asset::<BakedCollisionAsset>().init_asset_loader::<BakedCollisionLoader>().init_resource::<Streaming>().init_asset::<VisualAsset>().init_asset_loader::<VisualLoader>().init_resource::<VisualLayer>().init_asset::<CanonicalAsset>().init_asset_loader::<CanonicalLoader>().init_asset::<SurfaceCollisionAsset>().init_asset_loader::<SurfaceCollisionLoader>().init_resource::<CanonicalLayer>().add_systems(Update,(update,stream,visual_update,canonical_update).chain());
+ app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().init_asset::<BspCatalogAsset>().init_asset_loader::<BspCatalogLoader>().init_asset::<BspIndexAsset>().init_asset_loader::<BspIndexLoader>().init_asset::<BakedCollisionAsset>().init_asset_loader::<BakedCollisionLoader>().init_resource::<Streaming>().init_asset::<VisualAsset>().init_asset_loader::<VisualLoader>().init_resource::<VisualLayer>().init_asset::<CanonicalAsset>().init_asset_loader::<CanonicalLoader>().init_asset::<SurfaceCollisionAsset>().init_asset_loader::<SurfaceCollisionLoader>().init_resource::<CanonicalLayer>().add_systems(Update,(update,stream,visual_update,canonical_update,stream_walker).chain());
  }
 }
 fn update(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<BspMeshAsset>>,mut layer:ResMut<Layer>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
@@ -78,6 +78,7 @@ impl AssetLoader for BakedCollisionLoader {
 }
 #[derive(Default,Resource)]
 struct Streaming{
+ walker:Option<l2_bevy::bsp::collision_world::Walker>,
  collision:Option<l2_bevy::bsp::collision_world::CollisionWorld>,
  collision_pending:BTreeMap<Cell,Handle<BakedCollisionAsset>>,
  collision_failed:BTreeSet<Cell>,
@@ -105,8 +106,9 @@ fn stream(baked:Res<Assets<BakedCollisionAsset>>,catalogs:Res<Assets<BspCatalogA
  if state.catalog.as_ref().is_some_and(|h|catalogs.get(h).is_none()&&!matches!(server.get_load_state(h.id()),Some(LoadState::Failed(_)))){super::editor::publish("bsp-stream","loading material catalog");return;}
  if state.collision.is_none(){state.collision=Some(l2_bevy::bsp::collision_world::CollisionWorld::new(index.0.clone()));}
  let Ok(camera)=cameras.single() else{return;};
+ let focus=state.walker.map_or(camera.translation().to_array().map(f64::from),|w|w.center);
  let retained=state.resident.keys().chain(state.pending.keys()).copied().collect();
- let desired=chunk_index::select_hysteresis(&index.0,camera.translation().to_array().map(f64::from),384.,448.,32,&retained);
+ let desired=chunk_index::select_hysteresis(&index.0,focus,384.,448.,32,&retained);
  let wanted:BTreeSet<_>=desired.iter().copied().collect();
  state.pending.retain(|id,_|wanted.contains(id));
  state.collision_pending.retain(|id,_|wanted.contains(id));
@@ -375,4 +377,49 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
  gizmos.line(end-axis*0.5,end+axis*0.5,Color::srgb(1.,0.4,0.1));
  }
  }
+}
+
+fn stream_walker(
+    keys:Res<ButtonInput<KeyCode>>,mut state:ResMut<Streaming>,
+    cameras:Query<&GlobalTransform,With<Camera3d>>,time:Res<Time>,mut gizmos:Gizmos,
+){
+    use l2_bevy::bsp::collision_world::{Walker,Query as GroundQuery,CapsuleQuery};
+    if keys.just_pressed(KeyCode::KeyJ){
+        if state.walker.take().is_some(){return;}
+        let Ok(camera)=cameras.single() else{return;};
+        let Some(world)=state.collision.as_ref() else{return;};
+        let origin=camera.translation().to_array().map(f64::from);
+        match world.ground(origin,2000.,100_000){
+            Ok(GroundQuery::Known(Some((_,hit))))=>{
+                let center=[origin[0],hit.position[1]+Walker::HALF+Walker::RADIUS+0.01,origin[2]];
+                if matches!(world.capsule(center,Walker::HALF,Walker::RADIUS,100_000),Ok(CapsuleQuery::Known(c)) if c.is_empty()){
+                    state.walker=Some(Walker{center,vertical_speed:0.,grounded:false});
+                    info!("Streaming walker spawned: {center:?}");
+                }
+            }
+            _=>warn!("Streaming walker requires resident ground"),
+        }
+    }
+    let Some(mut walker)=state.walker else{return;};
+    let Some(world)=state.collision.as_ref() else{return;};
+    let x=(keys.pressed(KeyCode::ArrowRight) as i32-keys.pressed(KeyCode::ArrowLeft) as i32) as f64;
+    let z=(keys.pressed(KeyCode::ArrowDown) as i32-keys.pressed(KeyCode::ArrowUp) as i32) as f64;
+    let len=x.hypot(z).max(1.);
+    let dt=f64::from(time.delta_secs()).min(0.05);
+    if dt>0. {
+        if let Err(e)=walker.step(world,[x*3./len,z*3./len],dt){
+            super::editor::publish("bsp-ray",&format!("Streaming walker paused: {e}"));
+        }
+    }
+    let p=Vec3::from_array(walker.center.map(|v|v as f32));
+    let color=Color::srgb(0.3,0.8,1.);
+    for i in 0..24 {
+        let a=i as f32*std::f32::consts::TAU/24.;let b=(i+1) as f32*std::f32::consts::TAU/24.;
+        let r=Walker::RADIUS as f32;
+        for y in [-Walker::HALF as f32,0.,Walker::HALF as f32]{
+            gizmos.line(p+Vec3::new(a.cos()*r,y,a.sin()*r),p+Vec3::new(b.cos()*r,y,b.sin()*r),color);
+        }
+    }
+    gizmos.line(p-Vec3::Y*0.85,p+Vec3::Y*0.85,color);
+    state.walker=Some(walker);
 }
