@@ -5,7 +5,7 @@ import {encodeGeometry} from './legacy/bsp-binary.mjs';
 import {candidateReview} from './legacy/bsp-candidate.mjs';
 import {resolve} from './legacy/bsp-resolve.mjs';
 import {validateBspContents} from './bsp-validation.mjs';
-import {prepareBsp,defaultReviewedCapFor} from './bsp-pipeline.mjs';
+import {prepareBsp,defaultReviewedCapFor,validateDiagnosticOutcome} from './bsp-pipeline.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -79,4 +79,14 @@ test('reviewed Brush78 cap is automatic only for explicitly selected 17_22 UNR',
  assert.equal(defaultReviewedCapFor({auto:true,source:'C:/LineageII/Maps/17_23.unr'}),null);
  assert.equal(defaultReviewedCapFor({auto:true,source:'C:/LineageII/Maps/17_22.unr',reviewedCap:'custom.txt'}),null);
  assert.equal(defaultReviewedCapFor({auto:true,source:'C:/LineageII/Maps/18_22.unr'}),null);
+});
+
+test('BSP compiler errors expose the primary failure, even when preview markers are missing',()=>{
+ const status={code:1,missing:['DIAGNOSTIC_ONLY.txt (not generated)','index.bsi1 (not generated)'],compileTail:'CSG failed: unclosed brush',processTail:'PowerShell exit 1',compileLog:'E:/bsp/compile.log'};
+ assert.throws(()=>validateDiagnosticOutcome(status),e=>e.message.includes('BSP experimental compiler exit 1')&&e.message.includes('unclosed brush')&&e.message.includes('DIAGNOSTIC_ONLY.txt')&&e.message.includes('compile.log')&&!e.message.includes('ENOENT'));
+ assert.throws(()=>validateDiagnosticOutcome({...status,code:0}),/returned success without required diagnostic package/);
+ assert.throws(()=>validateDiagnosticOutcome({...status,code:1,compileTail:'contact collision precision loss'}),/Missing:/);
+ assert.deepEqual(validateDiagnosticOutcome({code:1,missing:[],compileTail:'contact collision precision loss'}),{strictCompilePass:false,diagnosticOnly:true});
+ assert.deepEqual(validateDiagnosticOutcome({code:0,missing:[]}),{strictCompilePass:true,diagnosticOnly:true});
+ assert.throws(()=>validateDiagnosticOutcome({code:null,missing:[]}),/terminated/);
 });
