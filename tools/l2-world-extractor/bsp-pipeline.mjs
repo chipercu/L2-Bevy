@@ -30,3 +30,13 @@ export async function runBsp(a,progress=()=>{}){
     if(result.code!==0&&!result.tail.includes('contact collision precision loss'))throw Error('BSP compiler failed: '+result.tail);
     return {packageDir,compileExit:result.code,diagnosticOnly:true,tail:result.tail};
 }
+
+export async function installBsp(packageDir){
+    if(process.platform!=='win32')throw Error('Windows PowerShell required');
+    return new Promise((resolve,reject)=>{
+        const child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-File',path.join(root,'scripts/bsp-install-diagnostic.ps1'),'-Package',packageDir,'-Install'],{cwd:root,windowsHide:true,shell:false});
+        let tail='';const consume=c=>{tail=(tail+c.toString()).slice(-16000);};
+        child.stdout.on('data',consume);child.stderr.on('data',consume);
+        child.once('error',reject);child.once('close',code=>code===0?resolve({tail}):reject(Error(tail||'Installation failed')));
+    });
+}
