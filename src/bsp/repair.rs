@@ -129,6 +129,18 @@ fn closed_candidate_repairs_split_edge(){
  let mut reversed=strict.clone();for p in &mut reversed{p.flip();}
  assert!((signed_volume(&reversed).unwrap()+8./6.).abs()<1e-10);
  assert!(diagnose_candidate(&reversed,10000).is_err());
+ // A missing face must not be silently synthesized by any repair policy.
+ let open=ps[..3].to_vec();
+ let original=open.clone();
+ assert!(matches!(diagnose_candidate(&open,10000),Err("no positive closed candidate")));
+ assert_eq!(open,original);
+ // A successful diagnostic must be deterministic and leave source data intact.
+ let original=ps.clone();
+ let (method_a,out_a)=diagnose_candidate(&ps,10000).unwrap();
+ let (method_b,out_b)=diagnose_candidate(&ps,10000).unwrap();
+ assert_eq!(method_a,method_b);
+ assert_eq!(out_a,out_b);
+ assert_eq!(ps,original);
  assert!(closed_candidate(&ps[..1],1e-8,None,10000).is_err());
 }
 
