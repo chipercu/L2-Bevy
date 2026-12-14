@@ -112,12 +112,20 @@ pub(super) fn build(ps:&[Polygon],epsilon:f64,budget:usize)->Result<ContactTopol
  Ok(ContactTopology{contacts,positions,faces})
 }
 
+// Diagnostic only: a common origin for every corner of a face, not per triangle.
+fn local_normal(points:[[f64;3];3],origin:[f64;3])->[f64;3]{
+ let [a,b,c]=points.map(|p|std::array::from_fn::<_,3,_>(|k|(p[k]-origin[k]) as f32 as f64));
+ let u:[f64;3]=std::array::from_fn(|k|b[k]-a[k]);
+ let v:[f64;3]=std::array::from_fn(|k|c[k]-a[k]);
+ [u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]
+}
 /// Collision candidate uses topological indices, never coordinate welding.
 pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<(Vec<[f64;3]>,Vec<[usize;3]>),&'static str>{
  if t.faces.len()!=ps.len(){return Err("contact face count");}
  let mut vertices=t.positions.clone();
  let mut triangles=Vec::new();
  let mut owners=Vec::new();
+ let mut face_origins=Vec::new();
  let mut edges=BTreeMap::<(usize,usize),usize>::new();
  for (face,p) in t.faces.iter().zip(ps){
   let (v,ts)=super::super::triangulation::boundary_fan(p,epsilon).ok_or("contact triangulation")?;
@@ -137,6 +145,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    for j in 0..3{*edges.entry((ids[j],ids[(j+1)%3])).or_default()+=1;}
    triangles.push(ids);
    owners.push((p.surface.brush_ref,p.surface.polygon_index));
+   face_origins.push(vertices[center]);
   }
  }
  for (&(a,b),&n) in &edges{if n!=1||edges.get(&(b,a))!=Some(&1){return Err("open contact triangles");}}
@@ -145,7 +154,17 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  let mut by_owner=BTreeMap::new();
  let mut coincident=0usize;
  let mut local_collapsed=0usize;
+ let mut face_collapsed=0usize;
+ let mut face_flipped=0usize;
  for (i,&tri) in triangles.iter().enumerate(){
+  let points=tri.map(|j|vertices[j]);
+  let nlocal=local_normal(points,face_origins[i]);
+  let [pa,pb,pc]=points;
+  let u:[f64;3]=std::array::from_fn(|k|pb[k]-pa[k]);
+  let v:[f64;3]=std::array::from_fn(|k|pc[k]-pa[k]);
+  let exact=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+  if nlocal.iter().all(|&x|x==0.)||!nlocal.iter().all(|x|x.is_finite()){face_collapsed+=1;}
+  else if nlocal.iter().zip(exact).map(|(a,b)|a*b).sum::<f64>()<=0.{face_flipped+=1;}
   let [a,b,c]=tri.map(|i|vertices[i].map(|x|x as f32 as f64));
   let u:[f64;3]=std::array::from_fn(|i|b[i]-a[i]);
   let v:[f64;3]=std::array::from_fn(|i|c[i]-a[i]);
@@ -162,6 +181,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  if n.iter().all(|&x|x==0.)||!n.iter().all(|x|x.is_finite()){local_collapsed+=1;}
  }
  }
+ eprintln!("V43 face-local precision: collapsed {face_collapsed}, flipped {face_flipped}, triangles {}",triangles.len());
  eprintln!("V41 f32 collision precision: collapsed triangles {collapsed}");
  if collapsed!=0{
  eprintln!("V42 precision audit: coincident corners {coincident}, triangle-local collapse {local_collapsed}, owners {by_owner:?}");
@@ -183,6 +203,11 @@ mod tests{
    let l=n[0].hypot(n[1]).hypot(n[2]);
    Polygon{vertices,surface:Surface{brush_ref:brush,polygon_index:i as u32,material_ref:-1,flags:0,base:[0.;3],normal:n.map(|x|x/l),texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}
   }).collect()
+ }
+ #[test]fn face_origin_preserves_small_triangle(){
+  let p=[[80.,30.,20.],[80.+1e-8,30.,20.],[80.,30.+1e-8,20.]];
+  assert_eq!(local_normal(p,[0.;3]),[0.;3]);
+  assert!(local_normal(p,p[0])[2]>0.);
  }
  #[test]fn edge_contact_and_open_boundary(){
   let mut p=tetra([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]],1);
