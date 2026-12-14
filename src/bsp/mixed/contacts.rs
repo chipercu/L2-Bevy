@@ -356,6 +356,29 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   if !dot.is_finite()||dot<=0.{shared_bad+=1;}
   for id in tri{shared_indices.push(u32::try_from(id).map_err(|_|"shared index overflow")?);}
  }
+ // V101: select a shared encoded anchor per triangle using f32 differences.
+ let mut anchor_failures=0usize;
+ let mut anchor_changes=0usize;
+ let mut anchor_ids=Vec::<u32>::new();
+ for &tri in &triangles{
+  let reference=local_normal64(tri.map(|id|vertices[id]));
+  let mut selected=None;
+  for origin in tri{
+   let (oh,ol)=split[origin];
+   let q=tri.map(|id|std::array::from_fn::<_,3,_>(|k|{
+    let (h,l)=split[id];
+    ((h[k]-oh[k])+(l[k]-ol[k])) as f64
+   }));
+   let n=local_normal64(q);
+   let dot=n.iter().zip(reference).map(|(a,b)|a*b).sum::<f64>();
+   if dot.is_finite()&&dot>0.{selected=Some(origin);break;}
+  }
+  if selected.is_none(){anchor_failures+=1;}
+  let origin=selected.unwrap_or(tri[0]);
+  if origin!=tri[0]{anchor_changes+=1;}
+  anchor_ids.push(u32::try_from(origin).map_err(|_|"anchor index overflow")?);
+ }
+ eprintln!("V101 shared adaptive f32 anchors: failures {anchor_failures}, changed {anchor_changes}, anchor bytes {}; CPU emulation only",anchor_ids.len()*4);
  eprintln!("V96 shared encoding: vertices {}, indices {}, one encoding per canonical ID",split.len(),shared_indices.len());
  eprintln!("V97 shared local difference reference: defects {shared_bad}, max error {shared_error:e}");
  eprintln!("V98 indexed high-low diagnostic payload: {} bytes",split.len()*24+shared_indices.len()*4);
