@@ -206,23 +206,23 @@ struct CanonicalLayer{handle:Option<Handle<CanonicalAsset>>,reported:bool,world:
 fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<CanonicalAsset>>,mut state:ResMut<CanonicalLayer>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut gizmos:Gizmos){
  if keys.just_pressed(KeyCode::F2){
  // F2 follows the visual layer; canonical queries remain diagnostic.
- if state.handle.is_some(){*state=CanonicalLayer::default();}else{
- state.handle=Some(server.load("world/bsp/visual-preview/diagnostic-collision.bci1"));state.reported=false;
+ if state.handle.is_some(){*state=CanonicalLayer::default();super::editor::publish("bsp-canonical","Disabled");super::editor::publish("bsp-ray","");}else{
+ state.handle=Some(server.load("world/bsp/visual-preview/diagnostic-collision.bci1"));state.reported=false;super::editor::publish("bsp-canonical","Loading diagnostic collision");
  }}
  let Some(h)=state.handle.clone()else{return;};
  let Some(asset)=assets.get(&h)else{
- if let Some(LoadState::Failed(e))=server.get_load_state(h.id()){if !state.reported{warn!("Canonical diagnostic collision: {e}");state.reported=true;}}
+ if let Some(LoadState::Failed(e))=server.get_load_state(h.id()){if !state.reported{warn!("Canonical diagnostic collision: {e}");super::editor::publish("bsp-canonical",&format!("Load error: {e}"));state.reported=true;}}
  return;
  };
- if !state.reported{match l2_bevy::bsp::collision_world::CollisionWorld::diagnostic_region(Cell(0,0),asset.0.clone()){Ok(w)=>{state.world=Some(w);info!("Canonical diagnostic collision loaded: {} triangles",asset.0.len());},Err(e)=>warn!("Canonical world: {e}")}state.reported=true;}
+ if !state.reported{match l2_bevy::bsp::collision_world::CollisionWorld::diagnostic_region(Cell(0,0),asset.0.clone()){Ok(w)=>{state.world=Some(w);info!("Canonical diagnostic collision loaded: {} triangles",asset.0.len());super::editor::publish("bsp-canonical",&format!("Diagnostic f64: {} triangles; no player collision",asset.0.len()));},Err(e)=>warn!("Canonical world: {e}")}state.reported=true;}
  let Ok(camera)=cameras.single()else{return;};
  let o=camera.translation();let d=*camera.forward();
  if keys.just_pressed(KeyCode::KeyP){if let Some(world)=&state.world{match world.ground(o.to_array().map(f64::from),2000.,100_000){Ok(l2_bevy::bsp::collision_world::Query::Known(Some((_,h))))=>info!("Canonical ground: {:?}",h.position),Ok(l2_bevy::bsp::collision_world::Query::Known(None))=>info!("Canonical ground: miss in diagnostic region"),Ok(l2_bevy::bsp::collision_world::Query::Unknown(_))=>info!("Canonical ground: unknown"),Err(e)=>warn!("Canonical ground: {e}")}}}
  match asset.0.raycast(o.to_array().map(f64::from),d.to_array().map(f64::from),2000.,100_000){
  Ok(Some(hit))=>{let p=Vec3::from_array(hit.position.map(|x|x as f32));gizmos.line(o+d*0.2,p,Color::srgb(0.2,1.,0.3));for axis in [Vec3::X,Vec3::Y,Vec3::Z]{gizmos.line(p-axis*0.25,p+axis*0.25,Color::srgb(1.,0.4,0.1));}
- if keys.just_pressed(KeyCode::KeyP){info!("Canonical ray hit: triangle {}, distance {:.6}, position {:?}",hit.triangle,hit.distance,hit.position);}
+ if keys.just_pressed(KeyCode::KeyP){info!("Canonical ray hit: triangle {}, distance {:.6}, position {:?}",hit.triangle,hit.distance,hit.position);super::editor::publish("bsp-ray",&format!("Hit #{} at {:.3} m; {:?}",hit.triangle,hit.distance,hit.position));}
  },
- Ok(None)=>{if keys.just_pressed(KeyCode::KeyP){info!("Canonical ray: miss");}},
- Err(e)=>{if keys.just_pressed(KeyCode::KeyP){warn!("Canonical ray: {e}");}}
+ Ok(None)=>{if keys.just_pressed(KeyCode::KeyP){info!("Canonical ray: miss");super::editor::publish("bsp-ray","Miss (diagnostic region only)");}},
+ Err(e)=>{if keys.just_pressed(KeyCode::KeyP){warn!("Canonical ray: {e}");super::editor::publish("bsp-ray",&format!("Query error: {e}"));}}
  }
 }
