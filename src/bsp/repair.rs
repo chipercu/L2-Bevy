@@ -685,3 +685,50 @@ fn subdivision_skips_near_endpoint_cuts(){
  assert_eq!(out[0],a);
  assert!(out[0].validate_boundary(1e-8,true));
 }
+
+ /// Bounded deterministic spatial welding for derived geometry only.
+ pub fn weld_spatial(ps:&[Polygon],tolerance:f64,epsilon:f64,mut budget:usize)->Result<Vec<Polygon>, &'static str>{
+ use std::collections::BTreeMap;
+ if !tolerance.is_finite()||tolerance<=0.||!epsilon.is_finite()||epsilon<=0.{return Err("invalid weld limits");}
+ let cell=|v:[f64;3]|->Result<[i64;3], &'static str>{
+ let q=v.map(|x|(x/tolerance).floor());
+ if q.iter().any(|x|!x.is_finite()||x.abs()>1e15){return Err("weld cell range");}
+ Ok(q.map(|x|x as i64))
+ };
+ let mut grid=BTreeMap::<[i64;3],Vec<[f64;3]>>::new();
+ let mut out=ps.to_vec();
+ for p in &mut out{
+ for v in &mut p.vertices{
+ budget=budget.checked_sub(27).ok_or("spatial weld budget")?;
+ let c=cell(*v)?;
+ let mut best:Option<(f64,[f64;3])>=None;
+ for x in -1..=1{for y in -1..=1{for z in -1..=1{
+ if let Some(rs)=grid.get(&[c[0]+x,c[1]+y,c[2]+z]){
+ for &r in rs{
+ budget=budget.checked_sub(1).ok_or("spatial weld budget")?;
+ let d=(v[0]-r[0]).hypot(v[1]-r[1]).hypot(v[2]-r[2]);
+ if d<=tolerance&&best.is_none_or(|(old,_)|d<old){best=Some((d,r));}
+ }
+ }
+ }}}
+ if let Some((_,r))=best{*v=r;}else{grid.entry(c).or_default().push(*v);}
+ }
+ if !p.validate_boundary(epsilon,true){return Err("spatial welding invalidated polygon");}
+ }
+ Ok(out)
+ }
+ #[cfg(test)]
+ #[test]
+ fn spatial_weld_is_bounded_and_deterministic(){
+ use super::polygon::Surface;
+ let surface=Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]};
+ let a=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:surface.clone()};
+ let b=Polygon{vertices:vec![[-1e-10,0.,0.],[0.,-2.,0.],[2.,-2.,0.]],surface};
+ let input=vec![a,b];
+ let out=weld_spatial(&input,1e-9,1e-8,1000).unwrap();
+ assert_eq!(out[1].vertices[0],[0.;3]);
+ assert_eq!(input[1].vertices[0],[-1e-10,0.,0.]);
+ assert_eq!(out,weld_spatial(&input,1e-9,1e-8,1000).unwrap());
+ assert!(weld_spatial(&input,1e-9,1e-8,1).is_err());
+ assert!(weld_spatial(&input,3.,1e-8,1000).is_err());
+ }
