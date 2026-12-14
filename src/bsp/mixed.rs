@@ -133,6 +133,25 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  }
  }
  }
+ // A second subdivision pass can expose vertices introduced by the first pass.
+ // Keep it experimental and accept only a strictly closed result.
+ if experimental&&best_trial_tolerance.is_some()&&!super::csg::validate_closed_edges(&repaired,epsilon){
+ let allowance=repair_budget/2;
+ match super::repair::subdivide_edges_near(&repaired,allowance,epsilon){
+ Ok(candidate)=>{
+ let closed=super::csg::validate_closed_edges(&candidate,epsilon);
+ let key=|v:[f64;3]|v.map(|x|if x==0.{0}else{x.to_bits()});
+ let mut counts=std::collections::BTreeMap::<([u64;3],[u64;3]),usize>::new();
+ for p in &candidate{for i in 0..p.vertices.len(){*counts.entry((key(p.vertices[i]),key(p.vertices[(i+1)%p.vertices.len()]))).or_default()+=1;}}
+ let missing=counts.keys().filter(|&&(a,b)|!counts.contains_key(&(b,a))).count();
+ let repeated=counts.values().filter(|&&n|n>1).count();
+ let invalid=candidate.iter().filter(|p|!p.validate_boundary(epsilon,true)).count();
+ eprintln!("spatial second subdivision: missing reverse {missing}, repeated {repeated}, invalid {invalid}, closed {closed}");
+ if closed||(invalid==0&&missing.saturating_add(repeated)<best_trial_score){repaired=candidate;}
+ }
+ Err(reason)=>eprintln!("spatial second subdivision: rejected {reason}"),
+ }
+ }
  if !super::csg::validate_closed_edges(&repaired,epsilon){
  if experimental{
  eprintln!("rebuilt diagnostic candidate tolerance {:?}; not accepted",best_trial_tolerance);
