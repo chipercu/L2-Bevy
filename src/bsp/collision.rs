@@ -203,3 +203,52 @@ pub fn slide_delta(delta:[f64;3],normal:[f64;3])->Result<[f64;3],&'static str>{
  assert!(c.capsule_contacts([1.9,0.2,1.9],0.,0.3,10).unwrap().is_empty());
  assert_eq!(slide_delta([2.,-3.,1.],[0.,1.,0.]).unwrap(),[2.,0.,1.]);
 }
+
+/// Conservative advancement against static triangles. Fraction is a safe lower
+/// bound, not an exact time of impact. Exhaustion never reports clear.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub enum Sweep{Clear,Blocked{fraction:f64,triangle:usize},Unresolved{fraction:f64}}
+impl CollisionMesh{
+ pub fn sweep_capsule(&self,center:[f64;3],half:f64,radius:f64,delta:[f64;3],mut budget:usize)->Result<Sweep,&'static str>{
+ if !center.iter().chain(&delta).all(|v|v.is_finite())||!half.is_finite()||half<0.||!radius.is_finite()||radius<=0.{return Err("invalid sweep");}
+ let speed=delta[0].hypot(delta[1]).hypot(delta[2]);
+ if !speed.is_finite(){return Err("sweep overflow");}
+ let end:[f64;3]=std::array::from_fn(|i|center[i]+delta[i]);
+ let extent=[radius,half+radius,radius];
+ let bounds:[[f64;3];2]=[std::array::from_fn(|i|center[i].min(end[i])-extent[i]),std::array::from_fn(|i|center[i].max(end[i])+extent[i])];
+ if !bounds.iter().flatten().all(|v|v.is_finite()){return Err("sweep overflow");}
+ let mut stack=Vec::new();let mut candidates=Vec::new();
+ if !self.nodes.is_empty(){stack.push(0);}
+ while let Some(id)=stack.pop(){
+ budget=budget.checked_sub(1).ok_or("sweep budget")?;
+ let n=&self.nodes[id];
+ if !(0..3).all(|i|n.bounds[0][i]<=bounds[1][i]&&n.bounds[1][i]>=bounds[0][i]){continue;}
+ if let Some([a,b])=n.children{stack.extend([b,a]);}else{candidates.extend_from_slice(&self.order[n.range.clone()]);}
+ }
+ let mut fraction=0.;
+ for _ in 0..128{
+ let mut gap=f64::INFINITY;let mut nearest=0;
+ let mut p=std::array::from_fn(|i|center[i]+fraction*delta[i]);let mut q=p;p[1]-=half;q[1]+=half;
+ for &id in &candidates{
+ if budget==0{return Ok(Sweep::Unresolved{fraction});}budget-=1;
+ let (a,b)=segment_triangle(p,q,self.triangles[id].vertices);let d=sub(a,b);let g=d[0].hypot(d[1]).hypot(d[2])-radius;
+ if g<gap{gap=g;nearest=id;}
+ }
+ if gap<=1e-7{return Ok(Sweep::Blocked{fraction,triangle:nearest});}
+ if speed==0.||gap>speed*(1.-fraction){return Ok(Sweep::Clear);}
+ let next=fraction+0.9*gap/speed;
+ if next<=fraction{return Ok(Sweep::Unresolved{fraction});}
+ fraction=next.min(1.);
+ }
+ Ok(Sweep::Unresolved{fraction})
+ }
+}
+#[cfg(test)]
+#[test]fn sweep_thin_wall(){
+ use super::{edit::RebuiltMeshes,mesh::RenderBuffers};
+ let mut m=RebuiltMeshes::new();m.insert(1,RenderBuffers{positions:vec![[0.,-10.,-10.],[0.,10.,-10.],[0.,0.,10.]],indices:vec![0,1,2],..Default::default()});
+ let c=CollisionMesh::from_meshes(&m,|_|true,1).unwrap();
+ assert!(matches!(c.sweep_capsule([-5.,0.,0.],0.5,0.5,[10.,0.,0.],1000).unwrap(),Sweep::Blocked{fraction,..} if (fraction-0.45).abs()<1e-6));
+ assert_eq!(c.sweep_capsule([-5.,0.,0.],0.5,0.5,[-10.,0.,0.],1000).unwrap(),Sweep::Clear);
+ assert!(c.sweep_capsule([-5.,0.,0.],0.5,0.5,[10.,0.,0.],0).is_err());
+}

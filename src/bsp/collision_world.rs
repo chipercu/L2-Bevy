@@ -47,3 +47,23 @@ impl CollisionWorld{
  Ok(CapsuleQuery::Known(contacts))
  }
 }
+
+pub enum WorldSweep{Unknown(Vec<Cell>),Known(super::collision::Sweep)}
+impl CollisionWorld{
+ pub fn sweep(&self,center:[f64;3],half:f64,radius:f64,delta:[f64;3],budget_per_chunk:usize)->Result<WorldSweep,&'static str>{
+ use super::collision::Sweep;
+ if !center.iter().chain(&delta).all(|v|v.is_finite())||!half.is_finite()||half<0.||!radius.is_finite()||radius<=0.{return Err("invalid sweep");}
+ let end:[f64;3]=std::array::from_fn(|i|center[i]+delta[i]);let e=[radius,half+radius,radius];
+ let lo:[f64;3]=std::array::from_fn(|i|center[i].min(end[i])-e[i]);let hi:[f64;3]=std::array::from_fn(|i|center[i].max(end[i])+e[i]);
+ if !lo.iter().chain(&hi).all(|v|v.is_finite()){return Err("sweep overflow");}
+ let relevant:Vec<_>=self.index.iter().filter(|(_,b)|(0..3).all(|i|lo[i]<=f64::from(b[1][i])&&hi[i]>=f64::from(b[0][i]))).map(|(&id,_)|id).collect();
+ let missing:Vec<_>=relevant.iter().filter(|id|!self.resident.contains_key(id)).copied().collect();
+ if !missing.is_empty(){return Ok(WorldSweep::Unknown(missing));}
+ let mut fraction=1.0f64;let mut limited=false;
+ for id in relevant{match self.resident[&id].sweep_capsule(center,half,radius,delta,budget_per_chunk)?{
+ Sweep::Clear=>{},Sweep::Blocked{fraction:f,..}|Sweep::Unresolved{fraction:f}=>{fraction=fraction.min(f);limited=true;}
+ }}
+ // Local triangle identifiers cannot identify a world contact; expose only safe travel.
+ Ok(WorldSweep::Known(if limited{Sweep::Unresolved{fraction}}else{Sweep::Clear}))
+ }
+}
