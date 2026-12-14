@@ -832,7 +832,9 @@ fn v14_refine(ps:&[Polygon],epsilon:f64,budget:usize)->Vec<Polygon>{
  let mut locked=std::collections::BTreeSet::new();
  let q=grouped_residual(&out,epsilon,budget/12,&mut locked);
  if v14_accept(&out,&q,epsilon){out=q;}
- let q=v14_atomic_seams(&out,epsilon,budget/6);
+ let q=v14_atomic_seams(&out,epsilon,budget/12);
+ if v14_accept(&out,&q,epsilon){out=q;}
+ let q=v14_chain_seams(&out,epsilon,budget/12);
  if v14_accept(&out,&q,epsilon){out=q;}
  let q=v14_conflicts(&out,epsilon,budget/12);
  if v14_accept(&out,&q,epsilon){out=q;}
@@ -974,4 +976,41 @@ fn v14_conflicts(ps:&[Polygon],epsilon:f64,mut budget:usize)->Vec<Polygon>{
  }}
  eprintln!("V14 redundant boundary subdivisions removed {accepted}");
  out
+}
+
+ // Try an entire connected set of near-reversed seam endpoints together.
+fn v14_chain_seams(ps:&[Polygon],epsilon:f64,mut budget:usize)->Vec<Polygon>{
+ use std::collections::{BTreeMap,BTreeSet};
+ let mut out=ps.to_vec();let mut edges=residual_edges(ps);
+ let bad:Vec<_>=edges.iter().filter(|&(&(a,b),&n)|n==1&&!edges.contains_key(&(b,a))).map(|(&e,_)|e).collect();
+ if bad.len()>2048{return out;}
+ let mut graph=BTreeMap::<VertexKey,BTreeSet<VertexKey>>::new();
+ 'scan: for (i,&(a,b)) in bad.iter().enumerate(){for &(c,d) in &bad[i+1..]{
+ if budget==0{break 'scan;}budget-=1;
+ if vertex_distance(a,d)>1e-5||vertex_distance(b,c)>1e-5{continue;}
+ for (u,v) in [(a,d),(b,c)]{if u!=v{graph.entry(u).or_default().insert(v);graph.entry(v).or_default().insert(u);}}
+ }}
+ let mut mapping=BTreeMap::new();let mut seen=BTreeSet::new();
+ for &root in graph.keys(){
+ if !seen.insert(root){continue;}
+ let mut stack=vec![root];let mut group=Vec::new();
+ while let Some(k)=stack.pop(){group.push(k);for &v in &graph[&k]{if seen.insert(v){stack.push(v);}}}
+ if group.len()>16{continue;}
+ if let Some(&target)=group.iter().find(|&&k|group.iter().all(|&v|vertex_distance(k,v)<=1e-5)){
+ for k in group{if k!=target{mapping.insert(k,target);}}
+ }}
+ if mapping.is_empty(){return out;}
+ let mut changes=Vec::new();
+ for (i,p) in ps.iter().enumerate(){
+ if !p.vertices.iter().any(|&v|mapping.contains_key(&vertex_key(v))){continue;}
+ let cost=p.vertices.len().saturating_mul(32);if cost>budget{return out;}budget-=cost;
+ let mut q=p.clone();
+ for v in &mut q.vertices{if let Some(k)=mapping.get(&vertex_key(*v)){*v=k.map(f64::from_bits);}}
+ q.vertices.dedup_by(|a,b|vertex_key(*a)==vertex_key(*b));
+ if q.vertices.len()>1&&vertex_key(q.vertices[0])==vertex_key(*q.vertices.last().unwrap()){q.vertices.pop();}
+ changes.push((i,q));
+ }
+ let accepted=apply_local_residual(&mut out,&mut edges,changes,epsilon)&&v14_accept(ps,&out,epsilon);
+ eprintln!("V14 chain seam mappings {}, accepted {accepted}",mapping.len());
+ if accepted{out}else{ps.to_vec()}
 }
