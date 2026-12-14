@@ -234,6 +234,21 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  let (round_positions,round_triangles)=decode_indexed(&bytes,vertices.len(),triangles.len())?;
  if round_positions!=vertices||round_triangles!=triangles{return Err("indexed round trip mismatch");}
  eprintln!("V50 indexed f64 round trip: bytes {}, vertices {}, triangles {}",bytes.len(),round_positions.len(),round_triangles.len());
+ // V51: exercise the existing renderer's actual attribute conversion,
+ // separately from the canonical indexed collision candidate.
+ let batches=super::super::mesh::render_buffers(ps,epsilon)?;
+ let mut render_triangles=0usize;
+ let mut render_degenerate=0usize;
+ for batch in batches.values(){
+  for tri in batch.indices.chunks_exact(3){
+   let points=std::array::from_fn(|k|batch.positions[tri[k] as usize].map(|x|x as f64));
+   let n=local_normal64(points);
+   if !n.iter().all(|x|x.is_finite())||n.iter().all(|&x|x==0.){render_degenerate+=1;}
+   render_triangles+=1;
+  }
+ }
+ if render_triangles!=triangles.len(){return Err("render triangle count mismatch");}
+ eprintln!("V51 native render candidate: batches {}, triangles {render_triangles}, degenerate {render_degenerate}",batches.len());
  // Check the precision used by the renderer and typical collision backends.
  let mut collapsed=0usize;
  let mut by_owner=BTreeMap::new();
