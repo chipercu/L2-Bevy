@@ -18,7 +18,7 @@ function appendActivity(message){
  box.textContent=visibleLog||'Журнал очищен. Новые события появятся здесь.';
  if(nearBottom)box.scrollTop=box.scrollHeight;
 }
-function localActivity(message){appendActivity('[Studio] '+message+'\\n');}
+function localActivity(message){appendActivity('[Studio] '+message+'\n');}
 $('activityToggle').onclick=()=>{
  const panel=$('activityPanel');
  panel.classList.toggle('collapsed');
@@ -29,10 +29,10 @@ $('activityCopy').onclick=async()=>{try{await navigator.clipboard.writeText(visi
 async function pollActivity(){
  try{
   const page=await api('/logs?after='+logCursor);
-  if(page.truncated)appendActivity('\\n[Studio] Старые события удалены из памяти сервера (достигнут лимит).\\n');
+  if(page.truncated)appendActivity('\n[Studio] Старые события удалены из памяти сервера (достигнут лимит).\n');
   for(const entry of page.entries){
    const stamp=new Date(entry.at).toLocaleTimeString('ru-RU');
-   appendActivity('\\n['+stamp+']['+entry.source+']['+(entry.phase||'status')+'] '+entry.text);
+   appendActivity('\n['+stamp+']['+entry.source+']['+(entry.phase||'status')+'] '+entry.text);
    logCursor=entry.id;
   }
   $('activityStatus').textContent='Событий: '+page.lastId+' · журнал ограничен 240 КБ';
