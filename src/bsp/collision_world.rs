@@ -77,16 +77,27 @@ impl CollisionWorld{
 impl CollisionWorld{
  /// Diagnostic single-region world. Bounds rounded outward to avoid losing f64 geometry.
  pub fn diagnostic_region(id:Cell,mesh:std::sync::Arc<CollisionMesh>)->Result<Self,&'static str>{
- let b=mesh.bounds().ok_or("empty collision region")?;
- let mut bounds=[[0f32;3];2];
- for k in 0..3{
- let lo=b[0][k] as f32;let hi=b[1][k] as f32;
- bounds[0][k]=if f64::from(lo)>b[0][k]{lo.next_down()}else{lo};
- bounds[1][k]=if f64::from(hi)<b[1][k]{hi.next_up()}else{hi};
+ Self::diagnostic_regions([(id,mesh)])
  }
- if !bounds.iter().flatten().all(|v|v.is_finite()){return Err("collision bounds overflow");}
- let mut index=Index::new();index.insert(id,bounds);
- let mut world=Self::new(index);world.insert_shared(id,mesh)?;Ok(world)
+ /// Diagnostic layers have distinct IDs even when their bounds overlap.
+ pub fn diagnostic_regions(layers: impl IntoIterator<Item=(Cell,std::sync::Arc<CollisionMesh>)>) -> Result<Self,&'static str> {
+     let mut index=Index::new();
+     let mut resident=BTreeMap::new();
+     for (id,mesh) in layers {
+         if resident.contains_key(&id) { return Err("duplicate collision layer"); }
+         let b=mesh.bounds().ok_or("empty collision region")?;
+         let mut bounds=[[0f32;3];2];
+         for k in 0..3 {
+             let lo=b[0][k] as f32;
+             let hi=b[1][k] as f32;
+             bounds[0][k]=if f64::from(lo)>b[0][k]{lo.next_down()}else{lo};
+             bounds[1][k]=if f64::from(hi)<b[1][k]{hi.next_up()}else{hi};
+         }
+         if !bounds.iter().flatten().all(|v|v.is_finite()){return Err("collision bounds overflow");}
+         index.insert(id,bounds);
+         resident.insert(id,mesh);
+     }
+     Ok(Self{index,resident})
  }
 }
 
