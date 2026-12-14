@@ -32,7 +32,24 @@ pub fn compile_with_repair(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f6
  },
  Role::Surface=>{
  for p in &e.brush.polygons{remaining=remaining.checked_sub(p.vertices.len()).ok_or("surface budget exceeded")?;}
- surfaces.extend(e.brush.transformed(e.transform,epsilon)?);
+ if experimental{
+ let mut polygons=Vec::new();
+ for p in &e.brush.polygons{
+ let q=if p.validate_convex(1e-8){vec![p.clone()]}else if p.validate_boundary(1e-8,true){
+ let (v,t)=super::triangulation::boundary_fan(p,1e-8).ok_or("surface fan failed")?;
+ t.into_iter().map(|ids|Polygon{vertices:ids.map(|i|v[i as usize]).to_vec(),surface:p.surface.clone()}).collect()
+ }else{
+ match super::repair::triangulate_warped(p,1e-8,0.01){
+ Ok(q)=>q,Err(err)=>{eprintln!("surface brush {} polygon {}: {}",e.brush.source_ref,p.surface.polygon_index,err);return Err(err);}
+ }
+ };
+ polygons.extend(q);
+ }
+ let derived=Brush{source_ref:e.brush.source_ref,order_index:e.brush.order_index,raw_operation:e.brush.raw_operation,polygons};
+ surfaces.extend(derived.transformed(e.transform,epsilon)?);
+ eprintln!("surface brush {}: prepared",e.brush.source_ref);
+ }else{surfaces.extend(e.brush.transformed(e.transform,epsilon)?);}
+
  }
  }
  }

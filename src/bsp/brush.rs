@@ -13,7 +13,10 @@ impl Brush {
  self.polygons.iter().map(|p|{
  if p.surface.brush_ref!=self.source_ref{return Err("brush provenance mismatch");}
  let q=transform.polygon(p).ok_or("invalid brush transform")?;
- if !q.validate_convex(epsilon){return Err("invalid transformed polygon");}
+ if let Some(reason)=q.boundary_error(epsilon,false){
+ eprintln!("brush {} order {} polygon {} transformed: {}",self.source_ref,self.order_index,p.surface.polygon_index,reason);
+ return Err("invalid transformed polygon");
+ }
  Ok(q)
  }).collect()
  }
