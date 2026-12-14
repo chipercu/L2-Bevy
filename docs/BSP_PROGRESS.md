@@ -72,3 +72,6 @@ V67–69 classify strict validation failures and measure rounding displacement. 
 
 ## V76–V82
 Boundary-anchor fallback applied consistently to render and topology audits (0098700). High-low material attribute batches and CPU reconstruction (4fad20b). V81 compares candidates. V82 local gate: fresh bsp-diagnostic-cap78-v82, inspect V77, V72, V74, V79–V81. GPU shader, surface error, occupancy and collision acceptance outstanding. No publication or remote compilation.
+
+## V83–V88
+V82 local: native 294, derived 38, high-low CPU 0 defects; 33 faces recovered by boundary anchors. V83 interval fallback; V84–85 projected edge audit and regression; V86 plane offset and area delta (not full surface distance); V87 camera-relative f32 emulation at three synthetic origins, not GPU execution. V88 owner gate: fresh bsp-diagnostic-cap78-v88; inspect V83–87 and V74/V81. Strict export retained; no remote compilation or tests. Global intersections and occupancy proof outstanding.
