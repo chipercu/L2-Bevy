@@ -65,6 +65,17 @@ export async function prepareBsp(a,progress=()=>{}){
     return bundle;
 }
 
+export function validateDiagnosticOutcome({code,missing,compileTail='',processTail='',compileLog='compile.log'}){
+    const precisionFailure=/contact collision precision loss/i.test(compileTail+'\n'+processTail);
+    const tail=[compileTail,processTail].filter(Boolean).join('\n').slice(-10000);
+    if(code===null)throw Error('BSP compiler terminated; '+compileLog+'\n'+tail);
+    if(missing.length||code!==0&&!precisionFailure){
+        const reason=code!==0?'BSP experimental compiler exit '+code:'BSP compiler returned success without required diagnostic package';
+        throw Error(reason+'. '+(missing.length?'Missing: '+missing.join(', ')+'. ':'')+'See '+compileLog+'\n'+tail);
+    }
+    return {strictCompilePass:code===0,diagnosticOnly:true};
+}
+
 export function defaultReviewedCapFor(a){
     if(a?.auto!==true||a.reviewedCap||typeof a.source!=='string')return null;
     return path.parse(a.source).name.toLowerCase()==='17_22'
@@ -135,16 +146,9 @@ export async function runBsp(a,progress=()=>{}){
             if(!stat.isFile()||!stat.size)missing.push(name+' (empty/invalid)');
         }catch(e){if(e.code==='ENOENT')missing.push(name+' (not generated)');else throw e;}
     }
-    // A compiler failure can still produce a separately flagged diagnostic package.
-    // Never hide the compiler's error behind a secondary ENOENT.
-    const diagnosticPrecisionFailure=/contact collision precision loss/i.test(compileTail+'\n'+result.tail);
-    const tail=[compileTail,result.tail].filter(Boolean).join('\n').slice(-10000);
-    if(result.code===null)throw Error('BSP compiler terminated; '+compileLog+'\n'+tail);
-    if(missing.length||result.code!==0&&!diagnosticPrecisionFailure){
-        const reason=result.code!==0?'BSP experimental compiler exit '+result.code:'BSP compiler returned success without required diagnostic package';
-        throw Error(reason+'. '+(missing.length?'Missing: '+missing.join(', ')+'. ':'')+'See '+compileLog+'\n'+tail);
-    }
-    return {packageDir,bundle,source:a.auto?a.source:null,compileLog,reviewedCap:cap,compileExit:result.code,strictCompilePass:result.code===0,diagnosticOnly:true,tail:result.tail};
+    // Validate compiler status and emitted files together; no secondary ENOENT.
+    const outcome=validateDiagnosticOutcome({code:result.code,missing,compileTail,processTail:result.tail,compileLog});
+    return {packageDir,bundle,source:a.auto?a.source:null,compileLog,reviewedCap:cap,compileExit:result.code,...outcome,tail:result.tail};
 }
 
 export async function installBsp(packageDir){
