@@ -71,6 +71,10 @@ pub fn boolean_with_budget(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f6
  }
  }
  if p.validate_convex(epsilon){strict.push(p);continue;}
+ if p.vertices.len()==3 && !p.validate_convex(epsilon){
+ eprintln!("CSG invalid source triangle brush {} polygon {}: {:?}; vertices {:?}",p.surface.brush_ref,p.surface.polygon_index,p.boundary_error(epsilon,false),p.vertices);
+ return Err("invalid derived triangle");
+ }
  if !p.validate_boundary(epsilon,true){
  eprintln!("CSG output brush {} polygon {}: {:?}",p.surface.brush_ref,p.surface.polygon_index,p.boundary_error(epsilon,true));
  return Err("invalid output polygon");
@@ -199,9 +203,9 @@ fn negligible_triangle(p:&Polygon,epsilon:f64)->bool{
  let w=std::array::from_fn(|k|c[k]-b[k]);
  let lengths=[len(u),len(v),len(w)];
  let longest=lengths.into_iter().fold(0.,f64::max);
- let shortest=lengths.into_iter().fold(f64::INFINITY,f64::min);
+
  let cross=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
- shortest<=epsilon&&(longest==0.||len(cross)/longest<=epsilon)
+ longest==0.||len(cross)/longest<=epsilon
 }
 #[cfg(test)]
 #[test]
@@ -211,5 +215,9 @@ fn real_map_sliver_regression(){
  assert!(negligible_triangle(&p,1e-8));
  assert!(!negligible_triangle(&p,1e-10));
  p.vertices[2][0]-=0.001;
+ assert!(!negligible_triangle(&p,1e-8));
+ p.vertices=vec![[-28.125937794287275,-29.916692089418476,24.69337021058587],[-28.125937807884966,-29.91669209306385,24.627343752260582],[-28.125937777767334,-29.916692078522658,24.773586298738376]];
+ assert!(negligible_triangle(&p,1e-8));
+ p.vertices[0][1]+=0.0001;
  assert!(!negligible_triangle(&p,1e-8));
 }
