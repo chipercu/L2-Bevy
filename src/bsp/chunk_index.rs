@@ -32,3 +32,24 @@ pub fn select(index:&Index,camera:[f64;3],radius:f64,limit:usize)->Vec<Cell>{
  assert!(decode(b"BSI1\n0 0 NaN 0 0 1 1 1").is_err());
  assert!(decode(b"BSI1\n0 0 2 0 0 1 1 1").is_err());
 }
+
+pub fn select_hysteresis(index:&Index,camera:[f64;3],enter:f64,exit:f64,limit:usize,retained:&std::collections::BTreeSet<Cell>)->Vec<Cell>{
+ if !enter.is_finite()||!exit.is_finite()||enter<0.||exit<enter||!camera.iter().all(|v|v.is_finite()){return vec![];}
+ let mut candidates=Vec::new();
+ for (&id,b) in index{
+ let dist=[0,2].into_iter().map(|a|(f64::from(b[0][a])-camera[a]).max(camera[a]-f64::from(b[1][a])).max(0.)).fold(0f64,|a,b|a.hypot(b));
+ let keep=retained.contains(&id);
+ if dist<=if keep{exit}else{enter}{candidates.push((if keep{(dist-(exit-enter)).max(0.)}else{dist},id));}
+ }
+ candidates.sort_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+ candidates.into_iter().take(limit).map(|(_,id)|id).collect()
+}
+#[cfg(test)]
+#[test]fn hysteresis_band(){
+ let i=decode(b"BSI1\n0 0 0 0 0 1 1 1\n").unwrap();
+ let mut retained=std::collections::BTreeSet::new();
+ assert!(select_hysteresis(&i,[6.,0.,0.],4.,6.,1,&retained).is_empty());
+ retained.insert(Cell(0,0));
+ assert_eq!(select_hysteresis(&i,[6.,0.,0.],4.,6.,1,&retained),vec![Cell(0,0)]);
+ assert!(select_hysteresis(&i,[8.,0.,0.],4.,6.,1,&retained).is_empty());
+}

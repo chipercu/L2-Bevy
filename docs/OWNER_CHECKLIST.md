@@ -865,3 +865,6 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 ### Runtime BSP chunk streaming
 - [x] BSI1/BSM1 core CI: https://github.com/chipercu/L2-Bevy/actions/runs/49214962972.
 - [ ] F12 toggles independent chunk layer at assets/world/bsp/chunks/index.bsi1; 384 m radius, 32 desired cells, four tracked pending handles, two scene uploads per frame; evict outside desired set, retry failed cells after leaving desired set or toggling. F11 whole-mesh preview independent; avoid enabling both for same geometry. Compile and runtime acceptance pending. Dropping handles does not guarantee cancellation of underlying fetch; no byte budget, hysteresis or L2PACK integration yet.
+
+### BSP streaming memory and hysteresis
+- [ ] Enter 384m / exit 448m, retained-cell priority bias, 32-cell cap; synthetic hysteresis test pending. Resident attribute/index estimate capped at 128 MiB, individual chunk 64 MiB, reported mesh bytes. Not actual GPU or process memory; pending assets and upload copies excluded. Budget-blocked pending chunks wait until eviction, may stall under sustained pressure. Bevy runtime pending.

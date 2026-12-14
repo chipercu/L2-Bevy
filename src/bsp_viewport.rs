@@ -63,13 +63,13 @@ impl AssetLoader for BspIndexLoader{
 struct Streaming{
  index:Option<Handle<BspIndexAsset>>,
  pending:BTreeMap<Cell,Handle<BspMeshAsset>>,
- resident:BTreeMap<Cell,RebuiltBspScene>,
+ resident:BTreeMap<Cell,(RebuiltBspScene,u64)>,
  failed:BTreeSet<Cell>,
 }
 fn stream(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Assets<BspIndexAsset>>,assets:Res<Assets<BspMeshAsset>>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut state:ResMut<Streaming>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
  if keys.just_pressed(KeyCode::F12){
  if state.index.is_some(){
- for (_,mut scene) in std::mem::take(&mut state.resident){scene.clear(&mut commands,&mut meshes,&mut materials);}
+ for (_,(mut scene,_)) in std::mem::take(&mut state.resident){scene.clear(&mut commands,&mut meshes,&mut materials);}
  *state=Streaming::default();super::editor::publish("bsp-stream","disabled");return;
  }
  state.index=Some(server.load("world/bsp/chunks/index.bsi1"));
@@ -81,21 +81,26 @@ fn stream(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Ass
  return;
  };
  let Ok(camera)=cameras.single() else{return;};
- let desired=chunk_index::select(&index.0,camera.translation().to_array().map(f64::from),384.,32);
+ let retained=state.resident.keys().chain(state.pending.keys()).copied().collect();
+ let desired=chunk_index::select_hysteresis(&index.0,camera.translation().to_array().map(f64::from),384.,448.,32,&retained);
  let wanted:BTreeSet<_>=desired.iter().copied().collect();
  state.pending.retain(|id,_|wanted.contains(id));
  state.failed.retain(|id|wanted.contains(id));
  let evict:Vec<_>=state.resident.keys().filter(|id|!wanted.contains(id)).copied().collect();
- for id in evict{if let Some(mut scene)=state.resident.remove(&id){scene.clear(&mut commands,&mut meshes,&mut materials);}}
+ for id in evict{if let Some((mut scene,_))=state.resident.remove(&id){scene.clear(&mut commands,&mut meshes,&mut materials);}}
  // At most two GPU scene uploads per frame.
  let mut uploads=0;
  for id in &desired{
  if uploads>=2{break;}
  let Some(handle)=state.pending.get(id).cloned() else{continue;};
  if let Some(asset)=assets.get(&handle){
+ let bytes=asset.0.values().map(|m|32*m.positions.len() as u64+4*m.indices.len() as u64).sum::<u64>();
+ let used=state.resident.values().map(|(_,b)|*b).sum::<u64>();
+ if bytes>64*1024*1024{state.failed.insert(*id);state.pending.remove(id);continue;}
+ if used+bytes>128*1024*1024{continue;}
  let mut scene=RebuiltBspScene::default();
  match scene.apply(1,&asset.0,&mut commands,&mut meshes,&mut materials){
- Ok(_)=>{state.resident.insert(*id,scene);uploads+=1;},
+ Ok(_)=>{state.resident.insert(*id,(scene,bytes));uploads+=1;},
  Err(e)=>{warn!("BSP chunk {id:?}: {e}");state.failed.insert(*id);}
  }
  state.pending.remove(id);
@@ -108,5 +113,5 @@ fn stream(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Ass
  if state.resident.contains_key(&id)||state.pending.contains_key(&id)||state.failed.contains(&id){continue;}
  state.pending.insert(id,server.load(format!("world/bsp/chunks/{}_{}.bsm1",id.0,id.1)));
  }
- super::editor::publish("bsp-stream",&format!("resident {} | pending {} | failed {} | total {}",state.resident.len(),state.pending.len(),state.failed.len(),index.0.len()));
+ super::editor::publish("bsp-stream",&format!("resident {} | pending {} | failed {} | total {} | mesh bytes {}",state.resident.len(),state.pending.len(),state.failed.len(),index.0.len(),state.resident.values().map(|(_,b)|*b).sum::<u64>()));
 }
