@@ -377,8 +377,9 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,mut budget:usize)->Result<Vec<Polyg
  // Lock accepted endpoints across tolerance stages to bound cumulative displacement.
  let mut locked=BTreeSet::new();
  let total_budget=budget;
+ // Preserve the effective V10 first-pass allocation; later stages have independent budgets.
  for tolerance in [1e-7,1e-6,1e-5]{
- budget=total_budget/4;
+ budget=if tolerance==1e-7{total_budget}else{total_budget/4};
  eprintln!("V11 residual stage tolerance {tolerance:e}: allowance {budget}");
  let m=residual_edges(&out);
  let bad:Vec<_>=m.iter().filter(|&(&(a,b),&n)|n!=1||m.get(&(b,a)).copied()!=Some(1)).map(|(&e,_)|e).collect();
@@ -427,7 +428,7 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,mut budget:usize)->Result<Vec<Polyg
  eprintln!("V11 paired seam tolerance {tolerance:e}: accepted {n}, score {score}");
  eprintln!("V10 residual snap tolerance {tolerance:e}: score {score}");
  // Exact/near collinear boundary reconciliation retains original surface attributes.
- let allowance=budget.min(2_000_000);
+ let allowance=budget.min(5_000_000);
  if allowance>0{
  budget-=allowance;
  if let Ok(q)=super::repair::subdivide_edges_near(&out,allowance,epsilon){
