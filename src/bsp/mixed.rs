@@ -1159,6 +1159,16 @@ fn v14_balanced_nonmanifold_is_not_closed(){
  for (name,bytes) in [("visual-solids.bsm1",a),("visual-surfaces.bsm1",b)]{
   fs::OpenOptions::new().create_new(true).write(true).open(dir.join(name)).and_then(|mut f|f.write_all(&bytes)).map_err(|_|"preview write failed")?;
  }
+ // Preserve source identity and flags before material batching loses them.
+ let mut audit=String::from("brush_ref,polygon_index,material_ref,flags_hex,vertices\n");
+ let mut counts=std::collections::BTreeMap::new();
+ for p in surface{
+  use std::fmt::Write as _;
+  writeln!(&mut audit,"{},{},{},{:08x},{}",p.surface.brush_ref,p.surface.polygon_index,p.surface.material_ref,p.surface.flags,p.vertices.len()).map_err(|_|"surface audit formatting")?;
+  *counts.entry(p.surface.flags).or_insert(0usize)+=1;
+ }
+ fs::OpenOptions::new().create_new(true).write(true).open(dir.join("surface-flags.csv")).and_then(|mut f|f.write_all(audit.as_bytes())).map_err(|_|"surface audit write failed")?;
+ eprintln!("V142 surface flag histogram (derived polygons): {counts:?}; collision policy unassigned");
  let report=format!("VISUAL ONLY - NOT FOR COLLISION OR PRODUCTION\nretained triangles: {kept}\nremoved degenerate triangles: {removed}\nOpen seams and orientation errors may remain.\n");
  fs::OpenOptions::new().create_new(true).write(true).open(dir.join("VISUAL_ONLY.txt")).and_then(|mut f|f.write_all(report.as_bytes())).map_err(|_|"preview report failed")?;
  eprintln!("V125 visual preview: kept {kept}, removed {removed}; strict gate unchanged");
