@@ -7,6 +7,7 @@ import {readLevelOrder} from './bsp-level.mjs';
 import {openPackage} from './unreal-package.mjs';
 import {candidateReview} from './bsp-candidate.mjs';
 import {prepare} from './bsp-prepare.mjs';
+import {inspectModel} from './bsp-model400.mjs';
 
 const source = 'c6fb3504f369d07035e456f132d0e4c3923017824d771011d98cdc3bfbbad4b5';
 
@@ -99,6 +100,9 @@ function audit(input, bundle) {
     throw Error('Level array mismatch');
   }
   const positions = observedPositions(pkg);
+  const model = pkg.exports[1132];
+  const connectivity = inspectModel(pkg.data.subarray(model.dataOffset, model.dataOffset + model.size),
+    positions, fresh.report.brushes);
   const result = compareCoordinates(editable.brushes, positions);
   // Report only membership of rounded endpoints. This says nothing about
   // connectivity between them. Inputs are in the regional XYZ frame in metres.
@@ -111,7 +115,7 @@ function audit(input, bundle) {
   });
   if (hash() !== source) throw Error('Source changed');
   return {levelBrushes: brushRefs.length, modelPositions: positions.length, endpoints,
-    transformsVerified: false, csgOrderVerified: false, ...result};
+    transformsVerified: false, csgOrderVerified: false, ...result, connectivity};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -1,0 +1,150 @@
+// Diagnostic layout observed in the hash-pinned 17_22 Model400 only.
+// Retain the native index space. No welding or conversion to production BSP.
+export function readIndex(data, cursor) {
+  const byte = () => {
+    if (cursor.offset >= data.length) throw Error('Truncated compact index');
+    return data[cursor.offset++];
+  };
+  const first = byte();
+  let value = first & 63;
+  for (let shift = 6, more = first & 64; more; shift += 7) {
+    const b = byte();
+    if (shift === 27 && b > 15) throw Error('Compact index overflow');
+    value += (b & 127) * 2 ** shift;
+    more = b & 128;
+  }
+  return first & 128 ? -value : value;
+}
+
+export function validateTree(nodes) {
+  const pending = [0];
+  const seen = new Set();
+  while (pending.length) {
+    const id = pending.pop();
+    if (!nodes[id] || seen.has(id)) throw Error('Invalid node link');
+    seen.add(id);
+    for (const child of nodes[id].links) if (child !== -1) pending.push(child);
+  }
+  if (seen.size !== nodes.length) throw Error('Unreachable node');
+}
+
+export function edgeTable(polygons) {
+  const edges = new Map();
+  for (const {ids, ref, face} of polygons) {
+    if (ids.length < 3 || new Set(ids).size !== ids.length) throw Error('Invalid polygon loop');
+    for (let i = 0; i < ids.length; i++) {
+      const a = ids[i], b = ids[(i+1) % ids.length];
+      const key = Math.min(a,b) + '/' + Math.max(a,b);
+      if (!edges.has(key)) edges.set(key, []);
+      edges.get(key).push({a, b, ref, face});
+    }
+  }
+  return edges;
+}
+
+// Include partial and longer edges even when endpoint indices differ.
+export function overlappingX(edges, positions, [left,y,z], right) {
+  if (!(left < right)) throw Error('Empty interval');
+  return [...edges.values()].flat().filter(({a,b}) => {
+    const [x0,y0,z0] = positions[a], [x1,y1,z1] = positions[b];
+    return y0 === y && y1 === y && z0 === z && z1 === z &&
+      Math.max(left, Math.min(x0,x1)) < Math.min(right, Math.max(x0,x1));
+  });
+}
+
+export function nearestSourceCorner(brush, face, point) {
+  const {location, prePivot} = brush.sourceProperties;
+  return brush.polygons[face].vertices.map((vertex, corner) => {
+    const world = vertex.map((x,i) => x + (location[i] - prePivot[i]));
+    const deltaUE = world.map((x,i) => point[i] - x);
+    return {corner, deltaUE, distanceUE: Math.hypot(...deltaUE),
+      roundedMatch: world.every((x,i) => Math.fround(x) === point[i])};
+  }).reduce((a,b) => a.distanceUE <= b.distanceUE ? a : b);
+}
+
+export function inspectModel(data, positions, brushes) {
+  const cursor = {offset: 56242};
+  const index = () => readIndex(data, cursor);
+  function expect(offset, count) {
+    if (cursor.offset !== offset || index() !== count) throw Error('Unexpected array at ' + offset);
+  }
+  function plane() {
+    const p = [0,4,8,12].map(i => data.readFloatLE(cursor.offset + i));
+    cursor.offset += 16;
+    if (!p.every(Number.isFinite) || Math.abs(Math.hypot(...p.slice(0,3)) - 1) > 1e-5) {
+      throw Error('Invalid plane');
+    }
+    return p;
+  }
+  expect(56242, 2666);
+  const nodes = Array.from({length: 2666}, () => {
+    const p = plane();
+    cursor.offset += 9;
+    const first = index(), surface = index(), links = [index(), index(), index()];
+    index();
+    index();
+    cursor.offset += 34;
+    const size = data.readUInt8(cursor.offset++);
+    cursor.offset += 20;
+    return {p, first, surface, links, size};
+  });
+  validateTree(nodes);
+  expect(299313, 1067);
+  const sources = new Map(brushes.map(b => [b.ref, b.polygons]));
+  const surfaces = Array.from({length: 1067}, () => {
+    const material = index();
+    cursor.offset += 4;
+    const base = index(), vectors = [index(), index(), index()];
+    const face = index(), ref = index(), p = plane();
+    cursor.offset += 8;
+    if (!positions[base] || vectors.some(i => i < 0 || i >= 285) ||
+        sources.get(ref)?.[face]?.materialRef !== material) throw Error('Invalid surface binding');
+    return {face, ref, p};
+  });
+  expect(339847, 58490);
+  // Only live ranges referenced by nodes represent polygon corners.
+  const pool = Array.from({length: 58490}, () => {
+    const id = index();
+    index();
+    return id;
+  });
+  if (cursor.offset !== 527067) throw Error('Unexpected pool end');
+  const slots = new Set();
+  let maxPlaneErrorUE = 0;
+  const polygons = nodes.map(({first, surface, p, size}) => {
+    const s = surfaces[surface];
+    if (!s || p.slice(0,3).reduce((sum,x,i) => sum + x*s.p[i], 0) < 0.99999) {
+      throw Error('Inconsistent node surface');
+    }
+    const ids = Array.from({length: size}, (_, i) => {
+      const slot = first+i, id = pool[slot], point = positions[id];
+      if (!point || slots.has(slot)) throw Error('Invalid live vertex slot');
+      slots.add(slot);
+      const distance = Math.abs(point.reduce((sum,x,k) => sum+x*p[k], -p[3]));
+      maxPlaneErrorUE = Math.max(maxPlaneErrorUE, distance);
+      return id;
+    });
+    return {ids, face: s.face, ref: s.ref};
+  });
+  const edges = edgeTable(polygons);
+  const groups = [...edges.values()];
+  const uses = id => polygons.filter(p => p.ids.includes(id)).map(p => [p.ref,p.face]);
+  const references = [[1139,299,0],[1204,299,2],[4276,309,1],[4276,338,1]];
+  const cornerComparisons = references.map(([id,ref,face]) => {
+    if (!uses(id).some(([r,f]) => r === ref && f === face)) throw Error('Missing incidence');
+    const brush = brushes.find(b => b.ref === ref);
+    return {id, ref, face, ...nearestSourceCorner(brush, face, positions[id])};
+  });
+  return {
+    nodes: nodes.length, surfaces: surfaces.length, liveCorners: slots.size, maxPlaneErrorUE,
+    indexedEdges: edges.size,
+    otherThanTwo: groups.filter(g => g.length !== 2).length,
+    sameDirectionPairs: groups.filter(g => g.length === 2 && g[0].a === g[1].a).length,
+    upper151_299: overlappingX(edges, positions, positions[1142], positions[1207][0]),
+    overlap272_309: overlappingX(edges, positions,
+      [-80695.0078125, 155341.984375, -3026], positions[4276][0]),
+    lower151_299: [1139,1204].map(id => ({id, point: positions[id], owners: uses(id)})),
+    right272_309: uses(4276),
+    cornerComparisons,
+  };
+}
