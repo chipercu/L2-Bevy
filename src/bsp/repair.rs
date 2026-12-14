@@ -274,6 +274,19 @@ pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMe
  if let Some(q)=attempt(CandidateMethod::PartialOverlap,partial_overlap_candidate(polygons,epsilon,budget)){return Ok(q);}
  eprintln!("brush {:?}: {} source polygons; repair attempts: {}",polygons.first().map(|p|p.surface.brush_ref),polygons.len(),failures.join("; "));
  report_source_edges(polygons,budget);
+ match open_contours(polygons,budget){
+ Ok(loops)=>{
+ eprintln!("source exact boundary loops: {}",loops.len());
+ for (i,points) in loops.iter().take(16).enumerate(){
+ let min:[f64;3]=std::array::from_fn(|k|points.iter().map(|v|v[k]).fold(f64::INFINITY,f64::min));
+ let max:[f64;3]=std::array::from_fn(|k|points.iter().map(|v|v[k]).fold(f64::NEG_INFINITY,f64::max));
+ eprintln!("source loop {i}: {} vertices; min {:?}; max {:?}",points.len(),min,max);
+ for v in points.iter().take(64){eprintln!("source loop {i} vertex {:?}",v);}
+ }
+ },
+ Err(e)=>eprintln!("source exact boundary loops unavailable: {e}")
+ }
+
  for p in polygons.iter().take(64){
  if let Some(e)=p.boundary_error(epsilon,true){
  eprintln!("source polygon {}: {} vertices: {}",p.surface.polygon_index,p.vertices.len(),e);
