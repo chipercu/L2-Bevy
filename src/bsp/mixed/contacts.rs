@@ -3,7 +3,15 @@ use super::{Polygon,VertexKey,vertex_key};
 use std::collections::{BTreeMap,BTreeSet};
 type Edge=(VertexKey,VertexKey);
 type Half=(usize,usize);
+pub(super) struct ContactTopology {
+ pub contacts:usize,
+ pub positions:Vec<[f64;3]>,
+ pub faces:Vec<Vec<usize>>,
+}
 pub(super) fn audit(ps:&[Polygon],epsilon:f64,budget:usize)->Result<usize,&'static str>{
+ Ok(build(ps,epsilon,budget)?.contacts)
+}
+pub(super) fn build(ps:&[Polygon],epsilon:f64,budget:usize)->Result<ContactTopology,&'static str>{
  let mut edges=BTreeMap::<Edge,Vec<Half>>::new();
  let mut count=0usize;
  for (i,p) in ps.iter().enumerate(){
@@ -90,7 +98,18 @@ pub(super) fn audit(ps:&[Polygon],epsilon:f64,budget:usize)->Result<usize,&'stat
  // Exercise the existing triangulation and attribute conversion without exporting.
  for p in ps{super::super::mesh::boundary_mesh(p,epsilon).ok_or("contact mesh conversion")?;}
  eprintln!("V35 contact audit: paired half edges {}, contact edges {contacts}, split coordinate fans {split}, signed volume {volume}",twins.len());
- Ok(contacts)
+ let mut positions=vec![[0.;3];next_id];
+ let mut faces=Vec::with_capacity(ps.len());
+ for (i,p) in ps.iter().enumerate(){
+  let mut face=Vec::with_capacity(p.vertices.len());
+  for (j,&v) in p.vertices.iter().enumerate(){
+   let id=corner_ids[&(i,j)];
+   positions[id]=v;
+   face.push(id);
+  }
+  faces.push(face);
+ }
+ Ok(ContactTopology{contacts,positions,faces})
 }
 #[cfg(test)]
 mod tests{
@@ -120,6 +139,12 @@ mod tests{
   }
   let original=p.clone();
   assert_eq!(audit(&p,1e-8,10000),Ok(2));
+  let topology=build(&p,1e-8,10000).unwrap();
+  assert_eq!(topology.positions.len(),10);
+  assert_eq!(topology.faces.len(),p.len());
+  for (face,polygon) in topology.faces.iter().zip(&p){
+   assert_eq!(face.iter().map(|&i|topology.positions[i]).collect::<Vec<_>>(),polygon.vertices);
+  }
   assert_eq!(p,original);
   assert!(audit(&p,1e-8,0).is_err());
   p.pop();assert!(audit(&p,1e-8,10000).is_err());
