@@ -237,22 +237,35 @@ pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMe
  if budget==0||budget>1_000_000{return Err("diagnostic budget");}
  if polygons.len()<2{return Err("not a solid candidate");}
  let epsilon=1e-8;
- let accept=|q:&[Polygon]|signed_volume(q).is_ok_and(|v|v>0.);
- if let Ok(q)=strict_candidate(polygons,epsilon,None,budget){if accept(&q){return Ok((CandidateMethod::Strict,q));}}
+ let mut failures=Vec::new();
+ let mut attempt=|method:CandidateMethod,result:Result<Vec<Polygon>, &'static str>|{
+ match result{
+ Ok(q)=>match signed_volume(&q){
+ Ok(v) if v>0.=>Some((method,q)),
+ Ok(v)=>{failures.push(format!("{method:?}: nonpositive volume {v:e}"));None},
+ Err(e)=>{failures.push(format!("{method:?}: {e}"));None}
+ },
+ Err(e)=>{failures.push(format!("{method:?}: {e}"));None}
+ }
+ };
+ if let Some(q)=attempt(CandidateMethod::Strict,strict_candidate(polygons,epsilon,None,budget)){return Ok(q);}
  for (method,t) in [(CandidateMethod::WarpSmall,0.0001),(CandidateMethod::WarpLarge,0.01)]{
- if let Ok(q)=warped_candidate(polygons,epsilon,t,budget){if accept(&q){return Ok((method,q));}}
+ if let Some(q)=attempt(method,warped_candidate(polygons,epsilon,t,budget)){return Ok(q);}
  }
  for (method,t) in [(CandidateMethod::WeldSmall,0.0001),(CandidateMethod::WeldLarge,0.01)]{
- if let Ok(snapped)=weld_vertices(polygons,t,epsilon,budget){
- if let Ok(q)=strict_candidate(&snapped,epsilon,None,budget){if accept(&q){return Ok((method,q));}}
+ if let Some(q)=attempt(method,weld_vertices(polygons,t,epsilon,budget).and_then(|snapped|strict_candidate(&snapped,epsilon,None,budget))){return Ok(q);}
+ }
+ for (method,t) in [(CandidateMethod::CombinedSmall,0.0001),(CandidateMethod::CombinedLarge,0.01),(CandidateMethod::CombinedExtended,0.02)]{
+ if let Some(q)=attempt(method,combined_candidate(polygons,epsilon,t,budget)){return Ok(q);}
+ }
+ if let Some(q)=attempt(CandidateMethod::RedundantFace,redundant_candidate(polygons,epsilon,budget)){return Ok(q);}
+ if let Some(q)=attempt(CandidateMethod::PartialOverlap,partial_overlap_candidate(polygons,epsilon,budget)){return Ok(q);}
+ eprintln!("brush {:?}: {} source polygons; repair attempts: {}",polygons.first().map(|p|p.surface.brush_ref),polygons.len(),failures.join("; "));
+ for p in polygons.iter().take(64){
+ if let Some(e)=p.boundary_error(epsilon,true){
+ eprintln!("source polygon {}: {} vertices: {}",p.surface.polygon_index,p.vertices.len(),e);
  }
  }
- for (method,t) in [(CandidateMethod::CombinedSmall,0.0001),(CandidateMethod::CombinedLarge,0.01)]{
- if let Ok(q)=combined_candidate(polygons,epsilon,t,budget){if accept(&q){return Ok((method,q));}}
- }
- if let Ok(q)=combined_candidate(polygons,epsilon,0.02,budget){if accept(&q){return Ok((CandidateMethod::CombinedExtended,q));}}
- if let Ok(q)=redundant_candidate(polygons,epsilon,budget){if accept(&q){return Ok((CandidateMethod::RedundantFace,q));}}
- if let Ok(q)=partial_overlap_candidate(polygons,epsilon,budget){if accept(&q){return Ok((CandidateMethod::PartialOverlap,q));}}
  Err("no positive closed candidate")
 }
 
