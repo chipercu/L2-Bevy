@@ -103,6 +103,14 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  let repeated=edges.values().filter(|&&n|n>1).count();
  eprintln!("spatial boundary trial tolerance {tolerance:e}: polygons {}, invalid {invalid}, missing reverse {missing}, repeated {repeated}, closed {closed}",candidate.len());
  if closed{repaired=candidate;break;}
+ // Only identical oriented vertex cycles with identical surface attributes
+ // qualify for deduplication. Never remove opposite-facing or material variants.
+ let dedup=deduplicate_identical(&candidate);
+ if dedup.len()<candidate.len(){
+ let closed_dedup=super::csg::validate_closed_edges(&dedup,epsilon);
+ eprintln!("spatial duplicate trial: removed {}, closed {closed_dedup}",candidate.len()-dedup.len());
+ if closed_dedup{repaired=dedup;break;}
+ }
  let score=missing.saturating_add(repeated);
  if invalid==0&&score<best_trial_score{
  best_trial_score=score;
@@ -260,4 +268,31 @@ fn reviewed_cap_uv_survives_world_transform(){
  assert!((a[0]-b[0]).abs()<1e-8);assert!((a[1]-b[1]).abs()<1e-8);
  }
  }
+}
+
+fn deduplicate_identical(ps:&[Polygon])->Vec<Polygon>{
+ use std::collections::BTreeMap;
+ let mut groups=BTreeMap::<Vec<[u64;3]>,Vec<usize>>::new();
+ let mut out:Vec<Polygon>=Vec::new();
+ for p in ps{
+ if p.vertices.is_empty(){out.push(p.clone());continue;}
+ let mut key:Vec<_>=p.vertices.iter().map(|v|v.map(|x|if x==0.{0}else{x.to_bits()})).collect();
+ let start=(0..key.len()).min_by_key(|&i|key[i]).unwrap();
+ key.rotate_left(start);
+ let ids=groups.entry(key).or_default();
+ if ids.iter().any(|&i|out[i].surface==p.surface){continue;}
+ ids.push(out.len());out.push(p.clone());
+ }
+ out
+}
+#[cfg(test)]
+#[test]
+fn identical_fragment_dedup_preserves_orientation_and_provenance(){
+ use super::polygon::Surface;
+ let surface=Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]};
+ let a=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface};
+ let mut b=a.clone();b.vertices.rotate_left(1);
+ let mut c=a.clone();c.vertices.reverse();
+ let mut d=a.clone();d.surface.brush_ref=2;
+ assert_eq!(deduplicate_identical(&[a.clone(),b,c.clone(),d.clone()]),vec![a,c,d]);
 }
