@@ -644,3 +644,28 @@ fn open_contour_preserves_missing_face_boundary(){
  if signed_volume(&out)?<=0.{return Err("nonpositive capped volume");}
  Ok(out)
  }
+
+ #[cfg(test)]
+ #[test]
+ fn reviewed_cap_candidate_requires_explicit_valid_provenance(){
+ use super::polygon::Surface;
+ let a=[0.,0.,0.];let b=[2.,0.,0.];let c=[0.,2.,0.];let d=[0.,0.,2.];
+ let surface=Surface{brush_ref:1,polygon_index:3,material_ref:7,flags:0,base:a,normal:[0.,0.,-1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]};
+ let ps:Vec<_>=[(vec![a,b,d],[0.,-1.,0.]),(vec![b,c,d],[1.,1.,1.]),(vec![c,a,d],[-1.,0.,0.])].into_iter().enumerate().map(|(i,(vertices,normal))|{
+ let mut s=surface.clone();s.polygon_index=i as u32;s.normal=normal;s.base=vertices[0];Polygon{vertices,surface:s}
+ }).collect();
+ let original=ps.clone();
+ let out=reviewed_cap_candidate(&ps,&surface,1e-8,0.0001,10000).unwrap();
+ assert!(out.iter().all(|p|p.validate_convex(1e-8)));
+ assert!(super::csg::validate_closed_edges(&out,1e-8));
+ assert!((signed_volume(&out).unwrap()-8./6.).abs()<1e-10);
+ assert_eq!(ps,original);
+ assert_eq!(out,reviewed_cap_candidate(&ps,&surface,1e-8,0.0001,10000).unwrap());
+ let mut wrong=surface.clone();wrong.brush_ref=2;
+ assert!(reviewed_cap_candidate(&ps,&wrong,1e-8,0.0001,10000).is_err());
+ wrong=surface.clone();wrong.polygon_index=0;
+ assert!(reviewed_cap_candidate(&ps,&wrong,1e-8,0.0001,10000).is_err());
+ assert!(reviewed_cap_candidate(&ps,&surface,1e-8,0.0001,4).is_err());
+ let mut extra=surface.clone();extra.polygon_index=4;
+ assert!(reviewed_cap_candidate(&out,&extra,1e-8,0.0001,10000).is_err());
+ }
