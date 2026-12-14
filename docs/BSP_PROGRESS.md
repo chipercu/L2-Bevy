@@ -102,3 +102,6 @@ Owner reported all six checks passed: BSP visible in editor, scale matches terra
 
 ### V128 browser visual smoke test
 Owner supplied Desktop and browser editor screenshots showing visual-only BSP 17_22 alongside terrain. Browser screenshot: 59.8 FPS, 16.72 ms, terrain resident 28/32, failed 0. Browser visual display confirmed; not a controlled benchmark or collision acceptance. Browser unload/reload not separately confirmed. Next canonical collision integration; keep visual-only layer isolated.
+
+## V129–135 canonical diagnostic runtime gate
+V129 exports diagnostic-collision.bci1 (BSPIDX01) in opt-in visual-preview directory after BVH comparisons. V130 loads f64 into existing CollisionMesh; V131–132 camera ray gizmos; V133 isolated CollisionWorld with outward rounded bounds; V134 browser controls and status. Re-run diagnostic with -VisualPreview and fresh output v135, expect strict precision error after candidate files. Copy bci1 to assets/world/bsp/visual-preview/ alongside accepted bsv1 files. Run native and L2 - Run Client, F2, aim at solid, P; verify hit and miss, ground log, unload/reload, no player collision. Run cargo test --lib canonical_collision_preserves_f64. Material sentinel -1, no independent surface collision, no production acceptance. No local compilation performed by agent.
