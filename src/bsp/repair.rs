@@ -273,6 +273,7 @@ pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMe
  if let Some(q)=attempt(CandidateMethod::RedundantFace,redundant_candidate(polygons,epsilon,budget)){return Ok(q);}
  if let Some(q)=attempt(CandidateMethod::PartialOverlap,partial_overlap_candidate(polygons,epsilon,budget)){return Ok(q);}
  eprintln!("brush {:?}: {} source polygons; repair attempts: {}",polygons.first().map(|p|p.surface.brush_ref),polygons.len(),failures.join("; "));
+ report_source_edges(polygons,budget);
  for p in polygons.iter().take(64){
  if let Some(e)=p.boundary_error(epsilon,true){
  eprintln!("source polygon {}: {} vertices: {}",p.surface.polygon_index,p.vertices.len(),e);
@@ -434,3 +435,27 @@ fn partial_overlap_preserves_attributes(){
  }}
  Err("no closed partial overlap candidate")
 }
+
+ /// Exact source-edge diagnostics only; not a tolerance-based manifold test.
+ fn report_source_edges(ps:&[Polygon],budget:usize){
+ use std::collections::BTreeMap;
+ let key=|v:[f64;3]|v.map(|x|if x==0.{0}else{x.to_bits()});
+ let mut edges=BTreeMap::<([u64;3],[u64;3]),usize>::new();
+ let mut remaining=budget;
+ let mut invalid=0usize;
+ for p in ps{
+ for i in 0..p.vertices.len(){
+ if remaining==0{eprintln!("source edge diagnostics: budget exhausted");return;}
+ remaining-=1;
+ let a=p.vertices[i];let b=p.vertices[(i+1)%p.vertices.len()];
+ if a==b||!a.iter().chain(&b).all(|x|x.is_finite()){invalid+=1;continue;}
+ *edges.entry((key(a),key(b))).or_default()+=1;
+ }}
+ let unmatched=edges.keys().filter(|&&(a,b)|!edges.contains_key(&(b,a))).count();
+ let repeated=edges.values().filter(|&&n|n>1).count();
+ let imbalanced=edges.iter().filter(|&(&(a,b),&n)|edges.get(&(b,a)).copied().unwrap_or(0)!=n).count();
+ eprintln!("source exact edges: unmatched directions {unmatched}, repeated directions {repeated}, imbalanced directions {imbalanced}, invalid edges {invalid}");
+ for (&(a,b),&n) in edges.iter().filter(|&(&(a,b),&n)|n>1||edges.get(&(b,a)).copied().unwrap_or(0)!=n).take(16){
+ eprintln!("source edge {:?} -> {:?}: forward {}, reverse {}",a.map(f64::from_bits),b.map(f64::from_bits),n,edges.get(&(b,a)).copied().unwrap_or(0));
+ }
+ }
