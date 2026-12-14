@@ -334,14 +334,22 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  if invalid==0&&bad_edges==0{
   let mut derived=Vec::with_capacity(ps.len());
   let mut rejected=0usize;
+  let mut rounded_only=0usize;
+  let mut contracted_invalid=0usize;
   for (f,&source) in contours.iter().zip(&source_ids){
    let p=&ps[source];
    let mut q=p.clone();
    q.vertices=f.iter().map(|&i|t.positions[i].map(|x|x as f32 as f64)).collect();
-   if !q.validate_boundary(epsilon,true){rejected+=1;}
+   if !q.validate_boundary(epsilon,true){
+    rejected+=1;
+    let mut exact=q.clone();
+    exact.vertices=f.iter().map(|&i|t.positions[i]).collect();
+    if exact.validate_boundary(epsilon,true){rounded_only+=1;}else{contracted_invalid+=1;}
+   }
    derived.push(q);
   }
   eprintln!("V56 derived polygon validation: rejected {rejected}");
+  eprintln!("V67 rejection classification: rounding only {rounded_only}, contracted invalid {contracted_invalid}");
   if rejected==0{
    let mut count=0usize;let mut bad=0usize;let mut failed=0usize;
    let mut derived_edges=BTreeMap::<(usize,usize),usize>::new();
