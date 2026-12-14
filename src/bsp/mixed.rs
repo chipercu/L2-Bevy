@@ -25,7 +25,7 @@ pub fn compile_with_repair(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f6
  // Charge the strict attempt first; reserve the expensive fallback only when needed.
  let strict=super::repair::strict_candidate(&e.brush.polygons,epsilon,None,cost);
  if let Ok(q)=strict.and_then(|q|if super::repair::signed_volume(&q).is_ok_and(|v|v>0.){Ok(q)}else{Err("nonpositive volume")}){eprintln!("brush {}: Strict",e.brush.source_ref);q}else{
- input_repair=input_repair.checked_sub(attempt.checked_mul(10).ok_or("repair overflow")?).ok_or("experimental repair budget exceeded")?;
+ input_repair=input_repair.checked_sub(attempt.checked_mul(11).ok_or("repair overflow")?).ok_or("experimental repair budget exceeded")?;
  match super::repair::diagnose_candidate(&e.brush.polygons,attempt){
  Ok((method,q))=>{eprintln!("brush {}: {:?}",e.brush.source_ref,method);q},
  Err(err)=>{eprintln!("brush {}: {}",e.brush.source_ref,err);return Err(err);}

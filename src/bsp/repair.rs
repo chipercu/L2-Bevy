@@ -220,7 +220,7 @@ fn warped_face_preserves_vertices_and_uv(){
 }
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-pub enum CandidateMethod{Strict,WarpSmall,WarpLarge,WeldSmall,WeldLarge,CombinedSmall,CombinedLarge,CombinedExtended,RedundantFace}
+pub enum CandidateMethod{Strict,WarpSmall,WarpLarge,WeldSmall,WeldLarge,CombinedSmall,CombinedLarge,CombinedExtended,RedundantFace,PartialOverlap}
 /// Diagnostic policy in source UE units. Each attempt has its own bounded budget.
 /// Never changes source geometry; never relaxes the strict output epsilon.
 pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMethod,Vec<Polygon>), &'static str>{
@@ -242,6 +242,7 @@ pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMe
  }
  if let Ok(q)=combined_candidate(polygons,epsilon,0.02,budget){if accept(&q){return Ok((CandidateMethod::CombinedExtended,q));}}
  if let Ok(q)=redundant_candidate(polygons,epsilon,budget){if accept(&q){return Ok((CandidateMethod::RedundantFace,q));}}
+ if let Ok(q)=partial_overlap_candidate(polygons,epsilon,budget){if accept(&q){return Ok((CandidateMethod::PartialOverlap,q));}}
  Err("no positive closed candidate")
 }
 
@@ -376,4 +377,25 @@ fn partial_overlap_preserves_attributes(){
  assert!(out[0].vertices.iter().all(|v|v[0]<=1.+1e-8));
  assert!(subtract_coplanar(&p,&p,1e-8).unwrap().is_empty());
  q.surface.material_ref=8;assert!(subtract_coplanar(&p,&q,1e-8).is_err());
+}
+
+ /// Try one bounded exact coplanar subtraction, then validate the entire solid.
+ pub fn partial_overlap_candidate(ps:&[Polygon],epsilon:f64,budget:usize)->Result<Vec<Polygon>,&'static str>{
+ if ps.len()<4||ps.len()>64||budget>1_000_000{return Err("overlap candidate limits");}
+ let mut remaining=budget;
+ for (i,p) in ps.iter().enumerate(){for (j,q) in ps.iter().enumerate(){
+ if i==j||p.vertices.len()>64||q.vertices.len()>64{continue;}
+ let n=p.vertices.len()+q.vertices.len();
+ remaining=remaining.checked_sub(n*n*n).ok_or("overlap candidate budget")?;
+ let Ok(parts)=subtract_coplanar(p,q,epsilon)else{continue;};
+ if parts.is_empty()||parts.as_slice()==std::slice::from_ref(p){continue;}
+ let mut candidate=Vec::new();
+ for (k,face) in ps.iter().enumerate(){if k==i{candidate.extend(parts.iter().cloned());}else{candidate.push(face.clone());}}
+ let attempt=remaining/2;
+ remaining-=attempt;
+ if let Ok(out)=strict_candidate(&candidate,epsilon,None,attempt){
+ if signed_volume(&out).is_ok_and(|v|v>0.){return Ok(out);}
+ }
+ }}
+ Err("no closed partial overlap candidate")
 }

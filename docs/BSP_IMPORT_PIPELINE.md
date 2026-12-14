@@ -80,3 +80,5 @@ Owner failure inspection identified seven unresolved solid candidates (330,345,3
 Exact open-contour extraction rejects branching, duplicate directed edges and broken chains; reports loops without creating caps. Mixed compiler charges expensive experimental fallback only when strict positive-volume preparation fails. Partial coplanar overlap clipping remains open; no automatic role change. Run standalone failure inspector again to establish remaining candidates before full CSG.
 
 Added exact coplanar convex face subtraction primitive with attribute equality and regression tests for partial/full overlap. Not activated in candidate selection: approximate legacy coplanarity and final closure need separate validation. No real-map result claimed.
+
+PartialOverlap is now a final experimental diagnostic fallback: exact coplanar subtraction of one pair with matching attributes, bounded pair search, strict full-solid closure and positive volume. No approximate projection or automatic caps. Real-map success unverified. Rerun standalone failure inspector before compiling the full map.
