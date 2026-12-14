@@ -5,7 +5,7 @@ import {encodeGeometry} from './legacy/bsp-binary.mjs';
 import {candidateReview} from './legacy/bsp-candidate.mjs';
 import {resolve} from './legacy/bsp-resolve.mjs';
 import {validateBspContents} from './bsp-validation.mjs';
-import {prepareBsp} from './bsp-pipeline.mjs';
+import {prepareBsp,defaultReviewedCapFor} from './bsp-pipeline.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -70,4 +70,13 @@ test('automatic BSP preflight protects original client and rejects unsafe policy
    mkdirSync(outside);
    await assert.rejects(prepareBsp({mode:'experimental',source,output:outside,policyFile}),/Destination already exists/);
  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('reviewed Brush78 cap is automatic only for explicitly selected 17_22 UNR',()=>{
+ const cap=defaultReviewedCapFor({auto:true,source:'C:/LineageII/Maps/17_22.unr'});
+ assert.match(cap,/17_22-brush78-cap\\.txt$/);
+ assert.equal(defaultReviewedCapFor({auto:false,source:'C:/LineageII/Maps/17_22.unr'}),null);
+ assert.equal(defaultReviewedCapFor({auto:true,source:'C:/LineageII/Maps/17_23.unr'}),null);
+ assert.equal(defaultReviewedCapFor({auto:true,source:'C:/LineageII/Maps/17_22.unr',reviewedCap:'custom.txt'}),null);
+ assert.equal(defaultReviewedCapFor({auto:true,source:'C:/LineageII/Maps/18_22.unr'}),null);
 });
