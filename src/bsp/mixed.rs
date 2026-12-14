@@ -380,7 +380,8 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,budget:usize)->Result<Vec<Polygon>,
  let grouped=grouped_residual(ps,epsilon,budget/2,&mut locked);
  let best=best_residual(best,grouped,epsilon);
  let best=local_overlap_pass(&best,epsilon,budget/2);
- Ok(narrow_residual_loops(&best,epsilon,budget/2))
+ let best=narrow_residual_loops(&best,epsilon,budget/2);
+ Ok(v14_refine(&best,epsilon,budget))
 }
 fn best_residual(a:Vec<Polygon>,b:Vec<Polygon>,epsilon:f64)->Vec<Polygon>{
  if b.iter().all(|p|p.validate_boundary(epsilon,true))&&
@@ -809,4 +810,79 @@ fn v13_narrow_loop_does_not_fill_real_hole(){
  use super::polygon::Surface;
  let p=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}};
  let ps=vec![p];assert_eq!(narrow_residual_loops(&ps,1e-8,10000),ps);
+}
+
+fn v14_metrics(ps:&[Polygon])->(usize,usize){
+ let m=residual_edges(ps);
+ (m.values().map(|&n|n.saturating_sub(1)).sum(),m.iter().map(|(&(a,b),&n)|n.abs_diff(m.get(&(b,a)).copied().unwrap_or(0))).sum())
+}
+fn v14_accept(old:&[Polygon],new:&[Polygon],epsilon:f64)->bool{
+ let a=v14_metrics(old);let b=v14_metrics(new);
+ new.len()==old.len()&&b.0<=a.0&&b.1<=a.1&&b!=a&&
+ old.iter().zip(new).all(|(p,q)|p.surface==q.surface&&q.validate_boundary(epsilon,true)&&
+ q.vertices.iter().all(|v|{
+ let n=p.surface.normal;let o=p.vertices[0];
+ (0..3).map(|k|(v[k]-o[k])*n[k]).sum::<f64>().abs()<=epsilon
+ }))
+}
+fn v14_refine(ps:&[Polygon],epsilon:f64,budget:usize)->Vec<Polygon>{
+ let mut out=ps.to_vec();
+ for iteration in 0..3{
+ let before=v14_metrics(&out);
+ let mut locked=std::collections::BTreeSet::new();
+ let q=grouped_residual(&out,epsilon,budget/12,&mut locked);
+ if v14_accept(&out,&q,epsilon){out=q;}
+ let q=v14_atomic_seams(&out,epsilon,budget/6);
+ if v14_accept(&out,&q,epsilon){out=q;}
+ let q=local_overlap_pass(&out,epsilon,budget/12);
+ if v14_accept(&out,&q,epsilon){out=q;}
+ eprintln!("V14 iteration {iteration}: {:?} -> {:?}",before,v14_metrics(&out));
+ if before==v14_metrics(&out){break;}
+ }
+ out
+}
+// Match opposite boundary segments, including a shared endpoint. Try both
+// directions atomically, retaining original surface planes and attributes.
+fn v14_atomic_seams(ps:&[Polygon],epsilon:f64,mut budget:usize)->Vec<Polygon>{
+ use std::collections::{BTreeMap,BTreeSet};
+ let mut out=ps.to_vec();let mut edges=residual_edges(ps);
+ let bad:Vec<_>=edges.iter().filter(|&(&(a,b),&n)|n==1&&!edges.contains_key(&(b,a))).map(|(&e,_)|e).collect();
+ if bad.len()>2048{return out;}
+ let mut index=BTreeMap::<VertexKey,BTreeSet<usize>>::new();
+ for (i,p) in ps.iter().enumerate(){for &v in &p.vertices{index.entry(vertex_key(v)).or_default().insert(i);}}
+ let mut locked=BTreeSet::new();let mut accepted=0;
+ 'scan: for (i,&(a,b)) in bad.iter().enumerate(){for &(c,d) in &bad[i+1..]{
+ if budget==0{break 'scan;}budget-=1;
+ if [a,b,c,d].iter().any(|k|locked.contains(k)){continue;}
+ let gap=vertex_distance(a,d).max(vertex_distance(b,c));
+ if gap==0.||gap>1e-5||vertex_distance(a,b)<=2.*gap||vertex_distance(c,d)<=2.*gap{continue;}
+ for mapping in [[(a,d),(b,c)],[(d,a),(c,b)]]{
+ let ids:BTreeSet<_>=mapping.iter().filter_map(|(k,_)|index.get(k)).flatten().copied().collect();
+ let cost=ids.iter().map(|&i|out[i].vertices.len()).sum::<usize>().saturating_mul(32);
+ if cost>budget{break 'scan;}budget-=cost;
+ let mut changes=Vec::new();
+ for &i in &ids{
+ let mut p=out[i].clone();
+ for v in &mut p.vertices{if let Some(&(_,to))=mapping.iter().find(|&&(from,_)|from==vertex_key(*v)){*v=to.map(f64::from_bits);}}
+ p.vertices.dedup_by(|a,b|vertex_key(*a)==vertex_key(*b));
+ if p.vertices.len()>1&&vertex_key(p.vertices[0])==vertex_key(*p.vertices.last().unwrap()){p.vertices.pop();}
+ changes.push((i,p));
+ }
+ let mut candidate=out.clone();let mut candidate_edges=edges.clone();
+ if apply_local_residual(&mut candidate,&mut candidate_edges,changes,epsilon)&&v14_accept(&out,&candidate,epsilon){
+ out=candidate;edges=candidate_edges;locked.extend([a,b,c,d]);accepted+=1;break;
+ }
+ }
+ }}
+ eprintln!("V14 atomic seams accepted {accepted}, metrics {:?}",v14_metrics(&out));
+ out
+}
+#[cfg(test)]
+#[test]
+fn v14_rejects_duplicate_growth_and_plane_shift(){
+ use super::polygon::Surface;
+ let p=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}};
+ let mut q=p.clone();for v in &mut q.vertices{v[2]=1e-6;}
+ assert!(!v14_accept(&[p.clone()],&[q],1e-8));
+ assert!(!v14_accept(&[p.clone()],&[p.clone(),p],1e-8));
 }
