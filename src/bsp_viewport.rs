@@ -383,16 +383,24 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
 fn stream_walker(
     keys:Res<ButtonInput<KeyCode>>,mut state:ResMut<Streaming>,
     cameras:Query<&GlobalTransform,With<Camera3d>>,time:Res<Time>,mut gizmos:Gizmos,
+    terrain:Option<Res<super::TerrainState>>,
 ){
     use l2_bevy::bsp::collision_world::{Walker,Query as GroundQuery,CapsuleQuery};
+    let height=|x,z|terrain.as_ref().and_then(|terrain|terrain.fields.iter().find_map(|h|super::reference::height_at_with(h,super::REFERENCE_ORIGIN,x,z,terrain.options)).or_else(||terrain.seam_data.as_ref().and_then(|m|super::seam::height_at(m,x,z))));
     if keys.just_pressed(KeyCode::KeyJ){
         if state.walker.take().is_some(){return;}
         let Ok(camera)=cameras.single() else{return;};
         let Some(world)=state.collision.as_ref() else{return;};
         let origin=camera.translation().to_array().map(f64::from);
-        match world.ground(origin,2000.,100_000){
-            Ok(GroundQuery::Known(Some((_,hit))))=>{
-                let center=[origin[0],hit.position[1]+Walker::HALF+Walker::RADIUS+0.01,origin[2]];
+        let bsp=match world.ground(origin,2000.,100_000){
+            Ok(GroundQuery::Known(hit))=>hit.map(|(_,h)|h.position[1]),
+            _=>{warn!("Streaming walker requires known collision residency");return;}
+        };
+        let ground=height(origin[0],origin[2]).filter(|h|h.is_finite()&&*h<=origin[1]&&origin[1]-*h<=2000.);
+        let floor=match (bsp,ground){(Some(a),Some(b))=>Some(a.max(b)),(a,b)=>a.or(b)};
+        match floor{
+            Some(y)=>{
+                let center=[origin[0],y+Walker::HALF+Walker::RADIUS+0.01,origin[2]];
                 if matches!(world.capsule(center,Walker::HALF,Walker::RADIUS,100_000),Ok(CapsuleQuery::Known(c)) if c.is_empty()){
                     state.walker=Some(Walker{center,vertical_speed:0.,grounded:false});
                     info!("Streaming walker spawned: {center:?}");
@@ -408,8 +416,25 @@ fn stream_walker(
     let len=x.hypot(z).max(1.);
     let dt=f64::from(time.delta_secs()).min(0.05);
     if dt>0. {
+        let previous=walker;
         if let Err(e)=walker.step(world,[x*3./len,z*3./len],dt){
             super::editor::publish("bsp-ray",&format!("Streaming walker paused: {e}"));
+        } else {
+            let foot=Walker::HALF+Walker::RADIUS;
+            let old=height(previous.center[0],previous.center[2]);
+            if let Some(h)=height(walker.center[0],walker.center[2]){
+                if walker.center[1]-foot<h{
+                    let run=(walker.center[0]-previous.center[0]).hypot(walker.center[2]-previous.center[2]);
+                    let mut supported=walker.center;
+                    supported[1]=h+foot+Walker::SKIN;
+                    if old.is_some_and(|o|h-o<=run+0.02)
+                        && h-(previous.center[1]-foot)<=run+0.02
+                        && walker.vertical_speed<=0.
+                        && matches!(world.capsule(supported,Walker::HALF,Walker::RADIUS,100_000),Ok(CapsuleQuery::Known(c)) if c.is_empty()){
+                        walker.center=supported;walker.vertical_speed=0.;walker.grounded=true;
+                    }else{walker=previous;}
+                }
+            }else if old.is_some(){walker=previous;}
         }
     }
     let p=Vec3::from_array(walker.center.map(|v|v as f32));
