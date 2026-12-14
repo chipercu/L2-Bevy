@@ -457,5 +457,23 @@ fn partial_overlap_preserves_attributes(){
  eprintln!("source exact edges: unmatched directions {unmatched}, repeated directions {repeated}, imbalanced directions {imbalanced}, invalid edges {invalid}");
  for (&(a,b),&n) in edges.iter().filter(|&(&(a,b),&n)|n>1||edges.get(&(b,a)).copied().unwrap_or(0)!=n).take(16){
  eprintln!("source edge {:?} -> {:?}: forward {}, reverse {}",a.map(f64::from_bits),b.map(f64::from_bits),n,edges.get(&(b,a)).copied().unwrap_or(0));
+ if !edges.contains_key(&(b,a)){
+ let a=a.map(f64::from_bits);let b=b.map(f64::from_bits);
+ let distance=|x:[f64;3],y:[f64;3]|(x[0]-y[0]).hypot(x[1]-y[1]).hypot(x[2]-y[2]);
+ let mut best:Option<(f64,f64,f64)>=None;
+ let mut complete=true;
+ for (&(c,d),_) in &edges{
+ if remaining==0{complete=false;break;}
+ remaining-=1;
+ let c=c.map(f64::from_bits);let d=d.map(f64::from_bits);
+ if c==a&&d==b{continue;}
+ let da=distance(a,d);let db=distance(b,c);let score=da.max(db);
+ if score.is_finite()&&best.is_none_or(|(old,_,_)|score<old){best=Some((score,da,db));}
+ }
+ if let Some((score,da,db))=best{
+ eprintln!("nearest reverse-oriented endpoint match: max {score:e}, start {da:e}, end {db:e}, complete search {complete}");
+ }else{eprintln!("no reverse-oriented endpoint match inspected; complete search {complete}");}
+ }
+
  }
  }
