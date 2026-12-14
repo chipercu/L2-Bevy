@@ -619,3 +619,28 @@ fn open_contour_preserves_missing_face_boundary(){
  assert!(super::csg::validate_closed_edges(&ps,1e-8));
  assert!(signed_volume(&ps).unwrap()>0.);
  }
+
+ /// Explicit single-hole repair with caller-reviewed cap attributes.
+ /// No automatic classification or material inference.
+ pub fn reviewed_cap_candidate(ps:&[Polygon],surface:&super::polygon::Surface,epsilon:f64,max_warp:f64,budget:usize)->Result<Vec<Polygon>, &'static str>{
+ if budget<4||budget>1_000_000{return Err("cap repair budget");}
+ if !epsilon.is_finite()||epsilon<=0.||!max_warp.is_finite()||max_warp<epsilon{return Err("cap repair tolerance");}
+ if ps.is_empty()||ps.iter().any(|p|p.surface.brush_ref!=surface.brush_ref||p.surface.polygon_index==surface.polygon_index){return Err("cap provenance mismatch");}
+ let mut remaining=budget/4;
+ let mut derived=Vec::new();
+ for p in ps{
+ let n=p.vertices.len();
+ remaining=remaining.checked_sub(n.checked_mul(n).ok_or("cap repair overflow")?).ok_or("cap face budget")?;
+ match p.boundary_error(epsilon,true){
+ None=>derived.push(p.clone()),
+ Some("nonplanar face")=>derived.extend(triangulate_warped(p,epsilon,max_warp)?),
+ Some(e)=>return Err(e)
+ }
+ }
+ let loops=open_contours(&derived,budget/4)?;
+ if loops.len()!=1{return Err("expected exactly one open contour");}
+ derived.extend(planar_cap(&loops[0],surface,epsilon,budget/4)?);
+ let out=strict_candidate(&derived,epsilon,None,budget-3*(budget/4))?;
+ if signed_volume(&out)?<=0.{return Err("nonpositive capped volume");}
+ Ok(out)
+ }
