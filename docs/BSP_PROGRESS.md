@@ -34,3 +34,8 @@
 Локальный файл src/bsp/mixed/seams.rs не был включён в исходный push. Восстановлен в 234d926 вместе с тестом допуска проекции. Временная реализация заменена. По ранее полученной диагностике v27: 2097 полигонов, 0 невалидных, 3 направления без обратного, 6 повторов; эти показатели требуют повторного воспроизведения на текущем dev. Строгий отказ на неманифолдной границе сохранён.
 
 Следующий запуск: v28, свежий выходной каталог, без использования старого checkpoint. Перед git pull сохранить локальный seams.rs вне дерева исходников, поскольку теперь путь отслеживается Git. Не удалять диагностические каталоги.
+
+
+### V31 local diagnostic result
+
+Owner compile(9).log confirms commit 6bce0cd: brush 211 face 5 bounded projection accepted; 5 chains conformed; residual score 36 -> 6. 2097 polygons, zero invalid, zero missing reverse, zero unmatched incidence, three balanced four-face contact edges in two components (151/299 and 272/309). Strict manifold gate still rejects. Do not remove faces or perturb source geometry to pass this gate. Next investigate source-space contact 272/309 and distinguish geometric incidence from sheet connectivity. No final acceptance.
