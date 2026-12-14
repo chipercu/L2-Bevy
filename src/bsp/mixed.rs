@@ -33,7 +33,7 @@ pub fn compile_observed(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,b
  input_repair=input_repair.checked_sub(cost).ok_or("experimental repair budget exceeded")?;
  match super::repair::diagnose_candidate(&e.brush.polygons,attempt){
  Ok((method,q))=>{eprintln!("brush {}: {:?}",e.brush.source_ref,method);q},
- Err(err)=>{eprintln!("brush {}: {}",e.brush.source_ref,err);return Err(err);}
+ Err(err)=>{eprintln!("brush {}: order {}, raw operation {:?}, resolved operation {:?}, role {:?}",e.brush.source_ref,e.brush.order_index,e.brush.raw_operation,e.operation,role);eprintln!("brush {}: {}",e.brush.source_ref,err);return Err(err);}
  }
  }}else{super::repair::strict_candidate(&e.brush.polygons,epsilon,None,cost)?};
  prepared.push((Brush{source_ref:e.brush.source_ref,order_index:e.brush.order_index,raw_operation:e.brush.raw_operation,polygons},e.transform,e.operation));
