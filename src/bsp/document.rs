@@ -59,7 +59,7 @@ impl Document{
 #[cfg(test)]
 #[test]
 fn structural_history(){
- use super::super::polygon::{Polygon,Surface};
+ use super::polygon::{Polygon,Surface};
  let b=Brush{source_ref:1,order_index:0,raw_operation:Some(1),polygons:vec![Polygon{vertices:vec![[0.,0.,0.],[100.,0.,0.],[0.,100.,0.]],surface:Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}}]};
  let w=Affine::scale([1.;3]).unwrap();
  let mut d=Document::new(vec![copy_brush(&b,1,0)],vec![Placement{source_ref:1,world:w}],vec![(1,Operation::Union)],[0.;3],1e-8).unwrap();
