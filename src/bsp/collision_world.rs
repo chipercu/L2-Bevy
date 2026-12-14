@@ -2,13 +2,14 @@
 use super::{collision::{CollisionMesh,Hit},chunk_index::Index,spatial::Cell};
 use std::collections::BTreeMap;
 pub enum Query{Unknown(Vec<Cell>),Known(Option<(Cell,Hit)>)}
-pub struct CollisionWorld{index:Index,resident:BTreeMap<Cell,CollisionMesh>}
+pub struct CollisionWorld{index:Index,resident:BTreeMap<Cell,std::sync::Arc<CollisionMesh>>}
 impl CollisionWorld{
  pub fn new(index:Index)->Self{Self{index,resident:BTreeMap::new()}}
  pub fn insert(&mut self,id:Cell,mesh:CollisionMesh)->Result<(),&'static str>{
  if !self.index.contains_key(&id){return Err("unknown cell");}
- self.resident.insert(id,mesh);Ok(())
+ self.insert_shared(id,std::sync::Arc::new(mesh))
  }
+ pub fn insert_shared(&mut self,id:Cell,mesh:std::sync::Arc<CollisionMesh>)->Result<(),&'static str>{if !self.index.contains_key(&id){return Err("unknown cell");}self.resident.insert(id,mesh);Ok(())}
  pub fn remove(&mut self,id:Cell){self.resident.remove(&id);}
  pub fn ground(&self,origin:[f64;3],distance:f64,budget_per_chunk:usize)->Result<Query,&'static str>{
  if !origin.iter().all(|v|v.is_finite())||!distance.is_finite()||distance<0.{return Err("invalid query");}
@@ -70,5 +71,5 @@ impl CollisionWorld{
 
 impl CollisionWorld{
  pub fn resident_count(&self)->usize{self.resident.len()}
- pub fn estimated_bytes(&self)->u64{self.resident.values().map(CollisionMesh::estimated_bytes).sum()}
+ pub fn estimated_bytes(&self)->u64{self.resident.values().map(|m|m.estimated_bytes()).sum()}
 }

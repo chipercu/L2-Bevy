@@ -2,14 +2,16 @@
 use bevy::{asset::{AssetLoader,LoadContext,LoadState,io::Reader},prelude::*};
 use l2_bevy::{bsp::edit::RebuiltMeshes,bsp_render::RebuiltBspScene};
 #[derive(Asset,TypePath)]
-struct BspMeshAsset(RebuiltMeshes);
+struct BspMeshAsset(RebuiltMeshes, Option<std::sync::Arc<l2_bevy::bsp::collision::CollisionMesh>>);
 #[derive(Default,TypePath)]
 struct BspMeshLoader;
 impl AssetLoader for BspMeshLoader{
  type Asset=BspMeshAsset;type Settings=();type Error=std::io::Error;
  async fn load(&self,reader:&mut dyn Reader,_:&(),_:&mut LoadContext<'_>)->Result<BspMeshAsset,Self::Error>{
  let mut bytes=Vec::new();reader.read_to_end(&mut bytes).await?;
- l2_bevy::bsp::mesh_wire::decode(&bytes).map(BspMeshAsset).map_err(|e|std::io::Error::new(std::io::ErrorKind::InvalidData,e))
+ let mesh=l2_bevy::bsp::mesh_wire::decode(&bytes).map_err(|e|std::io::Error::new(std::io::ErrorKind::InvalidData,e))?;
+ let collision=l2_bevy::bsp::collision::CollisionMesh::from_meshes(&mesh,|_|true,250_000).ok().map(std::sync::Arc::new);
+ Ok(BspMeshAsset(mesh,collision))
  }
  fn extensions(&self)->&[&str]{&["bsm1"]}
 }
@@ -106,10 +108,9 @@ fn stream(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,s
  if bytes>64*1024*1024{state.failed.insert(*id);state.pending.remove(id);continue;}
  if used+bytes>128*1024*1024{state.deferred.insert(*id,bytes);state.pending.remove(id);continue;}
  // Diagnostic all-surface collision, bounded independently of render residency.
- let collision=l2_bevy::bsp::collision::CollisionMesh::from_meshes(&asset.0,|_|true,250_000);
- if let Ok(c)=collision{
+ if let Some(c)=asset.1.clone(){
  if let Some(world)=state.collision.as_mut(){
- if world.estimated_bytes()+c.estimated_bytes()<=64*1024*1024{let _=world.insert(*id,c);}
+ if world.estimated_bytes()+c.estimated_bytes()<=64*1024*1024{let _=world.insert_shared(*id,c);}
  }
  }
  let mut scene=RebuiltBspScene::default();
