@@ -83,8 +83,11 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  let mut edges=BTreeMap::<([u64;3],[u64;3]),Vec<(i32,u32)>>::new();
  let key=|v:[f64;3]|v.map(|x|if x==0.{0}else{x.to_bits()});
  let mut invalid=0;
+ let mut reasons=BTreeMap::<&str,usize>::new();
+ let mut before=BTreeMap::<&str,usize>::new();
+ for p in &solid{if let Some(reason)=p.boundary_error(epsilon,true){*before.entry(reason).or_default()+=1;}}
  for p in &repaired{
- if !p.validate_boundary(epsilon,true){invalid+=1;if invalid<=16{eprintln!("invalid rebuilt polygon: brush {} polygon {}",p.surface.brush_ref,p.surface.polygon_index);}}
+ if let Some(reason)=p.boundary_error(epsilon,true){invalid+=1;*reasons.entry(reason).or_default()+=1;if invalid<=16{eprintln!("invalid rebuilt polygon: brush {} polygon {} reason {} vertices {:?}",p.surface.brush_ref,p.surface.polygon_index,reason,p.vertices);}}
  for i in 0..p.vertices.len(){edges.entry((key(p.vertices[i]),key(p.vertices[(i+1)%p.vertices.len()]))).or_default().push((p.surface.brush_ref,p.surface.polygon_index));}
  }
  let mut bad=0;
@@ -98,6 +101,7 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  for &(brush,_) in v{*owners.entry(brush).or_default()+=1;}
  if bad<=32{eprintln!("rebuilt edge {:?} -> {:?}: forward {}, reverse {}, owners {:?}",a.map(f64::from_bits),b.map(f64::from_bits),v.len(),reverse,&v[..v.len().min(8)]);}
  }
+ eprintln!("rebuilt polygon reasons before subdivision {:?}, after subdivision {:?}",before,reasons);
  let mut owners:Vec<_>=owners.into_iter().collect();owners.sort_by_key(|&(id,n)|(std::cmp::Reverse(n),id));
  eprintln!("rebuilt boundary: polygons {}, invalid {}, bad directions {}, missing reverse {}, repeated {}, top owners {:?}",repaired.len(),invalid,bad,missing,repeated,&owners[..owners.len().min(24)]);
  }
