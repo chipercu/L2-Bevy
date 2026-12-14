@@ -291,7 +291,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  #[cfg(not(target_arch="wasm32"))]
  if let Some(dir)=std::env::var_os("L2_BSP_PREVIEW_DIRECTORY"){
      use std::{fs,io::Write};
-     use super::super::{collision::{CollisionMesh,bake_chunk_package},mesh_wire};
+     use super::super::{collision::{CollisionMesh,SurfaceCollisionPolicy,bake_chunk_package},mesh_wire};
      let root=std::path::Path::new(&dir);
      let solid=fs::read(root.join("visual-solids.bsm1")).map_err(|_|"chunk preview read failed")?;
      let surface=fs::read(root.join("visual-surfaces.bsm1")).map_err(|_|"chunk preview read failed")?;
@@ -302,7 +302,22 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
          for id in mesh.indices {dst.indices.push(id.checked_add(offset).ok_or("chunk index overflow")?);}
          dst.positions.extend(mesh.positions);dst.normals.extend(mesh.normals);dst.uv.extend(mesh.uv);
      }
-     let collision=CollisionMesh::from_canonical_bytes(&payload,250_000)?;
+     let solid_collision=CollisionMesh::from_canonical_bytes(&payload,250_000)?;
+     let policy_text=match std::env::var_os("L2_BSP_SURFACE_POLICY"){
+         Some(path)=>fs::read_to_string(path).map_err(|_|"surface policy read failed")?,
+         None=>String::new(),
+     };
+     let policy=SurfaceCollisionPolicy::parse(&policy_text)?;
+     let csv=fs::read_to_string(root.join("surface-triangles.csv")).map_err(|_|"surface CSV read failed")?;
+     let surface_collision=CollisionMesh::from_surface_csv(&csv,|flags|policy.blocks(flags),250_000)?;
+     let surface_count=surface_collision.len();
+     let mut triangles=Vec::new();
+     for mesh in [&solid_collision,&surface_collision]{
+         for id in 0..mesh.len(){
+             triangles.push(mesh.triangle(id).ok_or("missing collision triangle")?.clone());
+         }
+     }
+     let collision=CollisionMesh::from_open_triangles(triangles,250_000)?;
      let files=bake_chunk_package(&render,&collision,128.,250_000)?;
      let output=root.join("diagnostic-chunks");
      fs::create_dir(&output).map_err(|_|"diagnostic chunk directory must be new")?;
@@ -310,8 +325,9 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
          fs::OpenOptions::new().create_new(true).write(true).open(output.join(name))
              .and_then(|mut f|f.write_all(&bytes)).map_err(|_|"diagnostic chunk write failed")?;
      }
-     fs::write(output.join("DIAGNOSTIC_ONLY.txt"),"Solid collision only; visual preview; not production accepted.").map_err(|_|"chunk marker write failed")?;
-     eprintln!("V166 diagnostic chunk package written; cell size 128m; surface collision off");
+     fs::write(output.join("surface-policy.txt"),policy_text).map_err(|_|"policy snapshot write failed")?;
+     fs::write(output.join("DIAGNOSTIC_ONLY.txt"),"Explicit surface policy; visual preview; not production accepted.").map_err(|_|"chunk marker write failed")?;
+     eprintln!("V176 diagnostic chunk package written; cell size 128m; selected surface triangles {surface_count}");
  }
  eprintln!("V124 collision ray queries: {ray_checks} accelerated/brute-force comparisons; boundary ties and runtime integration unverified");
  eprintln!("V123 collision BVH: nodes {}, triangle center queries {}, total candidates {hits}",index.nodes.len(),ct.len());
