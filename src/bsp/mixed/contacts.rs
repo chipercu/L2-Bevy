@@ -37,6 +37,7 @@ pub(super) fn audit(ps:&[Polygon],epsilon:f64,budget:usize)->Result<usize,&'stat
  // The successor around a corner crosses its outgoing edge, then advances
  // to the corresponding corner of the opposite face. Every orbit is a sheet vertex.
  let mut visited=BTreeSet::new();
+ let mut two_corner_fans=0usize;
  let mut fans=BTreeMap::<VertexKey,usize>::new();
  for &root in twins.keys(){
   if visited.contains(&root){continue;}
@@ -49,9 +50,25 @@ pub(super) fn audit(ps:&[Polygon],epsilon:f64,budget:usize)->Result<usize,&'stat
    let k=*twins.get(&h).ok_or("missing twin")?;
    h=(k.0,(k.1+1)%ps[k.0].vertices.len());
   }
-  if size<3{return Err("degenerate corner orbit");}
+  if size<2{return Err("degenerate corner orbit");}
+  if size==2{
+   let p=&ps[root.0];let n=p.vertices.len();
+   let v=p.vertices[root.1];
+   let a:[f64;3]=std::array::from_fn(|i|p.vertices[(root.1+n-1)%n][i]-v[i]);
+   let b:[f64;3]=std::array::from_fn(|i|p.vertices[(root.1+1)%n][i]-v[i]);
+   let la=a[0].hypot(a[1]).hypot(a[2]);let lb=b[0].hypot(b[1]).hypot(b[2]);
+   let cross=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+   let gap=cross[0].hypot(cross[1]).hypot(cross[2])/la.max(lb);
+   let dot=a.iter().zip(b).map(|(x,y)|x*y).sum::<f64>();
+   if !gap.is_finite()||gap>epsilon||dot>=0.{
+    eprintln!("V36 nonstraight two-corner fan at {v:?}: gap {gap}, dot {dot}");
+    return Err("nonstraight two-corner orbit");
+   }
+   two_corner_fans+=1;
+  }
   *fans.entry(key).or_default()+=1;
  }
+ eprintln!("V36 straight two-corner fans: {two_corner_fans}");
  let split=fans.values().filter(|&&n|n>1).count();
  let volume=super::super::repair::signed_volume(ps)?;
  if !volume.is_finite()||volume<=0.{return Err("invalid contact volume");}
@@ -77,8 +94,17 @@ mod tests{
  #[test]fn edge_contact_and_open_boundary(){
   let mut p=tetra([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]],1);
   p.extend(tetra([[0.,0.,0.],[1.,0.,0.],[0.,-1.,0.],[0.,0.,-1.]],2));
+  for face in &mut p{
+   let n=face.vertices.len();
+   for j in 0..n{
+    let a=face.vertices[j];let b=face.vertices[(j+1)%n];
+    if (a==[0.,0.,0.]&&b==[1.,0.,0.])||(b==[0.,0.,0.]&&a==[1.,0.,0.]){
+     face.vertices.insert(j+1,[0.5,0.,0.]);break;
+    }
+   }
+  }
   let original=p.clone();
-  assert_eq!(audit(&p,1e-8,10000),Ok(1));
+  assert_eq!(audit(&p,1e-8,10000),Ok(2));
   assert_eq!(p,original);
   assert!(audit(&p,1e-8,0).is_err());
   p.pop();assert!(audit(&p,1e-8,10000).is_err());
