@@ -95,7 +95,10 @@ fn evaluate(@builtin(global_invocation_id) id: vec3u) {
 
 struct Camera {
   hi: vec3f,
+  project: f32,
   lo: vec3f,
+  clip: mat4x4f,
+  world: mat4x4f,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
 struct Sample {
@@ -112,6 +115,12 @@ struct Sample {
   out.pixel = vec4f(ndc, 0.5, 1);
   out.hi = vec4u(bitcast<vec3u>(relative[0]), id + 1u);
   out.lo = vec4u(bitcast<vec3u>(relative[1]), id + 1u);
+  if (camera.project > 0) {
+    let splitClip = camera.clip * vec4f(relative[0],1) + camera.clip * vec4f(relative[1],0);
+    let direct = camera.world * vec4f(high,1);
+    out.hi = vec4u(bitcast<vec3u>(splitClip.xyw), id + 1u);
+    out.lo = vec4u(bitcast<vec3u>(direct.xyw), id + 1u);
+  }
   return out;
 }
 struct Output {
@@ -132,8 +141,66 @@ function split(values, stride) {
   return result;
 }
 
-async function readFrame(device, pipeline, vertices, targets, camera, group, readback, count, origin) {
-  device.queue.writeBuffer(camera, 0, split(origin, 4));
+// Bevy 0.19 camera_start() from src/main.rs. PerspectiveProjection default
+// with aspect 16/9, multiplied by Mat4::from_quat(transform.rotation.inverse()).
+const start = [260,240,-220];
+const clip = Float32Array.of(-1.1111001,-0.6506989,0,-0.50785506,
+  -2.0235703e-8,2.132499,0,-0.46878934, -0.78077304,0.9259946,0,0.7227167, 0,0,0.1,0);
+
+function projectReference(positions) {
+  return positions.map((_, i) => {
+    const k = [0,1,3][i%3];
+    const base = i - i%3;
+    return start.reduce((sum, origin, j) => sum + clip[j*4+k]*(positions[base+j]-origin), 0);
+  });
+}
+
+export function projectedWinding(indices, reference, actual) {
+  let outside = 0, edgeOn = 0, collapsed = 0, reversed = 0, tested = 0;
+  let maxDefectWidthPx = 0;
+  const area = ([[x,y],[u,v],[p,q]]) => (u-x)*(q-y) - (v-y)*(p-x);
+  function ndc(data, id) {
+    const i = 3*id, w = data[i+2];
+    if (!(w > 0) || !Number.isFinite(w)) throw Error('Invalid projected depth');
+    const xy = [data[i]/w, data[i+1]/w];
+    if (!xy.every(Number.isFinite)) throw Error('Invalid projected position');
+    return xy;
+  }
+  for (let i=0; i<indices.length; i+=3) {
+    const ids = Array.from(indices.subarray(i,i+3));
+    if (ids.some(id => reference[3*id+2] < clip[14] ||
+      Math.max(Math.abs(reference[3*id]),Math.abs(reference[3*id+1])) > reference[3*id+2])) {
+      outside++;
+      continue;
+    }
+    const original = ids.map(id => ndc(reference,id));
+    const a = area(original);
+    if (!a) { edgeOn++; continue; }
+    const b = area(ids.map(id => ndc(actual,id)));
+    tested++;
+    if (Math.sign(a) === Math.sign(b)) continue;
+    if (!b) collapsed++;
+    else reversed++;
+    // Minimum altitude in the reference image at 1920 x 1080.
+    const longest = Math.max(...original.map(([x,y],j) => {
+      const [u,v] = original[(j+1)%3];
+      return Math.hypot((u-x)*960,(v-y)*540);
+    }));
+    maxDefectWidthPx = Math.max(maxDefectWidthPx, Math.abs(a)*960*540/longest);
+  }
+  return {outside, edgeOn, tested, collapsed, reversed, maxDefectWidthPx};
+}
+
+async function readFrame(device, pipeline, vertices, targets, camera, group, readback, count, origin, project = false) {
+  const uniforms = new Float32Array(40);
+  uniforms.set(split(origin,4));
+  if (project) {
+    uniforms[3] = 1;
+    uniforms.set(clip,8);
+    uniforms.set(clip,24);
+    uniforms.set([117.11595,-138.89923,0.1,403.54944],36);
+  }
+  device.queue.writeBuffer(camera, 0, uniforms);
   const encoder = device.createCommandEncoder();
   const pass = encoder.beginRenderPass({
     colorAttachments: targets.map(texture => ({
@@ -165,8 +232,8 @@ async function readFrame(device, pipeline, vertices, targets, camera, group, rea
       for (let k = 0; k < 3; k++) {
         const high = values[4*i+k];
         const low = values[offset+4*i+k];
-        single[3*i+k] = high + origin[k];
-        pair[3*i+k] = (high + low) + origin[k];
+        single[3*i+k] = project ? low : high + origin[k];
+        pair[3*i+k] = project ? high : (high + low) + origin[k];
       }
     }
     return {pair, single};
@@ -258,7 +325,7 @@ export async function probe(bytes) {
       size: [1024, height], format,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.TEXTURE_BINDING,
     }));
-    const camera = device.createBuffer({size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+    const camera = device.createBuffer({size: 160, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
     const group = device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0), entries: [{binding: 0, resource: {buffer: camera}}],
     });
@@ -272,10 +339,15 @@ export async function probe(bytes) {
       frames.push({origin, pair: compare(mesh, pair), single: compare(mesh, single),
         gpuNormals: await evaluateNormals()});
     }
+    const projected = await readFrame(device, pipeline, vertices, targets, camera, group, readback, count, start, true);
+    const reference = projectReference(mesh.positions);
+    const evaluate = data => projectedWinding(mesh.indices, reference, data);
+    const projection = {origin: start, direct: evaluate(projected.single), split: evaluate(projected.pair),
+      roundedOnce: evaluate(Float32Array.from(reference))};
     const error = await device.popErrorScope();
     if (error) throw Error(error.message);
     const {vendor, architecture, description} = adapter.info;
-    return {vendor, architecture, description, count, triangles: mesh.indices.length / 3, frames};
+    return {vendor, architecture, description, count, triangles: mesh.indices.length / 3, frames, projection};
   } finally {
     device.destroy();
   }

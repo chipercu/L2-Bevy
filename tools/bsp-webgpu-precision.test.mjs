@@ -1,6 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {decodeMesh, compare, checkNormals} from './bsp-webgpu-precision.mjs';
+import {decodeMesh, compare, checkNormals, projectedWinding} from './bsp-webgpu-precision.mjs';
+
+test('projection checks perspective winding, counts clipped triangles and measures altitude', () => {
+  const ids = Uint32Array.of(0,1,2);
+  const reference = [0,0,1, 2,0,2, 0,3,3];
+  const check = data => projectedWinding(ids, reference, data);
+  assert.equal(check(reference).tested, 1);
+  const flip = check([0,0,1, 0,1,1, 1,0,1]);
+  assert.equal(flip.reversed, 1);
+  assert.equal(flip.maxDefectWidthPx, 960*540/Math.hypot(960,540));
+  assert.equal(check([0,0,1, 0,0,1, 1,0,1]).collapsed, 1);
+  assert.throws(() => check([0,0,0, 0,0,1, 1,0,1]), /depth/);
+  reference[2] = -1;
+  assert.equal(check(reference).outside, 1);
+});
 
 test('GPU normals require a written sample and positive orientation', () => {
   const mesh = decodeMesh(fixture());
