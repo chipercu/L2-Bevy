@@ -32,3 +32,5 @@ pub mod compile;
 pub mod collision_world;
 
 pub mod document;
+
+pub mod mixed;

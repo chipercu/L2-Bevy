@@ -1,4 +1,4 @@
-pub fn compile(geometry:&[u8],overlay:&[u8],operations:&[u8],budget:u32,repair_budget:u32)->Result<super::edit::RebuiltMeshes, &'static str>{
+fn request(overlay:&[u8],operations:&[u8],budget:u32,repair_budget:u32)->Result<(Vec<super::placement::Placement>,Vec<(i32,super::csg::Operation)>,[f64;3]), &'static str>{
  use super::{placement::Placement,transform::Affine,csg::Operation};
  if overlay.len()<64||&overlay[..4]!=b"BSE1"{return Err("invalid overlay");}
  let count=u32::from_le_bytes(overlay[60..64].try_into().unwrap()) as usize;
@@ -14,6 +14,25 @@ pub fn compile(geometry:&[u8],overlay:&[u8],operations:&[u8],budget:u32,repair_b
  placements.push(Placement{source_ref:id,world});
  ops.push((id,match op{0=>Operation::Union,1=>Operation::Subtract,2=>Operation::Intersect,_=>return Err("invalid operation")}));
  }
- let meshes=super::edit::rebuild_imported(geometry,&placements,ops,origin,1e-8,budget as usize,repair_budget as usize)?;
- Ok(meshes)
+ Ok((placements,ops,origin))
+}
+
+pub fn compile(geometry:&[u8],overlay:&[u8],operations:&[u8],budget:u32,repair_budget:u32)->Result<super::edit::RebuiltMeshes,&'static str>{
+ let (placements,ops,origin)=request(overlay,operations,budget,repair_budget)?;
+ super::edit::rebuild_imported(geometry,&placements,ops,origin,1e-8,budget as usize,repair_budget as usize)
+}
+/// Roles are explicit and aligned to BSP1 brush order: 0 solid, 1 independent surface.
+pub fn compile_mixed(geometry:&[u8],overlay:&[u8],operations:&[u8],roles:&[u8],budget:u32,repair_budget:u32)->Result<super::mixed::MixedMeshes,&'static str>{
+ let (placements,ops,origin)=request(overlay,operations,budget,repair_budget)?;
+ let brushes=super::import::decode_geometry(geometry)?;
+ if brushes.len()!=placements.len()||roles.len()!=brushes.len(){return Err("mixed count mismatch");}
+ let axes=super::transform::Affine::ue_to_local(origin).ok_or("invalid origin")?;
+ let mut transforms=Vec::new();let mut kinds=Vec::new();
+ for ((b,p),&role) in brushes.iter().zip(&placements).zip(roles){
+ if b.source_ref!=p.source_ref{return Err("mixed order mismatch");}
+ transforms.push(p.world.then(&axes).ok_or("invalid transform")?);
+ kinds.push(match role{0=>super::mixed::Role::Solid,1=>super::mixed::Role::Surface,_=>return Err("invalid role")});
+ }
+ let entries:Vec<_>=brushes.iter().zip(&transforms).zip(ops).map(|((brush,transform),(_,operation))|super::brush::ResolvedBrush{brush,transform,operation}).collect();
+ super::mixed::compile(&entries,&kinds,1e-8,budget as usize,repair_budget as usize)
 }
