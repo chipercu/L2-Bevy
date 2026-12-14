@@ -23,6 +23,15 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  }
  return Ok(());
  }
+ if a.len()==4&&a[1]=="--validate-cap"{
+ let bytes=read(&a[3],4096)?;
+ let surface=parse_cap(std::str::from_utf8(&bytes)?)?;
+ let brushes=bsp::import::decode_geometry(&read(&a[2],64*1024*1024)?)?;
+ let b=brushes.iter().find(|b|b.source_ref==surface.brush_ref).ok_or("brush not found")?;
+ let q=bsp::repair::reviewed_cap_candidate(&b.polygons,&surface,1e-8,0.0001,100_000)?;
+ println!("brush {}: source polygons {}, repaired polygons {}, volume {}, closed {}",b.source_ref,b.polygons.len(),q.len(),bsp::repair::signed_volume(&q)?,bsp::csg::validate_closed_edges(&q,1e-8));
+ return Ok(());
+ }
  let cap=if a.len()>=2&&a[a.len()-2]=="--reviewed-cap"{
  let path=a.pop().unwrap();a.pop();
  let bytes=read(&path,4096)?;
