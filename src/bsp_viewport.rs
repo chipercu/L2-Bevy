@@ -237,14 +237,16 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
  if state.walker.is_some(){state.walker=None;info!("Diagnostic walker disabled");}
  else if let Some(world)=&state.world{
  let origin=o.to_array().map(f64::from);
- if let Ok(Some((hit,n)))=asset.0.ground(origin,2000.,100_000){
- if n[1]>=0.707{
- let mut center=hit.position;center[1]+=Walker::HALF+Walker::RADIUS+0.01;
+ let height=|x,z|terrain.fields.iter().find_map(|h|super::reference::height_at_with(h,super::REFERENCE_ORIGIN,x,z,terrain.options)).or_else(||terrain.seam_data.as_ref().and_then(|m|super::seam::height_at(m,x,z)));
+ let bsp=match asset.0.ground(origin,2000.,100_000){Ok(Some((hit,n))) if n[1]>=0.707=>Some(hit.position[1]),Ok(_)=>None,Err(e)=>{warn!("Walker spawn query: {e}");return;}};
+ let ground=height(origin[0],origin[2]).filter(|h|h.is_finite()&&*h<=origin[1]&&origin[1]-*h<=2000.);
+ let floor=match (bsp,ground){(Some(a),Some(b))=>Some(a.max(b)),(a,b)=>a.or(b)};
+ if let Some(y)=floor{
+ let center=[origin[0],y+Walker::HALF+Walker::RADIUS+0.01,origin[2]];
  if matches!(world.capsule(center,Walker::HALF,Walker::RADIUS,100_000),Ok(CapsuleQuery::Known(c)) if c.is_empty()){
  state.walker=Some(Walker{center,vertical_speed:0.,grounded:false});info!("Diagnostic walker spawned: {center:?}");
  }else{warn!("Diagnostic walker spawn obstructed");}
- }else{warn!("Diagnostic walker requires walkable ground");}
- }else{warn!("Diagnostic walker requires ground below camera");}
+ }else{warn!("Diagnostic walker requires BSP or terrain below camera");}
  }
  }
  if let Some(mut walker)=state.walker{
@@ -264,7 +266,8 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
  let old_floor=height(previous.center[0],previous.center[2]);
  let run=(walker.center[0]-previous.center[0]).hypot(walker.center[2]-previous.center[2]);
  let rise=h-(previous.center[1]-foot);
- if old_floor.is_some()&&rise<=run+0.02&&walker.vertical_speed<=0.{
+ let slope_ok=old_floor.is_some_and(|old|h-old<=run+0.02);
+ if slope_ok&&rise<=run+0.02&&walker.vertical_speed<=0.{
  let mut supported=walker.center;supported[1]=h+foot+Walker::SKIN;
  if matches!(world.capsule(supported,Walker::HALF,Walker::RADIUS,100_000),Ok(CapsuleQuery::Known(c)) if c.is_empty()){
  walker.center=supported;walker.vertical_speed=0.;walker.grounded=true;
