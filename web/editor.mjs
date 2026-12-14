@@ -25,7 +25,7 @@ export function mountEditor() {
     <section data-panel="streaming" hidden>
       <h3>Resident terrain</h3><strong id="patches">—</strong><p id="culling"></p>
       <div class="buttons"><button data-command="culling">Streaming (F10)</button><button data-command="lod">Auto LOD (L)</button><button data-command="gpu">GPU height (G)</button></div>
-      <pre></pre><output></output><div class="chunk-maps"></div><h3>BSP residency</h3><div class="buttons"><button data-command="bsp-preview">Preview (F11)</button><button data-command="bsp-stream">Chunks (F12)</button></div><p id="bsp-preview-status">Disabled</p><p id="bsp-stream-status">Disabled</p>
+      <pre></pre><output></output><div class="chunk-maps"></div><h3>BSP diagnostics</h3><div class="buttons"><button data-command="bsp-visual">Visual BSP (F2)</button><button data-command="bsp-ray">Probe ray (P)</button></div><p id="bsp-canonical-status">Diagnostic collision disabled</p><p id="bsp-ray-status"></p><h3>BSP residency</h3><div class="buttons"><button data-command="bsp-preview">Preview (F11)</button><button data-command="bsp-stream">Chunks (F12)</button></div><p id="bsp-preview-status">Disabled</p><p id="bsp-stream-status">Disabled</p>
       <p>· Unloaded · R Requested · L Loading · C CPU ready · F Failed · L0–L3 Resident</p>
       <small>Mesh payload estimates exclude heightfields, source normals, seams, textures and driver overhead.</small>
     </section>
@@ -36,7 +36,7 @@ export function mountEditor() {
   nav.querySelector('[data-tab="performance"]').remove();
   const left = document.createElement("aside");
   left.className = "outliner";
-  left.innerHTML = '<h3>World Outliner</h3><details open><summary>World</summary><details open><summary>17_22</summary><span>Terrain</span></details><details open><summary>17_23</summary><span>Terrain</span></details></details><hr><small>Reference regions · read-only hierarchy</small>';
+  left.innerHTML = '<h3>World Outliner</h3><details open><summary>World</summary><details open><summary>17_22</summary><span>Terrain</span><div><button data-command="bsp-visual">BSP visual (F2)</button></div></details><details open><summary>17_23</summary><span>Terrain</span></details></details><hr><small>Reference regions · read-only hierarchy</small>';
   const right = document.createElement("aside");
   right.className = "inspector";
   right.innerHTML = "<h3>Inspector</h3>";
@@ -193,6 +193,8 @@ export function mountEditor() {
     if(!open.hidden) return;
     if(channel === "streaming") inspect(value);
     else if(channel === "bsp") right.querySelector("#bsp-preview-status").textContent=value;
+    else if(channel === "bsp-canonical") get("bsp-canonical-status").textContent=value;
+    else if(channel === "bsp-ray") get("bsp-ray-status").textContent=value;
     else if(channel === "bsp-stream") right.querySelector("#bsp-stream-status").textContent=value;
     else if(channel === "gpu") {
       const button = root.querySelector('[data-command="gpu"]');
