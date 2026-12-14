@@ -23,10 +23,16 @@ pub fn subdivide_edges_near(polygons:&[Polygon],mut budget:usize,tolerance:f64)-
    let axis=(0..3).max_by(|&i,&j|e[i].abs().total_cmp(&e[j].abs())).unwrap();
    if e[axis]==0. || !e.iter().all(|x|x.is_finite()){return Err("invalid edge");}
    let lo=a[axis].min(b[axis]);let hi=a[axis].max(b[axis]);
-   let ps=&axes[axis];
-   let start=ps.partition_point(|v|v[axis]<=lo);
-   let end=ps.partition_point(|v|v[axis]<hi);
-   let candidates=&ps[start..end];
+   let mut candidates=&axes[axis][axes[axis].partition_point(|v|v[axis]<=lo)..axes[axis].partition_point(|v|v[axis]<hi)];
+   // Intersect with the tightest coordinate slab before testing collinearity.
+   for k in 0..3{
+    if k==axis{continue;}
+    let lower=a[k].min(b[k])-tolerance;
+    let upper=a[k].max(b[k])+tolerance;
+    let ps=&axes[k];
+    let slab=&ps[ps.partition_point(|v|v[k]<lower)..ps.partition_point(|v|v[k]<=upper)];
+    if slab.len()<candidates.len(){candidates=slab;}
+   }
    budget=budget.checked_sub(candidates.len()+1).ok_or("repair budget exceeded")?;
    let mut cuts=Vec::new();
    for &v in candidates{
