@@ -66,6 +66,7 @@ pub(super) fn finish_fragments(out:Vec<Polygon>,epsilon:f64,budget:&mut usize)->
  for mut p in out{
  if negligible_triangle(&p,epsilon){
  eprintln!("CSG discarded numerical sliver brush {} polygon {}",p.surface.brush_ref,p.surface.polygon_index);
+ trace_sliver(&p,epsilon,"discarded");
  continue;
  }
  if p.boundary_error(epsilon,true)==Some("short edge"){
@@ -81,6 +82,7 @@ pub(super) fn finish_fragments(out:Vec<Polygon>,epsilon:f64,budget:&mut usize)->
  }
  if negligible_triangle(&p,epsilon){
  eprintln!("CSG discarded collapsed numerical sliver brush {} polygon {}",p.surface.brush_ref,p.surface.polygon_index);
+ trace_sliver(&p,epsilon,"collapsed");
  continue;
  }
  if p.validate_boundary(epsilon,true){
@@ -215,6 +217,10 @@ pub fn validate_closed_edges(polygons:&[Polygon],epsilon:f64)->bool {
   }
  }
  edges.values().all(|&(a,b)|a==1 && b==1)
+}
+
+fn trace_sliver(p:&Polygon,epsilon:f64,stage:&str){
+ eprintln!("V29 CSG sliver {stage}: brush {} face {}, epsilon {:e}, vertices {:?}, source base {:?}, source normal {:?}",p.surface.brush_ref,p.surface.polygon_index,epsilon,p.vertices,p.surface.base,p.surface.normal);
 }
 
 fn negligible_triangle(p:&Polygon,epsilon:f64)->bool{
