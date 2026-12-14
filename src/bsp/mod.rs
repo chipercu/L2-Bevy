@@ -34,3 +34,5 @@ pub mod collision_world;
 pub mod document;
 
 pub mod mixed;
+
+pub mod checkpoint;
