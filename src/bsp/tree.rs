@@ -3,7 +3,8 @@ pub struct Node {pub plane:Plane,pub coplanar:Vec<Polygon>,pub front:Option<Box<
 /// Bounded partition tree; input must be validated convex polygons.
 pub fn build(mut polygons:Vec<Polygon>,epsilon:f64,depth:usize,budget:&mut usize)->Result<Option<Box<Node>>, &'static str>{
  if polygons.is_empty(){return Ok(None);}
- if depth==0 || depth>128 || *budget<polygons.len(){return Err("BSP budget exceeded");}
+ if depth==0 || depth>128{return Err("BSP tree depth limit exceeded");}
+ if *budget<polygons.len(){return Err("BSP build polygon budget exceeded");}
  *budget-=polygons.len();
  // Bounded deterministic sampling: prefer fewer splits, then balanced sides.
  let n=polygons.len();
@@ -66,7 +67,8 @@ impl Node {
     }
     fn clip_at(&self, polygons:Vec<Polygon>, epsilon:f64,budget:&mut usize,depth:usize)->Result<Vec<Polygon>, &'static str>{
         if polygons.is_empty(){return Ok(polygons);}
-        if depth==0 || *budget<polygons.len(){return Err("BSP clipping budget exceeded");}
+        if depth==0{return Err("BSP clipping depth limit exceeded");}
+        if *budget<polygons.len(){return Err("BSP clipping polygon budget exceeded");}
         *budget-=polygons.len();
         let(mut front,mut back)=(Vec::new(),Vec::new());
         for p in polygons {
