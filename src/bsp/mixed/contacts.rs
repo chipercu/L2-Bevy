@@ -249,6 +249,36 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  }
  if render_triangles!=triangles.len(){return Err("render triangle count mismatch");}
  eprintln!("V51 native render candidate: batches {}, triangles {render_triangles}, degenerate {render_degenerate}",batches.len());
+ // V52: validate canonical collision candidate independently of render attributes.
+ // This is a geometric audit, not a physics engine or a collision export.
+ let mut adjacency=vec![Vec::<usize>::new();triangles.len()];
+ let mut half_edges=BTreeMap::<(usize,usize),usize>::new();
+ for (i,t) in triangles.iter().enumerate(){
+  for k in 0..3{
+   if half_edges.insert((t[k],t[(k+1)%3]),i).is_some(){return Err("duplicate collision half edge");}
+  }
+ }
+ for (&(a,b),&i) in &half_edges{
+  let j=*half_edges.get(&(b,a)).ok_or("open collision candidate")?;
+  adjacency[i].push(j);
+ }
+ let mut seen=vec![false;triangles.len()];
+ let mut volumes=Vec::new();
+ for root in 0..triangles.len(){
+  if seen[root]{continue;}
+  let origin=vertices[triangles[root][0]];
+  let mut stack=vec![root];seen[root]=true;
+  let mut volume=0.0_f64;
+  while let Some(i)=stack.pop(){
+   let [a,b,c]=triangles[i].map(|j|std::array::from_fn::<_,3,_>(|k|vertices[j][k]-origin[k]));
+   let n=[b[1]*c[2]-b[2]*c[1],b[2]*c[0]-b[0]*c[2],b[0]*c[1]-b[1]*c[0]];
+   volume+=a.iter().zip(n).map(|(x,y)|x*y).sum::<f64>()/6.;
+   for &j in &adjacency[i]{if !seen[j]{seen[j]=true;stack.push(j);}}
+  }
+  if !volume.is_finite()||volume==0.{return Err("invalid collision shell volume");}
+  volumes.push(volume);
+ }
+ eprintln!("V52 canonical collision shells: count {}, signed volumes {:?}",volumes.len(),volumes);
  // Check the precision used by the renderer and typical collision backends.
  let mut collapsed=0usize;
  let mut by_owner=BTreeMap::new();
