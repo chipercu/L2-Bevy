@@ -362,6 +362,32 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
    }
    derived.push(q);
   }
+  // V70: triangulate the contracted contour directly, independently of
+  // strict planar polygon validation. Rounded contours need not be planar.
+  let mut trial_edges=BTreeMap::<(usize,usize),usize>::new();
+  let mut trial_bad=0usize;
+  let mut trial_count=0usize;
+  for (fi,(f,&source)) in contours.iter().zip(&source_ids).enumerate(){
+   let p=&ps[source];
+   let points:Vec<_>=f.iter().map(|&i|t.positions[i].map(|x|x as f32 as f64)).collect();
+   let center=std::array::from_fn::<_,3,_>(|k|(points.iter().map(|p|p[k]).sum::<f64>()/points.len() as f64) as f32 as f64);
+   let mut reference=[0.;3];
+   for j in 1..p.vertices.len()-1{
+    let n=local_normal64([p.vertices[0],p.vertices[j],p.vertices[j+1]]);
+    for k in 0..3{reference[k]+=n[k];}
+   }
+   for j in 0..f.len(){
+    let next=(j+1)%f.len();
+    let n=local_normal64([center,points[j],points[next]]);
+    let dot=n.iter().zip(reference).map(|(a,b)|a*b).sum::<f64>();
+    if !dot.is_finite()||dot<=0.{trial_bad+=1;}
+    let ids=[t.positions.len()+fi,f[j],f[next]];
+    for k in 0..3{*trial_edges.entry((ids[k],ids[(k+1)%3])).or_default()+=1;}
+    trial_count+=1;
+   }
+  }
+  let trial_open=trial_edges.iter().filter(|&(&(a,b),&n)|a==b||n!=1||trial_edges.get(&(b,a))!=Some(&1)).count();
+  eprintln!("V70 direct rounded fan trial: triangles {trial_count}, collapsed or flipped {trial_bad}, edge defects {trial_open}");
   eprintln!("V56 derived polygon validation: rejected {rejected}");
   eprintln!("V69 displacement-scaled validation trial: recovered {relaxed_valid} of {rejected}; diagnostic only");
   eprintln!("V68 maximum derived corner rounding displacement: {max_rounding:e}");
