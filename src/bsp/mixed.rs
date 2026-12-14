@@ -603,31 +603,77 @@ fn grouped_residual(ps:&[Polygon],epsilon:f64,mut budget:usize,locked:&mut std::
  if vertex_distance(a,d)<=tolerance&&vertex_distance(b,c)<=tolerance{link(a,d);link(b,c);}
  }}
  let mut visited=BTreeSet::new();
+ let mut components=Vec::new();
  for &root in graph.keys(){
  if !visited.insert(root){continue;}
  let mut stack=vec![root];let mut component=Vec::new();
  while let Some(k)=stack.pop(){component.push(k);for &n in &graph[&k]{if visited.insert(n){stack.push(n);}}}
+ component.sort_unstable();components.push(component);
+ }
+ let split_budget=budget/4;
+ let allowance=(budget-split_budget)/components.len().max(1);
+ let mut index=BTreeMap::<VertexKey,BTreeSet<usize>>::new();
+ for (i,p) in out.iter().enumerate(){for &v in &p.vertices{index.entry(vertex_key(v)).or_default().insert(i);}}
+ let mut edges=residual_edges(&out);
+ let mut accepted=0;
+ for component in &components{
  if component.len()>16||component.iter().any(|k|locked.contains(k)){continue;}
- component.sort_unstable();
- for &target in &component{
+ let ids:BTreeSet<_>=component.iter().filter_map(|k|index.get(k)).flatten().copied().collect();
+ let mut local=allowance;
+ for &target in component{
  if component.iter().any(|&k|vertex_distance(k,target)>tolerance){continue;}
- let cost=out.iter().map(|p|p.vertices.len()).sum::<usize>().saturating_mul(16);
- if budget<cost{return out;}budget-=cost;
- let mut q=out.clone();let mut valid=true;
- for p in &mut q{
+ let cost=ids.iter().map(|&i|out[i].vertices.len()).sum::<usize>().saturating_mul(32);
+ if local<cost{break;}local-=cost;
+ let mut changes=Vec::new();
+ for &i in &ids{
+ let mut p=out[i].clone();
  for v in &mut p.vertices{if component.binary_search(&vertex_key(*v)).is_ok(){*v=target.map(f64::from_bits);}}
  p.vertices.dedup_by(|a,b|vertex_key(*a)==vertex_key(*b));
  if p.vertices.len()>1&&vertex_key(p.vertices[0])==vertex_key(*p.vertices.last().unwrap()){p.vertices.pop();}
- if !p.validate_boundary(epsilon,true){valid=false;break;}
+ changes.push((i,p));
  }
- if valid&&residual_score(&q)<residual_score(&out){out=q;locked.extend(component.iter().copied());break;}
+ if apply_local_residual(&mut out,&mut edges,changes,epsilon){
+ locked.extend(component.iter().copied());accepted+=1;break;
  }
  }
- // Reconcile partial overlaps by splitting at existing on-edge vertices, without moving them.
- if budget>0{if let Ok(q)=super::repair::subdivide_edges_near(&out,budget,epsilon){out=best_residual(out,q,epsilon);}}
- eprintln!("V12 grouped residual score {}",residual_score(&out));
+ }
+ eprintln!("V13 grouped components {}, accepted {accepted}, score {}",components.len(),residual_score(&out));
+ if split_budget>0{if let Ok(q)=super::repair::subdivide_edges_near(&out,split_budget,epsilon){out=best_residual(out,q,epsilon);}}
+ eprintln!("V13 grouped residual score {}",residual_score(&out));
  out
 }
+type ResidualEdgeMap=std::collections::BTreeMap<(VertexKey,VertexKey),usize>;
+fn apply_local_residual(ps:&mut [Polygon],edges:&mut ResidualEdgeMap,changes:Vec<(usize,Polygon)>,epsilon:f64)->bool{
+ use std::collections::{BTreeMap,BTreeSet};
+ let mut delta=BTreeMap::<(VertexKey,VertexKey),isize>::new();
+ let mut ids=BTreeSet::new();
+ for (i,p) in &changes{
+ if *i>=ps.len()||!ids.insert(*i)||p.surface!=ps[*i].surface||!p.validate_boundary(epsilon,true){return false;}
+ for (poly,sign) in [(&ps[*i],-1isize),(p,1isize)]{
+ for j in 0..poly.vertices.len(){
+ let a=vertex_key(poly.vertices[j]);let b=vertex_key(poly.vertices[(j+1)%poly.vertices.len()]);
+ *delta.entry((a,b)).or_default()+=sign;
+ }}
+ }
+ let affected:BTreeSet<_>=delta.keys().flat_map(|&(a,b)|[(a,b),(b,a)]).collect();
+ let mut before=0usize;let mut after=0usize;
+ let count=|e|edges.get(&e).copied().unwrap_or(0);
+ let next=|e|count(e).checked_add_signed(delta.get(&e).copied().unwrap_or(0));
+ for &(a,b) in &affected{
+ let n=count((a,b));let r=count((b,a));
+ let (Some(nn),Some(rr))=(next((a,b)),next((b,a)))else{return false;};
+ before+=n.abs_diff(r)+n.saturating_sub(1);
+ after+=nn.abs_diff(rr)+nn.saturating_sub(1);
+ }
+ if after>=before{return false;}
+ for (e,d) in delta{
+ let n=edges.get(&e).copied().unwrap_or(0).checked_add_signed(d).unwrap();
+ if n==0{edges.remove(&e);}else{edges.insert(e,n);}
+ }
+ for (i,p) in changes{ps[i]=p;}
+ true
+}
+
 #[cfg(test)]
 #[test]
 fn v12_best_candidate_never_regresses(){
@@ -638,4 +684,20 @@ fn v12_best_candidate_never_regresses(){
  assert_eq!(best_residual(b,a.clone(),1e-8),a);
  let mut invalid=p.clone();invalid.vertices[1]=invalid.vertices[0];
  assert_eq!(best_residual(a.clone(),vec![invalid],1e-8),a);
+}
+
+#[cfg(test)]
+#[test]
+fn v13_local_delta_matches_full_score_and_rolls_back(){
+ use super::polygon::Surface;
+ let surface=Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]};
+ let a=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:surface.clone()};
+ let b=Polygon{vertices:vec![[2.,0.,0.],[1e-6,0.,0.],[2.,-2.,0.]],surface};
+ let mut ps=vec![a,b];let mut edges=residual_edges(&ps);let before=residual_score(&ps);
+ let mut q=ps[1].clone();q.vertices[1]=[0.,0.,0.];
+ assert!(apply_local_residual(&mut ps,&mut edges,vec![(1,q.clone())],1e-8));
+ assert_eq!(edges,residual_edges(&ps));assert!(residual_score(&ps)<before);
+ let saved=ps.clone();q.vertices[1]=q.vertices[0];
+ assert!(!apply_local_residual(&mut ps,&mut edges,vec![(1,q)],1e-8));
+ assert_eq!(ps,saved);assert_eq!(edges,residual_edges(&ps));
 }
