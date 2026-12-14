@@ -171,10 +171,17 @@ pub fn triangulate_warped(p:&Polygon,epsilon:f64,max_warp:f64)->Result<Vec<Polyg
  if !d.is_finite()||d.abs()>max_warp{return Err("warp exceeds limit");}
  for k in 0..3{v[k]-=d*n[k];}
  }
- if !projected.validate_convex(epsilon){return Err("projected face not strictly convex");}
+ if !projected.validate_boundary(epsilon,true){return Err("projected face not convex");}
  let mut out=Vec::new();
- for t in super::triangulation::convex_fan(p.vertices.len()).ok_or("fan failed")?{
- let vertices=t.map(|i|p.vertices[i as usize]);
+ let (vertices,triangles)=if projected.validate_convex(epsilon){
+ (p.vertices.clone(),super::triangulation::convex_fan(p.vertices.len()).ok_or("fan failed")?)
+ }else{
+ let mut v=p.vertices.clone();let count=v.len();
+ v.push(std::array::from_fn(|k|p.vertices.iter().map(|x|x[k]/count as f64).sum()));
+ (v,(0..count).map(|i|[count as u32,i as u32,((i+1)%count) as u32]).collect())
+ };
+ for t in triangles{
+ let vertices=t.map(|i|vertices[i as usize]);
  let u:[f64;3]=std::array::from_fn(|k|vertices[1][k]-vertices[0][k]);
  let v:[f64;3]=std::array::from_fn(|k|vertices[2][k]-vertices[0][k]);
  let c=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
@@ -213,7 +220,7 @@ fn warped_face_preserves_vertices_and_uv(){
 }
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-pub enum CandidateMethod{Strict,WarpSmall,WarpLarge,WeldSmall,WeldLarge}
+pub enum CandidateMethod{Strict,WarpSmall,WarpLarge,WeldSmall,WeldLarge,CombinedSmall,CombinedLarge}
 /// Diagnostic policy in source UE units. Each attempt has its own bounded budget.
 /// Never changes source geometry; never relaxes the strict output epsilon.
 pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMethod,Vec<Polygon>), &'static str>{
@@ -230,5 +237,26 @@ pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMe
  if let Ok(q)=strict_candidate(&snapped,epsilon,None,budget){if accept(&q){return Ok((method,q));}}
  }
  }
+ for (method,t) in [(CandidateMethod::CombinedSmall,0.0001),(CandidateMethod::CombinedLarge,0.01)]{
+ if let Ok(q)=combined_candidate(polygons,epsilon,t,budget){if accept(&q){return Ok((method,q));}}
+ }
  Err("no positive closed candidate")
 }
+
+ /// Snap only in a derived copy, then repair normals/warped faces and exact seams.
+ pub fn combined_candidate(polygons:&[Polygon],epsilon:f64,tolerance:f64,budget:usize)->Result<Vec<Polygon>, &'static str>{
+ if !tolerance.is_finite()||tolerance<epsilon||budget<3||budget>1_000_000{return Err("combined limits");}
+ let mut snapped=polygons.to_vec();
+ let mut representatives:Vec<[f64;3]>=Vec::new();let mut remaining=budget/3;
+ for p in &mut snapped{for v in &mut p.vertices{
+ if !v.iter().all(|x|x.is_finite()){return Err("nonfinite vertex");}
+ let mut found=None;
+ for r in &representatives{
+ remaining=remaining.checked_sub(1).ok_or("combined weld budget")?;
+ if (v[0]-r[0]).hypot(v[1]-r[1]).hypot(v[2]-r[2])<=tolerance{found=Some(*r);break;}
+ }
+ if let Some(r)=found{*v=r;}else{representatives.push(*v);}
+ }}
+ let split=subdivide_edges(&snapped,budget/3)?;
+ warped_candidate(&split,epsilon,tolerance,budget-2*(budget/3))
+ }
