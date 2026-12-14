@@ -45,3 +45,7 @@ Owner compile(9).log confirms commit 6bce0cd: brush 211 face 5 bounded projectio
 Commits c11b967 and c5c6bb2 add bounded half-edge pairing by source brush for balanced two-by-two contacts, corner fan orbits, positive aggregate signed volume and boundary mesh conversion checks. Geometry and attributes are not mutated. The strict export gate remains unchanged. This is a candidate connectivity audit, not proof of source-space contact or geometric nonintersection; 272/309 source-space verification remains outstanding. Per-sheet orientation/volume and collision export remain outstanding. Tests added but not executed here.
 
 Owner gate: run cargo test --lib bsp (if the BSP module is in the library target), then repeat reviewed-cap diagnostic with fresh output bsp-diagnostic-cap78-v35. Expect V32 contact lines and V35 audit or explicit rejection. The final nonmanifold error is still expected. Do not mark accepted.
+
+### V38–V41 indexed triangle candidate
+
+V38 e8c2f0a retains corner identities. V39 ab06dd9 triangulates with unique face centers and validates directed triangle edges. V40 f38f446 integrates candidate diagnostics. V41 0ab6ba1 rejects zero-area or nonfinite triangles after f32 conversion. Strict export gate remains; no collision engine integration, source-space 272/309 proof or per-shell volume acceptance yet. Tests not executed remotely. Run fresh cap78-v41 diagnostic and inspect V39/V40/V41 lines. No source or dependency changes.
