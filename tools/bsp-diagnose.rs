@@ -8,7 +8,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  if std::fs::metadata(&a[1])?.len()>64*1024*1024{return Err("input limit".into());}
  let brushes=bsp::import::decode_geometry(&std::fs::read(&a[1])?)?;
  let mut out=std::fs::OpenOptions::new().write(true).create_new(true).open(&a[2])?;
- writeln!(out,"ref\torder\tpolygons\traw_operation\tstatus\tsigned_volume_ue3\tstrict_faces\tfirst_invalid_face\tmax_plane_error_ue\tpass_1e-6\tpass_1e-4\tpass_1e-2")?;
+ writeln!(out,"ref\torder\tpolygons\traw_operation\tstatus\tsigned_volume_ue3\tstrict_faces\tfirst_invalid_face\tmax_plane_error_ue\tpass_1e-6\tpass_1e-4\tpass_1e-2\twarp_1e-2")?;
  for b in &brushes{
  let op=b.raw_operation.map(|v|v.to_string()).unwrap_or_else(||"null".into());
  let (status,volume,faces)=if b.polygons.len()==1{
@@ -29,7 +29,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  if len>0. && len.is_finite(){for v in &p.vertices{let d=(0..3).map(|k|(v[k]-p.vertices[0][k])*n[k]/len).sum::<f64>();residual=residual.max(d.abs());}}
  }
  let passes=[1e-6,1e-4,1e-2].map(|e|b.polygons.len()>1&&bsp::repair::strict_candidate(&b.polygons,e,None,100_000).is_ok());
- writeln!(out,"{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",b.source_ref,b.order_index,b.polygons.len(),op,status,volume,faces,invalid,residual,passes[0],passes[1],passes[2])?;
+ writeln!(out,"{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",b.source_ref,b.order_index,b.polygons.len(),op,status,volume,faces,invalid,residual,passes[0],passes[1],passes[2],b.polygons.len()>1&&bsp::repair::warped_candidate(&b.polygons,1e-8,0.01,100_000).is_ok())?;
  }
  out.flush()?;
  println!("Diagnosed {} brushes; no source changes",brushes.len());Ok(())

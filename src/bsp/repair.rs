@@ -154,3 +154,57 @@ pub fn signed_volume(polygons:&[Polygon])->Result<f64,&'static str>{
  }
  if !sum.is_finite(){return Err("invalid volume");}Ok(sum/6.)
 }
+
+ /// Experimental repair of mildly nonplanar convex faces. No original vertex moves.
+ /// Project only for validation; output triangles use original coordinates and UV basis.
+pub fn triangulate_warped(p:&Polygon,epsilon:f64,max_warp:f64)->Result<Vec<Polygon>, &'static str>{
+ if !epsilon.is_finite()||epsilon<=0.||!max_warp.is_finite()||max_warp<epsilon||p.vertices.len()<3||p.vertices.len()>4096{return Err("warp limits");}
+ let n=p.surface.normal;let len=n[0].hypot(n[1]).hypot(n[2]);
+ if !len.is_finite()||len==0.{return Err("invalid normal");}
+ let n=n.map(|x|x/len);let a=p.vertices[0];
+ let mut projected=p.clone();
+ for v in &mut projected.vertices{
+ let d=(0..3).map(|k|(v[k]-a[k])*n[k]).sum::<f64>();
+ if !d.is_finite()||d.abs()>max_warp{return Err("warp exceeds limit");}
+ for k in 0..3{v[k]-=d*n[k];}
+ }
+ if !projected.validate_convex(epsilon){return Err("projected face not strictly convex");}
+ let mut out=Vec::new();
+ for t in super::triangulation::convex_fan(p.vertices.len()).ok_or("fan failed")?{
+ let vertices=t.map(|i|p.vertices[i as usize]);
+ let u:[f64;3]=std::array::from_fn(|k|vertices[1][k]-vertices[0][k]);
+ let v:[f64;3]=std::array::from_fn(|k|vertices[2][k]-vertices[0][k]);
+ let c=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+ let l=c[0].hypot(c[1]).hypot(c[2]);if !l.is_finite()||l==0.{return Err("degenerate triangle");}
+ let normal=c.map(|x|x/l);
+ if (0..3).map(|k|normal[k]*n[k]).sum::<f64>()<0.999{return Err("triangle normal deviates");}
+ let mut surface=p.surface.clone();surface.normal=normal;
+ let q=Polygon{vertices:vertices.to_vec(),surface};
+ if !q.validate_convex(epsilon){return Err("invalid triangle");}out.push(q);
+ }
+ Ok(out)
+}
+/// Diagnostic only: repair face geometry, then require strict closed boundary.
+pub fn warped_candidate(polygons:&[Polygon],epsilon:f64,max_warp:f64,budget:usize)->Result<Vec<Polygon>, &'static str>{
+ let mut out=Vec::new();let mut remaining=budget;
+ for p in polygons{
+ let n=p.vertices.len();remaining=remaining.checked_sub(n.checked_mul(n).ok_or("warp overflow")?).ok_or("warp budget")?;
+ match p.boundary_error(epsilon,true){
+ None=>out.push(p.clone()),
+ Some("nonplanar face")=>out.extend(triangulate_warped(p,epsilon,max_warp)?),
+ Some(e)=>return Err(e)
+ }
+ }
+ strict_candidate(&out,epsilon,None,remaining)
+}
+#[cfg(test)]
+#[test]
+fn warped_face_preserves_vertices_and_uv(){
+ use super::polygon::Surface;
+ let p=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[2.,2.,0.001],[0.,2.,0.]],surface:Surface{brush_ref:1,polygon_index:0,material_ref:7,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}};
+ assert!(triangulate_warped(&p,1e-8,0.0001).is_err());
+ let q=triangulate_warped(&p,1e-8,0.01).unwrap();
+ assert_eq!(q.len(),2);
+ assert!(q.iter().all(|t|t.validate_convex(1e-8)&&t.vertices.iter().all(|v|p.vertices.contains(v))&&t.surface.base==p.surface.base&&t.surface.texture_u==p.surface.texture_u&&t.surface.material_ref==7));
+ assert!(warped_candidate(&[p],1e-8,0.01,10000).is_err());
+}
