@@ -379,7 +379,8 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,budget:usize)->Result<Vec<Polygon>,
  // Independent group strategy starts from the original candidate, not an already displaced mesh.
  let grouped=grouped_residual(ps,epsilon,budget/2,&mut locked);
  let best=best_residual(best,grouped,epsilon);
- Ok(local_overlap_pass(&best,epsilon,budget/2))
+ let best=local_overlap_pass(&best,epsilon,budget/2);
+ Ok(narrow_residual_loops(&best,epsilon,budget/2))
 }
 fn best_residual(a:Vec<Polygon>,b:Vec<Polygon>,epsilon:f64)->Vec<Polygon>{
  if b.iter().all(|p|p.validate_boundary(epsilon,true))&&
@@ -756,4 +757,56 @@ fn v13_partial_overlap_splits_without_surface_changes(){
  assert!(residual_score(&q)<residual_score(&ps));
  assert_eq!(q[0].vertices.len(),4);assert_eq!(q[0].surface,ps[0].surface);
  assert_eq!(local_overlap_pass(&ps,1e-8,0),ps);
+}
+
+ // Only collapse narrow loops onto existing vertices; never invent a cap.
+fn narrow_residual_loops(ps:&[Polygon],epsilon:f64,mut budget:usize)->Vec<Polygon>{
+ use std::collections::{BTreeMap,BTreeSet};
+ let mut out=ps.to_vec();let mut edges=residual_edges(ps);
+ let mut next=BTreeMap::<VertexKey,Vec<VertexKey>>::new();
+ let mut incoming=BTreeMap::<VertexKey,usize>::new();
+ for (&(a,b),&n) in &edges{
+ if n==1&&!edges.contains_key(&(b,a)){next.entry(a).or_default().push(b);*incoming.entry(b).or_default()+=1;}
+ }
+ let mut index=BTreeMap::<VertexKey,BTreeSet<usize>>::new();
+ for (i,p) in ps.iter().enumerate(){for &v in &p.vertices{index.entry(vertex_key(v)).or_default().insert(i);}}
+ let mut seen=BTreeSet::new();let mut accepted=0;let mut loops=0;
+ for &root in next.keys(){
+ if seen.contains(&root){continue;}
+ let mut ring=Vec::new();let mut k=root;
+ loop{
+ if !seen.insert(k){break;}
+ ring.push(k);
+ if ring.len()>32||incoming.get(&k)!=Some(&1){break;}
+ let Some(ns)=next.get(&k)else{break;};
+ if ns.len()!=1{break;}k=ns[0];
+ }
+ if k!=root||ring.len()<3||ring.len()>32{continue;}loops+=1;
+ // Conservative diameter bound: only numerical pinholes, not long cracks.
+ if ring.iter().any(|&a|ring.iter().any(|&b|vertex_distance(a,b)>1e-5)){continue;}
+ let keys:BTreeSet<_>=ring.iter().copied().collect();
+ let ids:BTreeSet<_>=ring.iter().filter_map(|k|index.get(k)).flatten().copied().collect();
+ for &target in &ring{
+ let cost=ids.iter().map(|&i|out[i].vertices.len()).sum::<usize>().saturating_mul(32);
+ if cost>budget{break;}budget-=cost;
+ let mut changes=Vec::new();
+ for &i in &ids{
+ let mut p=out[i].clone();
+ for v in &mut p.vertices{if keys.contains(&vertex_key(*v)){*v=target.map(f64::from_bits);}}
+ p.vertices.dedup_by(|a,b|vertex_key(*a)==vertex_key(*b));
+ if p.vertices.len()>1&&vertex_key(p.vertices[0])==vertex_key(*p.vertices.last().unwrap()){p.vertices.pop();}
+ changes.push((i,p));
+ }
+ if apply_local_residual(&mut out,&mut edges,changes,epsilon){accepted+=1;break;}
+ }
+ }
+ eprintln!("V13 narrow loops: inspected {loops}, accepted {accepted}, score {}",residual_score(&out));
+ out
+}
+#[cfg(test)]
+#[test]
+fn v13_narrow_loop_does_not_fill_real_hole(){
+ use super::polygon::Surface;
+ let p=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}};
+ let ps=vec![p];assert_eq!(narrow_residual_loops(&ps,1e-8,10000),ps);
 }
