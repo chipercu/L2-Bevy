@@ -30,9 +30,13 @@ pub fn subdivide_edges(polygons:&[Polygon],mut budget:usize)->Result<Vec<Polygon
     if t>0. && t<1. && (0..3).all(|k|a[k]+t*e[k]==v[k]){cuts.push((t,v));}
    }
    cuts.sort_by(|a,b|a.0.total_cmp(&b.0));cuts.dedup_by(|a,b|a.1==b.1);
-   q.vertices.push(a);q.vertices.extend(cuts.into_iter().map(|(_,v)|v));
+   q.vertices.push(a);
+   let distance=|x:[f64;3],y:[f64;3]|(x[0]-y[0]).hypot(x[1]-y[1]).hypot(x[2]-y[2]);
+   for (_,v) in cuts{
+    if distance(*q.vertices.last().unwrap(),v)>1e-8 && distance(v,b)>1e-8{q.vertices.push(v);}
+   }
   }
-  out.push(q);
+  if p.validate_boundary(1e-8,true)&&!q.validate_boundary(1e-8,true){out.push(p.clone());}else{out.push(q);}
  }
  Ok(out)
 }
@@ -669,3 +673,15 @@ fn open_contour_preserves_missing_face_boundary(){
  let mut extra=surface.clone();extra.polygon_index=4;
  assert!(reviewed_cap_candidate(&out,&extra,1e-8,0.0001,10000).is_err());
  }
+
+#[cfg(test)]
+#[test]
+fn subdivision_skips_near_endpoint_cuts(){
+ use super::polygon::Surface;
+ let surface=Surface{brush_ref:1,polygon_index:0,material_ref:-1,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]};
+ let a=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:surface.clone()};
+ let b=Polygon{vertices:vec![[1e-10,0.,0.],[1.,-1.,0.],[0.,-1.,0.]],surface};
+ let out=subdivide_edges(&[a.clone(),b],1000).unwrap();
+ assert_eq!(out[0],a);
+ assert!(out[0].validate_boundary(1e-8,true));
+}
