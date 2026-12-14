@@ -165,11 +165,15 @@ impl Node {
     pub(super) fn contains_point(&self,p:[f64;3],epsilon:f64,budget:&mut usize)->Result<Option<bool>, &'static str>{
         *budget=budget.checked_sub(1).ok_or("point classification budget")?;
         let d=self.plane.signed_distance(p).ok_or("invalid classification point")?;
-        if d.abs()<=epsilon{return Ok(None);}
-        let front=d>0.;
-        match if front{&self.front}else{&self.back}{
+        let mut visit=|front:bool|match if front{&self.front}else{&self.back}{
             Some(child)=>child.contains_point(p,epsilon,budget),
             None=>Ok(Some(!front)),
-        }
+        };
+        if d.abs()>epsilon{return visit(d>0.);}
+        // A partition plane extends beyond its actual boundary. If both
+        // subtrees agree, the point is not ambiguous at this partition.
+        let a=visit(true)?;
+        let b=visit(false)?;
+        Ok(if a==b{a}else{None})
     }
 }
