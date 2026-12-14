@@ -20,7 +20,7 @@ struct Layer{catalog:Option<Handle<BspCatalogAsset>>,scene:RebuiltBspScene,pendi
 pub struct BspViewportPlugin;
 impl Plugin for BspViewportPlugin{
  fn build(&self,app:&mut App){
- app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().init_asset::<BspCatalogAsset>().init_asset_loader::<BspCatalogLoader>().init_asset::<BspIndexAsset>().init_asset_loader::<BspIndexLoader>().init_resource::<Streaming>().init_asset::<VisualAsset>().init_asset_loader::<VisualLoader>().init_resource::<VisualLayer>().init_asset::<CanonicalAsset>().init_asset_loader::<CanonicalLoader>().init_resource::<CanonicalLayer>().add_systems(Update,(update,stream,visual_update,canonical_update).chain());
+ app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().init_asset::<BspCatalogAsset>().init_asset_loader::<BspCatalogLoader>().init_asset::<BspIndexAsset>().init_asset_loader::<BspIndexLoader>().init_resource::<Streaming>().init_asset::<VisualAsset>().init_asset_loader::<VisualLoader>().init_resource::<VisualLayer>().init_asset::<CanonicalAsset>().init_asset_loader::<CanonicalLoader>().init_asset::<SurfaceCollisionAsset>().init_asset_loader::<SurfaceCollisionLoader>().init_resource::<CanonicalLayer>().add_systems(Update,(update,stream,visual_update,canonical_update).chain());
  }
 }
 fn update(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<BspMeshAsset>>,mut layer:ResMut<Layer>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
@@ -201,9 +201,22 @@ impl AssetLoader for CanonicalLoader{
  }
  fn extensions(&self)->&[&str]{&["bci1"]}
 }
+#[derive(Asset,TypePath)]
+struct SurfaceCollisionAsset(String);
+#[derive(Default,TypePath)]
+struct SurfaceCollisionLoader;
+impl AssetLoader for SurfaceCollisionLoader {
+    type Asset=SurfaceCollisionAsset; type Settings=(); type Error=std::io::Error;
+    async fn load(&self,reader:&mut dyn Reader,_:&(),_:&mut LoadContext<'_>)->Result<Self::Asset,Self::Error>{
+        let mut bytes=Vec::new(); reader.read_to_end(&mut bytes).await?;
+        if bytes.len()>16*1024*1024 {return Err(std::io::Error::new(std::io::ErrorKind::InvalidData,"surface asset too large"));}
+        String::from_utf8(bytes).map(SurfaceCollisionAsset).map_err(|e|std::io::Error::new(std::io::ErrorKind::InvalidData,e))
+    }
+    fn extensions(&self)->&[&str]{&["bscsv"]}
+}
 #[derive(Resource,Default)]
-struct CanonicalLayer{handle:Option<Handle<CanonicalAsset>>,reported:bool,world:Option<l2_bevy::bsp::collision_world::CollisionWorld>,probe:Option<(Vec3,Vec3,bool)>,walker:Option<l2_bevy::bsp::collision_world::Walker>}
-fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<CanonicalAsset>>,mut state:ResMut<CanonicalLayer>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut gizmos:Gizmos,time:Res<Time>,terrain:Option<Res<super::TerrainState>>){
+struct CanonicalLayer{surface:Option<Handle<SurfaceCollisionAsset>>,group:usize,handle:Option<Handle<CanonicalAsset>>,reported:bool,world:Option<l2_bevy::bsp::collision_world::CollisionWorld>,probe:Option<(Vec3,Vec3,bool)>,walker:Option<l2_bevy::bsp::collision_world::Walker>}
+fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<CanonicalAsset>>,mut state:ResMut<CanonicalLayer>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut gizmos:Gizmos,time:Res<Time>,terrain:Option<Res<super::TerrainState>>,surfaces:Res<Assets<SurfaceCollisionAsset>>){
  if keys.just_pressed(KeyCode::F2){
  // F2 follows the visual layer; canonical queries remain diagnostic.
  if state.handle.is_some(){*state=CanonicalLayer::default();super::editor::publish("bsp-canonical","Disabled");super::editor::publish("bsp-ray","");}else{
@@ -216,6 +229,31 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
  return;
  };
  if !state.reported{match l2_bevy::bsp::collision_world::CollisionWorld::diagnostic_region(Cell(0,0),asset.0.clone()){Ok(w)=>{state.world=Some(w);info!("Canonical diagnostic collision loaded: {} triangles",asset.0.len());super::editor::publish("bsp-canonical",&format!("Diagnostic f64: {} triangles; no player collision",asset.0.len()));},Err(e)=>warn!("Canonical world: {e}")}state.reported=true;}
+ // Explicit diagnostic opt-in: cycle exact flag groups, never infer production policy.
+ if keys.just_pressed(KeyCode::KeyU) {
+     if state.surface.is_none() {
+         state.surface=Some(server.load("world/bsp/visual-preview/surface-triangles.bscsv"));
+         info!("Loading diagnostic surface groups; press U again when loaded");
+     } else if let Some(csv)=state.surface.as_ref().and_then(|h|surfaces.get(h)) {
+         const GROUPS:[u32;5]=[0x08000109,0x00000108,0x04000109,0x00088028,0x00400008];
+         let next=(state.group+1)%6;
+         let mut layers=vec![(Cell(0,0),asset.0.clone())];
+         let result=(|| {
+             if next!=0 {
+                 let mesh=l2_bevy::bsp::collision::CollisionMesh::from_surface_csv(&csv.0,|f|f==GROUPS[next-1],250_000)?;
+                 if mesh.is_empty(){return Err("surface group empty");}
+                 layers.push((Cell(1,0),std::sync::Arc::new(mesh)));
+             }
+             l2_bevy::bsp::collision_world::CollisionWorld::diagnostic_regions(layers)
+         })();
+         match result {
+             Ok(world)=>{state.world=Some(world);state.group=next;state.walker=None;
+                 let label=if next==0{"Surface collision off".to_string()}else{format!("Diagnostic surface flags {:08x}",GROUPS[next-1])};
+                 info!("{label}");super::editor::publish("bsp-ray",&label);}
+             Err(e)=>warn!("Surface group unchanged: {e}"),
+         }
+     } else {warn!("Diagnostic surface asset not ready");}
+ }
  let Ok(camera)=cameras.single()else{if keys.just_pressed(KeyCode::KeyK){warn!("Diagnostic walker requires exactly one Camera3d");}return;};
  let o=camera.translation();let d=*camera.forward();
  if keys.just_pressed(KeyCode::KeyP){if let Some(world)=&state.world{match world.ground(o.to_array().map(f64::from),2000.,100_000){Ok(l2_bevy::bsp::collision_world::Query::Known(Some((_,h))))=>info!("Canonical ground: {:?}",h.position),Ok(l2_bevy::bsp::collision_world::Query::Known(None))=>info!("Canonical ground: miss in diagnostic region"),Ok(l2_bevy::bsp::collision_world::Query::Unknown(_))=>info!("Canonical ground: unknown"),Err(e)=>warn!("Canonical ground: {e}")}}}
