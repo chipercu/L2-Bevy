@@ -371,8 +371,8 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,mut budget:usize)->Result<Vec<Polyg
  // Lock accepted endpoints across tolerance stages to bound cumulative displacement.
  let mut locked=BTreeSet::new();
  let total_budget=budget;
- for (stage,tolerance) in [1e-7,1e-6,1e-5].into_iter().enumerate(){
- budget=total_budget/3+if stage==2{total_budget%3}else{0};
+ for tolerance in [1e-7,1e-6,1e-5]{
+ budget=total_budget/4;
  eprintln!("V11 residual stage tolerance {tolerance:e}: allowance {budget}");
  let m=residual_edges(&out);
  let bad:Vec<_>=m.iter().filter(|&(&(a,b),&n)|n!=1||m.get(&(b,a)).copied()!=Some(1)).map(|(&e,_)|e).collect();
@@ -414,6 +414,11 @@ fn residual_repair(ps:&[Polygon],epsilon:f64,mut budget:usize)->Result<Vec<Polyg
  }
  if score==0{return Ok(out);}
  }
+ // Atomic reverse-edge reconciliation, with a separate bounded stage allowance.
+ let allowance=total_budget/12;
+ let (q,n)=paired_residual_snap(&out,epsilon,tolerance,allowance,&mut locked);
+ if n>0{out=q;score=residual_score(&out);}
+ eprintln!("V11 paired seam tolerance {tolerance:e}: accepted {n}, score {score}");
  eprintln!("V10 residual snap tolerance {tolerance:e}: score {score}");
  // Exact/near collinear boundary reconciliation retains original surface attributes.
  let allowance=budget.min(2_000_000);
@@ -462,5 +467,53 @@ fn residual_cross_brush_seam_preserves_distinct_materials(){
  assert_eq!(q.len(),input.len());
  for (p,r) in input.iter().zip(&q){assert_eq!(p.surface,r.surface);}
  assert_eq!(residual_repair(&input,1e-8,100_000).unwrap(),q);
+ assert!(!super::csg::validate_closed_edges(&q,1e-8));
+}
+
+fn paired_residual_snap(ps:&[Polygon],epsilon:f64,tolerance:f64,mut budget:usize,locked:&mut std::collections::BTreeSet<VertexKey>)->(Vec<Polygon>,usize){
+ let mut out=ps.to_vec();let mut score=residual_score(ps);let mut accepted=0;
+ let m=residual_edges(ps);
+ let bad:Vec<_>=m.keys().filter(|&&(a,b)|!m.contains_key(&(b,a))).copied().collect();
+ if bad.len()>2048{return (out,0);}
+ let mut pairs=Vec::new();
+ 'search: for (i,&(a,b)) in bad.iter().enumerate(){for &(c,d) in &bad[i+1..]{
+ if budget==0{break 'search;}budget-=1;
+ if a==b||c==d||a==c||b==d{continue;}
+ let gap=vertex_distance(a,d).max(vertex_distance(b,c));
+ if gap>0.&&gap<=tolerance&&vertex_distance(a,b)>2.*tolerance&&vertex_distance(c,d)>2.*tolerance{pairs.push((gap,a,b,c,d));}
+ }}
+ pairs.sort_by(|x,y|x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)).then(x.3.cmp(&y.3)).then(x.4.cmp(&y.4)));
+ for (_,a,b,c,d) in pairs{
+ if [a,b,c,d].iter().any(|k|locked.contains(k)){continue;}
+ let cost=out.iter().map(|p|p.vertices.len()).sum::<usize>().saturating_mul(16);
+ if budget<cost{break;}budget-=cost;
+ for mapping in [[(a,d),(b,c)],[(d,a),(c,b)]]{
+ let mut q=out.clone();let mut valid=true;
+ for p in &mut q{
+ for v in &mut p.vertices{let k=vertex_key(*v);if let Some(&(_,to))=mapping.iter().find(|&&(from,_)|from==k){*v=to.map(f64::from_bits);}}
+ p.vertices.dedup_by(|a,b|vertex_key(*a)==vertex_key(*b));
+ if p.vertices.len()>1&&vertex_key(p.vertices[0])==vertex_key(*p.vertices.last().unwrap()){p.vertices.pop();}
+ if !p.validate_boundary(epsilon,true){valid=false;break;}
+ }
+ if !valid{continue;}
+ let next=residual_score(&q);
+ if next<score{out=q;score=next;accepted+=1;locked.extend([a,b,c,d]);break;}
+ }
+ }
+ (out,accepted)
+}
+#[cfg(test)]
+#[test]
+fn paired_seam_requires_atomic_endpoints(){
+ use super::polygon::Surface;
+ let surface=Surface{brush_ref:369,polygon_index:1,material_ref:-62,flags:8,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]};
+ let a=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]],surface:surface.clone()};
+ let mut b=Polygon{vertices:vec![[2.+4e-7,0.,0.],[3e-7,0.,0.],[2.,-2.,0.]],surface};
+ b.surface.brush_ref=377;b.surface.material_ref=-63;
+ let input=vec![a,b];let mut locked=std::collections::BTreeSet::new();
+ let (q,n)=paired_residual_snap(&input,1e-8,1e-6,10000,&mut locked);
+ assert_eq!(n,1);assert!(residual_score(&q)<residual_score(&input));
+ assert_eq!(q[0].surface,input[0].surface);assert_eq!(q[1].surface,input[1].surface);
+ assert_eq!(locked.len(),4);
  assert!(!super::csg::validate_closed_edges(&q,1e-8));
 }
