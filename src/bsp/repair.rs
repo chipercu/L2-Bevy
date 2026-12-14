@@ -337,3 +337,43 @@ pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMe
  }
  Ok(loops)
 }
+
+ /// Subtract a convex coplanar cover from a convex face, preserving source attributes.
+ /// Exact-plane primitive; approximate legacy planes must be repaired separately.
+ pub fn subtract_coplanar(p:&Polygon,q:&Polygon,epsilon:f64)->Result<Vec<Polygon>,&'static str>{
+ use super::{plane::Plane,polygon::PolygonSplit};
+ if p.vertices.len()>64||q.vertices.len()>64||!p.validate_convex(epsilon)||!q.validate_convex(epsilon){return Err("invalid overlap faces");}
+ if p.surface.material_ref!=q.surface.material_ref||p.surface.flags!=q.surface.flags||p.surface.texture_u!=q.surface.texture_u||p.surface.texture_v!=q.surface.texture_v||p.surface.base!=q.surface.base{return Err("overlap attributes differ");}
+ let n=q.surface.normal;let l=n[0].hypot(n[1]).hypot(n[2]);let n=n.map(|x|x/l);
+ let m=p.surface.normal;let ml=m[0].hypot(m[1]).hypot(m[2]);
+ if (0..3).map(|k|m[k]*n[k]/ml).sum::<f64>()<0.999999{return Err("overlap normals differ");}
+ if p.vertices.iter().any(|v|(0..3).map(|k|(v[k]-q.vertices[0][k])*n[k]).sum::<f64>().abs()>epsilon){return Err("overlap planes differ");}
+ let center:[f64;3]=std::array::from_fn(|k|q.vertices.iter().map(|v|v[k]/q.vertices.len() as f64).sum());
+ let mut inside=p.clone();let mut outside=Vec::new();
+ for i in 0..q.vertices.len(){
+ let a=q.vertices[i];let b=q.vertices[(i+1)%q.vertices.len()];
+ let u:[f64;3]=std::array::from_fn(|k|b[k]-a[k]);
+ let mut side=[u[1]*n[2]-u[2]*n[1],u[2]*n[0]-u[0]*n[2],u[0]*n[1]-u[1]*n[0]];
+ if (0..3).map(|k|side[k]*(center[k]-a[k])).sum::<f64>()>0.{side=side.map(|x|-x);}
+ let plane=Plane::from_point_normal(a,side).ok_or("invalid overlap plane")?;
+ match inside.split(&plane,epsilon).ok_or("overlap split failed")?{
+ PolygonSplit::Front=>return Ok(vec![p.clone()]),
+ PolygonSplit::Back|PolygonSplit::Coplanar=>{},
+ PolygonSplit::Spanning{front,back}=>{outside.push(front);inside=back;}
+ }
+ }
+ if outside.iter().any(|p|!p.validate_boundary(epsilon,true)){return Err("invalid overlap remainder");}
+ Ok(outside)
+}
+#[cfg(test)]
+#[test]
+fn partial_overlap_preserves_attributes(){
+ use super::polygon::Surface;
+ let p=Polygon{vertices:vec![[0.,0.,0.],[2.,0.,0.],[2.,2.,0.],[0.,2.,0.]],surface:Surface{brush_ref:1,polygon_index:0,material_ref:7,flags:0,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]}};
+ let mut q=p.clone();for v in &mut q.vertices{v[0]+=1.;}
+ let out=subtract_coplanar(&p,&q,1e-8).unwrap();
+ assert_eq!(out.len(),1);assert_eq!(out[0].surface,p.surface);
+ assert!(out[0].vertices.iter().all(|v|v[0]<=1.+1e-8));
+ assert!(subtract_coplanar(&p,&p,1e-8).unwrap().is_empty());
+ q.surface.material_ref=8;assert!(subtract_coplanar(&p,&q,1e-8).is_err());
+}
