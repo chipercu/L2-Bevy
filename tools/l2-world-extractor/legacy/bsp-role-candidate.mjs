@@ -1,9 +1,9 @@
 import {readFileSync,writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {pathToFileURL} from "node:url";
-import {encodeGeometry} from "./bsp-binary.mjs";
+import {geometryMatches} from "./bsp-binary.mjs";
 export function candidate(report,geometry){
- if(report.complete!==true||!Array.isArray(report.brushes)||!report.brushes.length||report.brushes.length>10000||!Buffer.from(encodeGeometry(report)).equals(geometry))throw Error("invalid geometry");
+ if(report.complete!==true||!Array.isArray(report.brushes)||!report.brushes.length||report.brushes.length>10000||!geometryMatches(report,geometry))throw Error("invalid geometry");
  const seen=new Set();
  return {experimental:true,geometrySha256:createHash("sha256").update(geometry).digest("hex"),policy:"polygon-count hypothesis; not verified UE brush semantics",brushes:report.brushes.map(b=>{
  if(!Number.isInteger(b.ref)||b.ref<=0||seen.has(b.ref)||!Array.isArray(b.polygons)||!b.polygons.length)throw Error("invalid brush");
