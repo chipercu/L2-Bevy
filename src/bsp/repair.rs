@@ -281,6 +281,10 @@ pub fn diagnose_candidate(polygons:&[Polygon],budget:usize)->Result<(CandidateMe
  let min:[f64;3]=std::array::from_fn(|k|points.iter().map(|v|v[k]).fold(f64::INFINITY,f64::min));
  let max:[f64;3]=std::array::from_fn(|k|points.iter().map(|v|v[k]).fold(f64::NEG_INFINITY,f64::max));
  eprintln!("source loop {i}: {} vertices; min {:?}; max {:?}",points.len(),min,max);
+ match contour_plane(points,epsilon){
+ Ok((normal,deviation))=>eprintln!("source loop {i}: planar normal {:?}; max deviation {deviation:e}",normal),
+ Err(e)=>eprintln!("source loop {i}: plane rejected: {e}")
+ }
  for v in points.iter().take(64){eprintln!("source loop {i} vertex {:?}",v);}
  }
  },
@@ -509,3 +513,38 @@ fn open_contour_preserves_missing_face_boundary(){
  let mut duplicate=ps.clone();duplicate.push(ps[0].clone());
  assert!(open_contours(&duplicate,100).is_err());
 }
+
+ /// Fit an oriented plane to an ordered contour without moving any vertices.
+ /// This is not a simplicity or convexity test.
+ fn contour_plane(points:&[[f64;3]],epsilon:f64)->Result<([f64;3],f64), &'static str>{
+ if points.len()<3||points.len()>4096||!epsilon.is_finite()||epsilon<=0.||!points.iter().flatten().all(|v|v.is_finite()){return Err("contour plane limits");}
+ let origin=points[0];
+ let relative=|v:[f64;3]|-> [f64;3]{std::array::from_fn(|k|v[k]-origin[k])};
+ let mut n=[0.;3];
+ for pair in points[1..].windows(2){
+ let a=relative(pair[0]);let b=relative(pair[1]);
+ n[0]+=a[1]*b[2]-a[2]*b[1];n[1]+=a[2]*b[0]-a[0]*b[2];n[2]+=a[0]*b[1]-a[1]*b[0];
+ }
+ let length=n[0].hypot(n[1]).hypot(n[2]);
+ if !length.is_finite()||length<=epsilon*epsilon{return Err("degenerate contour plane");}
+ let n=n.map(|v|v/length);
+ let mut deviation=0_f64;
+ for &v in points{
+ let d=relative(v);let distance=(0..3).map(|k|d[k]*n[k]).sum::<f64>().abs();
+ if !distance.is_finite(){return Err("nonfinite contour deviation");}
+ deviation=deviation.max(distance);
+ }
+ if deviation>epsilon{return Err("nonplanar contour");}
+ Ok((n,deviation))
+ }
+ #[cfg(test)]
+ #[test]
+ fn contour_plane_checks_orientation_and_warp(){
+ let mut p=vec![[0.,0.,3.],[2.,0.,3.],[2.,2.,3.],[0.,2.,3.]];
+ assert_eq!(contour_plane(&p,1e-8).unwrap(),([0.,0.,1.],0.));
+ p.reverse();
+ assert_eq!(contour_plane(&p,1e-8).unwrap(),([0.,0.,-1.],0.));
+ p[0][2]+=0.01;
+ assert!(contour_plane(&p,1e-8).is_err());
+ assert!(contour_plane(&[[0.;3],[1.,0.,0.],[2.,0.,0.]],1e-8).is_err());
+ }
