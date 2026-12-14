@@ -1,8 +1,10 @@
-param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output,[int[]]$SurfaceRef=@(),[string]$Resume='',[string]$ReviewedCap='',[ValidateRange(1,100000000)][int]$Budget=10000000,[switch]$VisualPreview)
+param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output,[int[]]$SurfaceRef=@(),[string]$Resume='',[string]$ReviewedCap='',[ValidateRange(1,100000000)][int]$Budget=10000000,[switch]$VisualPreview,[string]$SurfacePolicy='')
 $ErrorActionPreference = 'Stop'
 if ($Budget -ne 10000000 -and !$ReviewedCap) { throw 'Custom budget currently requires ReviewedCap (no checkpoints)' }
 if ($ReviewedCap -and $Resume) { throw 'Reviewed cap cannot use Resume' }
 if ($ReviewedCap) { $ReviewedCap = (Resolve-Path -LiteralPath $ReviewedCap).Path }
+if ($SurfacePolicy -and !$VisualPreview) { throw 'SurfacePolicy requires VisualPreview' }
+if ($SurfacePolicy) { $SurfacePolicy = (Resolve-Path -LiteralPath $SurfacePolicy).Path }
 $root = Split-Path -Parent $PSScriptRoot
 $Bundle = (Resolve-Path -LiteralPath $Bundle).Path
 $Output = [IO.Path]::GetFullPath($Output)
@@ -40,8 +42,10 @@ if ($ReviewedCap) {
 }
 $oldBudget = $env:L2_BSP_DIAGNOSTIC_BUDGET
 $oldPreview = $env:L2_BSP_PREVIEW_DIRECTORY
+$oldPolicy = $env:L2_BSP_SURFACE_POLICY
 try {
 $env:L2_BSP_DIAGNOSTIC_BUDGET = [string]$Budget
+$env:L2_BSP_SURFACE_POLICY = if ($SurfacePolicy) { $SurfacePolicy } else { $null }
 $env:L2_BSP_PREVIEW_DIRECTORY = if ($VisualPreview) { Join-Path $Output "visual-preview" } else { $null }
 $log = Join-Path $Output 'compile.log'
 $oldErrorAction = $ErrorActionPreference
@@ -51,4 +55,4 @@ try {
     $compileExit = $LASTEXITCODE
 } finally { $ErrorActionPreference = $oldErrorAction }
 if ($compileExit -ne 0) { throw "Experimental CSG failed (exit $compileExit); see $log" }
-} finally { $env:L2_BSP_DIAGNOSTIC_BUDGET = $oldBudget; $env:L2_BSP_PREVIEW_DIRECTORY = $oldPreview }
+} finally { $env:L2_BSP_DIAGNOSTIC_BUDGET = $oldBudget; $env:L2_BSP_PREVIEW_DIRECTORY = $oldPreview; $env:L2_BSP_SURFACE_POLICY = $oldPolicy }
