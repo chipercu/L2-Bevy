@@ -9,7 +9,13 @@ impl CollisionWorld{
  if !self.index.contains_key(&id){return Err("unknown cell");}
  self.insert_shared(id,std::sync::Arc::new(mesh))
  }
- pub fn insert_shared(&mut self,id:Cell,mesh:std::sync::Arc<CollisionMesh>)->Result<(),&'static str>{if !self.index.contains_key(&id){return Err("unknown cell");}self.resident.insert(id,mesh);Ok(())}
+ pub fn insert_shared(&mut self,id:Cell,mesh:std::sync::Arc<CollisionMesh>)->Result<(),&'static str>{let bounds=self.index.get(&id).ok_or("unknown cell")?;
+ if let Some(actual)=mesh.bounds(){
+     if (0..3).any(|k|actual[0][k]<f64::from(bounds[0][k])||actual[1][k]>f64::from(bounds[1][k])){
+         return Err("collision outside indexed bounds");
+     }
+ }
+ self.resident.insert(id,mesh);Ok(())}
  pub fn remove(&mut self,id:Cell){self.resident.remove(&id);}
  pub fn ground(&self,origin:[f64;3],distance:f64,budget_per_chunk:usize)->Result<Query,&'static str>{
  if !origin.iter().all(|v|v.is_finite())||!distance.is_finite()||distance<0.{return Err("invalid query");}
@@ -149,4 +155,16 @@ impl Walker{
 
 impl CollisionWorld {
     pub fn is_resident(&self,id:Cell)->bool { self.resident.contains_key(&id) }
+}
+
+#[cfg(test)]
+#[test]
+fn rejects_collision_outside_index(){
+    use super::collision::Triangle;
+    let id=Cell(0,0);
+    let mut index=Index::new();index.insert(id,[[0.;3],[1.;3]]);
+    let mut world=CollisionWorld::new(index);
+    let mesh=CollisionMesh::from_open_triangles(vec![Triangle{vertices:[[0.,0.,0.],[2.,0.,0.],[0.,0.,1.]],material:1}],1).unwrap();
+    assert!(world.insert(id,mesh).is_err());
+    assert!(!world.is_resident(id));
 }
