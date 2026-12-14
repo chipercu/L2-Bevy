@@ -114,3 +114,6 @@ Owner screenshot and report confirm diagnostic walker spawn, movement, blocking 
 
 ## V142–143 surface policy and terrain support
 V142 f5c3c36 exports surface-flags.csv with source polygon provenance; no collision flag mapping assumed. V143 1910323 adds diagnostic heightfield support to walker, using existing reference and seam sampling and BSP overlap guard. Height sampling is not a continuous capsule sweep; terrain-only spawn, slope transitions, holes, streaming residency and mixed contacts require further work. Next fresh diagnostic export must include surface-flags.csv for owner review. No compilation or tests run by agent. Production gate unchanged.
+
+## V144–145 combined diagnostic acceptance gate
+V144 16510fa adds terrain or BSP spawn and uphill height delta guard. V145 owner gate: fresh v145 diagnostic export with -VisualPreview, inspect surface-flags.csv and compile.log; copy new bci1 only if generated; rebuild browser via L2 - Run Client. Test K spawn on BSP and terrain, arrow movement across boundary, uphill/downhill, wall sliding, F2 unload. Surface flags remain unclassified, terrain support is point sampling rather than continuous sweep, residency and holes not distinguished. No production acceptance or agent-side compilation. Two source occupancy mismatches remain unresolved.
