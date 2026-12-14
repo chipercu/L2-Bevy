@@ -23,7 +23,8 @@ $sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'src/bsp') -Recurse
 $hashes = @($inputs | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash })
 $hashes += @($sourceFiles | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash })
 $hashes += (Get-FileHash -LiteralPath (Join-Path $root 'tools/bsp-compile-mixed.rs') -Algorithm SHA256).Hash
-$hashes += (& rustc --version)
+$hashes += (& rustc -vV)
+if ($LASTEXITCODE -ne 0) { throw 'Compiler identity failed' }
 $hashes += 'BSC1:optimized:10000000:50000000:repair-source'
 $sha = [Security.Cryptography.SHA256]::Create()
 try { $identity = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($hashes -join "`n")))).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }

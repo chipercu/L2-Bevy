@@ -265,9 +265,10 @@ pub(super) fn separated_bounds(a:&[Polygon],b:&[Polygon],epsilon:f64)->bool{
  if allowance==0{break;}
  }
  let mut removed=vec![false;ps.len()];
+ let mut modified=vec![false;ps.len()];
  let mut changed=false;
  for (i,j,k,l) in pairs{
- if i==k||removed[i]||removed[k]||ps[i].surface!=ps[k].surface{continue;}
+ if i==k||removed[i]||removed[k]||modified[i]||modified[k]||ps[i].surface!=ps[k].surface{continue;}
  let n=ps[i].vertices.len();let m=ps[k].vertices.len();
  if j>=n||l>=m||n+m>66{continue;}
  if ps[i].vertices[j]!=ps[k].vertices[(l+1)%m]||ps[i].vertices[(j+1)%n]!=ps[k].vertices[l]{continue;}
@@ -278,7 +279,7 @@ pub(super) fn separated_bounds(a:&[Polygon],b:&[Polygon],epsilon:f64)->bool{
  for q in 0..n{v.push(ps[i].vertices[(j+1+q)%n]);}
  for q in 1..m-1{v.push(ps[k].vertices[(l+1+q)%m]);}
  let candidate=Polygon{vertices:v,surface:ps[i].surface.clone()};
- if candidate.validate_convex(epsilon){ps[i]=candidate;removed[k]=true;changed=true;}
+ if candidate.validate_convex(epsilon){ps[i]=candidate;removed[k]=true;modified[i]=true;changed=true;}
  }
  let mut i=0;ps.retain(|_|{let keep=!removed[i];i+=1;keep});
  if !changed||allowance==0{break;}
@@ -286,3 +287,17 @@ pub(super) fn separated_bounds(a:&[Polygon],b:&[Polygon],epsilon:f64)->bool{
  *budget-=initial-allowance;
  ps
  }
+
+#[cfg(test)]
+#[test]
+fn merge_preserves_boundary_and_provenance(){
+ use super::polygon::Surface;
+ let surface=Surface{brush_ref:1,polygon_index:0,material_ref:-7,flags:16,base:[0.;3],normal:[0.,0.,1.],texture_u:[1.,0.,0.],texture_v:[0.,1.,0.]};
+ let a=Polygon{vertices:vec![[0.,0.,0.],[1.,0.,0.],[1.,1.,0.]],surface:surface.clone()};
+ let b=Polygon{vertices:vec![[0.,0.,0.],[1.,1.,0.],[0.,1.,0.]],surface:surface.clone()};
+ let out=merge_fragments(vec![a.clone(),b.clone()],1e-8,&mut 100000);
+ assert_eq!(out.len(),1);assert_eq!(out[0].vertices.len(),4);assert_eq!(out[0].surface,surface);
+ let mut other=b.clone();other.surface.material_ref=-8;
+ assert_eq!(merge_fragments(vec![a.clone(),other],1e-8,&mut 100000).len(),2);
+ assert_eq!(merge_fragments(vec![a,b],1e-8,&mut 0).len(),2);
+}

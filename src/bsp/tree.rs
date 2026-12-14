@@ -9,7 +9,9 @@ pub fn build(mut polygons:Vec<Polygon>,epsilon:f64,depth:usize,budget:&mut usize
  let n=polygons.len();
  let mut best=n-1;
  let mut best_score=usize::MAX;
- if n>=8 {
+ if n>=8 && *budget>4096 {
+ let mut sampling_left=(*budget/32).min(8192);
+ 'candidates:
  let samples=n.min(8);
  for i in 0..samples{
  let idx=i*(n-1)/(samples-1);
@@ -22,7 +24,8 @@ pub fn build(mut polygons:Vec<Polygon>,epsilon:f64,depth:usize,budget:&mut usize
  let p=&polygons[j*(n-1)/(count-1)];
  let(mut f,mut b)=(false,false);
  for &v in &p.vertices{
- *budget=budget.checked_sub(1).ok_or("BSP splitter budget exceeded")?;
+ if sampling_left==0{break 'candidates;}
+ sampling_left-=1;*budget-=1;
  match plane.classify(v,epsilon).ok_or("invalid splitter sample")?{
  super::plane::Side::Front=>f=true,super::plane::Side::Back=>b=true,_=>{}
  }
