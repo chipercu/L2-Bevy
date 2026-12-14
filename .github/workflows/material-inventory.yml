@@ -1,0 +1,21 @@
+name: Material inventory tests
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'tools/l2-world-extractor/materials/**'
+      - '.github/workflows/material-inventory.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tools/l2-world-extractor/materials/*.test.mjs
+      - run: node tools/l2-world-extractor/materials/inventory.mjs --summary
