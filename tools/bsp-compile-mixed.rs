@@ -8,7 +8,13 @@ fn read(p:&str,max:u64)->Result<Vec<u8>,Box<dyn std::error::Error>>{
  let b=fs::read(p)?;if b.len() as u64>max{return Err("input limit".into());}Ok(b)
 }
 fn main()->Result<(),Box<dyn std::error::Error>>{
- let a:Vec<_>=std::env::args().collect();
+ let mut a:Vec<_>=std::env::args().collect();
+ let cap=if a.len()>=2&&a[a.len()-2]=="--reviewed-cap"{
+ let path=a.pop().unwrap();a.pop();
+ let bytes=read(&path,4096)?;
+ Some(parse_cap(std::str::from_utf8(&bytes)?)?)
+ }else{None};
+ if cap.is_some()&&(a.len()!=8||a[7]!="--repair-source"){return Err("reviewed cap requires --repair-source without checkpoints".into());}
  if !(a.len()==7||a.len()==8||a.len()==11||a.len()==12)||a[6]!="--experimental"||(a.len()>=8&&a[7]!="--repair-source"){return Err("usage: bsp_compile_mixed geometry.bsp1 reviewed.bse1 operations.bin roles.bin new-directory --experimental [--repair-source]".into());}
  let out=Path::new(&a[5]);if out.exists(){return Err("destination exists".into());}
  let mut identity=[0u8;32];
@@ -19,7 +25,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  fs::create_dir_all(&a[10])?;
  if a.len()==12{resume=Some(bsp::checkpoint::decode(&read(&a[11],64*1024*1024)?,identity)?);}
  }
- let m=compile::compile_mixed_observed(&read(&a[1],64*1024*1024)?,&read(&a[2],1_000_064)?,&read(&a[3],10_000)?,&read(&a[4],10_000)?,10_000_000,50_000_000,a.len()>=8,resume,|step,remaining,groups|{
+ let m=compile::compile_mixed_observed_with_cap(&read(&a[1],64*1024*1024)?,&read(&a[2],1_000_064)?,&read(&a[3],10_000)?,&read(&a[4],10_000)?,10_000_000,50_000_000,a.len()>=8,resume,cap.as_ref(),|step,remaining,groups|{
  if a.len()<11||step%10!=0{return Ok(());}
  let c=bsp::checkpoint::Checkpoint{identity,step:step as u32,remaining:remaining as u32,groups:groups.to_vec()};
  let bytes=bsp::checkpoint::encode(&c)?;
@@ -37,3 +43,13 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  fs::OpenOptions::new().write(true).create_new(true).open(out.join("EXPERIMENTAL_COMPLETE"))?.write_all(b"Independent surfaces are not CSG-clipped or collision-approved.\n")?;
  Ok(())
 }
+
+ // Strict whitespace-separated record: IDs, flags, base, U, V.
+ // Normal is derived from the reviewed contour, not supplied by the file.
+ fn parse_cap(s:&str)->Result<bsp::polygon::Surface,Box<dyn std::error::Error>>{
+ let t:Vec<_>=s.split_whitespace().collect();
+ if t.len()!=13{return Err("cap requires brush_ref polygon_index material_ref flags base[3] texture_u[3] texture_v[3]".into());}
+ let mut v=[0_f64;9];
+ for (x,t) in v.iter_mut().zip(&t[4..]){*x=t.parse()?;if !x.is_finite(){return Err("nonfinite cap attribute".into());}}
+ Ok(bsp::polygon::Surface{brush_ref:t[0].parse()?,polygon_index:t[1].parse()?,material_ref:t[2].parse()?,flags:t[3].parse()?,base:[v[0],v[1],v[2]],normal:[0.;3],texture_u:[v[3],v[4],v[5]],texture_v:[v[6],v[7],v[8]]})
+ }
