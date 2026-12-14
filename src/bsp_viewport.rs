@@ -20,7 +20,7 @@ struct Layer{catalog:Option<Handle<BspCatalogAsset>>,scene:RebuiltBspScene,pendi
 pub struct BspViewportPlugin;
 impl Plugin for BspViewportPlugin{
  fn build(&self,app:&mut App){
- app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().init_asset::<BspCatalogAsset>().init_asset_loader::<BspCatalogLoader>().init_asset::<BspIndexAsset>().init_asset_loader::<BspIndexLoader>().init_resource::<Streaming>().init_asset::<VisualAsset>().init_asset_loader::<VisualLoader>().init_resource::<VisualLayer>().add_systems(Update,(update,stream,visual_update).chain());
+ app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().init_asset::<BspCatalogAsset>().init_asset_loader::<BspCatalogLoader>().init_asset::<BspIndexAsset>().init_asset_loader::<BspIndexLoader>().init_resource::<Streaming>().init_asset::<VisualAsset>().init_asset_loader::<VisualLoader>().init_resource::<VisualLayer>().init_asset::<CanonicalAsset>().init_asset_loader::<CanonicalLoader>().init_resource::<CanonicalLayer>().add_systems(Update,(update,stream,visual_update,canonical_update).chain());
  }
 }
 fn update(catalogs:Res<Assets<BspCatalogAsset>>,keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<BspMeshAsset>>,mut layer:ResMut<Layer>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
@@ -187,4 +187,41 @@ fn visual_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:R
  Err(e)=>{warn!("VISUAL ONLY BSP render error: {e}");super::editor::publish("bsp","visual only render error");}
  }
  layer.pending=None;
+}
+
+#[derive(Asset,TypePath)]
+struct CanonicalAsset(l2_bevy::bsp::collision::CollisionMesh);
+#[derive(Default,TypePath)]
+struct CanonicalLoader;
+impl AssetLoader for CanonicalLoader{
+ type Asset=CanonicalAsset;type Settings=();type Error=std::io::Error;
+ async fn load(&self,reader:&mut dyn Reader,_:&(),_:&mut LoadContext<'_>)->Result<CanonicalAsset,Self::Error>{
+ let mut bytes=Vec::new();reader.read_to_end(&mut bytes).await?;
+ l2_bevy::bsp::collision::CollisionMesh::from_canonical_bytes(&bytes,250_000).map(CanonicalAsset).map_err(|e|std::io::Error::new(std::io::ErrorKind::InvalidData,e))
+ }
+ fn extensions(&self)->&[&str]{&["bci1"]}
+}
+#[derive(Resource,Default)]
+struct CanonicalLayer{handle:Option<Handle<CanonicalAsset>>,reported:bool}
+fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<CanonicalAsset>>,mut state:ResMut<CanonicalLayer>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut gizmos:Gizmos){
+ if keys.just_pressed(KeyCode::F2){
+ // F2 follows the visual layer; canonical queries remain diagnostic.
+ if state.handle.is_some(){*state=CanonicalLayer::default();}else{
+ state.handle=Some(server.load("world/bsp/visual-preview/diagnostic-collision.bci1"));state.reported=false;
+ }}
+ let Some(h)=state.handle.clone()else{return;};
+ let Some(asset)=assets.get(&h)else{
+ if let Some(LoadState::Failed(e))=server.get_load_state(h.id()){if !state.reported{warn!("Canonical diagnostic collision: {e}");state.reported=true;}}
+ return;
+ };
+ if !state.reported{info!("Canonical diagnostic collision loaded: {} triangles",asset.0.len());state.reported=true;}
+ let Ok(camera)=cameras.single()else{return;};
+ let o=camera.translation();let d=*camera.forward();
+ match asset.0.raycast(o.to_array().map(f64::from),d.to_array().map(f64::from),2000.,100_000){
+ Ok(Some(hit))=>{let p=Vec3::from_array(hit.position.map(|x|x as f32));gizmos.line(o+d*0.2,p,Color::srgb(0.2,1.,0.3));for axis in [Vec3::X,Vec3::Y,Vec3::Z]{gizmos.line(p-axis*0.25,p+axis*0.25,Color::srgb(1.,0.4,0.1));}
+ if keys.just_pressed(KeyCode::KeyP){info!("Canonical ray hit: triangle {}, distance {:.6}, position {:?}",hit.triangle,hit.distance,hit.position);}
+ },
+ Ok(None)=>{if keys.just_pressed(KeyCode::KeyP){info!("Canonical ray: miss");}},
+ Err(e)=>{if keys.just_pressed(KeyCode::KeyP){warn!("Canonical ray: {e}");}}
+ }
 }
