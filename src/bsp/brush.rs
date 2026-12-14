@@ -59,6 +59,7 @@ pub fn rebuild_resume(brushes:&[ResolvedBrush<'_>],epsilon:f64,mut stage_budget:
  previous=Some(b.brush.order_index);
  if step<start{
      let p=b.brush.transformed(b.transform,epsilon)?;
+     if !super::csg::validate_closed_edges(&p,epsilon){return Err("open brush boundary");}
      history.push(Operand::new(&p,b.operation,epsilon,&mut replay_budget)?);
      continue;
  }
@@ -204,6 +205,19 @@ mod tests{
  let volume=if out.is_empty(){0.}else{super::super::repair::signed_volume(&out).unwrap()};
  assert!((volume-want).abs()<1e-8,"{op:?}: {volume}");
  }
+ }
+ #[test]
+ fn history_respects_disjoint_intersection_and_later_union(){
+     let a=cube(1,0);let b=cube(2,1);let c=cube(3,2);let d=cube(4,3);
+     let identity=Affine::scale([1.;3]).unwrap();
+     let far=Affine{linear:identity.linear,translation:[3.,0.,0.]};
+     let half=Affine{linear:identity.linear,translation:[0.5,0.,0.]};
+     let seq=[ResolvedBrush{brush:&a,operation:Operation::Union,transform:&identity},
+              ResolvedBrush{brush:&b,operation:Operation::Intersect,transform:&far},
+              ResolvedBrush{brush:&c,operation:Operation::Union,transform:&identity},
+              ResolvedBrush{brush:&d,operation:Operation::Subtract,transform:&half}];
+     let out=rebuild(&seq,1e-8,1000000).unwrap();
+     assert!((super::super::repair::signed_volume(&out).unwrap()-0.5).abs()<1e-8);
  }
  #[test]
  fn resume_matches_uninterrupted(){
