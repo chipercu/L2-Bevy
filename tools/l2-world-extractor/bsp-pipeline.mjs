@@ -34,7 +34,7 @@ export async function prepareBsp(a,progress=()=>{}){
     if(typeof a.source!=='string'||!a.source.trim())throw Error('Missing selected UNR source');
     if(typeof a.output!=='string'||!a.output.trim())throw Error('Missing BSP output');
     const source=await fs.realpath(a.source);
-    if(!/\\.unr$/i.test(source)||!(await fs.stat(source)).isFile())throw Error('BSP source must be a regular UNR file');
+    if(!/\.unr$/i.test(source)||!(await fs.stat(source)).isFile())throw Error('BSP source must be a regular UNR file');
     const bundle=await exclusiveTarget(a.bundle||a.output+'.bundle');
     const output=await exclusiveTarget(a.output);
     if(isWithin(bundle,output)||isWithin(output,bundle))throw Error('Bundle and compiler output must be separate, non-nested directories');
