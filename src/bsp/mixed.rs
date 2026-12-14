@@ -345,6 +345,10 @@ pub(super) fn compile_in_frame(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilo
  match contacts::build_with_occupancy(&repaired,epsilon,repair_budget/2,Some(&occupancy)) {
  Ok(topology)=>{
  let n=topology.contacts;
+ #[cfg(not(target_arch="wasm32"))]
+ if let Some(dir)=std::env::var_os("L2_BSP_PREVIEW_DIRECTORY"){
+  write_visual_preview(std::path::Path::new(&dir),&repaired,&surfaces,epsilon)?;
+ }
  let (positions,triangles)=contacts::triangulate(&topology,&repaired,epsilon)?;
  eprintln!("V40 collision candidate: {} vertices, {} triangles; strict export gate retained",positions.len(),triangles.len());
  eprintln!("V35 diagnostic sheet pairing succeeded: {n} contact edges; strict export gate retained");
@@ -1129,3 +1133,34 @@ fn v14_balanced_nonmanifold_is_not_closed(){
  assert!(!super::csg::validate_closed_edges(&ps,1e-8));
  assert_eq!(v14_refine(&ps,1e-8,10000),ps);
 }
+
+ // Explicit offline visual preview only. Never return these buffers as accepted
+ // mixed meshes, and never write the normal completion marker.
+ #[cfg(not(target_arch="wasm32"))]
+ fn write_visual_preview(dir:&std::path::Path,solid:&[Polygon],surface:&[Polygon],epsilon:f64)->Result<(), &'static str>{
+ use std::{fs,io::Write};
+ let mut meshes=render_buffers(solid,epsilon)?;
+ let mut removed=0usize;let mut kept=0usize;
+ for b in meshes.values_mut(){
+  let mut indices=Vec::with_capacity(b.indices.len());
+  for tri in b.indices.chunks_exact(3){
+   let [a,c,d]=[tri[0],tri[1],tri[2]].map(|i|b.positions[i as usize].map(f64::from));
+   let u=std::array::from_fn::<_,3,_>(|k|c[k]-a[k]);
+   let v=std::array::from_fn::<_,3,_>(|k|d[k]-a[k]);
+   let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+   if n.iter().all(|x|x.is_finite())&&n.iter().any(|&x|x!=0.){indices.extend_from_slice(tri);kept+=1;}else{removed+=1;}
+  }
+  b.indices=indices;
+ }
+ meshes.retain(|_,b|!b.indices.is_empty());
+ let a=super::mesh_wire::encode(&meshes)?;
+ let b=super::mesh_wire::encode(&render_buffers(surface,epsilon)?)?;
+ fs::create_dir(dir).map_err(|_|"preview directory must be new")?;
+ for (name,bytes) in [("visual-solids.bsm1",a),("visual-surfaces.bsm1",b)]{
+  fs::OpenOptions::new().create_new(true).write(true).open(dir.join(name)).and_then(|mut f|f.write_all(&bytes)).map_err(|_|"preview write failed")?;
+ }
+ let report=format!("VISUAL ONLY - NOT FOR COLLISION OR PRODUCTION\nretained triangles: {kept}\nremoved degenerate triangles: {removed}\nOpen seams and orientation errors may remain.\n");
+ fs::OpenOptions::new().create_new(true).write(true).open(dir.join("VISUAL_ONLY.txt")).and_then(|mut f|f.write_all(report.as_bytes())).map_err(|_|"preview report failed")?;
+ eprintln!("V125 visual preview: kept {kept}, removed {removed}; strict gate unchanged");
+ Ok(())
+ }
