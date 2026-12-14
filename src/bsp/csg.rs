@@ -332,6 +332,35 @@ mod tests {
         }
     }
     #[test]
+    fn partial_wedge_contact_cannot_hide_behind_two_closed_shells() {
+        let mut shells = cube(0.);
+        let mut wedge = cube(0.25);
+        for p in &mut wedge {
+            p.surface.brush_ref = 2;
+            p.surface.material_ref = -2;
+            for [_, y, z] in &mut p.vertices {
+                *y += 1. + (1. - *z) / 32.;
+            }
+            if p.surface.normal[1] != 0. {
+                let sign = p.surface.normal[1];
+                let scale = 32_f64.hypot(1.);
+                p.surface.normal = [0., sign * 32. / scale, sign / scale];
+            }
+        }
+        assert!(validate_closed_edges(&wedge, 1e-8));
+        shells.extend(wedge);
+        assert!(!validate_closed_edges(&shells, 1e-8));
+        let split = super::super::repair::subdivide_edges(&shells, 100000).unwrap();
+        assert!(!validate_closed_edges(&split, 1e-8));
+        for face in &mut shells[6..] {
+            for v in &mut face.vertices {
+                v[1] += 1e-10;
+            }
+        }
+        assert!(validate_closed_edges(&shells, 1e-8));
+    }
+
+    #[test]
     fn closed_edges_reject_missing_duplicate_and_flipped_faces() {
         let p = cube(0.);
         assert!(validate_closed_edges(&p, 1e-8));
@@ -398,8 +427,10 @@ mod tests {
     }
 }
 
-/// Conservative topology check for already welded input, not split CSG output.
-/// Exact matching intentionally rejects T-junctions and unwelded seams.
+mod incidence;
+
+/// Conservative topology check for already welded input.
+/// Opposite pairs alone miss partially overlapping edges on closed shells.
 pub fn validate_closed_edges(polygons: &[Polygon], epsilon: f64) -> bool {
     use std::collections::BTreeMap;
     if polygons.is_empty() {
@@ -434,6 +465,7 @@ pub fn validate_closed_edges(polygons: &[Polygon], epsilon: f64) -> bool {
         }
     }
     edges.values().all(|&(a, b)| a == 1 && b == 1)
+        && !incidence::has_interior_vertex(edges.keys().copied())
 }
 
 fn trace_sliver(p: &Polygon, epsilon: f64, stage: &str) {

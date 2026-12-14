@@ -1,10 +1,17 @@
 import unittest
 from fractions import Fraction as F
 
-from bsp_contact_audit import common_line, section, verify_log
+from bsp_contact_audit import common_line, section, side_gap, verify_log
 
 
 class ContactAudit(unittest.TestCase):
+    def test_partial_wedge(self):
+        first = [(0,0,0), (0,0,1), (3,0,1), (3,0,0)]
+        second = [(1,F(1,32),0), (1,0,1), (4,0,1), (4,F(1,32),0)]
+        self.assertEqual(side_gap(first, second), (F(1,32), 0))
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            side_gap(first, [(x+2,y,z) for x,y,z in second])
+
     def test_partial_overlap_and_near_miss(self):
         def face(a, b, y):
             return [(a, y, 0), (b, y, 0), (b, y, 1)]

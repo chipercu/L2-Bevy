@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import re
+import struct
 from fractions import Fraction as F
 from pathlib import Path
 
@@ -13,7 +14,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def load_faces(bundle):
+def load_faces(bundle, *, world_f32=False):
     manifest = json.loads((bundle / "manifest.json").read_bytes())
 
     def read(name):
@@ -42,8 +43,13 @@ def load_faces(bundle):
         translation = [F(x) - F(y) for x, y in zip(props["location"], props["prePivot"])]
         require(candidate[ref]["affine"] == [1,0,0,0,1,0,0,0,1] + translation,
                 f"Affine mismatch {ref}")
-        offset = [x - F(y) for x, y in zip(translation, policy["origin"])]
-        result[ref] = [[tuple(F(x) + y for x, y in zip(v, offset))
+        def regional(v):
+            world = [F(x) + y for x, y in zip(v, translation)]
+            if world_f32:
+                world = [F(x) for x in struct.unpack("<3f", struct.pack("<3f", *world))]
+            return tuple(x - F(y) for x, y in zip(world, policy["origin"]))
+
+        result[ref] = [[regional(v)
                         for v in face["vertices"]] for face in brush["polygons"]]
     return result
 
@@ -83,6 +89,34 @@ def section(face, value, axis):
             hits.append(a[1-axis] + t * (b[1-axis] - a[1-axis]))
     require(len(hits) == 2, "Expected a single interval")
     return sorted(hits)
+
+
+def side_gap(first, second):
+    """Horizontal separation at the common top and bottom of two linear sides."""
+    heights = sorted({v[2] for v in first})
+    require(len(heights) == 2 and heights == sorted({v[2] for v in second}),
+            "Expected common side heights")
+    gaps = []
+    for z in heights:
+        rows = [[p for p in face if p[2] == z] for face in (first, second)]
+        require(all(len(row) == 2 and row[0][1] == row[1][1] for row in rows),
+                "Expected two X-parallel sides")
+        require(max(min(p[0] for p in row) for row in rows) <
+                min(max(p[0] for p in row) for row in rows), "No side overlap")
+        gaps.append(rows[1][0][1] - rows[0][0][1])
+    return tuple(gaps)
+
+
+def compare_world_rounding(exact, rounded, expected):
+    left, right, y, z = expected[(272, 309)]
+    for label, faces in (("source", exact), ("world f32", rounded)):
+        bottom, top = side_gap(faces[151][3], faces[299][3])
+        floor = faces[237][5]
+        require(all(v[2] == z and not left <= v[0] <= right for v in floor),
+                "Unexpected floor profile")
+        gaps = [section(floor, x, 0)[0] - y for x in (left, right)]
+        print(f"{label}: 151/299 bottom {bottom}, top {top} UE; "
+              f"237 gap over original contact [{float(min(gaps)):.12g}, {float(max(gaps)):.12g}] UE")
 
 
 def calculate(faces):
@@ -132,4 +166,7 @@ if __name__ == "__main__":
     parser.add_argument("bundle", type=Path)
     parser.add_argument("log", type=Path)
     args = parser.parse_args()
-    verify_log(calculate(load_faces(args.bundle)), args.log.read_bytes())
+    exact = load_faces(args.bundle)
+    expected = calculate(exact)
+    verify_log(expected, args.log.read_bytes())
+    compare_world_rounding(exact, load_faces(args.bundle, world_f32=True), expected)

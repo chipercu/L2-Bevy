@@ -1,3 +1,5 @@
+import {contactSupport} from './bsp-contact-support.mjs';
+
 // Diagnostic layout observed in the hash-pinned 17_22 Model400 only.
 // Retain the native index space. No welding or conversion to production BSP.
 export function readIndex(data, cursor) {
@@ -146,5 +148,6 @@ export function inspectModel(data, positions, brushes) {
     lower151_299: [1139,1204].map(id => ({id, point: positions[id], owners: uses(id)})),
     right272_309: uses(4276),
     cornerComparisons,
+    support: contactSupport(polygons,positions,brushes,[1139,1204,4276]),
   };
 }

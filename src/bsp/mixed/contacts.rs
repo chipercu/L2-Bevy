@@ -2181,7 +2181,11 @@ fn rounding_can_reverse_a_triangle_without_collapsing_it() {
     let x = 16_777_216_f64;
     let points = [[x, x], [x + 3., x + 2.], [x + 5., x + 3.]];
     let normal = |[a, b, c]: [[f64; 2]; 3]| {
-        [0., 0., (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])]
+        [
+            0.,
+            0.,
+            (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]),
+        ]
     };
     let original = normal(points);
     let rounded = normal(points.map(|v| v.map(|coordinate| coordinate as f32 as f64)));
