@@ -861,3 +861,7 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 ### Offline BSP chunk publication
 - [x] Spatial partition CI: https://github.com/chipercu/L2-Bevy/actions/runs/49214792499.
 - [ ] BSM1 encoder, BSI1 bounded index and offline `cargo run --example bsp_partition -- input.bsm1 new-directory 128`. Index written last; failure may leave partial new directory, never overwrite existing. Runtime loader and per-cell GPU residency still pending. No source/build digest or L2PACK integration yet.
+
+### Runtime BSP chunk streaming
+- [x] BSI1/BSM1 core CI: https://github.com/chipercu/L2-Bevy/actions/runs/49214962972.
+- [ ] F12 toggles independent chunk layer at assets/world/bsp/chunks/index.bsi1; 384 m radius, 32 desired cells, four tracked pending handles, two scene uploads per frame; evict outside desired set, retry failed cells after leaving desired set or toggling. F11 whole-mesh preview independent; avoid enabling both for same geometry. Compile and runtime acceptance pending. Dropping handles does not guarantee cancellation of underlying fetch; no byte budget, hysteresis or L2PACK integration yet.

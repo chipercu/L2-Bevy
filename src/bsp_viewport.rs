@@ -18,7 +18,7 @@ struct Layer{scene:RebuiltBspScene,pending:Option<Handle<BspMeshAsset>>,revision
 pub struct BspViewportPlugin;
 impl Plugin for BspViewportPlugin{
  fn build(&self,app:&mut App){
- app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().add_systems(Update,update);
+ app.init_asset::<BspMeshAsset>().init_asset_loader::<BspMeshLoader>().init_resource::<Layer>().init_asset::<BspIndexAsset>().init_asset_loader::<BspIndexLoader>().init_resource::<Streaming>().add_systems(Update,(update,stream).chain());
  }
 }
 fn update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<BspMeshAsset>>,mut layer:ResMut<Layer>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
@@ -43,4 +43,70 @@ fn update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Asse
  }
  }
  if layer.is_changed(){super::editor::publish("bsp",&layer.status);}
+}
+
+use l2_bevy::bsp::{chunk_index,spatial::Cell};
+use std::collections::{BTreeMap,BTreeSet};
+#[derive(Asset,TypePath)]
+struct BspIndexAsset(chunk_index::Index);
+#[derive(Default,TypePath)]
+struct BspIndexLoader;
+impl AssetLoader for BspIndexLoader{
+ type Asset=BspIndexAsset;type Settings=();type Error=std::io::Error;
+ async fn load(&self,reader:&mut dyn Reader,_:&(),_:&mut LoadContext<'_>)->Result<BspIndexAsset,Self::Error>{
+ let mut bytes=Vec::new();reader.read_to_end(&mut bytes).await?;
+ chunk_index::decode(&bytes).map(BspIndexAsset).map_err(|e|std::io::Error::new(std::io::ErrorKind::InvalidData,e))
+ }
+ fn extensions(&self)->&[&str]{&["bsi1"]}
+}
+#[derive(Default,Resource)]
+struct Streaming{
+ index:Option<Handle<BspIndexAsset>>,
+ pending:BTreeMap<Cell,Handle<BspMeshAsset>>,
+ resident:BTreeMap<Cell,RebuiltBspScene>,
+ failed:BTreeSet<Cell>,
+}
+fn stream(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,indices:Res<Assets<BspIndexAsset>>,assets:Res<Assets<BspMeshAsset>>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut state:ResMut<Streaming>,mut commands:Commands,mut meshes:ResMut<Assets<Mesh>>,mut materials:ResMut<Assets<StandardMaterial>>){
+ if keys.just_pressed(KeyCode::F12){
+ if state.index.is_some(){
+ for (_,mut scene) in std::mem::take(&mut state.resident){scene.clear(&mut commands,&mut meshes,&mut materials);}
+ *state=Streaming::default();super::editor::publish("bsp-stream","disabled");return;
+ }
+ state.index=Some(server.load("world/bsp/chunks/index.bsi1"));
+ }
+ let Some(handle)=state.index.clone() else{return;};
+ let Some(index)=indices.get(&handle) else{
+ if let Some(LoadState::Failed(e))=server.get_load_state(handle.id()){super::editor::publish("bsp-stream",&format!("index error: {e}"));state.index=None;}
+ else{super::editor::publish("bsp-stream","loading index");}
+ return;
+ };
+ let Ok(camera)=cameras.single() else{return;};
+ let desired=chunk_index::select(&index.0,camera.translation().to_array().map(f64::from),384.,32);
+ let wanted:BTreeSet<_>=desired.iter().copied().collect();
+ state.pending.retain(|id,_|wanted.contains(id));
+ state.failed.retain(|id|wanted.contains(id));
+ let evict:Vec<_>=state.resident.keys().filter(|id|!wanted.contains(id)).copied().collect();
+ for id in evict{if let Some(mut scene)=state.resident.remove(&id){scene.clear(&mut commands,&mut meshes,&mut materials);}}
+ // At most two GPU scene uploads per frame.
+ let mut uploads=0;
+ for id in &desired{
+ if uploads>=2{break;}
+ let Some(handle)=state.pending.get(id).cloned() else{continue;};
+ if let Some(asset)=assets.get(&handle){
+ let mut scene=RebuiltBspScene::default();
+ match scene.apply(1,&asset.0,&mut commands,&mut meshes,&mut materials){
+ Ok(_)=>{state.resident.insert(*id,scene);uploads+=1;},
+ Err(e)=>{warn!("BSP chunk {id:?}: {e}");state.failed.insert(*id);}
+ }
+ state.pending.remove(id);
+ }else if let Some(LoadState::Failed(e))=server.get_load_state(handle.id()){
+ warn!("BSP chunk {id:?}: {e}");state.failed.insert(*id);state.pending.remove(id);
+ }
+ }
+ for id in desired{
+ if state.pending.len()>=4{break;}
+ if state.resident.contains_key(&id)||state.pending.contains_key(&id)||state.failed.contains(&id){continue;}
+ state.pending.insert(id,server.load(format!("world/bsp/chunks/{}_{}.bsm1",id.0,id.1)));
+ }
+ super::editor::publish("bsp-stream",&format!("resident {} | pending {} | failed {} | total {}",state.resident.len(),state.pending.len(),state.failed.len(),index.0.len()));
 }
