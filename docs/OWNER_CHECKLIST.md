@@ -836,3 +836,7 @@ Implementation commits: 4cfa752, ac2d259, 77f1558, 2291c61, 93be444, 1877e50. Bo
 ### Standalone browser BSP worker
 - [x] BSE1 overlay CI: https://github.com/chipercu/L2-Bevy/actions/runs/49181488616.
 - [ ] Standalone wasm-bindgen CPU crate, BSE1/BSP1 request and BSM1 output, latest-wins JS transport, transferable buffers, timeout termination. Local WASM build and browser acceptance pending; not published or integrated with Bevy. Source digest verification remains caller responsibility. New isolated crate uses existing wasm-bindgen version; root dependencies unchanged.
+
+### Browser result decoding and private overlay storage
+- [ ] Strict BSM1 Rust decoder: size, finite attributes, indices, duplicate batches, truncation and empty result regression. CI pending.
+- [ ] Experimental OPFS BSE1 storage keyed by SHA-256 of exact BSP1 bytes; verify before save/load, bounded reads, original assets untouched. Browser test pending. This identity convention is BSP1 digest, not UNR digest; callers must use it consistently. No multi-tab conflict resolution or CSG operation persistence.

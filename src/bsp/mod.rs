@@ -20,3 +20,5 @@ pub mod placement;
 pub mod preview;
 pub mod edit;
 pub mod scheduler;
+
+pub mod mesh_wire;

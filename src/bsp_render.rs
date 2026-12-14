@@ -87,3 +87,11 @@ impl RebuiltBspScene{
  self.revision=None;
  }
 }
+
+impl RebuiltBspScene{
+ pub fn apply_wire(&mut self,revision:u64,bytes:&[u8],commands:&mut Commands,meshes:&mut Assets<Mesh>,materials:&mut Assets<StandardMaterial>)->Result<bool,&'static str>{
+ if self.revision.is_some_and(|old|revision<=old){return Ok(false);}
+ let buffers=crate::bsp::mesh_wire::decode(bytes)?;
+ self.apply(revision,&buffers,commands,meshes,materials)
+ }
+}
