@@ -231,7 +231,22 @@ impl CollisionMesh{
  let mut p=std::array::from_fn(|i|center[i]+fraction*delta[i]);let mut q=p;p[1]-=half;q[1]+=half;
  for &id in &candidates{
  if budget==0{return Ok(Sweep::Unresolved{fraction});}budget-=1;
- let (a,b)=segment_triangle(p,q,self.triangles[id].vertices);
+ let vertices=self.triangles[id].vertices;
+ // A triangle is contained in its supporting plane. If the entire
+ // swept capsule stays outside that plane (including exact tangency),
+ // no edge or vertex of this triangle can obstruct the motion.
+ let n=cross(sub(vertices[1],vertices[0]),sub(vertices[2],vertices[0]));
+ let norm=n[0].hypot(n[1]).hypot(n[2]);
+ if norm>0. && norm.is_finite(){
+     let unit=n.map(|v|v/norm);
+     let a=dot(sub(p,vertices[0]),unit);
+     let b=dot(sub(q,vertices[0]),unit);
+     let shift=dot(delta,unit)*(1.-fraction);
+     let lo=a.min(b)+shift.min(0.);
+     let hi=a.max(b)+shift.max(0.);
+     if lo>=radius-1e-12 || hi<=-radius+1e-12 {continue;}
+ }
+ let (a,b)=segment_triangle(p,q,vertices);
  let d=sub(a,b);let distance=d[0].hypot(d[1]).hypot(d[2]);let gap=distance-radius;
  // Distance between convex sets under translation is convex. The current
  // separating direction bounds future closure, including tangent motion.
