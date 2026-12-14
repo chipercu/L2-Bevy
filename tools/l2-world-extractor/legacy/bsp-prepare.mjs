@@ -30,14 +30,17 @@ export function prepare(pkg,sourceSha256,policy){
  }
  const report={schemaVersion:1,complete:true,experimental:true,coordinateSystem:"UE source units",sourceSha256,brushes,csgOrderVerified:false,transformsVerified:false};
  const audit={complete:true,sourceSha256,version:pkg.version,license:pkg.license,brushes:auditBrushes};
- const geometry=encodeGeometry(report),review=candidateReview(report,geometry,audit,policy),{overlay,ops}=resolve(report,geometry,review,true);
+ const geometry=encodeGeometry(report),review=candidateReview(report,geometry,audit,policy,policy.origin),{overlay,ops}=resolve(report,geometry,review,true);
  return {report,audit,geometry,review,overlay,ops,topology:inventory(brushes)};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const [input,policyFile,out,flag,...extra]=process.argv.slice(2);
  if(!out||flag!=="--experimental"||extra.length)throw Error("Usage: bsp-prepare.mjs map.unr policy.json new-directory --experimental");
  if(existsSync(out))throw Error("Destination exists");
- const hash=digest(readFileSync(input)),result=prepare(openPackage(input),hash,JSON.parse(readFileSync(policyFile)));
+ const explicitPolicy=JSON.parse(readFileSync(policyFile,"utf8"));
+ // An origin assumed from 17_22 is never silently reused for other regions.
+ if(path.parse(input).name.toLowerCase()!=="17_22"&&!Object.hasOwn(explicitPolicy,"origin"))throw Error("Non-17_22 region requires explicit policy.origin [x,y,z]");
+ const hash=digest(readFileSync(input)),result=prepare(openPackage(input),hash,explicitPolicy);
  if(digest(readFileSync(input))!==hash)throw Error("Source changed");
  const json=x=>Buffer.from(JSON.stringify(x,null,2)+"\n");
  const files={"topology.json":json(result.topology),"editable.json":json(result.report),"audit.json":json(result.audit),"geometry.bsp1":result.geometry,"candidate.json":json(result.review),"reviewed.bse1":result.overlay,"operations.bin":result.ops};
