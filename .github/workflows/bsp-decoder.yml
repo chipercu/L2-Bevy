@@ -7,6 +7,7 @@ on:
       - 'tools/l2-world-extractor/bsp-pipeline.mjs'
       - 'tools/l2-world-extractor/bsp-validation*.mjs'
       - 'tools/l2-world-extractor/studio-logs*.mjs'
+      - 'tools/l2-world-extractor/log-summary*.mjs'
       - 'tools/l2-world-extractor/web/index.html'
       - 'tools/l2-world-extractor/web/styles/theme.css'
       - 'tools/l2-world-extractor/server.mjs'
@@ -24,4 +25,4 @@ jobs:
         with:
           node-version: '22'
       - run: node --check tools/l2-world-extractor/bsp-pipeline.mjs && node --check tools/l2-world-extractor/server.mjs && node --check tools/l2-world-extractor/web/app.js && node --check tools/l2-world-extractor/legacy/bsp-prepare.mjs
-      - run: node --test tools/l2-world-extractor/legacy/bsp.test.mjs tools/l2-world-extractor/legacy/bsp-binding.test.mjs tools/l2-world-extractor/legacy/bsp-resolve.test.mjs tools/l2-world-extractor/legacy/bsp-zero.test.mjs tools/l2-world-extractor/legacy/bsp-scale.test.mjs tools/l2-world-extractor/legacy/bsp-tags.test.mjs tools/l2-world-extractor/legacy/bsp-topology.test.mjs tools/l2-world-extractor/bsp-validation.test.mjs tools/l2-world-extractor/studio-logs.test.mjs
+      - run: node --test tools/l2-world-extractor/legacy/bsp.test.mjs tools/l2-world-extractor/legacy/bsp-binding.test.mjs tools/l2-world-extractor/legacy/bsp-resolve.test.mjs tools/l2-world-extractor/legacy/bsp-zero.test.mjs tools/l2-world-extractor/legacy/bsp-scale.test.mjs tools/l2-world-extractor/legacy/bsp-tags.test.mjs tools/l2-world-extractor/legacy/bsp-topology.test.mjs tools/l2-world-extractor/bsp-validation.test.mjs tools/l2-world-extractor/studio-logs.test.mjs tools/l2-world-extractor/log-summary.test.mjs
