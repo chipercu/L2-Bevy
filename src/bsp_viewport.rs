@@ -202,8 +202,8 @@ impl AssetLoader for CanonicalLoader{
  fn extensions(&self)->&[&str]{&["bci1"]}
 }
 #[derive(Resource,Default)]
-struct CanonicalLayer{handle:Option<Handle<CanonicalAsset>>,reported:bool,world:Option<l2_bevy::bsp::collision_world::CollisionWorld>,probe:Option<(Vec3,Vec3,bool)>}
-fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<CanonicalAsset>>,mut state:ResMut<CanonicalLayer>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut gizmos:Gizmos){
+struct CanonicalLayer{handle:Option<Handle<CanonicalAsset>>,reported:bool,world:Option<l2_bevy::bsp::collision_world::CollisionWorld>,probe:Option<(Vec3,Vec3,bool)>,walker:Option<l2_bevy::bsp::collision_world::Walker>}
+fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,assets:Res<Assets<CanonicalAsset>>,mut state:ResMut<CanonicalLayer>,cameras:Query<&GlobalTransform,With<Camera3d>>,mut gizmos:Gizmos,time:Res<Time>){
  if keys.just_pressed(KeyCode::F2){
  // F2 follows the visual layer; canonical queries remain diagnostic.
  if state.handle.is_some(){*state=CanonicalLayer::default();super::editor::publish("bsp-canonical","Disabled");super::editor::publish("bsp-ray","");}else{
@@ -229,6 +229,42 @@ fn canonical_update(keys:Res<ButtonInput<KeyCode>>,server:Res<AssetServer>,asset
  Ok(None)=>{state.probe=Some((o,o+d*100.,false));info!("Canonical ray: miss");super::editor::publish("bsp-ray","Miss (diagnostic region only); frozen probe");},
  Err(e)=>{state.probe=None;warn!("Canonical ray: {e}");super::editor::publish("bsp-ray",&format!("Query error: {e}"));}
  }
+ }
+ // Independent test avatar: camera remains free, no production movement.
+ use l2_bevy::bsp::collision_world::{Walker,CapsuleQuery};
+ if keys.just_pressed(KeyCode::KeyK){
+ if state.walker.is_some(){state.walker=None;info!("Diagnostic walker disabled");}
+ else if let Some(world)=&state.world{
+ let origin=o.to_array().map(f64::from);
+ if let Ok(Some((hit,n)))=asset.0.ground(origin,2000.,100_000){
+ if n[1]>=0.707{
+ let mut center=hit.position;center[1]+=Walker::HALF+Walker::RADIUS+0.01;
+ if matches!(world.capsule(center,Walker::HALF,Walker::RADIUS,100_000),Ok(CapsuleQuery::Known(c)) if c.is_empty()){
+ state.walker=Some(Walker{center,vertical_speed:0.,grounded:false});info!("Diagnostic walker spawned: {center:?}");
+ }else{warn!("Diagnostic walker spawn obstructed");}
+ }else{warn!("Diagnostic walker requires walkable ground");}
+ }else{warn!("Diagnostic walker requires ground below camera");}
+ }
+ }
+ if let Some(mut walker)=state.walker{
+ let x=(keys.pressed(KeyCode::ArrowRight) as i32-keys.pressed(KeyCode::ArrowLeft) as i32) as f64;
+ let z=(keys.pressed(KeyCode::ArrowDown) as i32-keys.pressed(KeyCode::ArrowUp) as i32) as f64;
+ let len=x.hypot(z).max(1.);
+ if let Some(world)=&state.world{
+ let dt=f64::from(time.delta_secs()).min(0.05);
+ if dt>0.{if let Err(e)=walker.step(world,[x*3./len,z*3./len],dt){warn!("Diagnostic walker stopped: {e}");state.walker=None;return;}}
+ }
+ let p=Vec3::from_array(walker.center.map(|v|v as f32));
+ let color=if walker.grounded{Color::srgb(0.2,1.,0.3)}else{Color::srgb(1.,0.7,0.2)};
+ for i in 0..24{
+ let a=i as f32*std::f32::consts::TAU/24.;let b=(i+1) as f32*std::f32::consts::TAU/24.;
+ let r=Walker::RADIUS as f32;let h=Walker::HALF as f32;
+ let u=Vec3::new(a.cos()*r,0.,a.sin()*r);let v=Vec3::new(b.cos()*r,0.,b.sin()*r);
+ for y in [-h,0.,h]{gizmos.line(p+u+Vec3::Y*y,p+v+Vec3::Y*y,color);}
+ if i%6==0{gizmos.line(p+u-Vec3::Y*h,p+u+Vec3::Y*h,color);}
+ }
+ gizmos.line(p-Vec3::Y*0.85,p+Vec3::Y*0.85,color);
+ state.walker=Some(walker);
  }
  if let Some((origin,end,hit))=state.probe{
  let color=if hit{Color::srgb(0.2,1.,0.3)}else{Color::srgb(1.,0.2,0.2)};
