@@ -111,6 +111,36 @@ pub(super) fn build(ps:&[Polygon],epsilon:f64,budget:usize)->Result<ContactTopol
  }
  Ok(ContactTopology{contacts,positions,faces})
 }
+
+/// Collision candidate uses topological indices, never coordinate welding.
+pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<(Vec<[f64;3]>,Vec<[usize;3]>),&'static str>{
+ if t.faces.len()!=ps.len(){return Err("contact face count");}
+ let mut vertices=t.positions.clone();
+ let mut triangles=Vec::new();
+ let mut edges=BTreeMap::<(usize,usize),usize>::new();
+ for (face,p) in t.faces.iter().zip(ps){
+  let (v,ts)=super::super::triangulation::boundary_fan(p,epsilon).ok_or("contact triangulation")?;
+  if face.len()!=p.vertices.len(){return Err("contact contour count");}
+  for (&id,&point) in face.iter().zip(&p.vertices){
+   if vertices.get(id)!=Some(&point){return Err("contact contour mismatch");}
+  }
+  let center=vertices.len();vertices.push(v[face.len()]);
+  for tri in ts{
+   let ids=tri.map(|i|if i as usize==face.len(){center}else{face[i as usize]});
+   let [a,b,c]=ids.map(|i|vertices[i]);
+   let u:[f64;3]=std::array::from_fn(|i|b[i]-a[i]);
+   let w:[f64;3]=std::array::from_fn(|i|c[i]-a[i]);
+   let n=[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]];
+   let area=n[0].hypot(n[1]).hypot(n[2]);
+   if !area.is_finite()||area==0.{return Err("degenerate contact triangle");}
+   for j in 0..3{*edges.entry((ids[j],ids[(j+1)%3])).or_default()+=1;}
+   triangles.push(ids);
+  }
+ }
+ for (&(a,b),&n) in &edges{if n!=1||edges.get(&(b,a))!=Some(&1){return Err("open contact triangles");}}
+ eprintln!("V39 indexed triangles: vertices {}, triangles {}",vertices.len(),triangles.len());
+ Ok((vertices,triangles))
+}
 #[cfg(test)]
 mod tests{
  use super::*;
@@ -145,6 +175,9 @@ mod tests{
   for (face,polygon) in topology.faces.iter().zip(&p){
    assert_eq!(face.iter().map(|&i|topology.positions[i]).collect::<Vec<_>>(),polygon.vertices);
   }
+  let (v,tris)=triangulate(&topology,&p,1e-8).unwrap();
+  assert_eq!(v.len(),18);
+  assert_eq!(tris.len(),28);
   assert_eq!(p,original);
   assert!(audit(&p,1e-8,0).is_err());
   p.pop();assert!(audit(&p,1e-8,10000).is_err());
