@@ -153,6 +153,9 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  let mut owners=Vec::new();
  let mut face_origins=Vec::new();
  let mut reframed=0usize;
+ let mut reconstructed=BTreeMap::<usize,[f64;3]>::new();
+ let mut max_seam_gap=0.0_f64;
+ let mut max_position_error=0.0_f64;
  let mut edges=BTreeMap::<(usize,usize),usize>::new();
  for (face,p) in t.faces.iter().zip(ps){
   let (v,ts)=super::super::triangulation::boundary_fan(p,epsilon).ok_or("contact triangulation")?;
@@ -164,6 +167,15 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   let points:Vec<_>=ts.iter().map(|tri|tri.map(|i|v[i as usize])).collect();
   let origin=choose_origin(&points,vertices[center],&p.vertices);
   if origin!=vertices[center]{reframed+=1;}
+  for &id in face{
+   let p=vertices[id];
+   let q:[f64;3]=std::array::from_fn(|k|origin[k]+((p[k]-origin[k]) as f32 as f64));
+   let distance=|a:[f64;3],b:[f64;3]|(a[0]-b[0]).hypot(a[1]-b[1]).hypot(a[2]-b[2]);
+   max_position_error=max_position_error.max(distance(p,q));
+   if let Some(&prior)=reconstructed.get(&id){
+    max_seam_gap=max_seam_gap.max(distance(prior,q));
+   }else{reconstructed.insert(id,q);}
+  }
   for tri in ts{
    let ids=tri.map(|i|if i as usize==face.len(){center}else{face[i as usize]});
    let [a,b,c]=ids.map(|i|vertices[i]);
@@ -216,6 +228,7 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
  if n.iter().all(|&x|x==0.)||!n.iter().all(|x|x.is_finite()){local_collapsed+=1;}
  }
  }
+ eprintln!("V46 shared corner reconstruction: max reference seam gap {max_seam_gap:e}, max position error {max_position_error:e}");
  eprintln!("V45 adaptive face frames: reframed {reframed}, collapsed {face_collapsed}, flipped {face_flipped}");
  eprintln!("V43 face-local precision: collapsed {face_collapsed}, flipped {face_flipped}, triangles {}",triangles.len());
  eprintln!("V41 f32 collision precision: collapsed triangles {collapsed}");
