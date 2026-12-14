@@ -14,6 +14,7 @@ pub fn compile_observed(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,b
  compile_observed_with_cap(entries,roles,epsilon,budget,repair_budget,experimental,resume,None,observe)
 }
 pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsilon:f64,budget:usize,repair_budget:usize,experimental:bool,resume:Option<super::checkpoint::Checkpoint>,cap:Option<&super::polygon::Surface>,observe:impl FnMut(usize,usize,&[Vec<Polygon>])->Result<(), &'static str>)->Result<MixedMeshes,&'static str>{
+ if cap.is_some()&&resume.is_some(){return Err("reviewed cap requires fresh compilation");}
  if cap.is_some()&&!experimental{return Err("cap requires experimental mode");}
  if cap.is_some_and(|c|entries.iter().zip(roles).filter(|(e,r)|e.brush.source_ref==c.brush_ref&&**r==Role::Solid).count()!=1){return Err("cap target must be one solid");}
  if experimental&&epsilon!=1e-8{return Err("experimental epsilon mismatch");}
@@ -29,6 +30,8 @@ pub fn compile_observed_with_cap(entries:&[ResolvedBrush<'_>],roles:&[Role],epsi
  let cost=n.checked_mul(n).and_then(|v|v.checked_mul(4)).ok_or("repair overflow")?;
  input_repair=input_repair.checked_sub(cost).ok_or("input repair budget exceeded")?;
  let polygons=if let Some(surface)=cap.filter(|c|c.brush_ref==e.brush.source_ref){
+ // Descriptor uses raw brush coordinates, before placement and UE-to-local conversion.
+ input_repair=input_repair.checked_sub(100_000).ok_or("reviewed cap budget exceeded")?;
  let q=super::repair::reviewed_cap_candidate(&e.brush.polygons,surface,epsilon,0.0001,100_000)?;
  eprintln!("brush {}: explicit reviewed cap",e.brush.source_ref);
  q
@@ -91,4 +94,22 @@ fn explicit_surface_is_not_a_solid(){
  assert!(m.solids.is_empty());assert!(!m.surfaces.is_empty());
  assert!(compile(&entries,&[],1e-8,1000,1000).is_err());
  assert!(compile(&entries,&[Role::Surface],1e-8,2,1000).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn reviewed_cap_uv_survives_world_transform(){
+ use super::super::{polygon::Surface,transform::Affine,material::source_uv};
+ let surface=Surface{brush_ref:78,polygon_index:54,material_ref:-9,flags:0,base:[10.,20.,30.],normal:[0.;3],texture_u:[0.5,0.,0.],texture_v:[0.,0.25,0.]};
+ let contour=[[10.,20.,30.],[14.,20.,30.],[10.,24.,30.]];
+ let cap=super::repair::planar_cap(&contour,&surface,1e-8,1000).unwrap();
+ let transform=Affine::scale([2.,3.,4.]).unwrap().then(&Affine::ue_to_local([10.,20.,30.]).unwrap()).unwrap();
+ for p in cap{
+ let q=transform.polygon(&p).unwrap();
+ assert!(q.validate_convex(1e-8));
+ for v in p.vertices{
+ let a=source_uv(&p.surface,v);let b=source_uv(&q.surface,transform.point(v).unwrap());
+ assert!((a[0]-b[0]).abs()<1e-8);assert!((a[1]-b[1]).abs()<1e-8);
+ }
+ }
 }
