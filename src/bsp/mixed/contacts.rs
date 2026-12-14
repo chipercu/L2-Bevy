@@ -279,6 +279,33 @@ pub(super) fn triangulate(t:&ContactTopology,ps:&[Polygon],epsilon:f64)->Result<
   volumes.push(volume);
  }
  eprintln!("V52 canonical collision shells: count {}, signed volumes {:?}",volumes.len(),volumes);
+ // V54–V57: conservative derived contour candidate. Only remove consecutive
+ // corners that round to identical positions; retain canonical sheet IDs.
+ let mut parent:Vec<usize>=(0..t.positions.len()).collect();
+ fn root(parent:&[usize],mut i:usize)->usize{while parent[i]!=i{i=parent[i];}i}
+ let mut merged=0usize;
+ for face in &t.faces{
+  for j in 0..face.len(){
+   let a=face[j];let b=face[(j+1)%face.len()];
+   if t.positions[a].map(|x|x as f32)!=t.positions[b].map(|x|x as f32){continue;}
+   let x=root(&parent,a);let y=root(&parent,b);
+   if x!=y{parent[x.max(y)]=x.min(y);merged+=1;}
+  }
+ }
+ let mut contours=Vec::new();
+ let mut contour_edges=BTreeMap::<(usize,usize),usize>::new();
+ let mut invalid=0usize;
+ for face in &t.faces{
+  let mut f:Vec<_>=face.iter().map(|&i|root(&parent,i)).collect();
+  f.dedup();
+  if f.len()>1&&f.first()==f.last(){f.pop();}
+  if f.len()<3||f.iter().copied().collect::<BTreeSet<_>>().len()!=f.len(){invalid+=1;continue;}
+  for j in 0..f.len(){*contour_edges.entry((f[j],f[(j+1)%f.len()])).or_default()+=1;}
+  contours.push(f);
+ }
+ let bad_edges=contour_edges.iter().filter(|&(&(a,b),&n)|n!=1||contour_edges.get(&(b,a))!=Some(&1)).count();
+ eprintln!("V54 derived contour collapse: merged {merged}, invalid faces {invalid}, bad directed edges {bad_edges}");
+ // Do not discard invalid faces or publish this candidate.
  // Check the precision used by the renderer and typical collision backends.
  let mut collapsed=0usize;
  let mut by_owner=BTreeMap::new();
