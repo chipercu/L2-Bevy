@@ -75,3 +75,6 @@ Boundary-anchor fallback applied consistently to render and topology audits (009
 
 ## V83–V88
 V82 local: native 294, derived 38, high-low CPU 0 defects; 33 faces recovered by boundary anchors. V83 interval fallback; V84–85 projected edge audit and regression; V86 plane offset and area delta (not full surface distance); V87 camera-relative f32 emulation at three synthetic origins, not GPU execution. V88 owner gate: fresh bsp-diagnostic-cap78-v88; inspect V83–87 and V74/V81. Strict export retained; no remote compilation or tests. Global intersections and occupancy proof outstanding.
+
+## V89–V94
+Spatial frame sweep and adaptive triangle-local diagnostic buffers. V91 measures gap against first reconstruction per canonical ID, not maximum pairwise gap. V92 checks canonical incidence, not GPU seam closure. V94 owner gate: fresh bsp-diagnostic-cap78-v94; inspect V89–V93. No GPU execution, publication, or remote compilation. Strict export retained.
