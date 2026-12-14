@@ -47,7 +47,24 @@ pub fn boolean_with_budget(a:Vec<Polygon>,b:Vec<Polygon>,op:Operation,epsilon:f6
  // Splitting may introduce collinear boundary vertices. Preserve all segments
  // by triangulating the convex boundary, rather than dropping vertices.
  let mut strict=Vec::new();
- for p in out{
+ for mut p in out{
+ if p.boundary_error(epsilon,true)==Some("short edge"){
+ let original=p.vertices.len();
+ let mut i=0;
+ while i<p.vertices.len()&&p.vertices.len()>3{
+ let j=(i+1)%p.vertices.len();
+ let a=p.vertices[i];let b=p.vertices[j];
+ if (a[0]-b[0]).hypot(a[1]-b[1]).hypot(a[2]-b[2])<=epsilon{
+ p.vertices.remove(j);i=0;
+ }else{i+=1;}
+ }
+ if p.validate_boundary(epsilon,true){
+ eprintln!("CSG short-edge cleanup brush {} polygon {}: {} -> {} vertices",p.surface.brush_ref,p.surface.polygon_index,original,p.vertices.len());
+ }else{
+ eprintln!("CSG short-edge cleanup rejected brush {} polygon {}",p.surface.brush_ref,p.surface.polygon_index);
+ return Err("unrepairable short edge");
+ }
+ }
  if p.validate_convex(epsilon){strict.push(p);continue;}
  if !p.validate_boundary(epsilon,true){
  eprintln!("CSG output brush {} polygon {}: {:?}",p.surface.brush_ref,p.surface.polygon_index,p.boundary_error(epsilon,true));
