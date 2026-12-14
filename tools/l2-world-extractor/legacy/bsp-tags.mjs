@@ -10,12 +10,13 @@ export function readBrushTags(pkg,exp){
  const frameStart=p;compact();compact();take(12);compact();
  const frameHex=pkg.data.subarray(frameStart,p).toString("hex"),tags=[];
  for(let i=0;i<4096;i++){
- const key=name();if(key==="None")return {frameHex,tags,nativeBytesRemaining:end-p};
+ const key=name();if(key==="None"){if(p!==end)throw new Error("Unexpected Brush trailing bytes");return {frameHex,tags,nativeBytesRemaining:0};}
  const info=byte(),type=info&15,code=(info>>4)&7,array=!!(info&128);
  const structName=type===10?name():null;
- const size=type===3?0:code<5?[1,2,4,12,16][code]:code===5?byte():code===6?take(2).readUInt16LE():take(4).readInt32LE();
+ const size=type===3?1:code<5?[1,2,4,12,16][code]:code===5?byte():code===6?take(2).readUInt16LE():take(4).readInt32LE();
  if(array&&type!==3)throw new Error("Unsupported indexed Brush property");
  const start=p,raw=take(size);let objectRef=null;
+ if(type===3&&(code!==0||raw[0]!==0))throw new Error("Unsupported Boolean payload");
  if(type===5){p=start;objectRef=compact();if(p!==start+size)throw new Error("Object reference size mismatch");if(objectRef>pkg.exports.length||objectRef< -pkg.imports.length)throw new Error("Object reference out of range");}
  tags.push({name:key,type,structName,rawHex:raw.toString("hex"),objectRef,...(type===3?{boolean:array}:{})});
  }
