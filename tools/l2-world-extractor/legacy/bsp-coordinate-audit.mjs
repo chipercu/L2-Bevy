@@ -72,7 +72,7 @@ export function compareCoordinates(brushes, positions) {
   return {corners, summary, contacts};
 }
 
-function audit(input, bundle) {
+export function audit(input, bundle, onSurface) {
   const hash = () => createHash('sha256').update(readFileSync(input)).digest('hex');
   if (hash() !== source) throw Error('Unsupported source package');
   const pkg = openPackage(input);
@@ -102,7 +102,7 @@ function audit(input, bundle) {
   const positions = observedPositions(pkg);
   const model = pkg.exports[1132];
   const connectivity = inspectModel(pkg.data.subarray(model.dataOffset, model.dataOffset + model.size),
-    positions, fresh.report.brushes);
+    positions, fresh.report.brushes, onSurface);
   const result = compareCoordinates(editable.brushes, positions);
   // Report only membership of rounded endpoints. This says nothing about
   // connectivity between them. Inputs are in the regional XYZ frame in metres.

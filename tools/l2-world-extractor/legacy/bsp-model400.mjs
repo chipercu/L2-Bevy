@@ -64,7 +64,7 @@ export function nearestSourceCorner(brush, face, point) {
   }).reduce((a,b) => a.distanceUE <= b.distanceUE ? a : b);
 }
 
-export function inspectModel(data, positions, brushes) {
+export function inspectModel(data, positions, brushes, onSurface) {
   const cursor = {offset: 56242};
   const index = () => readIndex(data, cursor);
   function expect(offset, count) {
@@ -95,12 +95,14 @@ export function inspectModel(data, positions, brushes) {
   const sources = new Map(brushes.map(b => [b.ref, b.polygons]));
   const surfaces = Array.from({length: 1067}, () => {
     const material = index();
+    const word = data.readUInt32LE(cursor.offset);
     cursor.offset += 4;
     const base = index(), vectors = [index(), index(), index()];
     const face = index(), ref = index(), p = plane();
     cursor.offset += 8;
     if (!positions[base] || vectors.some(i => i < 0 || i >= 285) ||
         sources.get(ref)?.[face]?.materialRef !== material) throw Error('Invalid surface binding');
+    onSurface?.({face,ref,word});
     return {face, ref, p};
   });
   expect(339847, 58490);
@@ -139,6 +141,7 @@ export function inspectModel(data, positions, brushes) {
   });
   return {
     nodes: nodes.length, surfaces: surfaces.length, liveCorners: slots.size, maxPlaneErrorUE,
+    liveBrushRefs: [...new Set(polygons.map(p => p.ref))].sort((a,b) => a-b),
     indexedEdges: edges.size,
     otherThanTwo: groups.filter(g => g.length !== 2).length,
     sameDirectionPairs: groups.filter(g => g.length === 2 && g[0].a === g[1].a).length,
