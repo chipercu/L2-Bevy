@@ -1,27 +1,39 @@
 export function boundaryIssue(points,normal) {
+  return boundaryConflicts(points,normal).next().value?.issue??null;
+}
+
+// The renderer still rejects the first issue. Diagnostics can inspect both
+// turns of an overlapping run, or the individual non-adjacent edge pairs.
+export function* boundaryConflicts(points,normal) {
   // Project onto the coordinate plane with the largest absolute normal component.
   const abs = normal.slice(0,3).map(Math.abs);
   const drop = abs.indexOf(Math.max(...abs));
   const p = points.map(v=>v.filter((_,i)=>i!==drop));
   const turn = ([x,y],[u,v],[s,t]) => (u-x)*(t-y)-(v-y)*(s-x);
   const between = (a,b,c) => c.every((x,i)=>Math.min(a[i],b[i])<=x && x<=Math.max(a[i],b[i]));
+  let adjacent = false;
   for (let i=0;i<p.length;i++) {
     const a=p[i], b=p[(i+1)%p.length], c=p[(i+2)%p.length];
-    if (a.every((x,j)=>x===b[j])) return 'collapsed';
-    if (!turn(a,b,c) && (between(a,b,c) || between(b,c,a))) return 'backtrack';
+    if (a.every((x,j)=>x===b[j])) {
+      adjacent = true;
+      yield {issue:'collapsed',edges:[i]};
+    } else if (!turn(a,b,c) && (between(a,b,c) || between(b,c,a))) {
+      adjacent = true;
+      yield {issue:'backtrack',edges:[i,(i+1)%p.length]};
+    }
   }
+  if (adjacent) return;
   for (let i=0;i<p.length;i++) {
     const a=p[i], b=p[(i+1)%p.length];
     for (let j=i+2;j<p.length;j++) {
       if (!i && j===p.length-1) continue;
       const c=p[j], d=p[(j+1)%p.length];
       const u=turn(a,b,c), v=turn(a,b,d), s=turn(c,d,a), t=turn(c,d,b);
-      if (u*v<0 && s*t<0) return 'cross';
-      if ((!u && between(a,b,c)) || (!v && between(a,b,d)) ||
-          (!s && between(c,d,a)) || (!t && between(c,d,b))) return 'touch';
+      if (u*v<0 && s*t<0) yield {issue:'cross',edges:[i,j]};
+      else if ((!u && between(a,b,c)) || (!v && between(a,b,d)) ||
+          (!s && between(c,d,a)) || (!t && between(c,d,b))) yield {issue:'touch',edges:[i,j]};
     }
   }
-  return null;
 }
 
 const sub = (a,b) => a.map((x,i)=>x-b[i]);

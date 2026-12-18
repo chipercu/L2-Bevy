@@ -95,7 +95,7 @@ export function crossing(a,b,plane) {
   return a.map((v,i)=>Math.fround(v+t*(b[i]-v)));
 }
 
-export function splitPaths(nodes) {
+export function branchPaths(nodes) {
   validateTree(nodes);
   const parent = [];
   for (const [id,n] of nodes.entries())
@@ -104,11 +104,15 @@ export function splitPaths(nodes) {
     const path = [];
     while (parent[id]) {
       const entry = parent[id];
-      if (entry.side<2) path.push(entry.id);
+      if (entry.side<2) path.push(entry);
       id = entry.id;
     }
     return path;
   });
+}
+
+export function splitPaths(nodes) {
+  return branchPaths(nodes).map(path=>path.map(entry=>entry.id));
 }
 
 // Match by exact position AND incidence on the same owner face in a node
@@ -163,8 +167,7 @@ function witnesses({positions,nodes,polygons},brushes,planes) {
   return {points,counts};
 }
 
-export function inspectSplits() {
-  const {tree,brushes,report} = checkedLevel();
+export function inspectSplits({tree,brushes,report}=checkedLevel()) {
   const {nodes,polygons,positions,pool} = tree;
   const prefix = comparePrefix(tree);
   const loops = prefix.ranges.map(r=>r && pool.slice(...r));

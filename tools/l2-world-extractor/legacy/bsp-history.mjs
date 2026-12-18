@@ -23,14 +23,14 @@ function pinned(file,hash) {
   return bytes;
 }
 
-function replay(dir) {
+export function replay(dir,selected=keys) {
   const b = pinned(join(dir,'diagnostic-collision.bci1'),
     'e7f414dd4b6c5294fe3d2e0a9b83f8e6f2cb6c86430f634fa581447d2e05861c');
   const rows = pinned(join(dir,'solid-owners.csv'),
     'f5c15fdb6d3e46c1474631babbf43ec72f25813f0b308e54fb551b40c04dc07f')
     .toString().trim().split(/\r?\n/).slice(1);
   const {positions,indices} = decodeMesh(Uint8Array.from(b).buffer);
-  const v = new Map(keys.map(k=>[k,[]]));
+  const v = new Map(selected.map(k=>[k,[]]));
   for (const [i,row] of rows.entries()) {
     const [id,ref,face] = row.split(',').map(Number);
     if (id!==i) throw Error('Triangle order mismatch');
