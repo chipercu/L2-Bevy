@@ -134,7 +134,7 @@ export function readModelTables(data, positions, model, matchesSurface, onSurfac
     if (!positions[base] || vectors.some(i => i < 0 || i >= layout.vectors) ||
         !matchesSurface(ref,face,material)) throw Error('Invalid surface binding');
     onSurface?.({face,ref,word});
-    return {face, ref, p, material, word};
+    return {face, ref, p, material, word, base, vectors};
   });
   expect(...layout.pool);
   // Only live ranges referenced by nodes represent polygon corners.

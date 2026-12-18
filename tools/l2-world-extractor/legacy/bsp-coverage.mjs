@@ -52,8 +52,8 @@ const dot = (a,b) => a.reduce((s,x,i)=>s+x*b[i],0);
 const cross = ([x,y,z],[u,v,w]) => [y*w-z*v,z*u-x*w,x*v-y*u];
 const unit = v => v.map(x=>x/Math.hypot(...v));
 
-export function compareFace(z,v) {
-  const all = [...z,...v];
+export function compareFace(z,v,reference=z) {
+  const all = [...reference,...v];
   let size=0, origin, normal, axis;
   for (const [a,b,c] of all) {
     const n = cross(sub(b,a),sub(c,a));

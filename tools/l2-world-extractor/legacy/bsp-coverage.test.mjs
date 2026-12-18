@@ -27,3 +27,9 @@ test('missing thin face and offset perpendicular to the projection',()=>{
   assert.equal(f.common,5e-9);
   assert.equal(f.depth,2);
 });
+test('a shared projection frame isolates changes in the input triangulation',()=>{
+  const flat = [[0,0,0],[1,0,0],[0,1,0]];
+  const tilted = [[0,0,0],[1,0,0],[0,1,1]];
+  assert.equal(compareFace([tilted],[],[flat]).onlyZ,0.5);
+  assert.ok(compareFace([tilted],[]).onlyZ>0.7);
+});

@@ -8,10 +8,12 @@ import {encodePreview} from './bsp-zone-preview.mjs';
 import {inspectZones,table} from './bsp-zone-audit.mjs';
 import {openPackage} from './unreal-package.mjs';
 import {compareFace} from './bsp-coverage.mjs';
+import {compareDirect} from './bsp-direct-compare.mjs';
 import {contactEdges,sectionView} from './bsp-sections.mjs';
 import {isolatedRegion,layerOverlap} from './bsp-v203-regions.mjs';
 
-const [preview,out] = process.argv.slice(2);
+const [preview,out,mode] = process.argv.slice(2);
+if (mode && mode!=='--direct') throw Error('Unexpected mode');
 if (!out) throw Error('Expected replay visual-preview directory and new JSON path');
 const bundle='bsp-v188-test2.bundle', map='original_unr/17_22.unr';
 const verified='target/bsp-v198-verified', installed='assets/world/bsp/visual-preview';
@@ -108,4 +110,5 @@ for (const [refs,line,width] of [
 const isolated = isolatedRegion(tree,editable,candidate,roles,faces);
 const base = '369/4', others = ['169/5','304/5','246/5','239/5'];
 const layers = {base,others,...layerOverlap(faces.get(base),others.flatMap(key=>faces.get(key).v))};
-writeFileSync(out,JSON.stringify({summary,contacts,isolated,layers,results},null,2),{flag:'wx'});
+const direct = mode==='--direct' ? compareDirect(faces,origin) : undefined;
+writeFileSync(out,JSON.stringify({summary,contacts,isolated,layers,results,direct},null,2),{flag:'wx'});
