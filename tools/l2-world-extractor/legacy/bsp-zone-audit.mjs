@@ -8,7 +8,7 @@ import {openPackage} from './unreal-package.mjs';
 
 const bit = n => 1n << BigInt(n);
 
-function table(data,pkg) {
+export function table(data,pkg) {
   const c = {offset:527075};
   if (data.readInt32LE(527071) !== 17) throw Error('Unexpected zone count');
   const rows = Array.from({length:17},(_,id) => {

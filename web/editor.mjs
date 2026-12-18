@@ -32,6 +32,21 @@ export function mountEditor() {
         <span style="color:#c379ff">■</span> WaterAntiportal · <span style="color:#3060ff">■</span> WaterShader01 ·
         <span style="color:#ffdf42">■</span> Cloud_Final · <span style="color:#ff9030">■</span> interior_A_d_wall
       </div>
+      <div class="zone-box">
+        <h3>Zone Inspector · Model400</h3>
+        <button data-command="zone-toggle" aria-pressed="false">Zone view (Z)</button>
+        <p id="zone-report" role="status">Off</p>
+        <div id="zone-tools" hidden>
+          <div class="buttons">
+            <button data-command="zone-prev">Previous [</button>
+            <button data-command="zone-next">Next ]</button>
+            <button data-command="zone-camera">Use camera (M)</button>
+            <button data-command="zone-mode">Filter (X)</button>
+            <button data-command="zone-portals" aria-pressed="false">Portals (V)</button>
+          </div>
+          <small>Filter cycles all → selected → selected + neighbors. Diagnostic geometry only.</small>
+        </div>
+      </div>
       <p id="bsp-split-status">Off</p><p id="bsp-canonical-status">Diagnostic collision disabled</p><p id="bsp-ray-status"></p><h3>BSP residency</h3><div class="buttons"><button data-command="bsp-preview">Preview (F11)</button><button data-command="bsp-stream">Chunks (F12)</button><button data-command="bsp-stream-walker">Streaming walker (J)</button></div><p id="bsp-preview-status">Disabled</p><p id="bsp-stream-status">Disabled</p>
       <p>· Unloaded · R Requested · L Loading · C CPU ready · F Failed · L0–L3 Resident</p>
       <small>Mesh payload estimates exclude heightfields, source normals, seams, textures and driver overhead.</small>
@@ -97,6 +112,11 @@ export function mountEditor() {
     #l2-editor .inspector section .buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
     #l2-editor .inspector section button{min-width:0;overflow-wrap:anywhere}
     #l2-editor .inspector section p{font-variant-numeric:tabular-nums}
+    #l2-editor .zone-box{margin:12px 0;padding:10px;border:1px solid #39495c;border-radius:6px;background:#111923}
+    #l2-editor .zone-box h3{margin:0 0 8px}
+    #l2-editor #zone-report{white-space:pre-line;margin:6px 0;color:#c5ddf6}
+    #l2-editor .zone-box small{display:block;color:#aabed2;margin-top:8px}
+    #l2-editor .zone-box button[aria-pressed=true]{border-color:#72d7e5;background:#204651}
     #l2-editor .editor-bottom nav{padding:5px 12px}
     #l2-editor .editor-bottom section{padding:6px 12px}
     #l2-editor #scene{grid-area:2/3;min-width:0;overflow:hidden;border:none;background:#10141c}
@@ -196,6 +216,14 @@ export function mountEditor() {
       results[channel]={timestamp:new Date().toISOString(),browser:navigator.userAgent,report:value.split("\n")};
       try {localStorage.setItem("l2-editor-bench-v2-"+channel,JSON.stringify(results[channel]));} catch {}
       refresh(); return;
+    }
+    if(channel === "bsp-zones") {
+      const active = value.startsWith("17_22");
+      get("zone-report").textContent=value;
+      get("zone-tools").hidden=!active;
+      right.querySelector('[data-command="zone-toggle"]').setAttribute("aria-pressed",String(active));
+      right.querySelector('[data-command="zone-portals"]').setAttribute("aria-pressed",String(value.includes("Portals only")));
+      return;
     }
     if(channel === "bsp-sheets") {
       const active = value.startsWith("17_22");

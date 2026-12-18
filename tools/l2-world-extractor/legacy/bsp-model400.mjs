@@ -157,7 +157,7 @@ export function inspectModel(data, positions, brushes, onSurface, onTree) {
     return {ids, face: s.face, ref: s.ref};
   });
   const edges = edgeTable(polygons);
-  onTree?.({data,nodes,surfaces});
+  onTree?.({data,nodes,surfaces,polygons,positions});
   const groups = [...edges.values()];
   const uses = id => polygons.filter(p => p.ids.includes(id)).map(p => [p.ref,p.face]);
   const references = [[1139,299,0],[1204,299,2],[4276,309,1],[4276,338,1]];

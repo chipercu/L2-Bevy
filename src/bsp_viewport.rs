@@ -45,6 +45,7 @@ struct Layer {
 pub struct BspViewportPlugin;
 impl Plugin for BspViewportPlugin {
     fn build(&self, app: &mut App) {
+        super::bsp_zones::register(app);
         app.add_plugins(MaterialPlugin::<SplitMaterial>::default())
             .init_asset::<BspMeshAsset>()
             .init_asset_loader::<BspMeshLoader>()
@@ -70,6 +71,7 @@ impl Plugin for BspViewportPlugin {
                     update,
                     stream,
                     visual_update,
+                    super::bsp_zones::update,
                     sheet_update,
                     canonical_update,
                     split_update,
@@ -486,12 +488,18 @@ impl AssetLoader for VisualLoader {
     }
 }
 #[derive(Resource, Default)]
-struct VisualLayer {
+pub(crate) struct VisualLayer {
     scene: l2_bevy::bsp_render::VisualOnlyBspScene,
     pending: Option<[Handle<VisualAsset>; 2]>,
     active: bool,
     known_sheets: bool,
     colored: bool,
+}
+
+impl VisualLayer {
+    pub(crate) fn busy(&self) -> bool {
+        self.active || self.pending.is_some()
+    }
 }
 
 // Local diagnostic fingerprint only. Material indices are package-local.

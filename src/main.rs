@@ -10,6 +10,7 @@ use bevy::{
 };
 mod benchmark;
 mod bsp_viewport;
+mod bsp_zones;
 mod editor;
 mod gpu_terrain;
 mod residency;
@@ -363,6 +364,12 @@ fn editor_input(mut keys: ResMut<ButtonInput<KeyCode>>, mut previous: Local<Opti
         "bsp-visual" => KeyCode::F2,
         "bsp-split" => KeyCode::KeyI,
         "bsp-sheets" => KeyCode::KeyH,
+        "zone-toggle" => KeyCode::KeyZ,
+        "zone-prev" => KeyCode::BracketLeft,
+        "zone-next" => KeyCode::BracketRight,
+        "zone-mode" => KeyCode::KeyX,
+        "zone-portals" => KeyCode::KeyV,
+        "zone-camera" => KeyCode::KeyM,
         "bsp-ray" => KeyCode::KeyP,
         "bsp-walker" => KeyCode::KeyK,
         "bsp-stream-walker" => KeyCode::KeyJ,
