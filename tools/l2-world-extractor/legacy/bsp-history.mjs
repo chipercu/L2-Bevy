@@ -28,19 +28,26 @@ export function replay(dir,selected=keys) {
   return new Map(selected.map(k=>[k,all.get(k)??[]]));
 }
 
-export function replayAll(dir) {
+export function readReplayMesh(dir) {
   const b = pinned(join(dir,'diagnostic-collision.bci1'),
     'e7f414dd4b6c5294fe3d2e0a9b83f8e6f2cb6c86430f634fa581447d2e05861c');
   const rows = pinned(join(dir,'solid-owners.csv'),
     'f5c15fdb6d3e46c1474631babbf43ec72f25813f0b308e54fb551b40c04dc07f')
     .toString().trim().split(/\r?\n/).slice(1);
   const {positions,indices} = decodeMesh(Uint8Array.from(b).buffer);
-  const v = new Map();
   if (rows.length*3!==indices.length) throw Error('Triangle count mismatch');
-  for (const [i,row] of rows.entries()) {
+  const owners = rows.map((row,i)=>{
     const [id,ref,face] = row.split(',').map(Number);
     if (id!==i) throw Error('Triangle order mismatch');
-    const key = ref+'/'+face;
+    return ref+'/'+face;
+  });
+  return {positions,indices,owners};
+}
+
+export function replayAll(dir) {
+  const {positions,indices,owners} = readReplayMesh(dir);
+  const v = new Map();
+  for (const [i,key] of owners.entries()) {
     if (!v.has(key)) v.set(key,[]);
     v.get(key).push([0,1,2].map(j=>{
       const k = 3*indices[3*i+j];

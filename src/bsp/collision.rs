@@ -1,4 +1,7 @@
 use super::{polygon::Polygon, triangulation::boundary_fan};
+#[cfg(test)]
+mod precision_tests;
+
 /// Caller selects solid surfaces; legacy collision flags are not interpreted here.
 pub fn convex_triangles(p: &Polygon) -> Option<Vec<[[f64; 3]; 3]>> {
     let (vertices, triangles) = boundary_fan(p, 1e-8)?;
@@ -172,13 +175,34 @@ impl CollisionMesh {
                 budget = budget.checked_sub(1).ok_or("collision query budget")?;
                 let t = &self.triangles[i];
                 let [a, b, c] = t.vertices;
-                let e = sub(b, a);
-                let f = sub(c, a);
-                let p = cross(d, f);
-                let det = dot(e, p);
-                if det.abs() <= 1e-12 * dot(e, e).sqrt() * dot(f, f).sqrt() {
+                let basis = |a, b, c| {
+                    let e = sub(b, a);
+                    let f = sub(c, a);
+                    let p = cross(d, f);
+                    let det = dot(e, p);
+                    (det.abs() > 1e-12 * dot(e, e).sqrt() * dot(f, f).sqrt())
+                        .then_some((a, e, f, p, det))
+                };
+                // At the sharp tip of a sliver even a perpendicular ray
+                // can fail the relative test. Retry opposite the longest
+                // edge to minimize the product of the two basis lengths.
+                let Some((a, e, f, p, det)) = basis(a, b, c).or_else(|| {
+                    let squared = |x, y| {
+                        let v = sub(x, y);
+                        dot(v, v)
+                    };
+                    let ab = squared(a, b);
+                    let ac = squared(a, c);
+                    if squared(b, c) >= ab.max(ac) {
+                        None
+                    } else if ab >= ac {
+                        basis(c, a, b)
+                    } else {
+                        basis(b, c, a)
+                    }
+                }) else {
                     continue;
-                }
+                };
                 let s = sub(origin, a);
                 let u = dot(s, p) / det;
                 if !(0. ..=1.).contains(&u) {
