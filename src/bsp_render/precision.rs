@@ -1,0 +1,148 @@
+//! Diagnostic rendering of the indexed solid mesh, independent of BSM1 and physics.
+use bevy::{
+    asset::RenderAssetUsages,
+    math::DVec3,
+    mesh::{Indices, MeshVertexAttribute, MeshVertexBufferLayoutRef, PrimitiveTopology},
+    pbr::{MaterialPipeline, MaterialPipelineKey},
+    prelude::*,
+    render::render_resource::{
+        AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError, VertexFormat,
+    },
+    shader::ShaderRef,
+};
+
+const POSITION_LOW: MeshVertexAttribute =
+    MeshVertexAttribute::new("BspPositionLow", 0x42535001, VertexFormat::Float32x3);
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct SplitMaterial {
+    #[uniform(0)]
+    pub color: LinearRgba,
+}
+
+impl Material for SplitMaterial {
+    fn vertex_shader() -> ShaderRef {
+        "shaders/bsp_split.wgsl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        Self::vertex_shader()
+    }
+
+    // Default depth and shadow shaders would see only the high component.
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn specialize(
+        _: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        _: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.vertex.buffers = vec![layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            POSITION_LOW.at_shader_location(1),
+        ])?];
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+fn normal([a, b, c]: [DVec3; 3]) -> DVec3 {
+    (b - a).cross(c - a)
+}
+
+/// Use the same BSPIDX01 bytes as the validated collision asset. Keep every
+/// index, including separate topological vertices at coincident contacts.
+pub fn split_mesh(bytes: &[u8]) -> Result<Mesh, &'static str> {
+    let (vertices, triangles) =
+        crate::bsp::mixed::contacts::decode_indexed(bytes, 1_000_000, 250_000)?;
+    if triangles.is_empty() {
+        return Err("empty BSP mesh");
+    }
+    let mut high = Vec::with_capacity(vertices.len());
+    let mut low = Vec::with_capacity(vertices.len());
+    for &vertex in &vertices {
+        let p = DVec3::from_array(vertex);
+        let hi = p.as_vec3();
+        let lo = (p - hi.as_dvec3()).as_vec3();
+        if !hi.is_finite() || !lo.is_finite() {
+            return Err("BSP position outside f32 range");
+        }
+        high.push(hi.to_array());
+        low.push(lo.to_array());
+    }
+
+    let mut indices = Vec::with_capacity(triangles.len() * 3);
+    for ids in triangles {
+        let exact = normal(ids.map(|i| DVec3::from_array(vertices[i])));
+        let decoded =
+            normal(ids.map(|i| {
+                Vec3::from_array(high[i]).as_dvec3() + Vec3::from_array(low[i]).as_dvec3()
+            }));
+        let dot = decoded.dot(exact);
+        if !dot.is_finite() || dot <= 0. {
+            return Err("BSP split position loses triangle orientation");
+        }
+        indices.extend(ids.map(|i| i as u32));
+    }
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, high);
+    mesh.insert_attribute(POSITION_LOW, low);
+    mesh.insert_indices(Indices::U32(indices));
+    Ok(mesh)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(x: f64, next: f64) -> Vec<u8> {
+        let mut bytes = b"BSPIDX01".to_vec();
+        bytes.extend(4u32.to_le_bytes());
+        bytes.extend(2u32.to_le_bytes());
+        for p in [[x, 0., 0.], [next, 0., 0.], [x, 1., 0.], [x, 0., 0.]] {
+            bytes.extend(p.into_iter().flat_map(f64::to_le_bytes));
+        }
+        bytes.extend([0u32, 1, 2, 3, 2, 1].into_iter().flat_map(u32::to_le_bytes));
+        bytes
+    }
+
+    #[test]
+    fn retains_collapsed_edge_and_distinct_contact_ids() {
+        let mesh = split_mesh(&fixture(100., 100. + 1e-10)).unwrap();
+        let hi = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let lo = mesh.attribute(POSITION_LOW).unwrap().as_float3().unwrap();
+        assert_eq!(hi.len(), 4);
+        assert_eq!(hi[0], hi[1]);
+        assert_ne!(lo[0], lo[1]);
+        assert_eq!(hi[0], hi[3]);
+        assert_eq!(lo[0], lo[3]);
+        assert_eq!(
+            mesh.indices().unwrap().iter().collect::<Vec<_>>(),
+            [0, 1, 2, 3, 2, 1]
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_or_unrepresentable_mesh_as_a_whole() {
+        assert!(split_mesh(&fixture(0., 1e-60)).is_err());
+        assert!(split_mesh(&fixture(0., 1e40)).is_err());
+        assert!(split_mesh(&fixture(0., f64::NAN)).is_err());
+        let mut bytes = fixture(0., 1.);
+        bytes.pop();
+        assert!(split_mesh(&bytes).is_err());
+    }
+}

@@ -3,7 +3,13 @@ use bevy::{
     asset::{AssetLoader, LoadContext, LoadState, io::Reader},
     prelude::*,
 };
-use l2_bevy::{bsp::edit::RebuiltMeshes, bsp_render::RebuiltBspScene};
+use l2_bevy::{
+    bsp::edit::RebuiltMeshes,
+    bsp_render::{
+        RebuiltBspScene, VisualOnlyBspPart,
+        precision::{SplitMaterial, split_mesh},
+    },
+};
 #[derive(Asset, TypePath)]
 struct BspMeshAsset(RebuiltMeshes);
 #[derive(Default, TypePath)]
@@ -39,7 +45,8 @@ struct Layer {
 pub struct BspViewportPlugin;
 impl Plugin for BspViewportPlugin {
     fn build(&self, app: &mut App) {
-        app.init_asset::<BspMeshAsset>()
+        app.add_plugins(MaterialPlugin::<SplitMaterial>::default())
+            .init_asset::<BspMeshAsset>()
             .init_asset_loader::<BspMeshLoader>()
             .init_resource::<Layer>()
             .init_asset::<BspCatalogAsset>()
@@ -64,9 +71,11 @@ impl Plugin for BspViewportPlugin {
                     stream,
                     visual_update,
                     canonical_update,
+                    split_update,
                     stream_walker,
                 )
-                    .chain(),
+                    .chain()
+                    .after(super::editor_input),
             );
     }
 }
@@ -540,7 +549,10 @@ fn visual_update(
 }
 
 #[derive(Asset, TypePath)]
-struct CanonicalAsset(std::sync::Arc<l2_bevy::bsp::collision::CollisionMesh>);
+struct CanonicalAsset {
+    collision: std::sync::Arc<l2_bevy::bsp::collision::CollisionMesh>,
+    indexed: Vec<u8>,
+}
 #[derive(Default, TypePath)]
 struct CanonicalLoader;
 impl AssetLoader for CanonicalLoader {
@@ -557,7 +569,10 @@ impl AssetLoader for CanonicalLoader {
         reader.read_to_end(&mut bytes).await?;
         l2_bevy::bsp::collision::CollisionMesh::from_canonical_bytes(&bytes, 250_000)
             .map(std::sync::Arc::new)
-            .map(CanonicalAsset)
+            .map(|collision| CanonicalAsset {
+                collision,
+                indexed: bytes,
+            })
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
     fn extensions(&self) -> &[&str] {
@@ -614,18 +629,20 @@ fn canonical_update(
     time: Res<Time>,
     terrain: Option<Res<super::TerrainState>>,
     surfaces: Res<Assets<SurfaceCollisionAsset>>,
+    visual: Res<VisualLayer>,
 ) {
-    if keys.just_pressed(KeyCode::F2) {
-        // F2 follows the visual layer; canonical queries remain diagnostic.
+    // Keep the two layers in sync even when a BSV1 request failed.
+    if !visual.active && visual.pending.is_none() {
         if state.handle.is_some() {
             *state = CanonicalLayer::default();
             super::editor::publish("bsp-canonical", "Disabled");
             super::editor::publish("bsp-ray", "");
-        } else {
-            state.handle = Some(server.load("world/bsp/visual-preview/diagnostic-collision.bci1"));
-            state.reported = false;
-            super::editor::publish("bsp-canonical", "Loading diagnostic collision");
         }
+        return;
+    }
+    if state.handle.is_none() {
+        state.handle = Some(server.load("world/bsp/visual-preview/diagnostic-collision.bci1"));
+        super::editor::publish("bsp-canonical", "Loading diagnostic collision");
     }
     if keys.just_pressed(KeyCode::KeyK) {
         info!("Diagnostic walker requested");
@@ -649,19 +666,19 @@ fn canonical_update(
     if !state.reported {
         match l2_bevy::bsp::collision_world::CollisionWorld::diagnostic_region(
             Cell(0, 0),
-            asset.0.clone(),
+            asset.collision.clone(),
         ) {
             Ok(w) => {
                 state.world = Some(w);
                 info!(
                     "Canonical diagnostic collision loaded: {} triangles",
-                    asset.0.len()
+                    asset.collision.len()
                 );
                 super::editor::publish(
                     "bsp-canonical",
                     &format!(
                         "Diagnostic f64: {} triangles; no player collision",
-                        asset.0.len()
+                        asset.collision.len()
                     ),
                 );
             }
@@ -687,7 +704,7 @@ fn canonical_update(
                 }
             };
             let next = (state.group + 1) % (groups.len() + 1);
-            let mut layers = vec![(Cell(0, 0), asset.0.clone())];
+            let mut layers = vec![(Cell(0, 0), asset.collision.clone())];
             let result = (|| {
                 if next != 0 {
                     let mesh = l2_bevy::bsp::collision::CollisionMesh::from_surface_csv(
@@ -754,7 +771,7 @@ fn canonical_update(
         }
     }
     if keys.just_pressed(KeyCode::KeyP) {
-        match asset.0.raycast(
+        match asset.collision.raycast(
             o.to_array().map(f64::from),
             d.to_array().map(f64::from),
             2000.,
@@ -817,7 +834,7 @@ fn canonical_update(
                         })
                 })
             };
-            let bsp = match asset.0.ground(origin, 2000., 100_000) {
+            let bsp = match asset.collision.ground(origin, 2000., 100_000) {
                 Ok(Some((hit, n))) if n[1] >= 0.707 => Some(hit.position[1]),
                 Ok(_) => None,
                 Err(e) => {
@@ -958,6 +975,146 @@ fn canonical_update(
             );
         }
     }
+}
+
+fn split_update(
+    keys: Res<ButtonInput<KeyCode>>,
+    visual: Res<VisualLayer>,
+    canonical: Res<CanonicalLayer>,
+    assets: Res<Assets<CanonicalAsset>>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<SplitMaterial>>,
+    mut parts: Query<(&VisualOnlyBspPart, &mut Visibility)>,
+    mut preview: Local<Option<Entity>>,
+) {
+    let status = |message: &str| {
+        info!("BSP split: {message}");
+        super::editor::publish("bsp-split", message);
+    };
+    if keys.just_pressed(KeyCode::F2) {
+        if let Some(entity) = preview.take() {
+            commands.entity(entity).despawn();
+        }
+        status("Off");
+        return;
+    }
+    if !keys.just_pressed(KeyCode::KeyI) {
+        return;
+    }
+    if let Some(entity) = preview.take() {
+        commands.entity(entity).despawn();
+        status("Off");
+    } else {
+        let Some(asset) = canonical
+            .handle
+            .as_ref()
+            .and_then(|h| assets.get(h))
+            .filter(|_| visual.active)
+        else {
+            status("Load visual BSP and diagnostic collision with F2 first");
+            return;
+        };
+        let mesh = match split_mesh(&asset.indexed) {
+            Ok(mesh) => mesh,
+            Err(error) => {
+                status(error);
+                return;
+            }
+        };
+        status(&format!(
+            "BCI1 high + low: {} vertices, {} triangles (before projection)",
+            mesh.count_vertices(),
+            asset.collision.len()
+        ));
+        *preview = Some(
+            commands
+                .spawn((
+                    Mesh3d(meshes.add(mesh)),
+                    MeshMaterial3d(materials.add(SplitMaterial {
+                        color: LinearRgba::rgb(0.35, 0.85, 0.5),
+                    })),
+                ))
+                .id(),
+        );
+    }
+    for (part, mut visibility) in &mut parts {
+        if !part.surface {
+            *visibility = if preview.is_some() {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            };
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn split_toggle_replaces_only_solids_and_resets_with_f2() {
+    let mut indexed = b"BSPIDX01".to_vec();
+    indexed.extend(4u32.to_le_bytes());
+    indexed.extend(4u32.to_le_bytes());
+    for p in [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]] {
+        indexed.extend(p.into_iter().flat_map(f64::to_le_bytes));
+    }
+    indexed.extend(
+        [0u32, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]
+            .into_iter()
+            .flat_map(u32::to_le_bytes),
+    );
+    let collision = l2_bevy::bsp::collision::CollisionMesh::from_canonical_bytes(&indexed, 4)
+        .unwrap()
+        .into();
+    let mut assets = Assets::default();
+    let handle = assets.add(CanonicalAsset { collision, indexed });
+    let mut app = App::new();
+    app.insert_resource(assets)
+        .insert_resource(CanonicalLayer {
+            handle: Some(handle),
+            ..default()
+        })
+        .insert_resource(VisualLayer {
+            active: true,
+            ..default()
+        })
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<SplitMaterial>>()
+        .add_systems(Update, split_update);
+    let [solid, surface] = [false, true].map(|surface| {
+        app.world_mut()
+            .spawn((
+                VisualOnlyBspPart {
+                    surface,
+                    material_ref: 0,
+                },
+                Visibility::Inherited,
+            ))
+            .id()
+    });
+    let mut press = |key, count, visible| {
+        let mut keys = ButtonInput::default();
+        keys.press(key);
+        app.insert_resource(keys).update();
+        let world = app.world_mut();
+        assert_eq!(world.get::<Visibility>(solid), Some(&visible));
+        assert_eq!(
+            world.get::<Visibility>(surface),
+            Some(&Visibility::Inherited)
+        );
+        assert_eq!(
+            world
+                .query::<&MeshMaterial3d<SplitMaterial>>()
+                .iter(world)
+                .count(),
+            count
+        );
+    };
+    press(KeyCode::KeyI, 1, Visibility::Hidden);
+    press(KeyCode::KeyI, 0, Visibility::Inherited);
+    press(KeyCode::KeyI, 1, Visibility::Hidden);
+    // visual_update despawns both original parts on F2 in the running client.
+    press(KeyCode::F2, 0, Visibility::Hidden);
 }
 
 fn stream_walker(
