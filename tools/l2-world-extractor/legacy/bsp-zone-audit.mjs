@@ -88,7 +88,7 @@ export function locate(nodes,position,frontOnZero) {
   throw Error('Point query cycle');
 }
 
-function samples(bytes) {
+export function samples(bytes) {
   if (createHash('sha256').update(bytes).digest('hex') !==
       '093fa0ca9c1e00d0bcf83562fef3e0054696a8e5308827363a784e97b391ebe7')
     throw Error('Expected the V199 T3D export');
@@ -100,7 +100,8 @@ function samples(bytes) {
       return match ? Number(match[1]) : null;
     };
     const xyz = /^    Location=\(X=([^,]+),Y=([^,]+),Z=([^)]+)\)/m.exec(block);
-    return {type,name,zone:field('ZoneNumber'),leaf:field('iLeaf'),position:xyz?.slice(1).map(Number)};
+    const zoneObject = /\bZone=\w+'17_22\.(\w+)'/.exec(region)?.[1];
+    return {type,name,zoneObject,zone:field('ZoneNumber'),leaf:field('iLeaf'),position:xyz?.slice(1).map(Number)};
   });
 }
 
