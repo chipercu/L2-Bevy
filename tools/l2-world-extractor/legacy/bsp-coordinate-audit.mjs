@@ -41,14 +41,16 @@ function observedPositions(pkg) {
   });
 }
 
+export const coordinateMethods = Object.freeze({
+  candidate: (v, location, pivot) => Math.fround(v + (location - pivot)),
+  subtractFirst: (v, location, pivot) => Math.fround(Math.fround(v - pivot) + location),
+  roundedOffset: (v, location, pivot) => Math.fround(v + Math.fround(location - pivot)),
+  locationOnly: (v, location) => Math.fround(v + location),
+});
+
 export function compareCoordinates(brushes, positions) {
   const keys = new Set(positions.map(v => v.join(',')));
-  const methods = {
-    candidate: (v, location, pivot) => Math.fround(v + (location - pivot)),
-    subtractFirst: (v, location, pivot) => Math.fround(Math.fround(v - pivot) + location),
-    roundedOffset: (v, location, pivot) => Math.fround(v + Math.fround(location - pivot)),
-    locationOnly: (v, location) => Math.fround(v + location),
-  };
+  const methods = coordinateMethods;
   const summary = Object.fromEntries(Object.keys(methods).map(key => [key, 0]));
   const contacts = [];
   let corners = 0;

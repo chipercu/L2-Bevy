@@ -154,13 +154,11 @@ export function compareWords(surfaces, brushes, brushFlags) {
   return {total:surfaces.length,changes,mismatches};
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [map,bundle,t3d,engine,editor,...extra] = process.argv.slice(2);
-  if (!editor || extra.length) throw Error('Expected map bundle level.t3d client/Engine.u editor/Engine.u');
+export function auditLevel(map,bundle,t3d,engine,editor,onTree) {
   const ops = operations(engine);
   if (JSON.stringify(ops) !== JSON.stringify(operations(editor))) throw Error('Different CSG enums');
   const surfaces = [];
-  const {connectivity} = audit(map,bundle,s => surfaces.push(s));
+  const {connectivity} = audit(map,bundle,s => surfaces.push(s),onTree);
   const pkg = openPackage(map);
   const {brushes} = JSON.parse(readFileSync(join(bundle,'editable.json')));
   const bytes = readFileSync(t3d);
@@ -170,9 +168,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (tags.length !== 1 || tags[0].type !== 2 || tags[0].rawHex.length !== 8) throw Error('Invalid PolyFlags');
     return String(Buffer.from(tags[0].rawHex,'hex').readInt32LE());
   };
-  const result = compare(parseLevel(bytes.toString('latin1')),brushes,ops,pkg.objectName,
+  const actors = parseLevel(bytes.toString('latin1'));
+  const result = compare(actors,brushes,ops,pkg.objectName,
     new Set(connectivity.liveBrushRefs),brushFlags);
   const words = compareWords(surfaces,brushes,brushFlags);
-  console.log(JSON.stringify({sha256:createHash('sha256').update(bytes).digest('hex'),ops,...result,words},null,2));
-  if (Object.keys(result.differences).length || words.mismatches.length) process.exitCode = 1;
+  return {actors,brushes,report:{sha256:createHash('sha256').update(bytes).digest('hex'),ops,...result,words}};
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [map,bundle,t3d,engine,editor,...extra] = process.argv.slice(2);
+  if (!editor || extra.length) throw Error('Expected map bundle level.t3d client/Engine.u editor/Engine.u');
+  const {report} = auditLevel(map,bundle,t3d,engine,editor);
+  console.log(JSON.stringify(report,null,2));
+  if (Object.keys(report.differences).length || report.words.mismatches.length) process.exitCode = 1;
 }
