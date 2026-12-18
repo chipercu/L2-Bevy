@@ -1,9 +1,10 @@
 import {extract} from './bsp-direct.mjs';
 import {compareFace} from './bsp-coverage.mjs';
+import {indexReplay,measureOpposed,summarizeOpposed} from './bsp-opposed.mjs';
 
 // Use the same f64 vertices, roles and verified V198 owners as V203. Only the
 // triangulation changes. Exclude whole source keys touched by a rejected loop.
-export function compareDirect(faces,origin) {
+export function compareDirect(faces,origin,operations) {
   const direct = new Map(), incomplete = new Map(), groupsByBrush = new Map();
   const {report} = extract('17_22',(id,indices)=>direct.set(id,indices));
   if (!origin.every((x,i)=>x===report.origin[i])) throw Error('Origin mismatch');
@@ -30,6 +31,7 @@ export function compareDirect(faces,origin) {
       byKey.get(key).push(indices.slice(i,i+3).map(k=>points[k]));
   }
   const groups = {};
+  const replay = operations ? indexReplay(faces) : null, rows = [];
   for (const [key,{role,ref,z,v}] of faces) {
     if (role!=='solid' || ref===125 || incomplete.has(key)) continue;
     const tris = byKey.get(key) ?? [];
@@ -42,6 +44,8 @@ export function compareDirect(faces,origin) {
     row.v198+=v.length;
     for (const [mode,input] of [['fan',z],['direct',tris]]) {
       const {common,onlyZ,onlyV198} = compareFace(input,v,z);
+      if (operations && name==='other' && mode==='direct' && onlyV198>0)
+        rows.push(measureOpposed(replay,key,{z,v},tris,onlyV198,report));
       for (const [metric,x] of Object.entries({common,onlyOriginal:onlyZ,onlyV198}))
         row[mode][metric] = (row[mode][metric]??0)+x;
     }
@@ -50,5 +54,6 @@ export function compareDirect(faces,origin) {
     const {ref,role,z,v} = faces.get(key);
     return {key,nodes,role:ref===125?'shell':role,fan:z.length,v198:v.length};
   });
-  return {groups,excluded};
+  const localization = operations ? summarizeOpposed(rows,operations) : undefined;
+  return {groups,excluded,localization};
 }

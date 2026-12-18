@@ -16,7 +16,7 @@ const sources = new Map([
 ]);
 const sha = b => createHash('sha256').update(b).digest('hex');
 
-function readSource(region) {
+function readSource(region,onTables) {
   const source = sources.get(region);
   if (!source) throw Error('Unsupported direct BSP region');
   const file = 'original_unr/'+region+'.unr';
@@ -43,6 +43,7 @@ function readSource(region) {
   const tree = readModelTables(data,positions,model,(r,f,m)=>
     r>0 && pkg.resolve(r)?.className==='Engine.Brush' && f>=0 && (m===0 || !!pkg.objectName(m)));
   edgeTable(tree.polygons);
+  onTables?.(model,tree);
   const zones = table(data,pkg,model);
   const {portals} = inspectZones(tree.nodes,tree.surfaces,zones);
   const skyZone = zones.findIndex(r=>r.name==='SkyZoneInfo0');
@@ -76,8 +77,8 @@ function encode(batches) {
   return out;
 }
 
-export function extract(region,onDraw) {
-  const source = readSource(region);
+export function extract(region,onDraw,onTables) {
+  const source = readSource(region,onTables);
   const {positions,vectors,surfaces,nodes,skyZone} = source;
   const groups = {sky:new Map(),other:new Map()};
   const rejected = [];
