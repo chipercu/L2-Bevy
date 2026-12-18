@@ -203,7 +203,7 @@ export function closestLive({positions,owners},{polygons,nodes}) {
   return {minUE,pairs};
 }
 
-function axisPlanes({nodes,surfaces,polygons,positions}) {
+export function axisPlanes({nodes,surfaces,polygons,positions}) {
   let axisAligned=0, varying=0, first=0, differentSurface=0;
   const examples = [], exceptions = [];
   for (const [id,n] of nodes.entries()) {
@@ -222,7 +222,7 @@ function axisPlanes({nodes,surfaces,polygons,positions}) {
   return {axisAligned,varying,first,differentSurface,examples,exceptions};
 }
 
-export function inspectCorners(models) {
+export function checkedLevel() {
   let tree;
   const {actors,brushes,report} = auditLevel('original_unr/17_22.unr','bsp-v188-test2.bundle',
     'target/v199/out/myLevel.t3d','original_system/Engine.u','target/v199/L2Editor/Engine.u',
@@ -230,6 +230,11 @@ export function inspectCorners(models) {
   if (report.sha256!=='093fa0ca9c1e00d0bcf83562fef3e0054696a8e5308827363a784e97b391ebe7' ||
       Object.keys(report.differences).length || report.words.mismatches.length)
     throw Error('Unexpected editor export');
+  return {tree,actors,brushes,report};
+}
+
+export function inspectCorners(models) {
+  const {tree,actors,brushes,report} = checkedLevel();
   const {corners,byKey} = sources(brushes,actors.filter(a=>a.type==='Brush'),models);
   const model = indexModel(tree);
   const origins = new Map();

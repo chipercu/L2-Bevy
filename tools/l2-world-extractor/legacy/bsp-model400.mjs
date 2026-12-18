@@ -140,9 +140,10 @@ export function readModelTables(data, positions, model, matchesSurface, onSurfac
   });
   expect(...layout.pool);
   // Only live ranges referenced by nodes represent polygon corners.
+  const second = [];
   const pool = Array.from({length: layout.pool[1]}, () => {
     const id = index();
-    index();
+    second.push(index());
     return id;
   });
   if (cursor.offset !== layout.end) throw Error('Unexpected pool end');
@@ -163,15 +164,15 @@ export function readModelTables(data, positions, model, matchesSurface, onSurfac
     });
     return {ids, face: s.face, ref: s.ref};
   });
-  return {data,nodes,surfaces,polygons,positions,ranges,liveCorners:slots.size,maxPlaneErrorUE};
+  return {data,nodes,surfaces,polygons,positions,ranges,pool,second,liveCorners:slots.size,maxPlaneErrorUE};
 }
 
 export function inspectModel(data, positions, brushes, onSurface, onTree) {
   const sources = new Map(brushes.map(b => [b.ref, b.polygons]));
-  const {nodes,surfaces,polygons,liveCorners,maxPlaneErrorUE} = readModelTables(data,positions,
+  const {nodes,surfaces,polygons,pool,second,liveCorners,maxPlaneErrorUE} = readModelTables(data,positions,
     'Model400',(ref,face,material)=>sources.get(ref)?.[face]?.materialRef===material,onSurface);
   const edges = edgeTable(polygons);
-  onTree?.({data,nodes,surfaces,polygons,positions});
+  onTree?.({data,nodes,surfaces,polygons,positions,pool,second});
   const groups = [...edges.values()];
   const uses = id => polygons.filter(p => p.ids.includes(id)).map(p => [p.ref,p.face]);
   const references = [[1139,299,0],[1204,299,2],[4276,309,1],[4276,338,1]];
