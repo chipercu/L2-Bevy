@@ -464,6 +464,64 @@ mod tests {
         );
     }
     #[test]
+    fn bounded_fill_subtraction_order_and_shared_cap() {
+        use super::super::repair::signed_volume;
+        use Operation::{Subtract, Union};
+        // An explicit finite block models solid surroundings for this test only.
+        let block = Affine::scale([8.; 3]).unwrap();
+        let upper = Affine {
+            linear: Affine::scale([4., 4., 2.]).unwrap().linear,
+            translation: [2., 2., 4.],
+        };
+        let lower = Affine {
+            linear: upper.linear,
+            translation: [2.; 3],
+        };
+        let insert = Affine {
+            linear: Affine::scale([1.; 3]).unwrap().linear,
+            translation: [3., 3., 4.5],
+        };
+        let brushes = [cube(1, 0), cube(2, 1), cube(3, 2), cube(4, 3)];
+        let fill = (&block, Union);
+        let cut = (&upper, Subtract);
+        let adjacent = (&lower, Subtract);
+        let add = (&insert, Union);
+        for (steps, volume, states) in [
+            (vec![fill, cut], 480., [true, false, false]),
+            (vec![fill, cut, adjacent], 448., [false, false, false]),
+            (vec![fill, cut, add, adjacent], 449., [false, false, true]),
+            (vec![fill, add, cut, adjacent], 448., [false, false, false]),
+            (vec![cut, add, adjacent], 1., [false, false, true]),
+        ] {
+            let seq: Vec<_> = brushes
+                .iter()
+                .zip(steps)
+                .map(|(brush, (transform, operation))| ResolvedBrush {
+                    brush,
+                    transform,
+                    operation,
+                })
+                .collect();
+            let polys = rebuild(&seq, 1e-8, 1_000_000).unwrap();
+            assert!((signed_volume(&polys).unwrap() - volume).abs() < 1e-8);
+            let seam = polys.iter().any(|p| p.vertices.iter().all(|v| v[2] == 4.));
+            assert_eq!(seam, seq.len() == 2);
+            let mut budget = 100_000;
+            let occupancy = Occupancy::new(&seq, 1e-8, &mut budget).unwrap();
+            let points = [[3., 3., 3.], [5., 5., 5.], [3.5, 3.5, 5.]];
+            for (point, expected) in points.into_iter().zip(states) {
+                assert_eq!(
+                    occupancy.query(point, 1e-8, &mut budget).unwrap(),
+                    Some(expected)
+                );
+            }
+            assert_eq!(
+                occupancy.query([1.; 3], 1e-8, &mut budget).unwrap(),
+                Some(volume > 1.)
+            );
+        }
+    }
+    #[test]
     fn isolated_subtractions_leave_no_shell_around_later_union() {
         let brushes = [cube(1, 0), cube(2, 1), cube(3, 2), cube(4, 3)];
         let identity = Affine::scale([1.; 3]).unwrap();

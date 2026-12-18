@@ -917,7 +917,7 @@ pub(super) fn compile_in_frame(
 #[test]
 fn explicit_surface_is_not_a_solid() {
     use super::{brush::Brush, csg::Operation, polygon::Surface, transform::Affine};
-    let b = Brush {
+    let mut b = Brush {
         source_ref: 1,
         order_index: 0,
         raw_operation: None,
@@ -936,17 +936,20 @@ fn explicit_surface_is_not_a_solid() {
         }],
     };
     let a = Affine::scale([1.; 3]).unwrap();
-    let entries = [ResolvedBrush {
-        brush: &b,
-        transform: &a,
-        operation: Operation::Union,
-    }];
-    assert!(compile(&entries, &[Role::Solid], 1e-8, 1000, 1000).is_err());
-    let m = compile(&entries, &[Role::Surface], 1e-8, 1000, 1000).unwrap();
-    assert!(m.solids.is_empty());
-    assert!(!m.surfaces.is_empty());
-    assert!(compile(&entries, &[], 1e-8, 1000, 1000).is_err());
-    assert!(compile(&entries, &[Role::Surface], 1e-8, 2, 1000).is_err());
+    for flags in [0, 0x108, 0x00400108] {
+        b.polygons[0].surface.flags = flags;
+        let entries = [ResolvedBrush {
+            brush: &b,
+            transform: &a,
+            operation: Operation::Union,
+        }];
+        assert!(compile(&entries, &[Role::Solid], 1e-8, 1000, 1000).is_err());
+        let m = compile(&entries, &[Role::Surface], 1e-8, 1000, 1000).unwrap();
+        assert!(m.solids.is_empty());
+        assert!(!m.surfaces.is_empty());
+        assert!(compile(&entries, &[], 1e-8, 1000, 1000).is_err());
+        assert!(compile(&entries, &[Role::Surface], 1e-8, 2, 1000).is_err());
+    }
 }
 
 #[cfg(test)]

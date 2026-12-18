@@ -111,12 +111,12 @@ function actorCheck(text,rows,nodes,leaves) {
   if (!region || hit.leaf!==+region[1] || hit.zone!==+region[2] ||
       rows[hit.zone]?.name!=='SkyZoneInfo0' || leaves.get(hit.leaf)!==hit.zone)
     throw Error('Sky actor disagrees with stored leaves');
-  return hit;
+  return {hit,location:location.map(Math.fround)};
 }
 
 // Probe both sides of each saved node loop, independently of the repaired
 // solid produced by V198. The zone query cannot prove collision behaviour.
-function sampleSkyDetail(tree,ref,skyZone) {
+function sampleSkyDetail(tree,ref,skyZone,onLoop) {
   let tested = 0, skyOnBothSides = 0;
   const leaves = new Set();
   for (const [i,poly] of tree.polygons.entries()) {
@@ -124,13 +124,17 @@ function sampleSkyDetail(tree,ref,skyZone) {
     const {p} = tree.nodes[i];
     const center = [0,1,2].map(k=>poly.ids.reduce((s,id)=>s+tree.positions[id][k],0)/poly.ids.length);
     const residual = center.reduce((s,x,k)=>s+x*p[k],-p[3]);
-    const hits = [-0.125,0.125].map(offset=>{
+    const points = [-0.125,0.125].map(offset=>{
       const point = center.map((x,k)=>Math.fround(x+(offset-residual)*p[k]));
       if (point.reduce((s,x,k)=>s+x*p[k],-p[3])*offset<=0) throw Error('Probe crossed plane');
+      return point;
+    });
+    const hits = points.map(point=>{
       const hit = locate(tree.nodes,point,true);
       leaves.add(hit.leaf);
       return hit;
     });
+    onLoop?.({face:poly.face,loop:poly.ids.map(id=>tree.positions[id]),points,hits});
     tested++;
     if (hits.every(h=>h.zone===skyZone && h.leaf>=0)) skyOnBothSides++;
   }
@@ -138,7 +142,7 @@ function sampleSkyDetail(tree,ref,skyZone) {
   return {tested,skyOnBothSides,distinctLeaves:leaves.size};
 }
 
-export function inspect(second) {
+export function inspect(second,{onLoop,onTree}={}) {
   const map = second?'original_unr/17_23.unr':'original_unr/17_22.unr';
   const model = second?'Model5':'Model400';
   if (second) pinned(map,'04523530e178b8300a0c7c07b3d4d484611892588e11379c5b29d0ebb17a4462');
@@ -153,13 +157,14 @@ export function inspect(second) {
   const {data,nodes,surfaces} = tree;
   const rows = table(data,pkg,model);
   const {leaves} = inspectZones(nodes,surfaces,rows);
-  const sky = actorCheck(text,rows,nodes,leaves);
+  const {hit:sky,location} = actorCheck(text,rows,nodes,leaves);
+  onTree?.(tree,brushes.get('Brush279'),location);
   const refs = second?[10,12,11]:[125,222,170];
   const boxes = refs.map(ref=>box(brushes.get(pkg.objectName(ref)),ref));
   const probes = classify(nodes,boxes);
   const brush279 = second?6:78;
   if (pkg.objectName(brush279)!=='Brush279') throw Error('Unexpected detail owner');
-  const detail = sampleSkyDetail(tree,brush279,sky.zone);
+  const detail = sampleSkyDetail(tree,brush279,sky.zone,onLoop);
   const owners = new Set();
   const groups = new Map();
   for (const n of nodes) {
