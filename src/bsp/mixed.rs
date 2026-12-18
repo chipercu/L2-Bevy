@@ -1,5 +1,7 @@
 //! Explicit experimental separation of solid CSG and independent surfaces.
 pub(crate) mod contacts;
+#[cfg(not(target_arch = "wasm32"))]
+mod history;
 mod representatives;
 mod seams;
 use super::{
@@ -303,7 +305,23 @@ pub(super) fn compile_in_frame(
             operation: *operation,
         });
     }
-    let solid = super::brush::rebuild_resume(&solids, epsilon, remaining, resume, observe)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut trace = if experimental && cap.is_some() && frame.is_some() {
+        std::env::var_os("L2_BSP_HISTORY_PROBES")
+            .map(|path| history::Trace::open(std::path::Path::new(&path)))
+            .transpose()?
+    } else {
+        None
+    };
+    let mut observe = observe;
+    let solid =
+        super::brush::rebuild_resume(&solids, epsilon, remaining, resume, |step, left, groups| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(trace) = &mut trace {
+                trace.step(&solids[step - 1], groups, epsilon)?;
+            }
+            observe(step, left, groups)
+        })?;
     let solid = if solid.is_empty() {
         solid
     } else {

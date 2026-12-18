@@ -1,7 +1,8 @@
-param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output,[int[]]$SurfaceRef=@(),[string]$Resume='',[string]$ReviewedCap='',[ValidateRange(1,100000000)][int]$Budget=10000000,[switch]$VisualPreview,[string]$SurfacePolicy='')
+param([Parameter(Mandatory=$true)][string]$Bundle,[Parameter(Mandatory=$true)][string]$Output,[int[]]$SurfaceRef=@(),[string]$Resume='',[string]$ReviewedCap='',[ValidateRange(1,100000000)][int]$Budget=10000000,[switch]$VisualPreview,[string]$SurfacePolicy='',[string]$HistoryProbes='')
 $ErrorActionPreference = 'Stop'
 if ($Budget -ne 10000000 -and !$ReviewedCap) { throw 'Custom budget currently requires ReviewedCap (no checkpoints)' }
 if ($ReviewedCap -and $Resume) { throw 'Reviewed cap cannot use Resume' }
+if ($HistoryProbes -and !$ReviewedCap) { throw 'History probes require ReviewedCap' }
 if ($ReviewedCap) { $ReviewedCap = (Resolve-Path -LiteralPath $ReviewedCap).Path }
 if ($SurfacePolicy -and !$VisualPreview) { throw 'SurfacePolicy requires VisualPreview' }
 if ($SurfacePolicy) { $SurfacePolicy = (Resolve-Path -LiteralPath $SurfacePolicy).Path }
@@ -43,7 +44,14 @@ if ($ReviewedCap) {
 $oldBudget = $env:L2_BSP_DIAGNOSTIC_BUDGET
 $oldPreview = $env:L2_BSP_PREVIEW_DIRECTORY
 $oldPolicy = $env:L2_BSP_SURFACE_POLICY
+$oldHistory = $env:L2_BSP_HISTORY_PROBES
 try {
+$env:L2_BSP_HISTORY_PROBES = $null
+if ($HistoryProbes) {
+    $request = Join-Path $Output 'history.txt'
+    Copy-Item -LiteralPath $HistoryProbes -Destination $request
+    $env:L2_BSP_HISTORY_PROBES = $request
+}
 $env:L2_BSP_DIAGNOSTIC_BUDGET = [string]$Budget
 $env:L2_BSP_SURFACE_POLICY = if ($SurfacePolicy) { $SurfacePolicy } else { $null }
 $env:L2_BSP_PREVIEW_DIRECTORY = if ($VisualPreview) { Join-Path $Output "visual-preview" } else { $null }
@@ -55,4 +63,4 @@ try {
     $compileExit = $LASTEXITCODE
 } finally { $ErrorActionPreference = $oldErrorAction }
 if ($compileExit -ne 0) { throw "Experimental CSG failed (exit $compileExit); see $log" }
-} finally { $env:L2_BSP_DIAGNOSTIC_BUDGET = $oldBudget; $env:L2_BSP_PREVIEW_DIRECTORY = $oldPreview; $env:L2_BSP_SURFACE_POLICY = $oldPolicy }
+} finally { $env:L2_BSP_DIAGNOSTIC_BUDGET = $oldBudget; $env:L2_BSP_PREVIEW_DIRECTORY = $oldPreview; $env:L2_BSP_SURFACE_POLICY = $oldPolicy; $env:L2_BSP_HISTORY_PROBES = $oldHistory }

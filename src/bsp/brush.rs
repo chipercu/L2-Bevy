@@ -374,6 +374,64 @@ mod tests {
         }
     }
     #[test]
+    fn nearby_additions_and_cuts_retain_distinct_boundaries() {
+        use Operation::{Subtract, Union};
+        let brushes = [cube(1, 0), cube(2, 1), cube(3, 2)];
+        let block = Affine::scale([4.; 3]).unwrap();
+        let left = Affine {
+            linear: Affine::scale([1.; 3]).unwrap().linear,
+            translation: [1.; 3],
+        };
+        for op in [Union, Subtract] {
+            for gap in [0., 0.000000948, 0.001240234375] {
+                let right = Affine {
+                    linear: left.linear,
+                    translation: [2. + gap, 1., 1.],
+                };
+                let mut entries = vec![];
+                if op == Subtract {
+                    entries.push(ResolvedBrush {
+                        brush: &brushes[0],
+                        transform: &block,
+                        operation: Union,
+                    });
+                }
+                for (brush, transform) in [(&brushes[1], &left), (&brushes[2], &right)] {
+                    entries.push(ResolvedBrush {
+                        brush,
+                        transform,
+                        operation: op,
+                    });
+                }
+                let polys = rebuild(&entries, 1e-8, 1_000_000).unwrap();
+                let facing = polys
+                    .iter()
+                    .filter(|p| {
+                        matches!(
+                            (p.surface.brush_ref, p.surface.polygon_index),
+                            (2, 5) | (3, 4)
+                        )
+                    })
+                    .count();
+                assert_eq!(facing, if gap == 0. { 0 } else { 2 });
+                if gap > 0. {
+                    let mut budget = 100_000;
+                    let history = Occupancy::new(&entries, 1e-8, &mut budget).unwrap();
+                    for (x, inside) in [
+                        (1.995, op == Union),
+                        (2. + gap / 2., op == Subtract),
+                        (2.005, op == Union),
+                    ] {
+                        assert_eq!(
+                            history.query([x, 1.5, 1.5], 1e-8, &mut budget).unwrap(),
+                            Some(inside)
+                        );
+                    }
+                }
+            }
+        }
+    }
+    #[test]
     fn tapered_slit_keeps_its_four_incident_faces() {
         use super::super::{material::source_uv, mixed};
         let a = cube(1, 0);
