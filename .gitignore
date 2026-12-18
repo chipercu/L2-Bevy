@@ -19,3 +19,15 @@
 *.p12
 *.pfx
 /security-local/
+
+# Сгенерированные ресурсы
+/assets/world/prepared-v1/
+/assets/world/bsp/chunks/
+/assets/world/bsp/chunks-backup-*/
+/assets/world/bsp/visual-preview/
+
+# Диагностика BSP
+/bsp-v*.bundle/
+/bsp-v*-verified/
+/bsp-diagnostic-*/
+/bsp-*.exe

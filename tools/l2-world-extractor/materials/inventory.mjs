@@ -3,6 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { scanPackage, key } from "./package-tables.mjs";
+import { inspectGraphs } from "./graph-audit.mjs";
+import { buildMaterialCatalog } from "./graph.mjs";
+import { createClassIndex } from "./classes.mjs";
 
 const ROOTS = ["original_system", "original_utx", "original_usx", "original_ukx", "original_unr"];
 const EXT = /\.(u|utx|usx|ukx|unr|uix)$/i;
@@ -13,27 +16,16 @@ function add(map, id, item) {
 }
 
 export function buildInventory(packages, failures = [], missingRoots = []) {
-  const byPackage = new Map(), byObject = new Map(), classes = new Map();
+  const byPackage = new Map(), byObject = new Map(), classIndex=createClassIndex(packages);
   for (const p of packages) {
     add(byPackage, p.package, p);
     for (const e of p.exports) if (e.path) {
       add(byObject, e.path, { package: p.file, ref: e.ref, classPath: e.classPath });
-      if (e.classRef === 0) add(classes, e.path, e);
     }
-  }
-  function materialClass(id, seen = new Set()) {
-    if (!id) return "unknown";
-    const k = key(id);
-    if (k === "engine.material") return "material";
-    if (k === "core.object" || k === "core.class") return "other";
-    if (seen.has(k) || seen.size >= 64) return "unknown";
-    const found = classes.get(k);
-    if (!found || found.length !== 1) return "unknown";
-    seen.add(k);
-    return found[0].superPath ? materialClass(found[0].superPath, seen) : "unknown";
   }
   const classCounts = new Map(), importStatus = {}, materialCounts = {}, missingPackages = new Map(), textureErrors = new Map();
   const textures = { total: 0, metadataRead: 0, formatSizeChecked: 0, errors: 0, mipLevels: 0, mipBytes: 0 };
+  const formats = new Map();
   const bump = (m,k) => m.set(k,(m.get(k)||0)+1);
   const records = packages.map(p => {
     const imports = p.imports.map(i => {
@@ -49,14 +41,16 @@ export function buildInventory(packages, failures = [], missingRoots = []) {
     const materials = [];
     for (const e of p.exports) {
       const id = e.classPath || "(unresolved)";
-      const kind = materialClass(e.classPath);
-      const entry = classCounts.get(id) || { class: id, kind, count: 0 };
+      const classification=classIndex.materialClass(e.classPath);
+      const kind=classification.kind;
+      const entry = classCounts.get(id) || { class: id, kind, reason:classification.status, at:classification.at??null, count: 0 };
       entry.count++; classCounts.set(id, entry);
       if (e.texture) {
         textures.total++;
         if (e.texture.error) { textures.errors++; bump(textureErrors,e.texture.error); }
         else {
           textures.metadataRead++;
+          bump(formats,e.texture.format===null?"absent":String(e.texture.format));
           if (e.texture.formatSizeChecked) textures.formatSizeChecked++;
           textures.mipLevels += e.texture.mips.length;
           textures.mipBytes += e.texture.mips.reduce((n,m)=>n+m.bytes,0);
@@ -73,6 +67,8 @@ export function buildInventory(packages, failures = [], missingRoots = []) {
   const collisions = map => [...map].filter(([, values]) => values.length > 1)
     .map(([id, values]) => ({ id, count: values.length })).sort((a,b) => compare(a.id,b.id));
   const classList = [...classCounts.values()].sort((a,b) => compare(a.class,b.class));
+  const unknownReasons=new Map();
+  for(const c of classList.filter(c=>c.kind==="unknown"))unknownReasons.set(c.reason,(unknownReasons.get(c.reason)||0)+c.count);
   const ranked = m => [...m].map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count||compare(a.name,b.name));
   return { schemaVersion: 1, scope: "available packages only; table and texture metadata, not property graphs",
     summary: { packages: packages.length, failures: failures.length, missingRoots,
@@ -80,14 +76,15 @@ export function buildInventory(packages, failures = [], missingRoots = []) {
       materialObjects: records.reduce((n,p) => n+p.materials.length,0),
       unknownClassObjects: classList.filter(c=>c.kind==="unknown").reduce((n,c)=>n+c.count,0),
       packageIssues: packages.reduce((n,p)=>n+p.issues.length,0), importStatus, materialCounts,
-      textureMetadata: { ...textures, errorReasons: ranked(textureErrors) },
+      textureMetadata: { ...textures, formats: ranked(formats), errorReasons: ranked(textureErrors) },
       missingImportRoots: ranked(missingPackages),
+      unknownClassReasons:ranked(unknownReasons),
       topUnknownClasses: classList.filter(c=>c.kind==="unknown").sort((a,b)=>b.count-a.count||compare(a.class,b.class)).slice(0,20),
       packageCollisions: collisions(byPackage), objectCollisions: collisions(byObject) },
     failures, classes: classList, packages: records };
 }
 
-export function inventory(root) {
+export function inventory(root,{includeCatalog=false}={}) {
   const files = [], missingRoots = [];
   function walk(dir) {
     for (const e of fs.readdirSync(path.join(root,dir), { withFileTypes: true }).sort((a,b)=>compare(a.name,b.name))) {
@@ -109,18 +106,26 @@ export function inventory(root) {
       packages.push(scanPackage(fs.readFileSync(full),rel));
     } catch (error) { failures.push({ file: rel, error: error.message }); }
   }
-  return buildInventory(packages, failures, missingRoots);
+  const report=buildInventory(packages, failures, missingRoots);
+  report.scope="available packages; table, texture and explicit instance-tag audit; defaults/native graph semantics not decoded";
+  inspectGraphs(report,packages,file=>fs.readFileSync(path.join(root,file)));
+  const catalog=buildMaterialCatalog(report);
+  report.summary.materialCatalog=catalog.summary;
+  report.summary.materialDependencies={...catalog.dependencyDiagnostics,cycles:catalog.dependencyDiagnostics.cycles.slice(0,10)};
+  if(includeCatalog)report.materialCatalog=catalog;
+  return report;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const summary = args.includes("--summary");
-  const positional = args.filter(a=>a!=="--summary");
-  if (positional.length > 1 || positional.some(a=>a.startsWith("-"))) {
-    console.error("Usage: node inventory.mjs [repository-root] [--summary]"); process.exitCode = 2;
+  const graphs = args.includes("--graphs");
+  const positional = args.filter(a=>a!=="--summary"&&a!=="--graphs");
+  if ((summary&&graphs)||positional.length > 1 || positional.some(a=>a.startsWith("-"))) {
+    console.error("Usage: node inventory.mjs [repository-root] [--summary | --graphs]"); process.exitCode = 2;
   } else {
-    const report = inventory(path.resolve(positional[0] || "."));
-    console.log(JSON.stringify(summary ? { summary: report.summary, failures: report.failures } : report, null, 2));
-    if (report.summary.failures || report.summary.missingRoots.length || !report.summary.packages || report.summary.packageIssues) process.exitCode = 1;
+    const report = inventory(path.resolve(positional[0] || "."),{includeCatalog:graphs});
+    console.log(JSON.stringify(graphs ? report.materialCatalog : summary ? { summary: report.summary, failures: report.failures } : report, null, 2));
+    if (report.summary.failures || report.summary.missingRoots.length || !report.summary.packages || report.summary.packageIssues || report.summary.materialProperties.errors || report.summary.materialCatalog.identityConflicts || report.summary.materialDependencies.brokenTargets) process.exitCode = 1;
   }
 }

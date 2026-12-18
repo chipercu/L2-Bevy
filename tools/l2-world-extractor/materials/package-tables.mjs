@@ -9,7 +9,7 @@ const hash = data => createHash("sha256").update(data).digest("hex");
 export const key = value => value.toLowerCase();
 export const packageName = file => file.replace(/^.*[\\/]/, "").replace(/\.[^.]+$/, "");
 
-export function scanPackage(source, file) {
+export function scanPackage(source, file, { onPackage = null, textureMetadata = true } = {}) {
   if (!Buffer.isBuffer(source) || source.length > MAX_BYTES) throw Error("package size limit");
   let data = source;
   let wrapper = "raw";
@@ -107,11 +107,12 @@ export function scanPackage(source, file) {
     e.path = safePath(e.ref, e.ref, "path");
     e.classPath = e.classRef === 0 ? "Core.Class" : safePath(e.classRef, e.ref, "classRef");
     e.superPath = safePath(e.superRef, e.ref, "superRef");
-    if (e.classPath && key(e.classPath) === "engine.texture") {
+    if (textureMetadata && e.classPath && key(e.classPath) === "engine.texture") {
       try { e.texture = readTextureMetadata(data, names, e, version, license); }
       catch (error) { e.texture = { error: error.message }; }
     }
   }
+  if (onPackage) onPackage({ data, names, imports, exports });
   return { file, package: packageName(file), bytes: source.length, sha256: hash(source),
     wrapper, version, license, flags, nameCount: names.length, imports, exports, issues };
 }
