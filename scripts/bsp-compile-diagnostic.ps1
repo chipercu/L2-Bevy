@@ -8,7 +8,8 @@ if ($SurfacePolicy -and !$VisualPreview) { throw 'SurfacePolicy requires VisualP
 if ($SurfacePolicy) { $SurfacePolicy = (Resolve-Path -LiteralPath $SurfacePolicy).Path }
 $root = Split-Path -Parent $PSScriptRoot
 $Bundle = (Resolve-Path -LiteralPath $Bundle).Path
-$Output = [IO.Path]::GetFullPath($Output)
+# SSH sessions can start the process on another drive before Set-Location.
+$Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 if (Test-Path -LiteralPath $Output) { throw 'Output already exists' }
 New-Item -ItemType Directory -Path $Output | Out-Null
 $legacy = Join-Path $root 'tools/l2-world-extractor/legacy'
