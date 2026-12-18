@@ -39,6 +39,12 @@ function cellsOf(points,triangles) {
     if (scale>2**40) throw Error('Unsupported coordinate precision');
   }
   const grid = points.map(p=>p.map(v=>BigInt(v*scale)));
+  return sweepGrid(grid,triangles,scale);
+}
+
+// The caller supplies integer coordinates in units of 1/scale and new
+// triangle records with zero masks. Bits refer only to this arrangement.
+export function sweepGrid(grid,triangles,scale) {
   const cuts = grid.map(([x])=>fraction(x)), edges = new Map();
   for (const tri of triangles) {
     const vertices = tri.indices.map(i=>grid[i]);
