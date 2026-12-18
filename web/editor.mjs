@@ -47,7 +47,7 @@ export function mountEditor() {
   bottom.innerHTML = '<nav><button data-bottom="assets">Content Browser</button><button data-bottom="performance">Performance</button><button data-bottom="compiler">Asset Compiler</button><button data-bottom="startup">Startup</button><button data-bottom="manager">Asset Manager</button></nav><section id="asset-browser"><strong>Assets / World / Regions</strong><p>17_22 / height.bin</p><p>17_23 / height.bin</p><small>Reference asset paths. Registry and previews pending.</small></section>';
   const compiler = document.createElement("section");
   compiler.hidden = true;
-  compiler.innerHTML = '<h3>Asset Compiler</h3><p>Подготовка ресурсов выполняется локальным сервисом на компьютере разработчика.</p><a href="http://127.0.0.1:8031/" target="_blank" rel="noopener noreferrer" style="color:#abd9ff">Открыть компилятор ресурсов</a><p><small>Запускается вместе с L2 - Run Client / Run Only. После подготовки чанков перезагрузите сцену.</small></p>';
+  compiler.innerHTML = '<h3>Asset Compiler</h3><p>Подготовка ресурсов выполняется локальным сервисом на компьютере разработчика.</p><a href="http://127.0.0.1:8031/" target="_blank" rel="noopener noreferrer" style="color:#abd9ff">Открыть компилятор ресурсов</a><p><small>Запускается вместе с L2 - Run Client. После подготовки чанков перезагрузите сцену.</small></p>';
   bottom.append(compiler);
   const startup = document.createElement("section");
   startup.hidden = true;

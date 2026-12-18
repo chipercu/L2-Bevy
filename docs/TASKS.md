@@ -122,6 +122,10 @@ CI b0965a97 успешен. Серверные и криптографическ
 ### M1.SEC — Linux/Docker, актуализация 2026-12-13
 Windows desktop, обязательная Strict CSP, локальный HTTPS и hot deployment приняты владельцем. Linux Docker CI 49159903924 (6fc69edc) успешен: импорт, отказ повреждённого stage и symlink, non-root, RO mounts, hot activation, restart, anti-rollback, Caddy HTTPS smoke. Windows ACL заменён целевой контейнерной изоляцией. Node base закреплён по digest из успешного CI; digest Caddy ещё требуется получить и проверить. Публичный TLS, реальная нагрузка, полноразмерный релиз на Linux и мобильная приёмка остаются открытыми. L2PACK и усиление WASM не считать реализованными. См. LINUX_DEPLOYMENT.md. M1.SEC не закрыт.
 
+## IntelliJ IDEA
+
+- [x] Сократить 17 общих конфигураций до трёх, сохранить скрипты дополнительных операций и [описать запуск](INTELLIJ_IDEA.md). Проверка XML и команд — `scripts/test-ide-configurations.ps1`.
+
 ## M1.5 BSP — V189–198
 
 - [x] Устранить расхождения ближайших проб центров граней 200/1 и 283/0 на 17_22, проверить топологию и атрибуты.

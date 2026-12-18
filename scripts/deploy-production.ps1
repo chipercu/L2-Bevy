@@ -45,7 +45,7 @@ try {
         if ($probe.Headers['X-L2-Backend-Identity'] -ne $identity) { throw 'Backend state/key identity mismatch' }
         $pidBefore = @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)
         if ($pidBefore.Count -ne 1) { throw 'Ambiguous backend listener' }
-    } elseif ($listeners.Count) { throw 'Use L2 - Hot Deploy Production for an existing backend' }
+    } elseif ($listeners.Count) { throw 'For an existing backend, rerun deploy-production.ps1 with -Hot and the same packaging options.' }
     foreach ($step in @('publish-production.ps1','activate-production.ps1')) {
         $stepArgs = @()
         if ($L2Pack -and $step -eq 'publish-production.ps1') { $stepArgs += '-L2Pack' }

@@ -1,32 +1,54 @@
-# IntelliJ IDEA workflow
+# Запуск в IntelliJ IDEA
 
-Open the repository root and use the shared configurations in .run/ (Shell Script plugin required). Windows PowerShell, Cargo, wasm-bindgen and Node.js must be available as before. Existing BAT files remain supported.
+**Для обычной работы достаточно `L2 - Run Client`.** Откройте корень проекта, выберите эту конфигурацию и нажмите **Run**. Сборка, HTTPS-сервер, компилятор ресурсов и открытие браузера входят в один запуск. Для проверки BSP после загрузки сцены нажмите **F2**, затем **I** для сравнения сеток.
 
-| Configuration | Action |
+| Что нужно | Что выбрать | Результат |
+| --- | --- | --- |
+| Запустить клиент с последними изменениями | **L2 - Run Client** | Сборка `web-dev` в `web/pkg`, клиент и редактор в браузере |
+| Проверить изменения | **L2 - Test** | Форматирование, проверка и тесты Rust, проверка WASM/WebGPU |
+| Подготовить релиз | **L2 - Build Release** | Оптимизированная сборка и аудит WASM в `target/release-web/pkg`. Публикация выполняется отдельно |
+
+Каждый пункт запускается самостоятельно. Перед повторным запуском клиента нажмите **Stop**. После изменения Rust снова выполните **Run Client**. После замены внешних ресурсов обычно достаточно обновить страницу. **Run Client** и **Test** запускают `cargo fmt --all`, поэтому могут изменить форматирование локальных файлов.
+
+## Первый запуск
+
+Нужны плагин **Shell Script**, Windows PowerShell, Node.js, Cargo, цель `wasm32-unknown-unknown` и версия `wasm-bindgen` из `Cargo.lock`. Если список конфигураций не обновился, переоткройте проект. Общие конфигурации находятся в `.run/`.
+
+Для HTTPS сохраните локальные настройки `VITE_*`. В `VITE_SSL_DIR` должны быть `certificate.key`, `certificate.crt` и `certificate_ca.crt`. По умолчанию сервер слушает порт 8030, компилятор ресурсов использует 8031. Если порт занят после **Stop**, проверьте, какой процесс его удерживает.
+
+## Дополнительные команды
+
+Команды ниже выполняются по отдельности из корня проекта в терминале IDEA. Каждая открывает отдельный процесс PowerShell с теми же параметрами, что использовались в конфигурациях IDE.
+
+| Задача | Команда |
 | --- | --- |
-| L2 - Run Client | Incremental web-dev build, HTTPS server and browser |
-| L2 - Run Only | Serve existing WASM without rebuilding |
-| L2 - Check | WASM cargo check |
-| L2 - Test | Existing full test script |
-| L2 - Release | Optimized WASM build only |
+| Открыть уже собранный клиент с компилятором ресурсов | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/run-ide.ps1 -Only` |
+| Только форматирование и проверка WASM | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/check-client.ps1` |
+| Проверить безопасность на синтетических данных | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-production-security.ps1` |
 
-Use Run Client for normal development; no separate Check is required. Stop before restarting. The IDE runner keeps PowerShell alive and starts Node in the same console; its finally block stops only its own server. IDE forced termination may bypass cleanup; verify port 8030 is released on your installation. Never kill unrelated processes automatically.
+## Локальный Production
 
-Existing VITE_* environment variables, certificate location, public domain and ports are preserved. No certificates are stored in the repository. If the Windows PowerShell path differs, adjust the interpreter locally. The Shell Script plugin must recognize the shared XML configurations; if absent, enable it and reopen the project.
+**Для запуска уже активированной версии** достаточно `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/run-production.ps1`. Нужны внешний каталог состояния `L2_PRODUCTION_STATE` и доверенный публичный ключ `L2_RELEASE_PUBLIC_KEY`. По умолчанию сервер доступен на `http://127.0.0.1:8032/`.
 
-Local acceptance: pull dev, select Check and run; select Run Client, verify browser and console, Stop, then Run Only and verify the port can be reused. Release and full Test are optional for ordinary edits. Windows/IDE execution has not yet been verified.
+**Для выпуска новой версии** сначала запустите **L2 - Build Release** и дождитесь успеха. Затем выберите одну строку ниже. Эти команды подписывают, публикуют и активируют новую версию. Дополнительно нужны `L2_RELEASE_SIGNING_KEY` и `L2_PRODUCTION_STAGE`. Ключи и каталоги релизов храните за пределами проекта. Во время публикации не запускайте вторую сборку или публикацию.
 
-Run Client, Check and Test automatically run cargo fmt --all before compilation; Test also retains the strict formatting check. Run Only does not modify sources. Formatting changes tracked files locally: review git diff before pulling or committing; do not discard unrelated edits. CI/release checks can still enforce formatting without modifying files.
+| Состояние сервера | Команда |
+| --- | --- |
+| Остановлен | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/deploy-production.ps1` |
+| Уже работает | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/deploy-production.ps1 -Hot` |
 
-## Раздельный Release
-L2 - Build Release (также прежний L2 - Release) пишет target/release-web/pkg, Dev сохраняет web/pkg. L2 - Publish Release требует локальные переменные L2_RELEASE_SIGNING_KEY, L2_RELEASE_PUBLIC_KEY, L2_RELEASE_SEQUENCE, L2_PRODUCTION_STAGE (новый внешний каталог с существующим родителем). Не хранить секреты в общих конфигурациях. L2 - Run Production запускает выбранный готовый каталог на loopback:8032; TLS-прокси пока не настроен. Старые Dev-конфигурации и адрес пока сохранены. Не запускать одновременно несколько публикаций или сборку Release во время публикации. Переключение версии требует перезапуска Production. Проверка Windows ожидается.
+Скрипт выбирает следующий номер и новый каталог рядом с `L2_PRODUCTION_STAGE`. При первом запуске оставьте терминал открытым. Горячее обновление запускайте в другом терминале. Для [L2PACK](L2PACK.md) добавьте `-L2Pack` в конец выбранной команды.
 
-### Активация Production
-Создать отдельный внешний каталог состояния и задать L2_PRODUCTION_STATE. После Publish Release выполнить L2 - Activate Production с теми же L2_PRODUCTION_STAGE и L2_RELEASE_PUBLIC_KEY. Затем перезапустить L2 - Run Production, который читает active.json. Активация не останавливает работающий сервер. Номер должен строго увеличиваться. Защитить каталог состояния и релизов правами ОС.
+### Ручная приёмка
 
-Production Run также требует L2_RELEASE_PUBLIC_KEY: сервер проверяет подпись и срок действия дескриптора до открытия порта. Использовать доверенный внешний публичный ключ, а не ключ из каталога публикации.
+При проверке отдельных этапов вместо `deploy-production.ps1` можно выполнить публикацию и активацию вручную. Задайте возрастающий `L2_RELEASE_SEQUENCE` и новый `L2_PRODUCTION_STAGE`. После успешной публикации активируйте тот же каталог. Работающий сервер сам проверит новую версию. Если сервер остановлен, запустите его через `run-production.ps1`.
 
-Сервер читает active.json самостоятельно: ручной запуск теперь node scripts/serve-production.mjs <external-state-directory> <public-key.der>. Номер и идентификатор активной версии должны совпадать с подписанным дескриптором.
+| Действие | Команда |
+| --- | --- |
+| Опубликовать подписанную сборку | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/publish-production.ps1` |
+| Активировать опубликованную версию | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/activate-production.ps1` |
+| При работающем сервере на 8032 запустить Caddy на 8443 | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/run-https-proxy.ps1` |
+| Проверить TLS и заголовки при запущенном прокси | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-production-tls.ps1` |
+| Посмотреть права доступа Windows | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/audit-production-acl.ps1` |
 
-### Актуализация Production
-После первой активации backend автоматически проверяет новый active.json примерно раз в секунду и переключается только после полной проверки. Перезапуск для обычной активации не требуется. accepted.json сохраняет порог принятой версии. Для проверки строгой CSP и полного сценария см. [PRODUCTION_ACCEPTANCE.md](PRODUCTION_ACCEPTANCE.md). Предыдущие указания о необходимости перезапуска при каждом переключении устарели.
+Подробные сценарии приведены в [приёмке Production](PRODUCTION_ACCEPTANCE.md) и [проверке обновления L2PACK](M1.SEC_DESKTOP_RUNBOOK.md).
