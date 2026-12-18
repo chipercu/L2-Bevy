@@ -1,4 +1,4 @@
-//! Offline WebGPU diagnostic. Input arrays are supplied by the local V218 runner.
+//! Offline WebGPU diagnostic. Input arrays and timing come from the local browser runner.
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
     eprintln!("Use the V218 browser runner with the wasm32 webgpu build");
@@ -16,7 +16,11 @@ mod browser {
         core_pipeline::tonemapping::Tonemapping,
         mesh::{PrimitiveTopology, VertexAttributeValues},
         prelude::*,
-        render::view::screenshot::{Screenshot, ScreenshotCaptured},
+        render::{
+            renderer::{RenderAdapterInfo, RenderDevice},
+            view::screenshot::{Screenshot, ScreenshotCaptured},
+        },
+        window::WindowResolution,
     };
     use l2_bevy::bsp_render::precision::{SplitMaterial, split_mesh};
     use std::collections::BTreeMap;
@@ -28,6 +32,9 @@ mod browser {
         fn v218_solid() -> Vec<u8>;
         fn v218_camera(index: u32) -> Vec<f32>;
         fn v218_frame(index: u32, rgba: &[u8]);
+        fn v219_samples() -> u32;
+        fn v219_tick(index: u32);
+        fn v219_device(name: &str, backend: &str, features: &str, limits: &str);
     }
 
     #[derive(Component)]
@@ -40,6 +47,7 @@ mod browser {
     struct Capture {
         index: u32,
         wait: u32,
+        samples: u32,
         pending: bool,
     }
 
@@ -48,7 +56,18 @@ mod browser {
         mut meshes: ResMut<Assets<Mesh>>,
         mut materials: ResMut<Assets<StandardMaterial>>,
         mut split: ResMut<Assets<SplitMaterial>>,
+        adapter: Res<RenderAdapterInfo>,
+        device: Res<RenderDevice>,
+        mut state: ResMut<Capture>,
     ) {
+        state.samples = v219_samples();
+        assert!(state.samples <= 10_000);
+        v219_device(
+            &adapter.name,
+            &format!("{:?}", adapter.backend),
+            &format!("{:?}", device.features()),
+            &format!("{:?}", device.limits()),
+        );
         commands.spawn((Camera3d::default(), Msaa::Off, Tonemapping::None));
         let mut batches = BTreeMap::new();
         let input = v218_zones();
@@ -163,9 +182,19 @@ mod browser {
                     Visibility::Hidden
                 };
             }
-            state.wait = if state.index == 0 { 60 } else { 5 };
+            state.wait = if state.samples > 0 {
+                // 60 warmup updates, N+1 timestamps, then a separate capture.
+                60 + state.samples + 2
+            } else if state.index == 0 {
+                60
+            } else {
+                5
+            };
         } else {
             state.wait -= 1;
+            if state.samples > 0 && (1..=state.samples + 1).contains(&state.wait) {
+                v219_tick(state.index);
+            }
             if state.wait == 0 {
                 state.pending = true;
                 commands.spawn(Screenshot::primary_window()).observe(
@@ -191,7 +220,8 @@ mod browser {
                     .set(WindowPlugin {
                         primary_window: Some(Window {
                             canvas: Some("#scene".into()),
-                            resolution: (512, 384).into(),
+                            resolution: WindowResolution::new(512, 384)
+                                .with_scale_factor_override(1.),
                             ..default()
                         }),
                         ..default()
