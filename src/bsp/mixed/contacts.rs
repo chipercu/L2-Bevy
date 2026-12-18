@@ -523,6 +523,17 @@ pub(super) fn triangulate(
             .open(path)
             .and_then(|mut f| f.write_all(&payload))
             .map_err(|_| "diagnostic collision write failed")?;
+        // Same order as the indexed payload. Keep BSPIDX01 unchanged.
+        let mut csv = String::from("triangle,brush_ref,polygon_index\n");
+        for (id, (brush, face)) in owners.iter().enumerate() {
+            csv.push_str(&format!("{id},{brush},{face}\n"));
+        }
+        std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(std::path::Path::new(&dir).join("solid-owners.csv"))
+            .and_then(|mut f| f.write_all(csv.as_bytes()))
+            .map_err(|_| "diagnostic owners write failed")?;
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(dir) = std::env::var_os("L2_BSP_PREVIEW_DIRECTORY") {
