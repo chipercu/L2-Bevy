@@ -8,7 +8,7 @@ const dot = (a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
 const cross = ([x,y,z],[u,v,w])=>[y*w-z*v,z*u-x*w,x*v-y*u];
 const bounds = pts=>[Math.min,Math.max].map(f=>[0,1,2].map(k=>f(...pts.map(p=>p[k]))));
 const overlaps = (a,b,gap)=>a[0].every((x,k)=>x<=b[1][k]+gap && b[0][k]<=a[1][k]+gap);
-const widthsMM = [0.01,0.1,1,2,4];
+export const widthsMM = Object.freeze([0.01,0.1,1,2,4]);
 
 export function indexReplay(faces) {
   const rows = [];
@@ -41,13 +41,13 @@ function probe(cell,frame,sign,source) {
   return {pointUE:points[1],signedDistanceMM:(b-a)*1000,hits,stable};
 }
 
-export function measureOpposed(index,key,{z,v},original,onlyV198,source) {
+export function opposedLayers(index,key,{z,v},original,maxWidth=widthsMM.at(-1)) {
   const {origin,normal,axis,second} = faceFrame(z,v);
   const project = tri=>tri.map(p=>{
     const d = sub(p,origin);
     return [dot(axis,d),dot(second,d)];
   });
-  const box = bounds(v.flat()), gap = widthsMM.at(-1)/1000;
+  const box = bounds(v.flat()), gap = maxWidth/1000;
   const primary = faceFrame([],v);
   const sign = Math.sign(dot(normal,primary.normal));
   // Both sets of triangles must fit entirely into the same slab.
@@ -57,9 +57,13 @@ export function measureOpposed(index,key,{z,v},original,onlyV198,source) {
     const alignment = sign*dot(row.normal,normal), own = key===row.key;
     if ((own?alignment:-alignment)<0.999999) continue;
     const mm = 2000*Math.max(...row.tri.map(p=>Math.abs(dot(sub(p,primary.origin),normal))));
-    if (mm<=widthsMM.at(-1)) near.push({key:row.key,mm,own,tri:project(row.tri),row});
+    if (mm<=maxWidth) near.push({key:row.key,mm,own,tri:project(row.tri),row});
   }
-  const a = original.map(project), b = v.map(project);
+  return {a:original.map(project),b:v.map(project),near,box,sign,frame:{origin,axis,second,normal}};
+}
+
+export function measureOpposed(index,key,{z,v},original,onlyV198,source) {
+  const {a,b,near,box,sign,frame} = opposedLayers(index,key,{z,v},original);
   const opposed = widthsMM.map(width=>{
     const own = near.filter(t=>t.own && t.mm<=width).map(t=>t.tri);
     const other = near.filter(t=>!t.own && t.mm<=width).map(t=>t.tri);
@@ -81,7 +85,7 @@ export function measureOpposed(index,key,{z,v},original,onlyV198,source) {
         if (mask!==14 || size<=(cell?.size??0) || active[2].size!==1 || active[3].size!==1) return;
         cell = {x,y,size,own:triangles.get([...active[2]][0]),other:triangles.get([...active[3]][0])};
       })[14];
-      if (area>0) peers.push({peer,area,sample:cell ? probe(cell,{origin,axis,second,normal},sign,source) : null});
+      if (area>0) peers.push({peer,area,sample:cell ? probe(cell,frame,sign,source) : null});
     }
   }
   return {key,box,onlyV198,opposed,remaining:onlyV198-opposed.at(-1),

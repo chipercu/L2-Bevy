@@ -4,15 +4,14 @@ import {indexReplay,measureOpposed,summarizeOpposed} from './bsp-opposed.mjs';
 
 // Use the same f64 vertices, roles and verified V198 owners as V203. Only the
 // triangulation changes. Exclude whole source keys touched by a rejected loop.
-export function compareDirect(faces,origin,operations) {
+export function directFaces() {
   const direct = new Map(), incomplete = new Map(), groupsByBrush = new Map();
   const {report} = extract('17_22',(id,indices)=>direct.set(id,indices));
-  if (!origin.every((x,i)=>x===report.origin[i])) throw Error('Origin mismatch');
-  const byKey = new Map();
+  const {origin} = report;
+  const byKey = new Map(), fans = new Map();
   for (const node of report.nodes) {
     const {ref,face} = report.surfaces[node.surface];
     const key = ref+'/'+face;
-    if (!faces.has(key)) throw Error('Unknown source '+key);
     if (groupsByBrush.has(ref) && groupsByBrush.get(ref)!==node.group)
       throw Error('Mixed sky and other nodes on brush '+ref);
     groupsByBrush.set(ref,node.group);
@@ -26,10 +25,20 @@ export function compareDirect(faces,origin,operations) {
       return [x,z,y];
     });
     if (!byKey.has(key)) byKey.set(key,[]);
+    if (!fans.has(key)) fans.set(key,[]);
+    for (let i=2;i<points.length;i++) fans.get(key).push([points[0],points[i-1],points[i]]);
     const indices = direct.get(node.id);
     for (let i=0;i<indices.length;i+=3)
       byKey.get(key).push(indices.slice(i,i+3).map(k=>points[k]));
   }
+  return {byKey,fans,incomplete,groupsByBrush,report};
+}
+
+export function compareDirect(faces,origin,operations) {
+  const {byKey,incomplete,groupsByBrush,report} = directFaces();
+  if (!origin.every((x,i)=>x===report.origin[i])) throw Error('Origin mismatch');
+  for (const key of [...byKey.keys(),...incomplete.keys()])
+    if (!faces.has(key)) throw Error('Unknown source '+key);
   const groups = {};
   const replay = operations ? indexReplay(faces) : null, rows = [];
   for (const [key,{role,ref,z,v}] of faces) {

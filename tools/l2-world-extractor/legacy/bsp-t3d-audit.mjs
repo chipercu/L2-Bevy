@@ -46,7 +46,7 @@ export function parseLevel(text) {
       if (!actor || poly) throw Error('Unexpected actor boundary');
       actor = null;
     } else if (actor?.type === 'Brush') {
-      if (line.startsWith('Begin Polygon ')) {
+      if (line === 'Begin Polygon' || line.startsWith('Begin Polygon ')) {
         if (poly) throw Error('Nested polygon');
         const attrs = Object.fromEntries([...line.matchAll(/\b(\w+)=(\S+)/g)].map(m => [m[1],m[2]]));
         poly = {attrs, vertices:[]};

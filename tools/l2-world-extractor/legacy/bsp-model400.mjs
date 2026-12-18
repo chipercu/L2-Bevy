@@ -1,6 +1,6 @@
 import {contactSupport} from './bsp-contact-support.mjs';
 
-// Diagnostic layouts observed in the pinned 17_22 Model400 and 17_23 Model5.
+// Diagnostic layouts observed in pinned region and control packages.
 // Retain the native index space. No welding or conversion to production BSP.
 export function readIndex(data, cursor) {
   const byte = () => {
@@ -91,6 +91,8 @@ export function readModelTables(data, positions, model, matchesSurface, onSurfac
   const layout = {
     Model400: {nodes:[56242,2666], surfaces:[299313,1067], pool:[339847,58490], end:527067, vectors:285},
     Model5: {nodes:[1893,61], surfaces:[7251,39], pool:[8631,1010], end:11288, vectors:61},
+    'Entry.Model1': {nodes:[212,6], surfaces:[735,6], pool:[946,72], end:1092, vectors:6},
+    'SkyLevel.Model29': {nodes:[560,11], surfaces:[1518,11], pool:[1904,104], end:2114, vectors:18},
   }[model];
   if (!layout?.nodes) throw Error('Unknown diagnostic model');
   const cursor = {offset: layout.nodes[0]};
