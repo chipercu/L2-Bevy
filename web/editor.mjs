@@ -25,7 +25,13 @@ export function mountEditor() {
     <section data-panel="streaming" hidden>
       <h3>Resident terrain</h3><strong id="patches">—</strong><p id="culling"></p>
       <div class="buttons"><button data-command="culling">Streaming (F10)</button><button data-command="lod">Auto LOD (L)</button><button data-command="gpu">GPU height (G)</button></div>
-      <pre></pre><output></output><div class="chunk-maps"></div><h3>BSP diagnostics</h3><div class="buttons"><button data-command="bsp-visual">Visual BSP (F2)</button><button data-command="bsp-split">Split positions (I)</button><button data-command="bsp-ray">Probe ray (P)</button><button data-command="bsp-walker">Test walker (K)</button><button data-command="bsp-surface">Surface group (U)</button></div>
+      <pre></pre><output></output><div class="chunk-maps"></div><h3>BSP diagnostics</h3><div class="buttons"><button data-command="bsp-visual">Visual BSP (F2)</button><button data-command="bsp-split">Split positions (I)</button><button data-command="bsp-ray">Probe ray (P)</button><button data-command="bsp-walker">Test walker (K)</button><button data-command="bsp-surface">Surface group (U)</button><button data-command="bsp-sheets" aria-pressed="false">Sheet colors (H)</button></div>
+      <p id="bsp-sheets-status" hidden></p>
+      <div id="bsp-sheet-key" hidden>
+        <span style="color:#00e5ff">■</span> ZonePortal · <span style="color:#ff3864">■</span> AntiPortal ·
+        <span style="color:#c379ff">■</span> WaterAntiportal · <span style="color:#3060ff">■</span> WaterShader01 ·
+        <span style="color:#ffdf42">■</span> Cloud_Final · <span style="color:#ff9030">■</span> interior_A_d_wall
+      </div>
       <p id="bsp-split-status">Off</p><p id="bsp-canonical-status">Diagnostic collision disabled</p><p id="bsp-ray-status"></p><h3>BSP residency</h3><div class="buttons"><button data-command="bsp-preview">Preview (F11)</button><button data-command="bsp-stream">Chunks (F12)</button><button data-command="bsp-stream-walker">Streaming walker (J)</button></div><p id="bsp-preview-status">Disabled</p><p id="bsp-stream-status">Disabled</p>
       <p>· Unloaded · R Requested · L Loading · C CPU ready · F Failed · L0–L3 Resident</p>
       <small>Mesh payload estimates exclude heightfields, source normals, seams, textures and driver overhead.</small>
@@ -190,6 +196,14 @@ export function mountEditor() {
       results[channel]={timestamp:new Date().toISOString(),browser:navigator.userAgent,report:value.split("\n")};
       try {localStorage.setItem("l2-editor-bench-v2-"+channel,JSON.stringify(results[channel]));} catch {}
       refresh(); return;
+    }
+    if(channel === "bsp-sheets") {
+      const active = value.startsWith("17_22");
+      get("bsp-sheets-status").textContent=value;
+      get("bsp-sheets-status").hidden=value==="Off";
+      get("bsp-sheet-key").hidden=!active;
+      right.querySelector('[data-command="bsp-sheets"]').setAttribute("aria-pressed",String(active));
+      return;
     }
     if(!open.hidden) return;
     if(channel === "streaming") inspect(value);

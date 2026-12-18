@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseLevel,compare,compareWords} from './bsp-t3d-audit.mjs';
+import {brushSlots} from './bsp-sheet-evidence.mjs';
+
+test('report omitted tags independently of actor index and explicit CSG_Active', () => {
+  const [b] = parseLevel(level);
+  const r = brushSlots([{type:'LevelInfo'},{...b,fields:{CsgOper:'CSG_Active'}},b]);
+  assert.deepEqual(r.omitted,[{index:2,order:1,name:'Brush1',polygons:1,item:'Sheet'}]);
+});
 
 test('compare stored words as unsigned flags and retain counterexamples', () => {
   const rows = [0x80000003,1].map(word => ({ref:7,face:0,word}));

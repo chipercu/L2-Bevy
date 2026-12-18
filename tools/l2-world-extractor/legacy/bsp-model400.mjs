@@ -64,6 +64,28 @@ export function nearestSourceCorner(brush, face, point) {
   }).reduce((a,b) => a.distanceUE <= b.distanceUE ? a : b);
 }
 
+// Raw observations only. Do not assign collision behavior to the two candidate bits.
+export function nodeEvidence(nodes, surfaces, sheets) {
+  const groups = new Map(), contacts = new Map();
+  for (const {surface,byte,pair} of nodes) {
+    const {ref,face,material,word} = surfaces[surface];
+    const sheet = sheets.has(ref);
+    const key = [sheet ? material : 'volume',word,byte].join('/');
+    const group = groups.get(key) ?? {sheetMaterial:sheet ? material : null,
+      word:word.toString(16),byte,count:0,unequal:0};
+    group.count++;
+    if (pair[0] !== pair[1]) group.unequal++;
+    groups.set(key,group);
+    if ([151,299,272,309,237,338].includes(ref)) {
+      const id = [ref,face,word,byte,...pair].join('/');
+      const row = contacts.get(id) ?? {ref,face,word:word.toString(16),byte,pair,count:0};
+      row.count++;
+      contacts.set(id,row);
+    }
+  }
+  return {groups:[...groups.values()],contacts:[...contacts.values()]};
+}
+
 export function inspectModel(data, positions, brushes, onSurface) {
   const cursor = {offset: 56242};
   const index = () => readIndex(data, cursor);
@@ -81,14 +103,16 @@ export function inspectModel(data, positions, brushes, onSurface) {
   expect(56242, 2666);
   const nodes = Array.from({length: 2666}, () => {
     const p = plane();
+    const byte = data.readUInt8(cursor.offset + 8);
     cursor.offset += 9;
     const first = index(), surface = index(), links = [index(), index(), index()];
     index();
     index();
+    const pair = [data.readUInt8(cursor.offset+32),data.readUInt8(cursor.offset+33)];
     cursor.offset += 34;
     const size = data.readUInt8(cursor.offset++);
     cursor.offset += 20;
-    return {p, first, surface, links, size};
+    return {p, first, surface, links, size, byte, pair};
   });
   validateTree(nodes);
   expect(299313, 1067);
@@ -103,7 +127,7 @@ export function inspectModel(data, positions, brushes, onSurface) {
     if (!positions[base] || vectors.some(i => i < 0 || i >= 285) ||
         sources.get(ref)?.[face]?.materialRef !== material) throw Error('Invalid surface binding');
     onSurface?.({face,ref,word});
-    return {face, ref, p};
+    return {face, ref, p, material, word};
   });
   expect(339847, 58490);
   // Only live ranges referenced by nodes represent polygon corners.
@@ -142,6 +166,7 @@ export function inspectModel(data, positions, brushes, onSurface) {
   return {
     nodes: nodes.length, surfaces: surfaces.length, liveCorners: slots.size, maxPlaneErrorUE,
     liveBrushRefs: [...new Set(polygons.map(p => p.ref))].sort((a,b) => a-b),
+    observations: nodeEvidence(nodes,surfaces,new Set(brushes.filter(b => b.polygons.length===1).map(b=>b.ref))),
     indexedEdges: edges.size,
     otherThanTwo: groups.filter(g => g.length !== 2).length,
     sameDirectionPairs: groups.filter(g => g.length === 2 && g[0].a === g[1].a).length,

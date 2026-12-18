@@ -70,6 +70,7 @@ impl Plugin for BspViewportPlugin {
                     update,
                     stream,
                     visual_update,
+                    sheet_update,
                     canonical_update,
                     split_update,
                     stream_walker,
@@ -489,7 +490,119 @@ struct VisualLayer {
     scene: l2_bevy::bsp_render::VisualOnlyBspScene,
     pending: Option<[Handle<VisualAsset>; 2]>,
     active: bool,
+    known_sheets: bool,
+    colored: bool,
 }
+
+// Local diagnostic fingerprint only. Material indices are package-local.
+fn known_sheets(bytes: &[u8]) -> bool {
+    bytes.len() == 14376
+        && bytes.iter().fold(0xcbf29ce484222325u64, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
+        }) == 0xa405369b59a1f9ec
+}
+
+fn sheet_update(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut layer: ResMut<VisualLayer>,
+    parts: Query<(&VisualOnlyBspPart, &MeshMaterial3d<StandardMaterial>)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let status = |s: &str| super::editor::publish("bsp-sheets", s);
+    if keys.just_pressed(KeyCode::F2) {
+        layer.colored = false;
+        status("Off");
+        return;
+    }
+    if !keys.just_pressed(KeyCode::KeyH) {
+        return;
+    }
+    if !layer.active {
+        status("Load visual BSP with F2 first");
+        return;
+    }
+    if !layer.known_sheets {
+        status("Unknown sheet set — colors unavailable");
+        return;
+    }
+    layer.colored = !layer.colored;
+    for (part, handle) in &parts {
+        if !part.surface {
+            continue;
+        }
+        let Some(mut m) = materials.get_mut(&handle.0) else {
+            continue;
+        };
+        let rgb = match part.material_ref {
+            -118 => 0x00e5ff, // ZonePortal
+            -93 => 0xff3864,  // AntiPortal
+            -261 => 0xc379ff, // WaterAntiportal
+            -316 => 0x3060ff, // WaterShader01
+            -368 => 0xffdf42, // Cloud_Final
+            -129 => 0xff9030, // interior_A_d_wall
+            _ => continue,
+        };
+        m.unlit = layer.colored;
+        m.base_color = if layer.colored {
+            Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+        } else {
+            Color::srgb(0.35, 0.65, 0.8)
+        };
+    }
+    status(if layer.colored {
+        "17_22 · material references only"
+    } else {
+        "Off"
+    });
+}
+#[test]
+fn sheet_colors_are_opt_in_and_leave_solids_alone() {
+    let mut app = App::new();
+    app.init_resource::<VisualLayer>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .add_systems(Update, sheet_update);
+    let [sheet, solid] = [true, false].map(|surface| {
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        app.world_mut().spawn((
+            VisualOnlyBspPart {
+                surface,
+                material_ref: -93,
+            },
+            MeshMaterial3d(handle.clone()),
+        ));
+        handle
+    });
+    let press = |app: &mut App, key| {
+        let mut keys = ButtonInput::default();
+        keys.press(key);
+        app.insert_resource(keys).update();
+    };
+    app.world_mut().resource_mut::<VisualLayer>().active = true;
+    press(&mut app, KeyCode::KeyH);
+    assert!(!app.world().resource::<VisualLayer>().colored);
+    app.world_mut().resource_mut::<VisualLayer>().known_sheets = true;
+    press(&mut app, KeyCode::KeyH);
+    let m = app.world().resource::<Assets<StandardMaterial>>();
+    assert_eq!(
+        m.get(&sheet).unwrap().base_color,
+        Color::srgb_u8(255, 56, 100)
+    );
+    assert!(!m.get(&solid).unwrap().unlit);
+    press(&mut app, KeyCode::KeyH);
+    let m = app.world().resource::<Assets<StandardMaterial>>();
+    assert_eq!(
+        m.get(&sheet).unwrap().base_color,
+        Color::srgb(0.35, 0.65, 0.8)
+    );
+    assert!(!m.get(&sheet).unwrap().unlit);
+    press(&mut app, KeyCode::KeyH);
+    press(&mut app, KeyCode::F2);
+    assert!(!app.world().resource::<VisualLayer>().colored);
+}
+
 fn visual_update(
     keys: Res<ButtonInput<KeyCode>>,
     server: Res<AssetServer>,
@@ -537,6 +650,7 @@ fn visual_update(
     {
         Ok(()) => {
             layer.active = true;
+            layer.known_sheets = known_sheets(&b.0);
             info!("VISUAL ONLY BSP loaded; no collision");
             super::editor::publish("bsp", "VISUAL ONLY - no collision");
         }

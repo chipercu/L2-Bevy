@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readIndex, validateTree, edgeTable, overlappingX, nearestSourceCorner} from './bsp-model400.mjs';
+import {readIndex, validateTree, edgeTable, overlappingX, nearestSourceCorner, nodeEvidence} from './bsp-model400.mjs';
+
+test('count nodes rather than surfaces and preserve contact byte order', () => {
+  const surfaces = [{ref:151,face:4,material:-3,word:9},{ref:10,face:0,material:-3,word:9}];
+  const r = nodeEvidence([
+    {surface:0,byte:5,pair:[0,2]},
+    {surface:0,byte:5,pair:[2,0]},
+    {surface:1,byte:5,pair:[2,2]},
+    {surface:1,byte:1,pair:[2,2]},
+  ],surfaces,new Set([10]));
+  assert.deepEqual(r.groups.map(g => [g.sheetMaterial,g.byte,g.count,g.unequal]),
+    [[null,5,2,2],[-3,5,1,0],[-3,1,1,0]]);
+  assert.deepEqual(r.contacts.map(c=>c.pair),[[0,2],[2,0]]);
+});
 
 test('distinguish an f32 rounding match from a different native corner', () => {
   const brush = {sourceProperties: {location:[131073,0,0], prePivot:[1,0,0]},
