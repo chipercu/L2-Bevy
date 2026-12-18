@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Покрытие контактов BSP в WebGPU</title>
+<style>
+  body { max-width: 54rem; margin: 3rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui }
+  pre { background: #edf2f6; padding: 1rem; overflow: auto }
+</style>
+<h1>Контакты 151/299 и 272/309</h1>
+<p>Выберите вместе diagnostic-collision.bci1 и solid-owners.csv из проверенного прогона V198.
+Файлы обрабатываются локально. Каждая проекция охватывает только четыре выбранные грани.</p>
+<p>axis 1 обозначает XY, axis 2 — XZ. В маске 512 × 512 covered показывает число пикселей
+эталона, lost и added — сколько пикселей потеряно и добавлено шейдером. Глубина и освещение отключены.</p>
+<label>Файлы прогона <input type="file" multiple accept=".bci1,.csv" disabled></label>
+<pre role="status">Откройте через localhost с поддержкой WebGPU.</pre>
+<script type="module">
+import {raster} from './bsp-contact-raster.mjs';
+const input = document.querySelector('input');
+const output = document.querySelector('pre');
+input.disabled = false;
+input.onchange = async ()=>{
+  input.disabled = true;
+  try {
+    const files = [...input.files];
+    const mesh = files.find(f=>f.name==='diagnostic-collision.bci1');
+    const csv = files.find(f=>f.name==='solid-owners.csv');
+    if (!mesh || !csv || mesh.size!==230320 || csv.size>250000)
+      throw Error('Проверьте имена и размеры файлов');
+    output.textContent = 'Идёт проверка…';
+    const shader = await fetch('../../../assets/shaders/bsp_split.wgsl');
+    if (!shader.ok) throw Error('Не удалось загрузить bsp_split.wgsl');
+    const result = await raster(await mesh.arrayBuffer(),await csv.text(),await shader.text());
+    output.textContent = JSON.stringify(result,null,2);
+  } catch (e) {
+    output.textContent = String(e);
+  } finally {
+    input.value = '';
+    input.disabled = false;
+  }
+};
+</script>
+</html>

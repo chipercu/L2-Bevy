@@ -130,6 +130,7 @@ pub fn rebuild_resume(
                 solid.extend(group);
             }
         }
+        let local_input = solid.len();
         let operand = Operand::new(&p, b.operation, epsilon, &mut stage_budget)?;
         solid = match apply_operand(solid, p, &operand, &history, epsilon, &mut stage_budget) {
             Ok(q) => q,
@@ -142,13 +143,14 @@ pub fn rebuild_resume(
             }
         };
         history.push(operand);
+        let local_output = solid.len();
         if !solid.is_empty() {
             untouched.push(solid);
         }
         groups = untouched;
         observe(step + 1, stage_budget, &groups)?;
         eprintln!(
-            "CSG brush {} order {} {:?}: {} -> {} polygons, groups {}, budget {}",
+            "CSG brush {} order {} {:?}: {} -> {} polygons, groups {}, budget {}, local polygons {local_input} -> {local_output}",
             b.brush.source_ref,
             b.brush.order_index,
             b.operation,
@@ -460,6 +462,52 @@ mod tests {
             )
             .is_ok()
         );
+    }
+    #[test]
+    fn isolated_subtractions_leave_no_shell_around_later_union() {
+        let brushes = [cube(1, 0), cube(2, 1), cube(3, 2), cube(4, 3)];
+        let identity = Affine::scale([1.; 3]).unwrap();
+        let upper = Affine {
+            linear: identity.linear,
+            translation: [3., 0., 1.],
+        };
+        let inner = Affine {
+            linear: Affine::scale([0.5; 3]).unwrap().linear,
+            translation: [3.25, 0.25, 1.25],
+        };
+        let lower = Affine {
+            linear: identity.linear,
+            translation: [3., 0., 0.],
+        };
+        let seq = [
+            (&identity, Operation::Union),
+            (&upper, Operation::Subtract),
+            (&inner, Operation::Union),
+            (&lower, Operation::Subtract),
+        ];
+        let resolved: Vec<_> = brushes
+            .iter()
+            .zip(seq)
+            .map(|(brush, (transform, operation))| ResolvedBrush {
+                brush,
+                transform,
+                operation,
+            })
+            .collect();
+        rebuild_observed(&resolved, 1e-8, 100000, |step, _, groups| {
+            let owners: Vec<_> = groups
+                .iter()
+                .flatten()
+                .map(|p| p.surface.brush_ref)
+                .collect();
+            let mut expected = vec![1; 6];
+            if step >= 3 {
+                expected.extend([3; 6]);
+            }
+            assert_eq!(owners, expected);
+            Ok(())
+        })
+        .unwrap();
     }
     #[test]
     fn disjoint_groups_and_bridge() {

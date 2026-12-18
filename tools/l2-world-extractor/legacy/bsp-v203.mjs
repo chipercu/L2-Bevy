@@ -9,6 +9,7 @@ import {inspectZones,table} from './bsp-zone-audit.mjs';
 import {openPackage} from './unreal-package.mjs';
 import {compareFace} from './bsp-coverage.mjs';
 import {contactEdges,sectionView} from './bsp-sections.mjs';
+import {isolatedRegion,layerOverlap} from './bsp-v203-regions.mjs';
 
 const [preview,out] = process.argv.slice(2);
 if (!out) throw Error('Expected replay visual-preview directory and new JSON path');
@@ -34,13 +35,15 @@ audit(map,bundle,undefined,t=>{tree=t;});
 const {portals} = inspectZones(tree.nodes,tree.surfaces,table(tree.data,openPackage(map)));
 if (!encodePreview(tree,portals).equals(readFileSync(join(installed,'zones.bzp1'))))
   throw Error('Installed Z mismatch');
-const {origin} = json(join(bundle,'candidate.json'));
+const candidate = json(join(bundle,'candidate.json'));
+const {origin} = candidate;
 const roleBytes = readFileSync(join(verified,'roles.candidate.json'));
 if (createHash('sha256').update(roleBytes).digest('hex') !==
     '0b6757c4082974879f821b0e802ead0b688f983540bbf676c6c542fe72c92ee8')
   throw Error('Unexpected roles');
 const roles = new Map(JSON.parse(roleBytes).brushes.map(b=>[b.ref,b.role]));
-const sources = new Map(json(join(bundle,'editable.json')).brushes.map(b=>[b.ref,b.polygons.length]));
+const editable = json(join(bundle,'editable.json'));
+const sources = new Map(editable.brushes.map(b=>[b.ref,b.polygons.length]));
 const faces = new Map();
 function group(ref,face) {
   const cap = ref===78 && face===54;
@@ -102,4 +105,7 @@ for (const [refs,line,width] of [
   contacts.push({refs,line,z:contactEdges(z,line),v:contactEdges(v,line)});
   writeFileSync(out+'.'+refs.join('-')+'.svg',sectionView(z,v,line,width),{flag:'wx'});
 }
-writeFileSync(out,JSON.stringify({summary,contacts,results},null,2),{flag:'wx'});
+const isolated = isolatedRegion(tree,editable,candidate,roles,faces);
+const base = '369/4', others = ['169/5','304/5','246/5','239/5'];
+const layers = {base,others,...layerOverlap(faces.get(base),others.flatMap(key=>faces.get(key).v))};
+writeFileSync(out,JSON.stringify({summary,contacts,isolated,layers,results},null,2),{flag:'wx'});
