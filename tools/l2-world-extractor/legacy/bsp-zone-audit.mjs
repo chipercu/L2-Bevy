@@ -1,4 +1,4 @@
-// Diagnostic only. Layout restricted to the V195 map and the V199 Level export.
+// Diagnostic only. Pinned zone tables, with V201 actor checks restricted to 17_22.
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
@@ -8,10 +8,12 @@ import {openPackage} from './unreal-package.mjs';
 
 const bit = n => 1n << BigInt(n);
 
-export function table(data,pkg) {
-  const c = {offset:527075};
-  if (data.readInt32LE(527071) !== 17) throw Error('Unexpected zone count');
-  const rows = Array.from({length:17},(_,id) => {
+export function table(data,pkg,model='Model400') {
+  if (model!=='Model400' && model!=='Model5') throw Error('Unknown zone layout');
+  const [start,count,end] = model==='Model400' ? [527075,17,527442] : [11296,3,11359];
+  const c = {offset:start};
+  if (data.readInt32LE(start-4) !== count) throw Error('Unexpected zone count');
+  const rows = Array.from({length:count},(_,id) => {
     const ref = readIndex(data,c);
     const name = pkg.objectName(ref);
     if (id === 0 ? ref !== 0 : ref <= 0 || !/^(Sky)?ZoneInfo\d+$/.test(name))
@@ -21,7 +23,7 @@ export function table(data,pkg) {
     c.offset += 20; // Last four bytes uninterpreted.
     return {name,adjacency,second};
   });
-  if (c.offset !== 527442 || new Set(rows.map(r=>r.name)).size !== rows.length)
+  if (c.offset !== end || new Set(rows.map(r=>r.name)).size !== rows.length)
     throw Error('Invalid zone table');
   return rows;
 }

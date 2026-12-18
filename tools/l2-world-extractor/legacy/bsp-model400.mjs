@@ -1,6 +1,6 @@
 import {contactSupport} from './bsp-contact-support.mjs';
 
-// Diagnostic layout observed in the hash-pinned 17_22 Model400 only.
+// Diagnostic layouts observed in the pinned 17_22 Model400 and 17_23 Model5.
 // Retain the native index space. No welding or conversion to production BSP.
 export function readIndex(data, cursor) {
   const byte = () => {
@@ -86,8 +86,14 @@ export function nodeEvidence(nodes, surfaces, sheets) {
   return {groups:[...groups.values()],contacts:[...contacts.values()]};
 }
 
-export function inspectModel(data, positions, brushes, onSurface, onTree) {
-  const cursor = {offset: 56242};
+// Callers verify the package identity before using these offsets.
+export function readModelTables(data, positions, model, matchesSurface, onSurface) {
+  const layout = {
+    Model400: {nodes:[56242,2666], surfaces:[299313,1067], pool:[339847,58490], end:527067, vectors:285},
+    Model5: {nodes:[1893,61], surfaces:[7251,39], pool:[8631,1010], end:11288, vectors:61},
+  }[model];
+  if (!layout?.nodes) throw Error('Unknown diagnostic model');
+  const cursor = {offset: layout.nodes[0]};
   const index = () => readIndex(data, cursor);
   function expect(offset, count) {
     if (cursor.offset !== offset || index() !== count) throw Error('Unexpected array at ' + offset);
@@ -100,8 +106,8 @@ export function inspectModel(data, positions, brushes, onSurface, onTree) {
     }
     return p;
   }
-  expect(56242, 2666);
-  const nodes = Array.from({length: 2666}, () => {
+  expect(...layout.nodes);
+  const nodes = Array.from({length: layout.nodes[1]}, () => {
     const p = plane();
     const mask = data.readBigUInt64LE(cursor.offset);
     const byte = data.readUInt8(cursor.offset + 8);
@@ -117,28 +123,27 @@ export function inspectModel(data, positions, brushes, onSurface, onTree) {
     return {p, first, surface, links, size, byte, pair, mask, leaves};
   });
   validateTree(nodes);
-  expect(299313, 1067);
-  const sources = new Map(brushes.map(b => [b.ref, b.polygons]));
-  const surfaces = Array.from({length: 1067}, () => {
+  expect(...layout.surfaces);
+  const surfaces = Array.from({length: layout.surfaces[1]}, () => {
     const material = index();
     const word = data.readUInt32LE(cursor.offset);
     cursor.offset += 4;
     const base = index(), vectors = [index(), index(), index()];
     const face = index(), ref = index(), p = plane();
     cursor.offset += 8;
-    if (!positions[base] || vectors.some(i => i < 0 || i >= 285) ||
-        sources.get(ref)?.[face]?.materialRef !== material) throw Error('Invalid surface binding');
+    if (!positions[base] || vectors.some(i => i < 0 || i >= layout.vectors) ||
+        !matchesSurface(ref,face,material)) throw Error('Invalid surface binding');
     onSurface?.({face,ref,word});
     return {face, ref, p, material, word};
   });
-  expect(339847, 58490);
+  expect(...layout.pool);
   // Only live ranges referenced by nodes represent polygon corners.
-  const pool = Array.from({length: 58490}, () => {
+  const pool = Array.from({length: layout.pool[1]}, () => {
     const id = index();
     index();
     return id;
   });
-  if (cursor.offset !== 527067) throw Error('Unexpected pool end');
+  if (cursor.offset !== layout.end) throw Error('Unexpected pool end');
   const slots = new Set();
   let maxPlaneErrorUE = 0;
   const polygons = nodes.map(({first, surface, p, size}) => {
@@ -156,6 +161,13 @@ export function inspectModel(data, positions, brushes, onSurface, onTree) {
     });
     return {ids, face: s.face, ref: s.ref};
   });
+  return {data,nodes,surfaces,polygons,positions,liveCorners:slots.size,maxPlaneErrorUE};
+}
+
+export function inspectModel(data, positions, brushes, onSurface, onTree) {
+  const sources = new Map(brushes.map(b => [b.ref, b.polygons]));
+  const {nodes,surfaces,polygons,liveCorners,maxPlaneErrorUE} = readModelTables(data,positions,
+    'Model400',(ref,face,material)=>sources.get(ref)?.[face]?.materialRef===material,onSurface);
   const edges = edgeTable(polygons);
   onTree?.({data,nodes,surfaces,polygons,positions});
   const groups = [...edges.values()];
@@ -167,7 +179,7 @@ export function inspectModel(data, positions, brushes, onSurface, onTree) {
     return {id, ref, face, ...nearestSourceCorner(brush, face, positions[id])};
   });
   return {
-    nodes: nodes.length, surfaces: surfaces.length, liveCorners: slots.size, maxPlaneErrorUE,
+    nodes: nodes.length, surfaces: surfaces.length, liveCorners, maxPlaneErrorUE,
     liveBrushRefs: [...new Set(polygons.map(p => p.ref))].sort((a,b) => a-b),
     observations: nodeEvidence(nodes,surfaces,new Set(brushes.filter(b => b.polygons.length===1).map(b=>b.ref))),
     indexedEdges: edges.size,
