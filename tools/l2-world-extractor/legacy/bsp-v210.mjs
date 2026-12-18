@@ -37,7 +37,7 @@ export function tileGap(pool,start,end,polygons) {
   return states.get(end);
 }
 
-function comparePrefix({nodes,positions,polygons,pool,second}) {
+export function comparePrefix({nodes,positions,polygons,pool,second}) {
   const limit = pool.findIndex(id=>id<0 || id>=positions.length);
   if (limit!==10825 || nodes[0].first!==0) throw Error('Unexpected Model400 prefix');
   const ranges = nodes.map(()=>null), gaps = [];
