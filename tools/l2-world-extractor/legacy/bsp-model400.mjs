@@ -86,7 +86,7 @@ export function nodeEvidence(nodes, surfaces, sheets) {
   return {groups:[...groups.values()],contacts:[...contacts.values()]};
 }
 
-export function inspectModel(data, positions, brushes, onSurface) {
+export function inspectModel(data, positions, brushes, onSurface, onTree) {
   const cursor = {offset: 56242};
   const index = () => readIndex(data, cursor);
   function expect(offset, count) {
@@ -103,6 +103,7 @@ export function inspectModel(data, positions, brushes, onSurface) {
   expect(56242, 2666);
   const nodes = Array.from({length: 2666}, () => {
     const p = plane();
+    const mask = data.readBigUInt64LE(cursor.offset);
     const byte = data.readUInt8(cursor.offset + 8);
     cursor.offset += 9;
     const first = index(), surface = index(), links = [index(), index(), index()];
@@ -111,8 +112,9 @@ export function inspectModel(data, positions, brushes, onSurface) {
     const pair = [data.readUInt8(cursor.offset+32),data.readUInt8(cursor.offset+33)];
     cursor.offset += 34;
     const size = data.readUInt8(cursor.offset++);
+    const leaves = [data.readInt32LE(cursor.offset),data.readInt32LE(cursor.offset+4)];
     cursor.offset += 20;
-    return {p, first, surface, links, size, byte, pair};
+    return {p, first, surface, links, size, byte, pair, mask, leaves};
   });
   validateTree(nodes);
   expect(299313, 1067);
@@ -155,6 +157,7 @@ export function inspectModel(data, positions, brushes, onSurface) {
     return {ids, face: s.face, ref: s.ref};
   });
   const edges = edgeTable(polygons);
+  onTree?.({data,nodes,surfaces});
   const groups = [...edges.values()];
   const uses = id => polygons.filter(p => p.ids.includes(id)).map(p => [p.ref,p.face]);
   const references = [[1139,299,0],[1204,299,2],[4276,309,1],[4276,338,1]];
