@@ -8,8 +8,8 @@ import {extract} from './bsp-direct.mjs';
 import {faceFrame,layerAreas} from './bsp-coverage.mjs';
 import {locate} from './bsp-zone-audit.mjs';
 
-const pairs = [['169/5','369/4'],['208/1','272/3'],['132/3','249/3'],['132/3','317/1']];
-const keys = [...new Set(pairs.flat())];
+const defaultPairs = [['169/5','369/4'],['208/1','272/3'],['132/3','249/3'],['132/3','317/1']];
+const keys = [...new Set(defaultPairs.flat())];
 const sub = (a,b)=>a.map((x,i)=>x-b[i]);
 const dot = (a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
 const move = (p,n,t)=>p.map((x,i)=>x+n[i]*t);
@@ -116,8 +116,9 @@ export function intervals(report,p,n,lo,hi,frontOnZero=true) {
   return result;
 }
 
-function plan(preview) {
-  const v = replay(preview), native = new Map(keys.map(k=>[k,[]])), draws = new Map();
+export function plan(preview,pairs=defaultPairs) {
+  const keys = [...new Set(pairs.flat())];
+  const v = replay(preview,keys), native = new Map(keys.map(k=>[k,[]])), draws = new Map();
   const {report} = extract('17_22',(id,indices)=>draws.set(id,indices));
   const triangles = node=>{
     const points = node.ids.map(id=>local(report.positions[id]));
@@ -202,8 +203,9 @@ export function update(state,op,hit) {
   return hit===0?state:-1;
 }
 
-export function analyze(dir) {
-  const {v,samples,request} = plan(join(dir,'visual-preview'));
+export function analyze(dir,pairs=defaultPairs,onFaces) {
+  const keys = [...new Set(pairs.flat())];
+  const {v,samples,request} = plan(join(dir,'visual-preview'),pairs);
   const read = file=>readFileSync(join(dir,file));
   if (read('history.txt').toString()!==request) throw Error('Wrong probes');
   const bytes = read('compile.log');
@@ -245,13 +247,14 @@ export function analyze(dir) {
         prepared:summarize(row.prepared),changed:summarize(changed)});
   }
 
-  const raw = new Map(), rounded = new Map(), faces = [];
+  const raw = new Map(), rounded = new Map(), faces = [], placed = new Map();
   for (const k of keys) {
     const [ref,face] = k.split('/').map(Number);
     const b = editable.brushes.find(b=>b.ref===ref), op = candidate.brushes[b.orderIndex];
     if (op.ref!==ref || op.affine.slice(0,9).join()!=='1,0,0,0,1,0,0,0,1') throw Error('Expected translation');
     const points = b.polygons[face].vertices.map(p=>p.map((x,i)=>x+op.affine[i+9]));
     if (points.length!==4 || !prepared.has(k) || !final.has(k)) throw Error('Missing target '+k);
+    placed.set(k,points);
     raw.set(k,[points.map(local)]);
     rounded.set(k,[points.map(p=>local(p.map(Math.fround)))]);
     const method = new RegExp('^brush '+ref+': (\\w+)','m').exec(log)?.[1];
@@ -277,6 +280,7 @@ export function analyze(dir) {
     s.steps = events.filter(e=>e.hits.slice(i*3,i*3+3).some(x=>x!==0))
       .map(e=>({ref:e.ref,order:e.order,op:e.op,hits:e.hits.slice(i*3,i*3+3),state:e.state.slice(i*3,i*3+3)}));
   }
+  onFaces?.({placed,prepared,final,replay:v});
   return {steps:history.length,events,faces,samples};
 }
 

@@ -14,8 +14,8 @@ const intersection = masks=>masks.reduce((a,b)=>a&b);
 // Projected native vertices are relative to the map origin in UE. The BCI1
 // inputs are local metres. Convert them to UE on the integer grid, avoiding
 // loss of low bits from multiplying and adding the world origin in f64.
-function arrange(fixed,blocks,reference) {
-  const coords = [fixed,...blocks.flatMap(b=>b.options.map(o=>o.mesh)),reference??[]].flat(3);
+export function projectedLayers(layers) {
+  const coords = layers.map(l=>l.mesh).flat(3);
   if (!coords.every(Number.isFinite)) throw Error('Invalid projection coordinate');
   let scale = 1;
   while (!coords.every(x=>Number.isInteger(x*scale))) {
@@ -40,20 +40,12 @@ function arrange(fixed,blocks,reference) {
       return triangles.get(k);
     });
   }
-  const base = record(fixed), target = record(reference??[],100n);
-  const variants = blocks.map(b=>b.options.map(o=>record(o.mesh)));
+  const records = layers.map(l=>record(l.mesh,l.metres?100n:1n));
   const cells = sweepGrid(grid,[...triangles.values()],scale);
   if (cells.some(c=>!(c.area>0 && Number.isFinite(c.area)))) throw Error('Invalid sweep cell');
   const mask = list=>union(list.map(t=>t.mask));
-  return {cells,fixed:mask(base),target:mask(target),options:variants.map(v=>v.map(mask))};
-}
-
-// Sum differences directly rather than subtracting two large, nearly equal
-// totals. The masks represent open cells; boundaries have zero area.
-export function measureOwner(fixed,blocks,reference) {
-  if (!blocks.length || blocks.some(b=>!b.options.length)) throw Error('Missing contour choices');
-  if (reference!==null && !reference.length) throw Error('Missing reference');
-  const {cells,fixed:base,target,options} = arrange(fixed,blocks,reference);
+  // Sum differences directly rather than subtracting two large, nearly equal
+  // totals. The masks represent open cells; boundaries have zero area.
   const area = mask=>{
     let sum = 0, error = 0;
     for (const c of cells) if (mask&c.bit) {
@@ -63,6 +55,17 @@ export function measureOwner(fixed,blocks,reference) {
     }
     return sum/10000;
   };
+  return {masks:records.map(mask),area};
+}
+
+export function measureOwner(fixed,blocks,reference) {
+  if (!blocks.length || blocks.some(b=>!b.options.length)) throw Error('Missing contour choices');
+  if (reference!==null && !reference.length) throw Error('Missing reference');
+  const {masks:[base,target,...alternatives],area} = projectedLayers([
+    {mesh:fixed},{mesh:reference??[],metres:true},...blocks.flatMap(b=>b.options),
+  ]);
+  let offset = 0;
+  const options = blocks.map(b=>b.options.map(()=>alternatives[offset++]));
   const compare = mask=>{
     const onlyModel = area(mask&~target), onlyV198 = area(target&~mask);
     return {common:area(mask&target),onlyModel,onlyV198,difference:onlyModel+onlyV198};
