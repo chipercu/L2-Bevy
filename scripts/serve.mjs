@@ -105,9 +105,13 @@ async function send(req, res) {
   if (local && req.url==='/static-mesh/inventory') {
     try {
       const {loadInventory,inspectorData}=await import('../tools/l2-world-extractor/static-mesh.mjs');
-      staticInventory??=Buffer.from(JSON.stringify(inspectorData(loadInventory(project))));
-      res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Length':staticInventory.length,'Cache-Control':'no-store'});
-      res.end(req.method==='HEAD'?undefined:staticInventory);
+      const source=compiler.activeRoot();
+      if(!staticInventory||staticInventory.source!==source){
+        const data=inspectorData(loadInventory(project,null,source));
+        staticInventory={source,bytes:Buffer.from(JSON.stringify(data))};
+      }
+      res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Length':staticInventory.bytes.length,'Cache-Control':'no-store'});
+      res.end(req.method==='HEAD'?undefined:staticInventory.bytes);
     } catch(err) {
       console.warn('[static-mesh]',err.message);
       res.writeHead(422);

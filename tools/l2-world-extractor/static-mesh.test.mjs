@@ -1,3 +1,4 @@
+import {clientFile} from "../../scripts/client-sources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -63,12 +64,12 @@ test("screen picks use CSS distance and depth for coincident projections",()=>{
   assert.equal(pickMarker(markers,16,10),3);
   assert.equal(pickMarker(markers,26,10),null);
 });
-const skip=!["original_unr/17_22.unr","original_unr/17_23.unr","original_usx/GL_V_S.usx",
-  "original_usx/FX_E_S.usx","original_usx/gludio_tree_S.usx"].every(f=>fs.existsSync(f));
+const skip=![clientFile("Maps/17_22.unr"),clientFile("Maps/17_23.unr"),clientFile("StaticMeshes/GL_V_S.usx"),
+  clientFile("StaticMeshes/FX_E_S.usx"),clientFile("StaticMeshes/gludio_tree_S.usx")].every(f=>fs.existsSync(f));
 test("two original Level arrays match every actor and preserve source properties",{skip},()=>{
-  const report=loadInventory(".","");
+  const report=loadInventory(".");
   const stable=JSON.stringify(report);
-  assert.equal(JSON.stringify(loadInventory(".","")),stable);
+  assert.equal(JSON.stringify(loadInventory(".")),stable);
   const [a,b]=report.regions;
   assert.deepEqual(a.summary,{actors:1933,inLevel:1933,located:1933,resolved:a.summary.resolved,invalid:0,instances:1658});
   assert.deepEqual(b.summary,{actors:473,inLevel:473,located:473,resolved:b.summary.resolved,invalid:0,instances:351});
@@ -82,6 +83,6 @@ test("two original Level arrays match every actor and preserve source properties
   assert.equal(b.actors.filter(x=>x.rotation!==null).length,422);
   assert.equal(a.actors.filter(x=>x.drawScale3D!==null).length,40);
   assert(!/rawHex|frameHex|"tags"/.test(JSON.stringify(inspectorData(report))));
-  const raw=fs.readFileSync("original_unr/17_22.unr");
+  const raw=fs.readFileSync(clientFile("Maps/17_22.unr"));
   assert.throws(()=>scanMap(raw.subarray(0,100),"17_22.unr"));
 });

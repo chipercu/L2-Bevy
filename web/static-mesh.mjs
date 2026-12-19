@@ -216,18 +216,39 @@ export function mountStaticMesh(panel,tools,root){
     }
   });
   new ResizeObserver(draw).observe(canvas);
-  return async visible=>{
+  let generation=0;
+  window.addEventListener("l2-source-change",()=>{
+    generation++;
+    const visible=active;
+    active=loading=false;
+    regions=undefined;all=[];located=[];rows=[];matches=[];markers=[];page=0;
+    map.replaceChildren();map.disabled=true;pkg.replaceChildren();
+    search.value="";status.selectedIndex=0;
+    get("[data-summary]").textContent="";
+    get("[data-warning]").textContent="";
+    get("[data-missing]").textContent="";
+    get(".mesh-packages").replaceChildren();
+    select(null);
+    if(visible){
+      queue("static-points:");
+      activate(true);
+    }
+  });
+  return activate;
+  async function activate(visible){
     if(active===visible)return;
     active=visible;
     if(!active){matrix=null;preview.reset(null);queue("static-points:");return;}
     preview.refresh();
     if(loading)return;
     if(!regions){
+      const requested=generation;
       loading=true;
       try{
         const res=await fetch("/static-mesh/inventory");
         if(!res.ok)throw Error(res.status===422?"Проверьте исходные UNR и журнал сервера":"Запустите L2 - Run Client в IDEA");
         const data=await res.json();
+        if(generation!==requested)return;
         regions=data.regions;
         all=regions.map(rowsFor);
         located=all.flat().filter(r=>r.actor.location&&r.actor.levelIndex!==null);
@@ -235,8 +256,8 @@ export function mountStaticMesh(panel,tools,root){
         regions.forEach((r,i)=>map.add(new Option(r.map.file,String(i))));
         map.disabled=false;
         changeRegion();
-      }catch(err){get("[data-summary]").textContent=err.message;return;}
-      finally{loading=false;}
+      }catch(err){if(generation===requested)get("[data-summary]").textContent=err.message;return;}
+      finally{if(generation===requested)loading=false;}
     }
     if(active&&located.length)queue("static-points:"+located.map(r=>r.actor.location.join(",")).join(";"));
   };

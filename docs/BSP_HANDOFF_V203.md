@@ -6,7 +6,7 @@
 
 ## Два источника данных
 
-1. Получить актуальный `dev` из GitHub. В проверенной ревизии в Git уже отслеживаются original_unr/17_22.unr, original_unr/17_23.unr, original_system/Engine.u, original_system/Editor.u, высоты, материалы рельефа, инструменты, исходники и конфигурации .run. Не добавлять в Git новые игровые ресурсы или локальные выгрузки.
+1. Получить актуальный `dev` из GitHub и выбрать папку клиента в настройках редактора. Не добавлять в Git игровые ресурсы или локальные выгрузки.
 2. С исходного ПК забрать **один частный архив** `E:\L2-dev\l2-bevy\data\local-archive\L2-Bevy-V203-local.zip` (13 629 503 байта). Вторая копия всего target, data и внешнего клиента для этой сверки не нужна. Архив не хранится на GitHub. Держать отдельную резервную копию, поскольку часть данных после распаковки находится в target и удаляется при cargo clean.
 
 Для нового рабочего каталога в PowerShell указать путь к перенесённому ZIP в первой строке. Распаковывать в корень свежего клона рядом с Cargo.toml. Не перезаписывать рабочую копию с локальными изменениями.
@@ -41,9 +41,11 @@ git status -sb
 
 Для анализа достаточно Git, Node.js и Python 3. На исходной машине использованы Node.js 22.16.0 и Python 3.13.3. Из корня проекта запустить по отдельности, проверяя код выхода.
 
+В командах PowerShell `$ClientRoot` обозначает путь к папке клиента, выбранной в редакторе.
+
 ```powershell
-node tools/l2-world-extractor/legacy/bsp-t3d-audit.mjs original_unr/17_22.unr bsp-v188-test2.bundle target/v199/out/myLevel.t3d original_system/Engine.u target/v199/L2Editor/Engine.u
-node tools/l2-world-extractor/legacy/bsp-zone-audit.mjs original_unr/17_22.unr bsp-v188-test2.bundle target/v199/out/myLevel.t3d
+node tools/l2-world-extractor/legacy/bsp-t3d-audit.mjs "$ClientRoot/Maps/17_22.unr" bsp-v188-test2.bundle target/v199/out/myLevel.t3d "$ClientRoot/System-ru/Engine.u" target/v199/L2Editor/Engine.u
+node tools/l2-world-extractor/legacy/bsp-zone-audit.mjs "$ClientRoot/Maps/17_22.unr" bsp-v188-test2.bundle target/v199/out/myLevel.t3d
 python -B tools/bsp_contact_audit.py bsp-v188-test2.bundle target/bsp-v198-verified/compile.log
 ```
 

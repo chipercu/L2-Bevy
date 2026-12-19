@@ -22,9 +22,11 @@ Camera и Leaf вычисляются по положению камеры на 
 
 При наличии файла повторная генерация не нужна. Для нового окружения выполнить из корня проекта с проверенным комплектом V199 и новой целью. Каталог visual-preview находится под исключением Git. Не публиковать бинарный файл.
 
+В командах PowerShell `$ClientRoot` обозначает путь к папке клиента, выбранной в редакторе.
+
 ```powershell
 New-Item -ItemType Directory -Force assets/world/bsp/visual-preview
-node tools/l2-world-extractor/legacy/bsp-zone-preview.mjs original_unr/17_22.unr bsp-v188-test2.bundle assets/world/bsp/visual-preview/zones.bzp1
+node tools/l2-world-extractor/legacy/bsp-zone-preview.mjs "$ClientRoot/Maps/17_22.unr" bsp-v188-test2.bundle assets/world/bsp/visual-preview/zones.bzp1
 ```
 
 BZP1 хранит два счётчика u32 после сигнатуры, затем для каждого узла плоскость из четырёх f32, две ссылки ветвей и два листа i32, пару зон, признак портала и размер контура u8, далее тройки f32 в исходных координатах. Порядок байтов little-endian. Третья ссылка проверяется в исходном дереве, обход точки использует две. Загрузчик ограничен конкретным экспортом 248580 байт, FNV-1a 64 1c1456f7d799a44f для проверки версии. SHA-256 двух независимых запусков совпал — eb74c1f5fba99dba8cf5228802f7cd82b1c8548e2b0f8786457a11485a34612f.

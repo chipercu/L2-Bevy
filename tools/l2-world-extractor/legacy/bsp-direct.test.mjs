@@ -1,3 +1,4 @@
+import {clientFile} from "../../../scripts/client-sources.mjs";
 import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync,readFileSync} from 'node:fs';
@@ -97,7 +98,7 @@ function checkMesh({files,report:r}) {
 }
 
 const maps = ['17_22','17_23'];
-const available = maps.every(m=>existsSync('original_unr/'+m+'.unr'));
+const available = maps.every(m=>existsSync(clientFile("Maps/"+m+".unr")));
 test('direct UNR to BSM1 preserves every accepted loop and isolates all exceptions',{skip:!available},()=>{
   const sky = [];
   for (const region of maps) {

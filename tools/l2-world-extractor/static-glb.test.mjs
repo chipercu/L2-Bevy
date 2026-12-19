@@ -1,3 +1,4 @@
+import {clientFile} from "../../scripts/client-sources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
@@ -36,7 +37,7 @@ test("GLB sections share attributes, preserve winding and convert to local metre
   await assert.rejects(packet(b,m));
 });
 
-const file="original_usx/GL_V_S.usx";
+const file=clientFile("StaticMeshes/GL_V_S.usx");
 test("USX rejects unknown revisions, truncated streams and unsupported sections",{skip:!fs.existsSync(file)},()=>{
   let raw;
   const pkg=scanPackage(fs.readFileSync(file),"GL_V_S.usx",{textureMetadata:false,onPackage:r=>raw=r});
@@ -52,12 +53,12 @@ test("USX rejects unknown revisions, truncated streams and unsupported sections"
 });
 
 const packages=["GL_V_S.usx","FX_E_S.usx","gludio_tree_S.usx"];
-const skip=![...packages.map(f=>"original_usx/"+f),"original_unr/17_22.unr","original_unr/17_23.unr"].every(f=>fs.existsSync(f));
+const skip=![...packages.map(f=>clientFile("StaticMeshes/"+f)),clientFile("Maps/17_22.unr"),clientFile("Maps/17_23.unr")].every(f=>fs.existsSync(f));
 test("offline catalog reuses files and all shipped render streams round-trip",{skip},async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"l2-glb-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-  const catalog=compileModels(".",dir,"");
-  assert.deepEqual(compileModels(".",dir,""),catalog);
+  const catalog=compileModels(".",dir);
+  assert.deepEqual(compileModels(".",dir),catalog);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,"catalog.json"))),catalog);
   const known=catalog.models.filter(m=>packages.includes(m.file));
   assert.equal(known.length,62);

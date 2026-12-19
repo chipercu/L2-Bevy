@@ -1,3 +1,4 @@
+import {clientRoot} from "./client-sources.mjs";
 // Mounted only by the loopback editor. No standalone listener or HTML shell.
 import {randomBytes} from "node:crypto";
 import {promisify} from "node:util";
@@ -13,20 +14,52 @@ export function assetCompiler(project,port,onExport=()=>{}){
   let task={state:"idle",log:"",exit:null};
   let child=null;
   let scan;
-  async function sources(){
+  let changing=false;
+  async function index(args=[]){
     const exe=path.join(project,"data","editor-tools","asset-index.exe");
-    const {stdout}=await promisify(execFile)(exe,[],{cwd:project,windowsHide:true,timeout:15000,maxBuffer:4*1024*1024});
-    return stdout.split(/\r?\n/).filter(Boolean).map(line=>{
+    const {stdout}=await promisify(execFile)(exe,args,{cwd:project,windowsHide:true,timeout:15000,maxBuffer:4*1024*1024});
+    return stdout.split(/\r?\n/).filter(Boolean);
+  }
+  async function settings(req,reply){
+    if(changing)return reply(409,{error:"Дождитесь окончания переключения"});
+    if(!/^application\/json(?:;|$)/i.test(req.headers["content-type"]??""))return reply(415);
+    let input;
+    try{
+      const parts=[];
+      let total=0;
+      for await(const chunk of req){
+        if((total+=chunk.length)>16384)return reply(413);
+        parts.push(chunk);
+      }
+      input=JSON.parse(Buffer.concat(parts).toString("utf8"));
+      if(!input||Array.isArray(input)||typeof input!=="object")return reply(400);
+    }catch{return reply(400);}
+    if(!Object.hasOwn(input,"path"))return reply(200,{paths:await index(["--roots"])});
+    if(changing||child)return reply(409,{error:"Дождитесь завершения текущей операции"});
+    const name=typeof input.path==="string"?input.path.trim():"";
+    if(!name||/[\x00-\x1f]/.test(name))return reply(400,{error:"Укажите путь к папке клиента"});
+    changing=true;
+    try{
+      const paths=await index([input.remove===true?"--remove-root":"--set-root",name]);
+      scan=undefined;
+      onExport();
+      return reply(200,{paths});
+    }catch{
+      return reply(422,{error:"Проверьте путь. Нужна локальная папка клиента с пакетами в Maps, StaticMeshes, Textures или других папках ресурсов."});
+    }finally{changing=false;}
+  }
+  async function sources(){
+    return (await index()).map(line=>{
       const [kind,bytes,name]=line.split("\t");
       return {kind,name,bytes:Number(bytes)};
     });
   }
-  function start(kind){
+  function start(kind,source){
     const mesh=kind==="glb";
     const args=mesh?["tools/l2-world-extractor/static-glb.mjs"]:
       ["-NoProfile","-ExecutionPolicy","Bypass","-File","scripts/prepare-chunks.ps1"];
     const command=mesh?process.execPath:"powershell.exe";
-    const job=spawn(command,args,{cwd:project,windowsHide:true,shell:false});
+    const job=spawn(command,args,{cwd:project,windowsHide:true,shell:false,env:{...process.env,L2_EDITOR_IMPORT_ROOT:source??""}});
     task={kind,state:"running",log:"",exit:null};
     child=job;
     const append=data=>{task.log=(task.log+data).slice(-65536);};
@@ -39,7 +72,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
       child=null;
     });
   }
-  return async (req,res)=>{
+  const handle=async (req,res)=>{
     const reply=(status,body={})=>{
       res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});
       res.end(JSON.stringify(body));
@@ -72,10 +105,23 @@ export function assetCompiler(project,port,onExport=()=>{}){
     }
     if(req.method!=="POST")return reply(405);
     if(req.headers.origin!==origin||req.headers["x-l2-token"]!==token)return reply(403);
+    if(req.url==="/asset-compiler/source-root"){
+      try{return await settings(req,reply);}
+      catch{return reply(503,{error:"Не удалось прочитать параметры источника. Проверьте сборку каталога Rust."});}
+    }
     const kind=/^\/asset-compiler\/(terrain|glb)$/.exec(req.url)?.[1];
     if(!kind)return reply(404);
-    if(child)return reply(409);
-    start(kind);
+    if(child||changing)return reply(409);
+    let source;
+    if(kind==="glb"){
+      try{source=handle.activeRoot();}catch{return reply(503);}
+      if(!source)return reply(422,{error:"Выберите источник в настройках редактора"});
+      if(req.headers["x-l2-source"]!==encodeURIComponent(source))
+        return reply(409,{error:"Источник изменился. Проверьте папку перед экспортом."});
+    }
+    start(kind,source);
     reply(202,task);
   };
+  handle.activeRoot=()=>clientRoot(project);
+  return handle;
 }

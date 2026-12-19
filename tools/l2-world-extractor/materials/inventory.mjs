@@ -1,3 +1,4 @@
+import {clientRoot} from "../../../scripts/client-sources.mjs";
 // Offline material inventory CLI. No original data is written or copied to runtime.
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +8,7 @@ import { inspectGraphs } from "./graph-audit.mjs";
 import { buildMaterialCatalog } from "./graph.mjs";
 import { createClassIndex } from "./classes.mjs";
 
-const ROOTS = ["original_system", "original_utx", "original_usx", "original_ukx", "original_unr"];
+const ROOTS = ["System-ru", "Textures", "StaticMeshes", "Animations", "Maps"];
 const EXT = /\.(u|utx|usx|ukx|unr|uix)$/i;
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 function add(map, id, item) {
@@ -84,18 +85,19 @@ export function buildInventory(packages, failures = [], missingRoots = []) {
     failures, classes: classList, packages: records };
 }
 
-export function inventory(root,{includeCatalog=false}={}) {
+export function inventory(root,{includeCatalog=false,only=null}={}) {
+  if(!root)throw Error("Выберите клиент в настройках редактора или укажите его папку");
   const files = [], missingRoots = [];
   function walk(dir) {
     for (const e of fs.readdirSync(path.join(root,dir), { withFileTypes: true }).sort((a,b)=>compare(a.name,b.name))) {
       const rel = dir + "/" + e.name;
       if (e.isDirectory()) walk(rel);
-      else if (e.isFile() && EXT.test(e.name)) files.push(rel);
+      else if (e.isFile() && EXT.test(e.name) && (!only||only.has(rel.toLowerCase()))) files.push(rel);
     }
   }
   for (const dir of ROOTS) {
     const full = path.join(root,dir);
-    if (!fs.existsSync(full) || !fs.lstatSync(full).isDirectory()) missingRoots.push(dir);
+    if (!fs.existsSync(full) || !fs.lstatSync(full).isDirectory()||fs.lstatSync(full).isSymbolicLink()) missingRoots.push(dir);
     else walk(dir);
   }
   const packages = [], failures = [];
@@ -122,9 +124,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const graphs = args.includes("--graphs");
   const positional = args.filter(a=>a!=="--summary"&&a!=="--graphs");
   if ((summary&&graphs)||positional.length > 1 || positional.some(a=>a.startsWith("-"))) {
-    console.error("Usage: node inventory.mjs [repository-root] [--summary | --graphs]"); process.exitCode = 2;
+    console.error("Usage: node inventory.mjs [client-root] [--summary | --graphs]"); process.exitCode = 2;
   } else {
-    const report = inventory(path.resolve(positional[0] || "."),{includeCatalog:graphs});
+    const report = inventory(positional[0]?path.resolve(positional[0]):clientRoot(),{includeCatalog:graphs});
     console.log(JSON.stringify(graphs ? report.materialCatalog : summary ? { summary: report.summary, failures: report.failures } : report, null, 2));
     if (report.summary.failures || report.summary.missingRoots.length || !report.summary.packages || report.summary.packageIssues || report.summary.materialProperties.errors || report.summary.materialCatalog.identityConflicts || report.summary.materialDependencies.brokenTargets) process.exitCode = 1;
   }

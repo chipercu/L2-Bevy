@@ -1,3 +1,4 @@
+import {clientFile} from "../../../scripts/client-sources.mjs";
 import {bspFixture} from './bsp-research-path.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -40,7 +41,7 @@ test('adjacent boxes share one cap while disjoint coplanar sides stay separate',
 });
 
 const local = [bspFixture('v199/neighbor/myLevel.t3d'),bspFixture('v199/out/myLevel.t3d'),
-  'bsp-v188-test2.bundle/manifest.json','original_unr/17_22.unr','original_unr/17_23.unr'].every(existsSync);
+  'bsp-v188-test2.bundle/manifest.json',clientFile("Maps/17_22.unr"),clientFile("Maps/17_23.unr")].every(existsSync);
 test('two saved models agree on shell occupancy with different sky zone indices',{skip:!local},()=>{
   const reports = [inspect(false),inspect(true)];
   assert.deepEqual(reports.map(r=>r.sky),[{zone:1,leaf:1},{zone:2,leaf:4}]);

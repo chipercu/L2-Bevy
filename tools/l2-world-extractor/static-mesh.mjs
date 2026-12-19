@@ -1,3 +1,4 @@
+import {clientRoot,clientFile} from "../../scripts/client-sources.mjs";
 // Read-only inventory for the two Salvation reference maps. No mesh payload,
 // class defaults, actor pivot or rotation convention is inferred here.
 import fs from "node:fs";
@@ -108,10 +109,11 @@ export function inventory(maps,packages){
     packages:packages.map(meta),regions};
 }
 
-export function loadInventory(root,extra=process.env.L2_STATIC_MESH_DIR,sources=null){
+export function loadInventory(root,sources=null,client=clientRoot(root)){
+  if(!client)throw Error("Выберите клиент в настройках редактора");
   const maps=[],warnings=[];
   for(const file of ["17_22.unr","17_23.unr"]){
-    try{maps.push(scanMap(read(path.join(root,"original_unr",file)),file));}
+    try{maps.push(scanMap(read(clientFile("Maps/"+file,client)),file));}
     catch(err){warnings.push(file+" · "+(err.code??err.message));}
   }
   if(!maps.length)throw Error(warnings.join(", "));
@@ -121,23 +123,21 @@ export function loadInventory(root,extra=process.env.L2_STATIC_MESH_DIR,sources=
     if(name)wanted.add(key(name.split(".")[0]));
   }
   const packages=[];
-  const dirs=[path.join(root,"original_usx"),extra].filter(Boolean);
-  for(const dir of dirs){
-    let files;
-    try{files=fs.readdirSync(dir).sort();}
-    catch{warnings.push("Нет доступа к каталогу "+(dir===extra?"L2_STATIC_MESH_DIR":"original_usx"));continue;}
-    for(const file of files){
-      if(!/\.usx$/i.test(file)||!wanted.has(key(packageName(file))))continue;
-      try{
-        const p=scanPackage(read(path.join(dir,file)),file,{textureMetadata:false});
-        if(p.issues.length)throw Error("Invalid package references");
-        if(!packages.some(q=>key(q.package)===key(p.package)&&q.sha256===p.sha256)){
-          packages.push(p);
-          sources?.set(p.sha256,path.join(dir,file));
-        }
-      }catch(err){
-        warnings.push(file+" · "+(err.code??err.message));
+  const dir=clientFile("StaticMeshes",client);
+  let files=[];
+  try{files=fs.readdirSync(dir).sort();}
+  catch{warnings.push("Нет доступа к каталогу StaticMeshes");}
+  for(const file of files){
+    if(!/\.usx$/i.test(file)||!wanted.has(key(packageName(file))))continue;
+    try{
+      const p=scanPackage(read(clientFile("StaticMeshes/"+file,client)),file,{textureMetadata:false});
+      if(p.issues.length)throw Error("Invalid package references");
+      if(!packages.some(q=>key(q.package)===key(p.package)&&q.sha256===p.sha256)){
+        packages.push(p);
+        sources?.set(p.sha256,path.join(dir,file));
       }
+    }catch(err){
+      warnings.push(file+" · "+(err.code??err.message));
     }
   }
   return {...inventory(maps,packages),warnings};

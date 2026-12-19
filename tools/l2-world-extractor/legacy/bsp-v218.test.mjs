@@ -1,3 +1,4 @@
+import {clientFile} from "../../../scripts/client-sources.mjs";
 import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
@@ -60,7 +61,7 @@ test('an anchor can occupy just one of the zones spanned by the placed brush',()
   assert.throws(()=>modelBounds(nodes,b),/transform/);
 });
 
-const haveMap=existsSync('original_unr/17_22.unr');
+const haveMap=existsSync(clientFile("Maps/17_22.unr"));
 const preview=[bspFixture('v217-trace'),bspFixture('v214-trace'),bspFixture('v214-run')]
   .map(d=>d+'/visual-preview').find(d=>existsSync(d+'/solid-owners.csv'));
 

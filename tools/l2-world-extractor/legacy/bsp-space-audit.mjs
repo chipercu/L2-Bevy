@@ -1,3 +1,4 @@
+import {clientFile} from "../../../scripts/client-sources.mjs";
 import {bspFixture} from './bsp-research-path.mjs';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -144,7 +145,7 @@ function sampleSkyDetail(tree,ref,skyZone,onLoop) {
 }
 
 export function inspect(second,{onLoop,onTree}={}) {
-  const map = second?'original_unr/17_23.unr':'original_unr/17_22.unr';
+  const map = second?clientFile("Maps/17_23.unr"):clientFile("Maps/17_22.unr");
   const model = second?'Model5':'Model400';
   if (second) pinned(map,'04523530e178b8300a0c7c07b3d4d484611892588e11379c5b29d0ebb17a4462');
   const text = (second ?

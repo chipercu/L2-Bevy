@@ -6,8 +6,10 @@
 
 Используются исходная карта V195 и точная выгрузка [V199](BSP_V199.md) с её ограничением по временному пакету Prelude. Код проверяет оба SHA-256 и воспроизводимость промежуточного комплекта. Другие версии, включая 17_23, не поддерживаются этим анализатором.
 
+В командах PowerShell `$ClientRoot` обозначает путь к папке клиента, выбранной в редакторе.
+
 ```powershell
-node tools/l2-world-extractor/legacy/bsp-zone-audit.mjs original_unr/17_22.unr bsp-v188-test2.bundle target/v199/out/myLevel.t3d
+node tools/l2-world-extractor/legacy/bsp-zone-audit.mjs "$ClientRoot/Maps/17_22.unr" bsp-v188-test2.bundle target/v199/out/myLevel.t3d
 node --test tools/l2-world-extractor/legacy/bsp-zone-audit.test.mjs
 ```
 

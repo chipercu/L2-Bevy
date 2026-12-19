@@ -1,6 +1,7 @@
 import {readCatalog} from "./asset-compiler.mjs";
 
 const paths={
+  settings:"M3 6H8M12 6H21M3 12H14M18 12H21M3 18H6M10 18H21M12 6A2 2 0 1 1 8 6A2 2 0 1 1 12 6M18 12A2 2 0 1 1 14 12A2 2 0 1 1 18 12M10 18A2 2 0 1 1 6 18A2 2 0 1 1 10 18",
   "world": "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M2 12H22M12 2C5 9 5 15 12 22C19 15 19 9 12 2Z",
   "box": "M12 2L22 7V17L12 22L2 17V7ZM2 7L12 12L22 7M12 12V22",
   "layers": "M12 3L22 8L12 13L2 8ZM2 12L12 17L22 12M2 16L12 21L22 16",
@@ -52,7 +53,7 @@ const docks=[
 ];
 export function workspaceHeader(){
   return '<strong><svg width="29" height="31" viewBox="0 0 30 32"><path fill="#65e0c8" d="M1 8L15 0L29 8L23 11.5L15 7L7 11.5V20.5L15 25V32L1 24Z"/><path fill="#98b4ff" d="M29 10V24L17 31V24L23 20.5V13.5Z"/><path fill="#bbf5ee" d="M10 13L15 10L20 13V19L15 22L10 19Z"/></svg>L2 World Editor</strong>'+
-    '<nav>'+pages.map(p=>button("page",...p)).join("")+'</nav>';
+    '<nav>'+pages.map(p=>button("page",...p)).join("")+'</nav>'+button("editor-settings","open","settings","Настройки редактора",true);
 }
 export function dockHeader(){
   return '<nav>'+docks.map(d=>button("bottom",...d)).join("")+'</nav>'+
@@ -216,7 +217,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     info.textContent="Найдено "+hits.length;
     if(group==="source"&&hits.length)info.textContent+=" · "+(hits.reduce((sum,m)=>sum+m.bytes,0)/1024**2).toLocaleString("ru",{maximumFractionDigits:1})+" МиБ";
     grid.replaceChildren();
-    if(!hits.length)grid.append(textNode("small",query.value?"Нет совпадений":scanError||"Нет доступных файлов. Проверьте источники и вкладку «Импорт»."));
+    if(!hits.length)grid.append(textNode("small",query.value?"Нет совпадений":scanError||"Добавьте папку клиента в настройках редактора."));
     let offset=0;
     function more(){
       for(const a of hits.slice(offset,offset+64)){
@@ -245,11 +246,14 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   }
   query.oninput=library;
   browser.querySelectorAll("[data-group]").forEach(b=>b.onclick=()=>category(b.dataset.group));
+  let loadId=0;
   async function reload(){
+    const id=++loadId;
     const [glbs,index]=await Promise.allSettled([readCatalog(),fetch("/asset-compiler/sources",{cache:"no-store"}).then(async r=>{
-      if(!r.ok)throw Error("Каталог недоступен. Проверьте data/original-client.txt и запуск L2 - Run Client.");
+      if(!r.ok)throw Error("Каталог недоступен. Проверьте источник в настройках редактора и запуск L2 - Run Client.");
       return r.json();
     })]);
+    if(id!==loadId)return;
     models=glbs.status==="fulfilled"?glbs.value.map(m=>({...m,name:m.path,group:"model"})):[];
     if(glbs.status==="rejected")log(glbs.reason.message);
     scanError=index.status==="rejected"?index.reason.message:"";
@@ -270,6 +274,11 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   }
   browser.querySelector("[data-reload]").onclick=reload;
   window.addEventListener("l2-glb-update",reload);
+  window.addEventListener("l2-source-change",()=>{
+    if(selected?.kind)selected=undefined;
+    folder.value="";query.value="";grid.scrollTop=0;
+    reload();
+  });
   const search=tree.querySelector("input");
   function listBrushes(){
     const list=tree.querySelector(".brushes div");

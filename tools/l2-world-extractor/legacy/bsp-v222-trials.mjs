@@ -1,3 +1,4 @@
+import {clientFile} from "../../../scripts/client-sources.mjs";
 // Isolated sensitivity experiment only. Never writes back to a bundle or installs assets.
 import {createHash} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
@@ -14,7 +15,7 @@ import {roles} from './bsp-roles.mjs';
 import {plan,sourceCut} from './bsp-v221.mjs';
 import {readReplayMesh} from './bsp-history.mjs';
 
-const source = 'original_unr/17_22.unr', bundle = 'bsp-v188-test2.bundle';
+const source = clientFile("Maps/17_22.unr"), bundle = 'bsp-v188-test2.bundle';
 const hash = b=>createHash('sha256').update(b).digest('hex');
 const read = name=>readFileSync(join(bundle,name));
 const write = (dir,name,data)=>writeFileSync(join(dir,name),data,{flag:'wx'});

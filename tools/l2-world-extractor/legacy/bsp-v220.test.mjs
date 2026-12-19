@@ -1,3 +1,4 @@
+import {clientFile} from "../../../scripts/client-sources.mjs";
 import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
@@ -41,7 +42,7 @@ test('transverse sign breaks a tie without adding a finite epsilon to the positi
 });
 
 test('pinned Model5 rejects corrupted offsets, plane directions, bounds and truncation',
-  {skip:!existsSync('original_unr/17_23.unr')},()=>{
+  {skip:!existsSync(clientFile("Maps/17_23.unr"))},()=>{
     extract('17_23',undefined,(name,tree)=>{
       const cells = readCells(name,tree);
       const data = Buffer.from(tree.data), planeOffsets = [...tree.planeOffsets];
@@ -71,7 +72,7 @@ test('stored volumes and box subtraction agree in every V216 control cell',
 const preview = [bspFixture('v217-trace'),bspFixture('v214-trace'),bspFixture('v214-run'),bspFixture('v203-trace')]
   .map(d=>d+'/visual-preview').find(d=>existsSync(d+'/solid-owners.csv'));
 test('V198 four-ray contacts differ from the saved cells at both ends and inside the narrow sector',
-  {skip:!preview || !existsSync('original_unr/17_22.unr') || !existsSync('original_unr/17_23.unr')},()=>{
+  {skip:!preview || !existsSync(clientFile("Maps/17_22.unr")) || !existsSync(clientFile("Maps/17_23.unr"))},()=>{
     const {tables,segments} = compareContacts(preview);
     assert.deepEqual(tables,{Model5:{records:11,planes:37},Model400:{records:791,planes:4485}});
     assert.equal(segments.length,3);

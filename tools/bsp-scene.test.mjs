@@ -1,3 +1,4 @@
+import {clientFile} from "../scripts/client-sources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -64,9 +65,9 @@ test("saved game build reloads exact edits, protects current revision and checks
   assert.deepEqual(p.recover(),{token:null});
   assert.throws(()=>p.autosave({draft,previous:null,token}));
   assert.equal(manifest.chunks,21);
-  if(fs.existsSync("original_utx/FX_E_T.utx")&&fs.existsSync("original_unr/17_22.unr"))
+  if(fs.existsSync(clientFile("Textures/FX_E_T.utx"))&&fs.existsSync(clientFile("Maps/17_22.unr")))
     assert.deepEqual(p.textures.get(-316)?.size,[256,256]);
-  if(fs.existsSync("original_unr/17_22.unr")&&fs.existsSync("original_utx/GL_V_T.utx")){
+  if(fs.existsSync(clientFile("Maps/17_22.unr"))&&fs.existsSync(clientFile("Textures/GL_V_T.utx"))){
     assert(p.textures.size>0);
     assert(manifest.textured>0);
   }

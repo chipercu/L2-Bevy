@@ -86,7 +86,7 @@ export function mountEditor() {
   bottom.innerHTML=dockHeader();
   const compiler = document.createElement("section");
   compiler.hidden = true;
-  const refreshCompiler=mountCompiler(compiler);
+  const refreshCompiler=mountCompiler(compiler,root);
   bottom.append(compiler);
   const startup = document.createElement("section");
   startup.hidden = true;

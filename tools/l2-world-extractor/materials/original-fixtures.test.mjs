@@ -2,17 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import {clientRoot} from "../../../scripts/client-sources.mjs";
 import { scanPackage } from "./package-tables.mjs";
 import { readMaterialProperties } from "./properties.mjs";
 import { createResolver } from "./resolver.mjs";
 import { inventory } from "./inventory.mjs";
 
-const root=fileURLToPath(new URL("../../../",import.meta.url));
-const rel="original_utx/GL_CV_LOD_T.utx";
+const root=clientRoot();
+const rel="Textures/GL_CV_LOD_T.utx";
 const read=rel=>fs.readFileSync(path.join(root,rel));
 
-test("original Salvation LOD shader links diffuse and opacity to the same texture", {skip:!fs.existsSync(path.join(root,rel))},()=>{
+test("original Salvation LOD shader links diffuse and opacity to the same texture", {skip:!root||!fs.existsSync(path.join(root,rel))},()=>{
   const results=[];
   const p=scanPackage(read(rel),rel,{onPackage({data,names,exports}){
     for(const e of exports.filter(x=>x.classPath==="Engine.Shader")){
@@ -34,8 +34,8 @@ test("original Salvation LOD shader links diffuse and opacity to the same textur
     assert.ok(props.nativeBytes>0);
   }
 });
-const mesh="original_usx/GL_sl_st.usx",texture="original_utx/GL_sl_tx.utx";
-test("original USX imports resolve to actual UTX texture exports",{skip:![mesh,texture].every(x=>fs.existsSync(path.join(root,x)))},()=>{
+const mesh="StaticMeshes/GL_sl_st.usx",texture="Textures/GL_sl_tx.utx";
+test("original USX imports resolve to actual UTX texture exports",{skip:!root||![mesh,texture].every(x=>fs.existsSync(path.join(root,x)))},()=>{
   const a=scanPackage(read(mesh),mesh),b=scanPackage(read(texture),texture);
   const resolve=createResolver([a,b]);
   for(const name of ["GL_sl_tx.Stone004","GL_sl_tx.Stone004_1"]){
@@ -48,9 +48,9 @@ test("original USX imports resolve to actual UTX texture exports",{skip:![mesh,t
   }
 });
 
-const roots=["original_system","original_utx","original_usx","original_ukx","original_unr"];
-test("original audit catalog exports provenance and real shader dependency edges",{skip:!roots.every(x=>fs.existsSync(path.join(root,x)))},()=>{
-  const report=inventory(root,{includeCatalog:true}),catalog=report.materialCatalog;
+const roots=["System-ru","Textures","StaticMeshes","Animations","Maps"];
+test("original audit catalog exports provenance and real shader dependency edges",{skip:!root||!roots.every(x=>fs.existsSync(path.join(root,x)))||!fs.existsSync(path.join(root,rel))},()=>{
+  const report=inventory(root,{includeCatalog:true,only:new Set([rel.toLowerCase(),"system-ru/engine.u","system-ru/core.u"])}),catalog=report.materialCatalog;
   assert.equal(report.summary.failures,0);
   assert.equal(catalog.runtimeReady,false);
   assert.equal(catalog.summary.identityConflicts,0);

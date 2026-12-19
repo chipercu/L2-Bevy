@@ -1,3 +1,4 @@
+import {clientFile} from "../../../scripts/client-sources.mjs";
 import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -69,7 +70,7 @@ test('tags follow incoming edges, with no inherited tag on hypothetical new arcs
 });
 
 test('Model5 independently checks the incoming tag interpretation',
-  {skip:!existsSync('original_unr/17_23.unr')},()=>{
+  {skip:!existsSync(clientFile("Maps/17_23.unr"))},()=>{
     let result;
     extract('17_23',undefined,(_,tree)=>{result=tagEvidence(indexEdges(tree));});
     assert.deepEqual(result,{untagged:30,groups:92,pairs:92});

@@ -1,3 +1,4 @@
+import {clientFile} from "../../../scripts/client-sources.mjs";
 import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
@@ -52,7 +53,7 @@ test('source contour comparison keeps partial spans and third-party owners and i
 const dir = [bspFixture('v217-trace'),bspFixture('v214-trace'),bspFixture('v214-run')]
   .find(d=>existsSync(d+'/visual-preview/solid-owners.csv'));
 test('verified replay keeps three contact intervals in split positions and loses one side in f32',
-  {skip:!dir || !existsSync('original_unr/17_22.unr')},()=>{
+  {skip:!dir || !existsSync(clientFile("Maps/17_22.unr"))},()=>{
     const {vertices,triangles,results,contacts:rows,direct} = inspectPrecision(dir);
     const {canonical,single,split} = results;
     assert.equal(vertices,4822);

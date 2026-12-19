@@ -1,10 +1,15 @@
+import {clientFile} from "./client-sources.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:net';
 import {get} from 'node:http';
-import {existsSync} from 'node:fs';
+import {existsSync,mkdtempSync,mkdirSync,copyFileSync,writeFileSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {createServer as createHttpServer} from 'node:http';
+import {assetCompiler} from './asset-tools.mjs';
 
 async function localServer(t,mode){
   const socket = createServer();
@@ -13,7 +18,7 @@ async function localServer(t,mode){
   const {port} = socket.address();
   await new Promise(resolve => socket.close(resolve));
   const server = spawn(process.execPath,['scripts/serve.mjs',mode],{
-    windowsHide:true, env:{...process.env,L2_STATIC_MESH_DIR:'',VITE_SSL_DIR:'missing-test-directory',VITE_DEV_PORT:String(port)}
+    windowsHide:true, env:{...process.env,VITE_SSL_DIR:'missing-test-directory',VITE_DEV_PORT:String(port)}
   });
   t.after(() => server.kill());
   const address = 'http://127.0.0.1:'+port+'/';
@@ -37,7 +42,7 @@ test('release preview excludes editor modules, source assets and local APIs', {t
   const {address,status}=await localServer(t,'--local-release');
   assert.equal(await status(''),200);
   assert.match(await (await fetch(address+'release-trust.mjs')).text(),/localMode='release'/);
-  for(const route of ['editor.mjs','workspace.css','workspace.mjs','asset-compiler/sources','asset-compiler/status',
+  for(const route of ['editor.mjs','workspace.css','workspace.mjs','asset-compiler/sources','asset-compiler/source-root','asset-compiler/status',
     'bsp-project','bsp-local/catalog','static-mesh/inventory','assets/world/bsp/visual-preview/visual-solids.bsv1','pkg/l2_bevy.js'])
     assert.equal(await status(route),404,route);
 });
@@ -62,7 +67,7 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   assert.equal(state,'idle');
   const origin=address.slice(0,-1);
   const post=async (route,headers)=> (await fetch(address+'asset-compiler/'+route,{method:'POST',headers})).status;
-  for(const route of ['glb','terrain']){
+  for(const route of ['glb','terrain','source-root']){
     assert.equal(await status('asset-compiler/'+route),404);
     assert.equal(await post(route,{origin}),403);
     assert.equal(await post(route,{'x-l2-token':token}),403);
@@ -71,7 +76,7 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   assert.equal(await post('glb?path=test',{origin,'x-l2-token':token}),404);
   assert.equal(await status('static-mesh/inventory',{Host:'example.org'}),403);
   assert.equal((await fetch(address+'static-mesh/inventory',{method:'POST'})).status,405);
-  if(existsSync('original_unr/17_22.unr')){
+  if(existsSync(clientFile('Maps/17_22.unr'))){
     const data=await (await fetch(address+'static-mesh/inventory')).json();
     assert.equal(data.regions[0].actors.length,1933);
     assert(!JSON.stringify(data).includes('rawHex'));
@@ -86,3 +91,51 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   assert.equal((await fetch(address+'bsp-project',{method:'POST',body:'{}'})).status,403);
   assert.equal((await fetch(address+'bsp-local/game',{method:'POST'})).status,403);
 });
+
+test("editor switches client roots without merging packages or changing a rejected selection",
+  {skip:!existsSync("data/editor-tools/asset-index.exe")},async t=>{
+    const project=mkdtempSync(join(tmpdir(),"l2-sources-"));
+    t.after(()=>rmSync(project,{recursive:true,force:true}));
+    mkdirSync(join(project,"data/editor-tools"),{recursive:true});
+    copyFileSync("data/editor-tools/asset-index.exe",join(project,"data/editor-tools/asset-index.exe"));
+    const first=join(project,"Первый клиент"),second=join(project,"Second");
+    for(const dir of [first,second])mkdirSync(join(dir,"StaticMeshes"),{recursive:true});
+    writeFileSync(join(first,"StaticMeshes/Test.usx"),"1");
+    writeFileSync(join(second,"StaticMeshes/Test.usx"),"22");
+    let handler;
+    const server=createHttpServer((req,res)=>handler(req,res));
+    server.listen(0,"127.0.0.1");
+    await once(server,"listening");
+    t.after(()=>server.close());
+    const {port}=server.address();
+    const origin="http://127.0.0.1:"+port;
+    const url=origin+"/asset-compiler/";
+    function restart(){handler=assetCompiler(project,port);}
+    restart();
+    const token=async()=> (await (await fetch(url+"status")).json()).token;
+    const post=async(path,key,remove=false)=>fetch(url+"source-root",{method:"POST",
+      headers:{origin,"X-L2-Token":key,"Content-Type":"application/json"},body:JSON.stringify({path,remove})});
+    const key=await token();
+    assert.equal(handler.activeRoot(),null);
+    assert.deepEqual(await (await fetch(url+"sources")).json(),[]);
+    assert.equal((await post(first,"bad")).status,403);
+    assert.equal((await fetch(url+"source-root")).status,404);
+    assert.deepEqual((await (await post(first,key)).json()).paths,[first]);
+    assert.equal((await post("relative",key)).status,422);
+    assert.equal((await post(project,key)).status,422);
+    assert.equal((await post(first+"\n"+second,key)).status,400);
+    assert.equal(handler.activeRoot(),first);
+    const stale=await fetch(url+"glb",{method:"POST",headers:{origin,"X-L2-Token":key,"X-L2-Source":encodeURIComponent(second)}});
+    assert.equal(stale.status,409);
+    assert.deepEqual((await (await post(second,key)).json()).paths,[second,first]);
+    restart();
+    assert.deepEqual((await (await post(undefined,await token())).json()).paths,[second,first]);
+    assert.deepEqual(await (await fetch(url+"sources")).json(),[{kind:"mesh",name:"StaticMeshes/Test.usx",bytes:2}]);
+    assert.equal((await post(first,await token())).status,200);
+    assert.equal((await (await fetch(url+"sources")).json())[0].bytes,1);
+    const next=await token();
+    assert.deepEqual((await (await post(first,next,true)).json()).paths,[second]);
+    assert.deepEqual((await (await post(second,next,true)).json()).paths,[]);
+    assert.equal(handler.activeRoot(),null);
+    assert(existsSync(join(first,"StaticMeshes/Test.usx")));
+  });

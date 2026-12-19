@@ -1,3 +1,4 @@
+import {clientFile} from "../../../scripts/client-sources.mjs";
 // Diagnostic only. Keep source corner occurrences, live node incidence and
 // surface bases separate. No welding, no changes to the candidate transform.
 import {bspFixture} from './bsp-research-path.mjs';
@@ -225,8 +226,8 @@ export function axisPlanes({nodes,surfaces,polygons,positions}) {
 
 export function checkedLevel() {
   let tree;
-  const {actors,brushes,report} = auditLevel('original_unr/17_22.unr','bsp-v188-test2.bundle',
-    bspFixture('v199/out/myLevel.t3d'),'original_system/Engine.u',bspFixture('v199/L2Editor/Engine.u'),
+  const {actors,brushes,report} = auditLevel(clientFile("Maps/17_22.unr"),'bsp-v188-test2.bundle',
+    bspFixture('v199/out/myLevel.t3d'),clientFile("System-ru/Engine.u"),bspFixture('v199/L2Editor/Engine.u'),
     t=>{tree=t;});
   if (report.sha256!=='093fa0ca9c1e00d0bcf83562fef3e0054696a8e5308827363a784e97b391ebe7' ||
       Object.keys(report.differences).length || report.words.mismatches.length)

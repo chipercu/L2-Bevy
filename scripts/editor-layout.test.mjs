@@ -14,6 +14,7 @@ test("local launch modes override stale browser flags without weakening producti
 });
 test("workspace tabs and asset filters keep signed material identities",()=>{
   assert.equal(workspaceHeader().match(/data-page=/g).length,6);
+  assert.match(workspaceHeader(),/data-editor-settings="open"/);
   assert.equal(dockHeader().match(/data-bottom=/g).length,5);
   assert.doesNotMatch(workspaceHeader()+dockHeader(),/d="undefined"/);
   const a={name:"Stone",material:-7};

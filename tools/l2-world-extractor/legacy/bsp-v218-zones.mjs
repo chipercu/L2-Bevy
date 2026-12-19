@@ -1,3 +1,4 @@
+import {clientFile} from "../../../scripts/client-sources.mjs";
 // Diagnostic only, tied to the V199 and V209 fingerprints.
 import {bspFixture} from './bsp-research-path.mjs';
 import {readFileSync,writeFileSync} from 'node:fs';
@@ -117,7 +118,7 @@ export function modelBounds(nodes,brush) {
 
 export function inspectBounds() {
   const {tree,brushes}=checkedLevel();
-  const pkg=openPackage('original_unr/17_22.unr'),rows=table(tree.data,pkg);
+  const pkg=openPackage(clientFile("Maps/17_22.unr")),rows=table(tree.data,pkg);
   const {leaves}=inspectZones(tree.nodes,tree.surfaces,rows);
   const models=brushes.map(b=>modelBounds(tree.nodes,b));
   return {effects:effects(pkg,tree.nodes,rows,leaves),

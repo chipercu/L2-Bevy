@@ -10,6 +10,8 @@
 
 В подготовленном окружении выполнить из корня проекта, каждый раз выбирая новую папку вывода.
 
+В командах PowerShell `$ClientRoot` обозначает путь к папке клиента, выбранной в редакторе.
+
 ```powershell
 Push-Location target/v199/L2Editor
 try {
@@ -17,7 +19,7 @@ try {
     .\UCC.exe batchexport ../Maps/17_22.unr Level t3d ../next -unattended -nosound
     if ($LASTEXITCODE) { throw 'Ошибка экспорта UCC' }
 } finally { Pop-Location }
-node tools/l2-world-extractor/legacy/bsp-t3d-audit.mjs original_unr/17_22.unr bsp-v188-test2.bundle target/v199/next/myLevel.t3d original_system/Engine.u target/v199/L2Editor/Engine.u
+node tools/l2-world-extractor/legacy/bsp-t3d-audit.mjs "$ClientRoot/Maps/17_22.unr" bsp-v188-test2.bundle target/v199/next/myLevel.t3d "$ClientRoot/System-ru/Engine.u" target/v199/L2Editor/Engine.u
 ```
 
 Два запуска UCC дали 4 457 278 байт, SHA-256 `093fa0ca9c1e00d0bcf83562fef3e0054696a8e5308827363a784e97b391ebe7`. Проверка ограничена этой картой и формой T3D данной версии. Код выхода 1 при расхождении сравниваемых полей или слов модели. Проверка не требует совпадения хеша T3D, чтобы можно было сравнить другой экспорт.

@@ -1,3 +1,4 @@
+import {clientFile} from "../../../scripts/client-sources.mjs";
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -48,7 +49,7 @@ test('signed distance follows the primary winding',()=>{
   assert.equal(m.peers[0].sample.signedDistanceMM,-0.04);
 });
 
-const available = ['17_22','17_23'].every(m=>existsSync('original_unr/'+m+'.unr'));
+const available = ['17_22','17_23'].every(m=>existsSync(clientFile("Maps/"+m+".unr")));
 test('saved UE2 sections duplicate every ordered corner including rejected nodes',{skip:!available},()=>{
   const a = inspectSaved('17_22'), b = inspectSaved('17_23');
   assert.deepEqual([a.sections.length,a.nodes,a.corners],[59,2666,12716]);

@@ -1,3 +1,4 @@
+import {clientFile,clientRoot} from "./client-sources.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {createHash} from "node:crypto";
@@ -33,7 +34,7 @@ function waterPreview(pkg,shader){
 
 function diffuse(root,names) {
   const textures=new Map();
-  const dirs=[path.join(root,"original_utx"),process.env.L2_BSP_TEXTURE_DIR].filter(Boolean);
+  const dirs=[clientFile("Textures",root),clientFile("SysTextures",root)].filter(Boolean);
   const wanted=new Set([...names.keys()].map(n=>n.split(".")[0]));
   for(const dir of dirs) {
     if(!fs.existsSync(dir))continue;
@@ -41,7 +42,7 @@ function diffuse(root,names) {
       const {name,ext}=path.parse(file);
       if(ext.toLowerCase()!==".utx"||!wanted.has(name.toLowerCase()))continue;
       try {
-        const pkg=openPackage(path.join(dir,file));
+        const pkg=openPackage(clientFile(file,dir));
         for(const [i,e] of pkg.exports.entries()){
           const ref=names.get((name+"."+pkg.objectName(i+1)).toLowerCase());
           if(ref===undefined||textures.has(ref))continue;
@@ -62,7 +63,9 @@ function diffuse(root,names) {
 }
 
 export function materials(root,mesh) {
-  const file=path.join(root,"original_unr","17_22.unr");
+  const client=clientRoot(root);
+  const file=clientFile("Maps/17_22.unr",client);
+  if(!file)throw Error("Выберите клиент в настройках редактора");
   const hash=createHash("sha256").update(fs.readFileSync(file)).digest("hex");
   if(hash!=="c6fb3504f369d07035e456f132d0e4c3923017824d771011d98cdc3bfbbad4b5")
     throw Error("Другая версия 17_22.unr");
@@ -87,7 +90,7 @@ export function materials(root,mesh) {
     catalog[key]={material,name,flags,origin,axes:[textureU,textureV]};
     names.set(name.toLowerCase(),material);
   }
-  const textures=diffuse(root,names);
+  const textures=diffuse(client,names);
   for(const f of Object.values(catalog))f.size=textures.get(f.material)?.size;
   return {catalog,textures};
 }

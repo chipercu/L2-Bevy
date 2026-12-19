@@ -1,3 +1,4 @@
+import {clientFile} from "../../../scripts/client-sources.mjs";
 // Offline reference only. Does not read a CSG result or install a runtime asset.
 import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
@@ -19,7 +20,7 @@ const sha = b => createHash('sha256').update(b).digest('hex');
 function readSource(region,onTables) {
   const source = sources.get(region);
   if (!source) throw Error('Unsupported direct BSP region');
-  const file = 'original_unr/'+region+'.unr';
+  const file = clientFile("Maps/"+region+".unr");
   if (sha(readFileSync(file))!==source.hash) throw Error('Unexpected package '+region);
   const pkg = openPackage(file);
   const {model,ref,size,license,vectorCount,pointCount,offset} = source;

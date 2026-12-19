@@ -53,9 +53,9 @@ export function glb(g,source){
   return Buffer.concat([header,bin]);
 }
 
-export function compileModels(root,dir=path.join(root,"data","static-mesh"),extra=process.env.L2_STATIC_MESH_DIR){
+export function compileModels(root,dir=path.join(root,"data","static-mesh"),client=undefined){
   const sources=new Map();
-  const inventory=loadInventory(root,extra,sources);
+  const inventory=loadInventory(root,sources,client);
   const targets=new Map();
   for(const r of inventory.regions)for(const m of r.models){
     if(m.status!=="external")continue;
@@ -94,7 +94,7 @@ export function compileModels(root,dir=path.join(root,"data","static-mesh"),extr
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const root=fileURLToPath(new URL("../../",import.meta.url));
-  const report=compileModels(root);
+  const report=compileModels(root,undefined,process.env.L2_EDITOR_IMPORT_ROOT||undefined);
   console.log("GLB · "+report.models.length+"   Треугольников · "+report.models.reduce((n,m)=>n+m.triangles,0)+
     "   Без привязки · "+report.unlinked+"   Ошибок · "+report.errors.length);
   for(const warning of report.warnings)console.warn(warning);

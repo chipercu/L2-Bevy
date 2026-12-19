@@ -110,3 +110,20 @@
   #l2-editor #asset-browser {grid-template-columns:120px minmax(0,1fr)}
   #l2-editor .asset-groups button {white-space:normal;font-size:11px;text-align:left}
 }
+
+#l2-editor [data-current-source] {overflow-wrap:anywhere;color:#a8bed6}
+#l2-editor .editor-settings {width:min(660px,86vw);max-height:78vh;overflow:auto;background:#1b2028;color:#e5eaf2;border:1px solid #465263;border-radius:10px;padding:22px;box-shadow:0 20px 60px #0009;font:13px/1.5 system-ui}
+#l2-editor .editor-settings::backdrop {background:#070b12a8}
+#l2-editor .editor-settings :is(h2,h3) {margin:0}
+#l2-editor .editor-settings h3 {margin-top:18px;color:#8ae1d2}
+#l2-editor .editor-settings :is(p,small) {color:#acbed2}
+#l2-editor .editor-settings [data-source-note] {min-height:20px;color:#f0ce95}
+#l2-editor .editor-settings :is(.settings-title,form,[data-client-list]>div) {display:flex;align-items:center;gap:10px}
+#l2-editor .settings-title {justify-content:space-between}
+#l2-editor .editor-settings input {flex:1;min-width:80px;padding:9px}
+#l2-editor .editor-settings [type=submit] {background:#245d65}
+#l2-editor [data-client-list] {max-height:37vh;overflow:auto;margin-bottom:15px}
+#l2-editor [data-client-list]>div {padding:10px;border-bottom:1px solid var(--edge);background:#161b22}
+#l2-editor [data-client-list] span {flex:1;overflow-wrap:anywhere}
+#l2-editor [data-client-list] strong {color:#65e0c8}
+#l2-editor .editor-settings [data-close] {font-size:20px}

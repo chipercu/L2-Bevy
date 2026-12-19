@@ -1,3 +1,4 @@
+import {clientFile} from "../../../scripts/client-sources.mjs";
 // Private 17_22 audit, run from repository root.
 import {bspFixture} from './bsp-research-path.mjs';
 import {readFileSync,writeFileSync} from 'node:fs';
@@ -16,7 +17,7 @@ import {isolatedRegion,layerOverlap} from './bsp-v203-regions.mjs';
 const [preview,out,mode] = process.argv.slice(2);
 if (mode && !['--direct','--localize'].includes(mode)) throw Error('Unexpected mode');
 if (!out) throw Error('Expected replay visual-preview directory and new JSON path');
-const bundle='bsp-v188-test2.bundle', map='original_unr/17_22.unr';
+const bundle='bsp-v188-test2.bundle', map=clientFile("Maps/17_22.unr");
 const verified=bspFixture('bsp-v198-verified'), installed='assets/world/bsp/visual-preview';
 const json = path=>JSON.parse(readFileSync(path));
 const collision = 'diagnostic-collision.bci1';

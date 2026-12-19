@@ -31,9 +31,11 @@
 
 В окружении [V199](BSP_V199.md) скопировать 17_23.unr в локальную папку Maps и экспортировать Level в новую папку neighbor тем же UCC. Запустить из корня проекта.
 
+В командах PowerShell `$ClientRoot` обозначает путь к папке клиента, выбранной в редакторе.
+
 ```powershell
-node tools/l2-world-extractor/legacy/bsp-sheet-evidence.mjs original_system/Editor.u target/v199/L2Editor/Editor.u target/v199/out/myLevel.t3d target/v199/neighbor/myLevel.t3d
-node tools/l2-world-extractor/legacy/bsp-coordinate-audit.mjs original_unr/17_22.unr bsp-v188-test2.bundle
+node tools/l2-world-extractor/legacy/bsp-sheet-evidence.mjs "$ClientRoot/System-ru/Editor.u" target/v199/L2Editor/Editor.u target/v199/out/myLevel.t3d target/v199/neighbor/myLevel.t3d
+node tools/l2-world-extractor/legacy/bsp-coordinate-audit.mjs "$ClientRoot/Maps/17_22.unr" bsp-v188-test2.bundle
 ```
 
 Второй отчёт содержит connectivity.observations.groups и contacts. На Windows в Chrome 159 с AMD GCN 2 проверена сборка web-dev с установленными 9540 треугольниками BCI1. Проверены кнопки F2, H, возврат, совместное включение с I, выгрузка и повторная загрузка. Участок 680×510 от (340,120) при разрешении 1440×960 изменился при включении и совпал по SHA-256 после отключения. Проверка одного ракурса не закрывает приёмку швов, всех материалов и мобильных устройств.

@@ -76,7 +76,7 @@ test("material import audit counts only proven material classes",()=>{
  {ref:-2,path:"Missing.T",classPackage:"Engine",className:"Texture",outer:0},
  {ref:-3,path:"Missing.Other",classPackage:"Core",className:"Object",outer:0}
  ];
- const p=pkg("original_unr/A.unr","A",[],imports),index=createClassIndex([p,engine]);
+ const p=pkg("Maps/A.unr","A",[],imports),index=createClassIndex([p,engine]);
  const r=auditMaterialImports({packages:[p]},index,createResolver([p,engine],index));
  assert.equal(r.materialImports,2);
  assert.equal(r.status.external,1);

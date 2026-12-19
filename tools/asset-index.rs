@@ -1,4 +1,4 @@
-//! Local editor sources. Never enumerate the project root, follow links, or send OS paths.
+//! Local editor sources. Only the settings commands return OS paths.
 use std::{env, fs, io, path::Path};
 
 fn classify(ext: &str) -> Option<&'static str> {
@@ -62,8 +62,13 @@ fn scan(path: &Path, allowed: &[&str], prefix: &str, output: &mut Vec<String>) -
 }
 
 fn client_sources(root: &Path) -> io::Result<Vec<String>> {
-    if !root.is_absolute() || !regular_folder(root)? {
+    if !root.is_absolute() {
         return Err(io::Error::other("Invalid original client directory"));
+    }
+    for dir in root.ancestors() {
+        if !regular_folder(dir)? {
+            return Err(io::Error::other("Missing or linked directory"));
+        }
     }
     let mut rows = vec![];
     for (folder, kinds) in [
@@ -86,46 +91,118 @@ fn client_sources(root: &Path) -> io::Result<Vec<String>> {
     Ok(rows)
 }
 
-fn configured_root(config: &Path) -> io::Result<Option<std::path::PathBuf>> {
-    let content = match fs::read_to_string(config) {
-        Ok(value) => value,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let value = content.trim_start_matches('\u{feff}').trim();
-    if value.is_empty() || value.contains(['\n', '\r']) {
-        return Err(io::Error::other("Expected one original client path"));
+fn local_path(value: &str) -> io::Result<&Path> {
+    let path = Path::new(value);
+    if !path.is_absolute()
+        || path.parent().is_none()
+        || value.chars().any(char::is_control)
+        || value.len() > 4096
+        || path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(io::Error::other("Expected an absolute local directory"));
     }
-    Ok(Some(value.into()))
+    #[cfg(windows)]
+    if !matches!(path.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
+        || value[2..].contains(':')
+    {
+        return Err(io::Error::other("Expected a local drive"));
+    }
+    Ok(path)
 }
 
-fn sample_sources() -> io::Result<Vec<String>> {
-    let mut rows = Vec::new();
-    for (folder, kind) in [
-        ("original_unr", "map"),
-        ("original_usx", "mesh"),
-        ("original_utx", "texture"),
-        ("original_ukx", "animation"),
-        ("original_uax", "sound"),
-        ("original_music", "sound"),
-    ] {
-        scan(Path::new(folder), &[kind], "", &mut rows)?;
-    }
-    for (key, kind) in [
-        ("L2_STATIC_MESH_DIR", "mesh"),
-        ("L2_BSP_TEXTURE_DIR", "texture"),
-    ] {
-        if let Some(value) = env::var_os(key).filter(|s| !s.is_empty()) {
-            scan(Path::new(&value), &[kind], "", &mut rows)?;
+// Keep other editor settings intact when changing the source list.
+fn settings(config: &Path) -> io::Result<(Vec<String>, String)> {
+    let content = match fs::read_to_string(config) {
+        Ok(value) => value,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(e) => return Err(e),
+    };
+    let mut roots = vec![];
+    let mut other = String::new();
+    let mut sources = false;
+    for line in content.trim_start_matches('\u{feff}').lines() {
+        let entry = line.trim();
+        if entry.starts_with('[') && entry.ends_with(']') {
+            sources = entry == "[sources]";
+            if sources {
+                continue;
+            }
+        }
+        if !sources {
+            other.push_str(line);
+            other.push('\n');
+        } else if !entry.is_empty() && !entry.starts_with(['#', ';']) {
+            let value = entry
+                .strip_prefix("root=")
+                .ok_or_else(|| io::Error::other("Invalid source entry"))?;
+            local_path(value)?;
+            roots.push(value.to_owned());
         }
     }
-    Ok(rows)
+    Ok((roots, other))
+}
+
+fn saved_roots(config: &Path) -> io::Result<Vec<String>> {
+    Ok(settings(config)?.0)
+}
+
+fn update_sources(config: &Path, value: &str, remove: bool) -> io::Result<Vec<String>> {
+    use std::io::Write;
+    let root = local_path(value)?;
+    if !remove {
+        client_sources(root)?;
+    }
+    let (mut roots, other) = settings(config)?;
+    roots.retain(|p| {
+        if cfg!(windows) {
+            !p.replace('/', "\\")
+                .trim_end_matches('\\')
+                .eq_ignore_ascii_case(value.replace('/', "\\").trim_end_matches('\\'))
+        } else {
+            Path::new(p) != root
+        }
+    });
+    if !remove {
+        roots.insert(0, value.to_owned());
+    }
+    let tmp = config.with_extension(format!("{}.tmp", std::process::id()));
+    let mut out = fs::File::create_new(&tmp)?;
+    let result = (|| {
+        writeln!(out, "{other}[sources]")?;
+        for root in &roots {
+            writeln!(out, "root={root}")?;
+        }
+        out.sync_all()?;
+        drop(out);
+        fs::rename(&tmp, config)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result?;
+    Ok(roots)
 }
 
 fn main() -> io::Result<()> {
-    let mut rows = match configured_root(Path::new("data/original-client.txt"))? {
-        Some(root) => client_sources(&root)?,
-        None => sample_sources()?,
+    let config = Path::new("data/editor-settings.ini");
+    let args: Vec<_> = env::args().skip(1).collect();
+    if !args.is_empty() {
+        let roots = match args.as_slice() {
+            [flag] if flag == "--roots" => saved_roots(config)?,
+            [flag, value] if flag == "--set-root" => update_sources(config, value, false)?,
+            [flag, value] if flag == "--remove-root" => update_sources(config, value, true)?,
+            _ => return Err(io::Error::other("Unexpected asset index command")),
+        };
+        for root in roots {
+            println!("{root}");
+        }
+        return Ok(());
+    }
+    let mut rows = match saved_roots(config)?.first() {
+        Some(root) => client_sources(Path::new(root))?,
+        None => vec![],
     };
     rows.sort();
     // Labels only. Source identity is resolved separately by the importer.
@@ -157,10 +234,17 @@ fn lists_only_expected_regular_files() {
 fn original_client_has_scoped_names_and_excludes_unrelated_files() {
     let dir = env::temp_dir().join(format!("l2-client-index-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
-    let config = dir.join("original-client.txt");
-    assert!(configured_root(&config).unwrap().is_none());
-    fs::write(&config, format!("\u{feff}{}\r\n", dir.display())).unwrap();
-    assert_eq!(configured_root(&config).unwrap().unwrap(), dir);
+    let config = dir.join("editor-settings.ini");
+    assert!(saved_roots(&config).unwrap().is_empty());
+    fs::write(
+        &config,
+        format!(
+            "\u{feff}[layout]\r\ntheme=dark\r\n[sources]\r\nroot={}\r\n",
+            dir.display()
+        ),
+    )
+    .unwrap();
+    assert_eq!(Path::new(&saved_roots(&config).unwrap()[0]), dir);
     assert!(client_sources(&dir).is_err());
     assert!(client_sources(Path::new(".")).is_err());
     for folder in [
@@ -208,7 +292,41 @@ fn original_client_has_scoped_names_and_excludes_unrelated_files() {
             "ugx\t1\tSysTextures/Ui.ugx"
         ]
     );
-    fs::write(&config, "a\nb").unwrap();
-    assert!(configured_root(&config).is_err());
+    let second = dir.join("Второй клиент");
+    fs::create_dir_all(second.join("Maps")).unwrap();
+    let before = fs::read(&config).unwrap();
+    for bad in [
+        "relative",
+        "C:relative",
+        "\\\\server\\share",
+        "a\nb",
+        second.to_str().unwrap(),
+    ] {
+        assert!(update_sources(&config, bad, false).is_err());
+    }
+    assert_eq!(before, fs::read(&config).unwrap());
+    fs::write(second.join("Maps/17_23.unr"), b"x").unwrap();
+    let path = second.to_str().unwrap();
+    let first = dir.to_str().unwrap();
+    assert_eq!(update_sources(&config, path, false).unwrap(), [path, first]);
+    assert_eq!(
+        update_sources(&config, first, false).unwrap(),
+        [first, path]
+    );
+    assert_eq!(
+        update_sources(&config, first, false).unwrap(),
+        saved_roots(&config).unwrap()
+    );
+    assert_eq!(saved_roots(&config).unwrap(), [first, path]);
+    assert_eq!(update_sources(&config, first, true).unwrap(), [path]);
+    assert!(update_sources(&config, path, true).unwrap().is_empty());
+    assert!(
+        fs::read_to_string(&config)
+            .unwrap()
+            .contains("[layout]\ntheme=dark")
+    );
+    assert!(second.join("Maps/17_23.unr").exists());
+    fs::write(&config, "[sources]\nroot=relative").unwrap();
+    assert!(saved_roots(&config).is_err());
     fs::remove_dir_all(dir).unwrap();
 }

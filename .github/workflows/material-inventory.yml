@@ -18,5 +18,3 @@ jobs:
         with:
           node-version: '22'
       - run: node --test tools/l2-world-extractor/materials/*.test.mjs
-      - if: hashFiles('original_system/**') != ''
-        run: node tools/l2-world-extractor/materials/inventory.mjs --summary

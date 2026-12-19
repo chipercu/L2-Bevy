@@ -19,7 +19,7 @@ function fixture() {
   return Buffer.concat([header,nameTable,importTable,exports]);
 }
 test("zero-sized export entries and local class inheritance",()=>{
-  const p=scanPackage(fixture(),"original_system/Engine.u");
+  const p=scanPackage(fixture(),"System-ru/Engine.u");
   assert.equal(p.version,123);
   assert.equal(p.exports[2].classPath,"Engine.Texture");
   assert.equal(p.exports[1].superPath,"Engine.Material");
@@ -57,13 +57,13 @@ test("case-insensitive package collision does not resolve silently",()=>{
 test("inventory CLI scans a clean project without any original client files",t=>{
   const root=mkdtempSync(join(tmpdir(),"l2-inventory-"));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
-  for(const kind of ["system","utx","usx","ukx","unr"])mkdirSync(join(root,"original_"+kind));
+  for(const kind of ["System-ru","Textures","StaticMeshes","Animations","Maps"])mkdirSync(join(root,kind));
   // Empty package tables are valid. The other fixtures intentionally have incomplete object bodies.
   const header=Buffer.alloc(36);
   header.writeUInt32LE(0x9e2a83c1);
   header.writeUInt32LE((37<<16)|123,4);
   for(const field of [16,24,32])header.writeUInt32LE(header.length,field);
-  writeFileSync(join(root,"original_system","Example.u"),header);
+  writeFileSync(join(root,"System-ru","Example.u"),header);
   const report=JSON.parse(execFileSync(process.execPath,[
     fileURLToPath(new URL("./inventory.mjs",import.meta.url)),root,"--summary"
   ],{encoding:"utf8"}));
