@@ -291,7 +291,7 @@ test('signed publication stages only verified files and rejects corruption',asyn
     await fs.mkdir(path.join(project,'scripts'),{recursive:true});
     await fs.mkdir(path.join(project,'target/release-web/pkg'),{recursive:true});
     await fs.mkdir(path.join(project,'web'),{recursive:true});
-    await fs.mkdir(path.join(project,'assets/world/regions/17_22'),{recursive:true});
+    await fs.mkdir(path.join(project,'assets/world/regions/17_22/terrain'),{recursive:true});
     for(const name of ['audit-wasm.mjs','compile-l2pack.mjs','publish-assets.mjs','stage-production.mjs','production-policy.mjs','static-security.mjs','release-signature.mjs'])
       await fs.copyFile(path.join(source,'scripts',name),path.join(project,'scripts',name));
     for(const name of [...productionBootstrapFiles,'l2pack.mjs','l2pack-index.mjs','l2pack-fetch.mjs'])
@@ -300,7 +300,7 @@ test('signed publication stages only verified files and rejects corruption',asyn
     await fs.writeFile(path.join(project,'target/release-web/pkg/l2_bevy.js'),'export default function(){}');
     await fs.writeFile(path.join(project,'target/release-web/pkg/l2_bevy_bg.wasm'),Buffer.from([0,97,115,109,1,0,0,0]));
     const asset=Buffer.from('fixture terrain');
-    await fs.writeFile(path.join(project,'assets/world/regions/17_22/height.bin'),asset);
+    await fs.writeFile(path.join(project,'assets/world/regions/17_22/terrain/height.bin'),asset);
     const {privateKey,publicKey}=generateKeyPairSync('ed25519');
     const priv=path.join(temp,'private.pem'),pub=path.join(temp,'public.der');
     await fs.writeFile(priv,privateKey.export({format:'pem',type:'pkcs8'}));

@@ -5,10 +5,14 @@ use l2_bevy::terrain::{
 };
 #[test]
 fn real_border() {
-    let a =
-        Heightfield::decode(include_bytes!("../assets/world/regions/17_22/height.bin")).unwrap();
-    let b =
-        Heightfield::decode(include_bytes!("../assets/world/regions/17_23/height.bin")).unwrap();
+    let a = Heightfield::decode(include_bytes!(
+        "../assets/world/regions/17_22/terrain/height.bin"
+    ))
+    .unwrap();
+    let b = Heightfield::decode(include_bytes!(
+        "../assets/world/regions/17_23/terrain/height.bin"
+    ))
+    .unwrap();
     let options = GeometryOptions {
         apply_yaw: false,
         show_hidden: true,
@@ -43,10 +47,14 @@ fn real_border() {
 
 #[test]
 fn shared_normals_and_uv() {
-    let a =
-        Heightfield::decode(include_bytes!("../assets/world/regions/17_22/height.bin")).unwrap();
-    let b =
-        Heightfield::decode(include_bytes!("../assets/world/regions/17_23/height.bin")).unwrap();
+    let a = Heightfield::decode(include_bytes!(
+        "../assets/world/regions/17_22/terrain/height.bin"
+    ))
+    .unwrap();
+    let b = Heightfield::decode(include_bytes!(
+        "../assets/world/regions/17_23/terrain/height.bin"
+    ))
+    .unwrap();
     let o = GeometryOptions {
         apply_yaw: false,
         show_hidden: false,
@@ -99,10 +107,14 @@ fn four_tiles() {
 
 #[test]
 fn segmented_strip_preserves_shared_attributes_and_source_columns() {
-    let a =
-        Heightfield::decode(include_bytes!("../assets/world/regions/17_22/height.bin")).unwrap();
-    let b =
-        Heightfield::decode(include_bytes!("../assets/world/regions/17_23/height.bin")).unwrap();
+    let a = Heightfield::decode(include_bytes!(
+        "../assets/world/regions/17_22/terrain/height.bin"
+    ))
+    .unwrap();
+    let b = Heightfield::decode(include_bytes!(
+        "../assets/world/regions/17_23/terrain/height.bin"
+    ))
+    .unwrap();
     for show_hidden in [false, true] {
         let m = seam::build(
             &a,

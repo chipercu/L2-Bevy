@@ -29,7 +29,7 @@ HTTP microbenchmark: `node scripts/benchmark-l2pack-http.mjs` запускает
 
 Parallel HTTP CI 49163775655: median sequential 736.257 ms, parallel(6) 165.462 ms, pack 16.297 ms (10.15x vs parallel). Synthetic loopback only.
 
-Compiler prioritizes required packages before optional packages, including shared digest aliases. Schema 1 uses the same world/prepared-v1/ exclusion as installationPlan. Package boundaries remain separate; this does not guarantee stable grouping after insertions or deletions.
+Compiler prioritizes required packages before optional packages, including shared digest aliases. Schema 1 treats regional terrain/chunks/ and legacy world/prepared-v1/ paths as optional, matching installationPlan. Package boundaries remain separate; this does not guarantee stable grouping after insertions or deletions.
 
 Oversized logical groups now split recursively by digest prefix. Unaffected sibling buckets retain their identity; crossing split/merge thresholds can change several packs. Codec and Docker CI 49165480920/49165481122 passed.
 

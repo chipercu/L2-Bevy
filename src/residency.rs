@@ -80,7 +80,7 @@ impl Residency {
             let mut leaves = vec![];
             for tile in Tile::catalog(&fields[i], options) {
                 let id = ChunkId {
-                    region: [17, 22 + i as i32],
+                    region: super::START_REGIONS[i],
                     x: (tile.x / chunk::CELLS) as i32,
                     y: (tile.y / chunk::CELLS) as i32,
                 };
@@ -328,7 +328,7 @@ impl Residency {
                     format!("_lod{}", e.desired_lod)
                 };
                 let path = format!(
-                    "world/prepared-v1/{}_{}/{}_{}{}.l2c",
+                    "world/regions/{}_{}/terrain/chunks/{}_{}{}.l2c",
                     id.region[0], id.region[1], id.x, id.y, suffix
                 );
                 self.downloads.insert(
@@ -426,13 +426,13 @@ impl Residency {
 impl Residency {
     pub fn seam_ready(&self, column: usize, last_row: usize) -> bool {
         let id = ChunkId {
-            region: [17, 22],
+            region: super::START_REGIONS[0],
             x: column as i32,
             y: last_row as i32,
         };
         self.roots.contains_key(&id)
             && self.roots.contains_key(&ChunkId {
-                region: [17, 23],
+                region: super::START_REGIONS[1],
                 y: 0,
                 ..id
             })
@@ -474,10 +474,14 @@ mod tests {
     #[test]
     fn headless_load_cancel_evict_reload() {
         let fields = [
-            Heightfield::decode(include_bytes!("../assets/world/regions/17_22/height.bin"))
-                .unwrap(),
-            Heightfield::decode(include_bytes!("../assets/world/regions/17_23/height.bin"))
-                .unwrap(),
+            Heightfield::decode(include_bytes!(
+                "../assets/world/regions/17_22/terrain/height.bin"
+            ))
+            .unwrap(),
+            Heightfield::decode(include_bytes!(
+                "../assets/world/regions/17_23/terrain/height.bin"
+            ))
+            .unwrap(),
         ];
         let options = GeometryOptions {
             apply_yaw: false,

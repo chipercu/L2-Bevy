@@ -3,6 +3,7 @@ use l2_bevy::terrain::{
     chunk::{CELLS, Window},
     chunk_asset,
     format::Heightfield,
+    layers::{START_REGIONS, directory},
     lod,
     reference::{self, GeometryOptions, REFERENCE_ORIGIN},
     seam, surface,
@@ -16,12 +17,12 @@ fn invalid() -> io::Error {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let started = std::time::Instant::now();
     println!("Preparing reference terrain...");
-    let regions = ["17_22", "17_23"];
+    let regions = START_REGIONS.map(|[x, y]| format!("{x}_{y}"));
     let mut sources = Vec::new();
     let fields = regions
         .iter()
         .map(|region| {
-            let bytes = fs::read(format!("assets/world/regions/{region}/height.bin"))?;
+            let bytes = fs::read(format!("assets/world/regions/{region}/terrain/height.bin"))?;
             sources.push(format!(
                 r#"{{"region":"{region}","bytes":{},"fingerprint":"{:016x}"}}"#,
                 bytes.len(),
@@ -42,13 +43,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         parts.push(mesh);
     }
     surface::unify(&mut parts);
-    let output = Path::new("assets/world/prepared-v1");
-    fs::create_dir_all(output)?;
-    let mut records = Vec::new();
+    let mut total = 0;
     for (i, field) in fields.iter().enumerate() {
-        let region = regions[i];
+        let region = &regions[i];
+        let output = Path::new("assets")
+            .join(directory(START_REGIONS[i]))
+            .join("chunks");
+        fs::create_dir_all(&output)?;
+        let mut records = Vec::new();
         println!("Preparing region {region}...");
-        fs::create_dir_all(output.join(region))?;
         for tile in Window::catalog(field, options) {
             for level in 0..=3u8 {
                 let mesh = lod::simplify(
@@ -61,9 +64,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let x = tile.x / CELLS;
                 let y = tile.y / CELLS;
                 let path = if level == 0 {
-                    format!("{region}/{x}_{y}.l2c")
+                    format!("{x}_{y}.l2c")
                 } else {
-                    format!("{region}/{x}_{y}_lod{level}.l2c")
+                    format!("{x}_{y}_lod{level}.l2c")
                 };
                 fs::write(output.join(&path), &bytes)?;
                 records.push(format!(
@@ -72,17 +75,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ));
             }
         }
+        total += records.len();
+        let manifest = format!(
+            "{{\"schema\":4,\"yaw\":false,\"hidden\":false,\"stitch\":true,\"lods\":[0,1,2,3],\"fingerprint_algorithm\":\"fnv1a64\",\"geometry_revision\":1,\"sources\":[{}],\"chunks\":[\n{}\n]}}\n",
+            sources.join(","),
+            records.join(",\n")
+        );
+        fs::write(output.join("manifest.json"), manifest)?;
     }
-    let manifest = format!(
-        "{{\"schema\":3,\"yaw\":false,\"hidden\":false,\"stitch\":true,\"lods\":[0,1,2,3],\"fingerprint_algorithm\":\"fnv1a64\",\"geometry_revision\":1,\"sources\":[{}],\"chunks\":[\n{}\n]}}\n",
-        sources.join(","),
-        records.join(",\n")
-    );
-    fs::write(output.join("manifest.json"), manifest)?;
     println!(
-        "Prepared {} chunk variants in {} ({:.2} s)",
-        records.len(),
-        output.display(),
+        "Prepared {total} regional chunk variants ({:.2} s)",
         started.elapsed().as_secs_f64()
     );
     Ok(())

@@ -26,6 +26,7 @@ mod terrain_material;
 use l2_bevy::terrain::{
     chunk::CELLS as PATCH_CELLS,
     format::Heightfield,
+    layers::{START_REGIONS, directory},
     reference::{self, GeometryOptions, REFERENCE_ORIGIN},
     seam, surface,
 };
@@ -93,7 +94,10 @@ impl AssetLoader for PreparedChunkLoader {
 }
 
 #[derive(Resource)]
-struct Pending([Handle<HeightAsset>; 2]);
+struct Pending {
+    heights: [Handle<HeightAsset>; 2],
+    inputs: terrain_material::Inputs,
+}
 #[derive(Component)]
 struct LoadingLabel;
 #[derive(Resource)]
@@ -158,6 +162,8 @@ fn main() {
     app.init_resource::<benchmark::Benchmark>();
     app.init_asset::<HeightAsset>()
         .init_asset_loader::<HeightLoader>()
+        .init_asset::<terrain_material::LayerAsset>()
+        .init_asset_loader::<terrain_material::LayerLoader>()
         .init_asset::<PreparedChunk>()
         .init_asset_loader::<PreparedChunkLoader>()
         .add_systems(Startup, request_heightfields)
@@ -221,10 +227,10 @@ fn render_mesh(d: reference::ReferenceMesh) -> Mesh {
     .with_inserted_indices(Indices::U32(d.indices))
 }
 fn request_heightfields(mut commands: Commands, server: Res<AssetServer>) {
-    commands.insert_resource(Pending([
-        server.load("world/regions/17_22/height.bin"),
-        server.load("world/regions/17_23/height.bin"),
-    ]));
+    commands.insert_resource(Pending {
+        heights: START_REGIONS.map(|id| server.load(format!("{}/height.bin", directory(id)))),
+        inputs: terrain_material::Inputs::load(&server, START_REGIONS),
+    });
     commands.spawn((Camera2d, LoadingLabel));
     commands.spawn((
         LoadingLabel,
@@ -243,20 +249,48 @@ fn setup(
     mut materials: ResMut<Assets<TerrainMaterial>>,
     pending: Res<Pending>,
     assets: Res<Assets<HeightAsset>>,
+    sets: Res<Assets<terrain_material::LayerAsset>>,
+    images: Res<Assets<Image>>,
     server: Res<AssetServer>,
     mut labels: Query<&mut Text, With<LoadingLabel>>,
     loading: Query<Entity, With<LoadingLabel>>,
 ) {
-    for handle in &pending.0 {
-        if let Some(LoadState::Failed(e)) = server.get_load_state(handle.id()) {
+    let inputs = &pending.inputs;
+    let ids = pending
+        .heights
+        .iter()
+        .map(|h| h.id().untyped())
+        .chain(inputs.layers.iter().map(|h| h.id().untyped()))
+        .chain(
+            inputs
+                .weights
+                .iter()
+                .chain([&inputs.diffuse])
+                .map(|h| h.id().untyped()),
+        );
+    for id in ids {
+        if let Some(LoadState::Failed(e)) = server.get_load_state(id) {
             for mut text in &mut labels {
                 **text = format!("Terrain load failed: {e}");
             }
             return;
         }
     }
-    let (Some(a), Some(b)) = (assets.get(&pending.0[0]), assets.get(&pending.0[1])) else {
+    let (Some(a), Some(b)) = (
+        assets.get(&pending.heights[0]),
+        assets.get(&pending.heights[1]),
+    ) else {
         return;
+    };
+    let params = match inputs.params([&a.0, &b.0], &sets, &images) {
+        Ok(Some(p)) => p,
+        Ok(None) => return,
+        Err(e) => {
+            for mut text in &mut labels {
+                **text = format!("Terrain load failed: {e}");
+            }
+            return;
+        }
     };
     let fields = [a.0.clone(), b.0.clone()];
     for entity in &loading {
@@ -270,9 +304,9 @@ fn setup(
     let (parts, seam_data) = geometry(&fields, options, true);
     let patch_materials = PatchMaterials(
         (0..fields.len())
-            .map(|i| materials.add(terrain_material::make(&server, i)))
+            .map(|i| materials.add(inputs.material(params, i)))
             .collect(),
-        materials.add(terrain_material::make(&server, 2)),
+        materials.add(inputs.material(params, 2)),
     );
     commands.insert_resource(Residency::new(&fields, options, parts));
     spawn_seams(
@@ -604,7 +638,12 @@ fn hud(
         .enumerate()
         .find_map(|(i, h)| {
             reference::height_at_with(h, REFERENCE_ORIGIN, p.x as f64, p.z as f64, state.options)
-                .map(|v| format!("17_{}: {:.2} m", 22 + i, v))
+                .map(|v| {
+                    format!(
+                        "{}_{}: {:.2} m",
+                        START_REGIONS[i][0], START_REGIONS[i][1], v
+                    )
+                })
         })
         .or_else(|| {
             state

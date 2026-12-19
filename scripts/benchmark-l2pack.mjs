@@ -12,7 +12,7 @@ export async function benchmark(manifest,transport,previousManifest=null){
  for(const pack of transport.packs)for(const digest of pack.blobs)mapping.set(digest,pack);
  for(const digest of transport.loose)mapping.set(digest,null);
  const all=[...sizes.keys()].sort();
- const required=packages? [...new Set(packages.filter(p=>p.required).flatMap(p=>p.paths.map(n=>index.get(n).sha256)))].sort():[...new Set([...index.values()].filter(r=>!r.path.startsWith('world/prepared-v1/')).map(r=>r.sha256))].sort();
+ const required=packages? [...new Set(packages.filter(p=>p.required).flatMap(p=>p.paths.map(n=>index.get(n).sha256)))].sort():[...new Set([...index.values()].filter(r=>!(r.path.startsWith('world/prepared-v1/') || r.path.includes('/terrain/chunks/'))).map(r=>r.sha256))].sort();
  const requiredSet=new Set(required);
  function scenario(name,wanted,cached,install=false){
    const missing=wanted.filter(d=>!cached.has(d)),selected=new Set();
@@ -32,7 +32,7 @@ export async function benchmark(manifest,transport,previousManifest=null){
  const previous=previousManifest?await validateManifest(previousManifest):null;
  const previousRequired=previous?new Set(previous.packages
    ?previous.packages.filter(p=>p.required).flatMap(p=>p.paths.map(n=>previous.index.get(n).sha256))
-   :[...previous.index.values()].filter(r=>!r.path.startsWith('world/prepared-v1/')).map(r=>r.sha256)):null;
+   :[...previous.index.values()].filter(r=>!(r.path.startsWith('world/prepared-v1/') || r.path.includes('/terrain/chunks/'))).map(r=>r.sha256)):null;
  return {schema:1,contentVersion:manifest.contentVersion,model:'whole-pack fetch, no eviction, no retries, per-scenario deduplication; client fields model sequential OPFS installation of required-only packs, lazy reads use blobs',scenarios:[
  scenario('cold-full',all,new Set()),
  scenario('cold-launcher',required,new Set(),true),

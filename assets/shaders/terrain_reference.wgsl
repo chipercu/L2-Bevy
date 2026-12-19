@@ -3,6 +3,9 @@
 struct Params {
     region: vec4<f32>,
     debug: vec4<f32>,
+    masks: array<vec4<f32>,2>,
+    counts: vec4<u32>,
+    seam: vec4<f32>,
     mapping: array<vec4<f32>,16>,
     slices: array<vec4<u32>,4>,
 }
@@ -11,16 +14,27 @@ struct Params {
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var repeat_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var masks: texture_2d_array<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var mask_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var adjacent_masks: texture_2d_array<f32>;
 
 fn region_color(region: u32, xy: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, mask_y: f32) -> vec3<f32> {
-    let uv = vec2<f32>(xy.x, mask_y) / 32768.0 + vec2<f32>(0.5, 0.5-f32(region));
-    let a = textureSampleGrad(masks, mask_sampler, uv, 2u*region, dx/32768.0, dy/32768.0);
-    let b = textureSampleGrad(masks, mask_sampler, uv, 2u*region+1u, dx/32768.0, dy/32768.0);
+    let transform = p.masks[region];
+    let uv = vec2<f32>(xy.x, mask_y) / transform.xy + transform.zw;
+    let gx = dx / transform.xy;
+    let gy = dy / transform.xy;
+    var a: vec4<f32>;
+    var b: vec4<f32>;
+    if region == 0u {
+        a = textureSampleGrad(masks, mask_sampler, uv, 0, gx, gy);
+        b = textureSampleGrad(masks, mask_sampler, uv, 1, gx, gy);
+    } else {
+        a = textureSampleGrad(adjacent_masks, mask_sampler, uv, 0, gx, gy);
+        b = textureSampleGrad(adjacent_masks, mask_sampler, uv, 1, gx, gy);
+    }
     var weights = array<f32,8>(a.r,a.g,a.b,a.a,b.r,b.g,b.b,b.a);
     if p.debug.y >= 1.0 && p.debug.y <= 8.0 {
         return vec3<f32>(weights[u32(p.debug.y)-1u]);
     }
-    let count = select(8u, 6u, region == 1u);
+    let count = p.counts[region];
     var total = dot(a+b,vec4<f32>(1.0));
     if p.debug.w > 0.5 {
         // Diagnostic hypothesis: higher source slots composite over an opaque base.
@@ -63,9 +77,9 @@ fn region_color(region: u32, xy: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, mask_y
     var col: vec3<f32>;
     if p.region.z == 2.0 {
         // Interpolate edge weights/colors only across the missing grid interval.
-        let first = 16384.0-128.0;
-        let t = clamp((xy.y-first)/128.0,0.0,1.0);
-        col = mix(region_color(0u,xy,dx,dy,first),region_color(1u,xy,dx,dy,16384.0),t);
+        let first = p.seam.x;
+        let t = clamp((xy.y-first)/(p.seam.y-first),0.0,1.0);
+        col = mix(region_color(0u,xy,dx,dy,first),region_color(1u,xy,dx,dy,p.seam.y),t);
     } else {
         col = region_color(u32(p.region.z),xy,dx,dy,xy.y);
     }

@@ -81,8 +81,8 @@ mod tests {
     #[test]
     fn real_regions_preserve_every_triangle() {
         for bytes in [
-            include_bytes!("../../assets/world/regions/17_22/height.bin").as_slice(),
-            include_bytes!("../../assets/world/regions/17_23/height.bin").as_slice(),
+            include_bytes!("../../assets/world/regions/17_22/terrain/height.bin").as_slice(),
+            include_bytes!("../../assets/world/regions/17_23/terrain/height.bin").as_slice(),
         ] {
             let h = Heightfield::decode(bytes).unwrap();
             let m = reference::build(&h, REFERENCE_ORIGIN).unwrap();

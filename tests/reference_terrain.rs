@@ -5,8 +5,8 @@ use l2_bevy::terrain::{
 #[test]
 fn real_regions() {
     for bytes in [
-        include_bytes!("../assets/world/regions/17_22/height.bin").as_slice(),
-        include_bytes!("../assets/world/regions/17_23/height.bin").as_slice(),
+        include_bytes!("../assets/world/regions/17_22/terrain/height.bin").as_slice(),
+        include_bytes!("../assets/world/regions/17_23/terrain/height.bin").as_slice(),
     ] {
         let h = Heightfield::decode(bytes).unwrap();
         let m = build(&h, REFERENCE_ORIGIN).unwrap();

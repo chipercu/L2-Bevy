@@ -16,8 +16,14 @@ const OPTIONS: GeometryOptions = GeometryOptions {
 };
 fn regions() -> [Heightfield; 2] {
     [
-        Heightfield::decode(include_bytes!("../assets/world/regions/17_22/height.bin")).unwrap(),
-        Heightfield::decode(include_bytes!("../assets/world/regions/17_23/height.bin")).unwrap(),
+        Heightfield::decode(include_bytes!(
+            "../assets/world/regions/17_22/terrain/height.bin"
+        ))
+        .unwrap(),
+        Heightfield::decode(include_bytes!(
+            "../assets/world/regions/17_23/terrain/height.bin"
+        ))
+        .unwrap(),
     ]
 }
 

@@ -9,3 +9,4 @@ pub mod lod;
 pub mod patch;
 
 pub mod chunk_asset;
+pub mod layers;

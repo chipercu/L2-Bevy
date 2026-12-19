@@ -27,8 +27,8 @@ export async function compilePacks(source,destination,{maxBytes=MAX_PACK_BYTES,s
  // Required aliases must claim shared digests before optional packages.
  const groups=packages
    ? [...packages.filter(p=>p.required),...packages.filter(p=>!p.required)]
-   : [{paths:[...index.keys()].filter(n=>!n.startsWith('world/prepared-v1/'))},
-      {paths:[...index.keys()].filter(n=>n.startsWith('world/prepared-v1/'))}];
+   : [{paths:[...index.keys()].filter(n=>!(n.startsWith('world/prepared-v1/') || n.includes('/terrain/chunks/')))},
+      {paths:[...index.keys()].filter(n=>(n.startsWith('world/prepared-v1/') || n.includes('/terrain/chunks/')))}];
  // Split oversized groups by digest prefix, not by sequential path position.
  // Unchanged sibling buckets retain their content-addressed package identity.
  async function emitBucket(records,depth=0){

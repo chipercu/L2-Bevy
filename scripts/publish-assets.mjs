@@ -23,9 +23,8 @@ async function atomicWrite(file, bytes) {
 function runtimeAsset(name) {
   return /^(?:manifest\.json|registry\.bin)$/.test(name) ||
     /^shaders\/terrain_(?:height|reference)\.wgsl$/.test(name) ||
-    /^terrain\/materials\/(?:diffuse|weights)\.ktx2$/.test(name) ||
-    /^world\/regions\/-?\d+_-?\d+\/height\.bin$/.test(name) ||
-    /^world\/prepared-v1\/(?:manifest\.json|-?\d+_-?\d+\/\d+_\d+(?:_lod[123])?\.l2c)$/.test(name);
+    name==='textures/terrain/diffuse.ktx2' ||
+    /^world\/regions\/-?\d+_-?\d+\/terrain\/(?:height\.bin|layers\.l2t|weights\.ktx2|chunks\/(?:manifest\.json|\d+_\d+(?:_lod[123])?\.l2c))$/.test(name);
 }
 async function* walk(dir) {
   const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -132,7 +131,7 @@ const packages = [
   {id:'streaming-content',required:false,paths:[]}
 ];
 for (const asset of assets) {
-  const group = asset.path.startsWith('world/prepared-v1/') ? 2 :
+  const group = asset.path.includes('/terrain/chunks/') ? 2 :
     asset.path.startsWith('world/') ? 1 : 0;
   packages[group].paths.push(asset.path);
 }
