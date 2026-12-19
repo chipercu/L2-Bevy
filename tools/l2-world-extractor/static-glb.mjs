@@ -3,7 +3,8 @@ import {spawnSync} from "node:child_process";
 import {clientFile,clientRoot} from "../../scripts/client-sources.mjs";
 import path from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
-import {createHash,randomUUID} from "node:crypto";
+import {meshFolder,migrateLibrary,publishMeshes,libraryCatalog,rebuildLibrary} from "../../scripts/asset-library.mjs";
+import {createHash} from "node:crypto";
 import {scanPackage} from "./materials/package-tables.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {loadInventory} from "./static-mesh.mjs";
@@ -133,7 +134,9 @@ function assetGraph(root,client,inputs,models){
   return registry;
 }
 
-export function compileModels(root,dir=path.join(root,"data","static-mesh"),client=clientRoot(root)){
+export function compileModels(root,workspace=root,client=clientRoot(root)){
+  migrateLibrary(root,workspace);
+  const dir=meshFolder(workspace);
   const sources=new Map();
   const inventory=loadInventory(root,sources,client);
   const targets=new Map();
@@ -173,15 +176,22 @@ export function compileModels(root,dir=path.join(root,"data","static-mesh"),clie
   const registry=assetGraph(root,client,inputs,models);
   if(registry.issues)warnings.push("Проверьте связи ресурсов · "+registry.issues);
   const catalog={schema:1,models,errors,warnings,unlinked,registry};
-  const temp=path.join(dir,randomUUID()+".tmp");
-  fs.writeFileSync(temp,JSON.stringify(catalog,null,2),{flag:"wx"});
-  fs.renameSync(temp,path.join(dir,"catalog.json"));
-  return catalog;
+  publishMeshes(root,workspace,catalog);
+  return libraryCatalog(workspace);
 }
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const root=fileURLToPath(new URL("../../",import.meta.url));
-  const report=compileModels(root,undefined,process.env.L2_EDITOR_IMPORT_ROOT||undefined);
+  if(process.argv[2]==="--rebuild"){
+    const revision=migrateLibrary(root)||rebuildLibrary(root);
+    console.log("Сборка из локальных GLB · "+revision.slice(0,12));
+    console.log("Моделей · "+libraryCatalog(root).models.length);
+  }else{
+    reportImport(compileModels(root,undefined,process.env.L2_EDITOR_IMPORT_ROOT||undefined));
+  }
+}
+
+function reportImport(report){
   console.log("GLB · "+report.models.length+"   Треугольников · "+report.models.reduce((n,m)=>n+m.triangles,0)+
     "   Без привязки · "+report.unlinked+"   Ошибок · "+report.errors.length);
   console.log("Записей ресурсов · "+report.registry.assets.length+"   Проблем со связями · "+report.registry.issues);

@@ -1,6 +1,7 @@
 //! Local editor sources. Only the settings commands return OS paths.
 use std::{env, fs, io, path::Path};
 mod asset_package;
+mod mesh_build;
 
 fn classify(ext: &str) -> Option<&'static str> {
     match ext.to_ascii_lowercase().as_str() {
@@ -190,6 +191,9 @@ fn main() -> io::Result<()> {
     let config = Path::new("data/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
     if !args.is_empty() {
+        if args == ["--compile-meshes"] {
+            return mesh_build::export();
+        }
         if args == ["--asset-graph"] {
             return asset_package::registry::export();
         }

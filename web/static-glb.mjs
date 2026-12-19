@@ -2,11 +2,9 @@ import {readCatalog,modelUrl} from "./asset-compiler.mjs";
 
 // Narrow preview reader for the compiler's GLB profile. No external URIs,
 // transforms or extensions. The original GLB stays usable in other tools.
-export async function previewPacket(buffer,model,position){
+export function glbProfile(buffer,model){
   const check=ok=>{if(!ok)throw Error("GLB не соответствует каталогу или формату предпросмотра");};
   check(buffer.byteLength===model.bytes&&buffer.byteLength>=28&&buffer.byteLength<=16*1024*1024);
-  const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",buffer));
-  check(Array.from(hash,v=>v.toString(16).padStart(2,"0")).join("")===model.digest);
   const dv=new DataView(buffer),word=i=>dv.getUint32(i,true);
   check(word(0)===0x46546c67&&word(4)===2&&word(8)===buffer.byteLength&&word(16)===0x4e4f534a);
   const jsonSize=word(12),bin=28+jsonSize;
@@ -32,11 +30,51 @@ export async function previewPacket(buffer,model,position){
     end+=a.count;
   }
   check(end===count);
-  const bytes=new Uint8Array(20+word(bin-8)),header=new DataView(bytes.buffer);
+  return {bin,mesh,doc};
+}
+
+async function checkDigest(buffer,digest){
+  const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",buffer));
+  if(Array.from(hash,v=>v.toString(16).padStart(2,"0")).join("")!==digest)
+    throw Error("Не совпадает SHA-256 модели");
+}
+
+export async function previewPacket(buffer,model,position){
+  await checkDigest(buffer,model.digest);
+  const {bin,doc}=glbProfile(buffer,model);
+  const {min,max}=doc.accessors[0];
+  return packet(buffer,model,position,bin,min,max);
+}
+
+export async function preparedPacket(buffer,model,position){
+  const check=ok=>{if(!ok)throw Error("Повреждена сборка модели L2M1");};
+  check(buffer.byteLength===model.game.bytes&&buffer.byteLength>=48&&buffer.byteLength<=16*1024*1024);
+  await checkDigest(buffer,model.game.digest);
+  const view=new DataView(buffer),word=i=>view.getUint32(i,true);
+  const n=word(12),count=word(16),slots=word(20),bin=48+24*slots;
+  check(word(0)===0x314d324c&&view.getBigUint64(4,true)===BigInt("0x"+model.assetId)&&
+    n===model.vertices&&count===3*model.triangles&&slots>0&&slots<=1024&&
+    buffer.byteLength===bin+32*n+Math.ceil(count/2)*4);
+  let end=0;
+  for(let i=0;i<slots;i++){
+    const at=48+24*i,length=word(at+8);
+    check(word(at)===i&&word(at+12)<=1&&length%3===0&&(!length||word(at+4)===end));
+    end+=length;
+  }
+  check(end===count);
+  const vector=at=>[0,4,8].map(i=>view.getFloat32(at+i,true));
+  const min=vector(24),max=vector(36);
+  check(min.every((v,i)=>Number.isFinite(v)&&Number.isFinite(max[i])&&v<=max[i]));
+  return packet(buffer,model,position,bin,min,max);
+}
+
+function packet(buffer,model,position,bin,min,max){
+  const n=model.vertices,count=3*model.triangles;
+  const bytes=new Uint8Array(20+buffer.byteLength-bin),header=new DataView(bytes.buffer);
+
   header.setUint32(0,n,true);header.setUint32(4,count,true);
   position.forEach((v,i)=>header.setFloat32(8+4*i,v,true));
   bytes.set(new Uint8Array(buffer,bin),20);
-  const {min,max}=doc.accessors[0];
   const center=position.map((v,i)=>v+(min[i]+max[i])/2);
   const radius=Math.hypot(...max.map((v,i)=>v-min[i]))/2;
   return {bytes,center,radius};
@@ -55,7 +93,7 @@ export function mountPreview(panel,queue){
     if(model)window.dispatchEvent(new CustomEvent("l2-glb-select",{detail:model.digest}));
     button.hidden=!row?.point||!model;
     button.disabled=false;
-    button.textContent="Показать GLB 1:1";
+    button.textContent=model?.game?"Показать модель 1:1":"Показать GLB 1:1";
     note.textContent=!row?.point||!target?"":model?
       model.triangles+" треугольников · исходная позиция без поворота и масштаба":
       "Для просмотра запустите экспорт на вкладке «Импорт».";
@@ -64,16 +102,17 @@ export function mountPreview(panel,queue){
       const {signal}=pending=new AbortController();
       button.disabled=true;
       try{
-        const res=await fetch(modelUrl(model),{signal});
-        if(!res.ok)throw Error("Файл GLB недоступен");
-        const preview=await previewPacket(await res.arrayBuffer(),model,row.point);
+        const url=model.game?"./assets/meshes/"+model.game.digest+".l2m":modelUrl(model);
+        const res=await fetch(url,{signal});
+        if(!res.ok)throw Error("Файл модели недоступен");
+        const preview=await (model.game?preparedPacket:previewPacket)(await res.arrayBuffer(),model,row.point);
         if(signal.aborted)return;
         if(globalThis.l2EditorCommands.length>5)throw Error("Очередь занята");
         globalThis.l2StaticPreview=preview.bytes;
         current=model;
         queue("static-preview:show");
         queue("static-focus:"+[...preview.center,preview.radius].join(","));
-        button.textContent="Скрыть GLB";
+        button.textContent="Скрыть модель";
       }catch(err){if(!signal.aborted)note.textContent=err.message;}
       finally{if(!signal.aborted)button.disabled=false;}
     };

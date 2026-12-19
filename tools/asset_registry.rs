@@ -11,7 +11,7 @@ const NODE_LIMIT: usize = 100_000;
 
 // Stable FNV-1a over a versioned, case-folded package.object path. This is
 // a compact logical key, never a content digest or integrity check.
-fn asset_id(path: &str) -> u64 {
+pub(crate) fn asset_id(path: &str) -> u64 {
     b"l2:asset:1\0"
         .iter()
         .chain(path.to_lowercase().as_bytes())

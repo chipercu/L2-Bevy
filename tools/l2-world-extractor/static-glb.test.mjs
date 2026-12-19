@@ -9,7 +9,8 @@ import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {glb,compileModels} from "./static-glb.mjs";
-import {previewPacket} from "../../web/static-glb.mjs";
+import {publishCollection,libraryCatalog,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-library.mjs";
+import {previewPacket,preparedPacket} from "../../web/static-glb.mjs";
 
 const json=b=>JSON.parse(b.toString("utf8",20,20+b.readUInt32LE(12)));
 const packet=(b,m)=>previewPacket(Uint8Array.from(b).buffer,m,[10,20,30]);
@@ -59,7 +60,10 @@ test("offline catalog reuses files and all shipped render streams round-trip",{s
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const catalog=compileModels(".",dir);
   assert.deepEqual(compileModels(".",dir),catalog);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,"catalog.json"))),catalog);
+  assert.deepEqual(libraryCatalog(dir),catalog);
+  assert.deepEqual(catalog.versions,[catalog.revision]);
+  const working=path.join(dir,"content/meshes");
+  const runtime=path.join(dir,"assets/meshes");
   const {assets}=catalog.registry;
   const byId=new Map(assets.map(a=>[a.id,a]));
   assert.equal(byId.size,assets.length);
@@ -86,9 +90,70 @@ test("offline catalog reuses files and all shipped render streams round-trip",{s
   assert.equal(known.reduce((n,m)=>n+m.triangles,0),22674);
   let zeros=0;
   for(const model of known){
-    const b=fs.readFileSync(path.join(dir,model.digest+".glb"));
+    const b=fs.readFileSync(path.join(working,model.digest+".glb"));
     zeros+=json(b).meshes[0].extras.zeroNormals.length;
     assert((await packet(b,model)).radius>0);
   }
   assert.equal(zeros,6);
+  for(const m of catalog.models){
+    const glb=fs.readFileSync(path.join(working,m.digest+".glb"));
+    const mesh=fs.readFileSync(path.join(runtime,m.game.digest+".l2m"));
+    const data=Uint8Array.from(mesh).buffer;
+    assert.deepEqual(await preparedPacket(data,m,[10,20,30]),await packet(glb,m));
+    const links=byId.get(m.assetId).links;
+    assert.equal(mesh.readUInt32LE(20),links.length);
+    for(const l of links){
+      const at=48+24*l.slot;
+      assert.equal(mesh.readUInt32LE(at+12),Number(!!l.targetId));
+      if(l.targetId)assert.equal(mesh.readBigUInt64LE(at+16),BigInt("0x"+l.targetId));
+    }
+  }
+  const treeFile=path.join(runtime,tree.game.digest+".l2m");
+  const bytes=Uint8Array.from(fs.readFileSync(treeFile));
+  bytes[4]^=1;
+  await assert.rejects(preparedPacket(bytes.buffer,tree,[0,0,0]));
+  fs.writeFileSync(treeFile,bytes);
+  fs.renameSync(path.join(dir,"assets/registry"),path.join(dir,"backup-index"));
+  assert.equal(libraryCatalog(dir).models.length,catalog.models.length);
+  assert.ok(!libraryCatalog(dir).models[0].game);
+  assert.equal(rebuildLibrary(".",dir),catalog.revision);
+  assert.deepEqual(libraryCatalog(dir),catalog);
+  assert.equal(createHash("sha256").update(fs.readFileSync(treeFile)).digest("hex"),tree.game.digest);
+  const {revision,versions,current,models,...rest}=catalog;
+  const prior={...rest,models:models.map(({game,...m})=>m)};
+  const legacy=path.join(dir,"old-project/data/static-mesh");
+  fs.cpSync(working,legacy,{recursive:true});
+  fs.writeFileSync(path.join(legacy,"catalog.json"),JSON.stringify(prior));
+  assert.equal(migrateLibrary(".",path.join(dir,"old-project")),revision);
+  assert.equal(migrateLibrary(".",path.join(dir,"old-project")),false);
+  const bad=structuredClone(prior);
+  bad.registry.assets.push(bad.registry.assets[0]);
+  assert.throws(()=>publishMeshes(".",dir,bad),/AssetId/);
+  assert.deepEqual(libraryCatalog(dir),catalog);
+  const next=publishMeshes(".",dir,{...prior,models:prior.models.filter(m=>m.assetId!==tree.assetId),
+    registry:{...prior.registry,assets:prior.registry.assets.filter(a=>a.id!==tree.assetId)}});
+  assert.notEqual(next,current);
+  assert.deepEqual(libraryCatalog(dir).versions,[next,current]);
+  assert.deepEqual(libraryCatalog(dir,current).models,catalog.models);
+  assert.deepEqual(libraryCatalog(dir,current).registry,catalog.registry);
+  assert.throws(()=>libraryCatalog(dir,"../catalog"));
+  assert.equal(publishMeshes(".",dir,prior),current);
+  assert.deepEqual(libraryCatalog(dir).versions,[current,next]);
+});
+
+test("independent collections share IDs and broken updates keep the last snapshot",t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"l2-collections-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const sound={id:"000000000000000a",path:"Test.Sound",kind:"sound",links:[],dependencies:[]};
+  const effect={id:"000000000000000b",path:"Test.Effect",kind:"effect",
+    links:[{path:sound.path,targetId:sound.id}],dependencies:[sound.id]};
+  const first=publishCollection(root,"sounds",[sound],{});
+  const second=publishCollection(root,"effects",[effect],{});
+  assert.deepEqual(libraryCatalog(root).registry.assets,[sound,effect]);
+  assert.deepEqual(libraryCatalog(root,first).registry.assets,[sound]);
+  assert.throws(()=>publishCollection(root,"sounds",[],{}),/Нет связи/);
+  assert.throws(()=>publishCollection(root,"other",[sound],{}),/AssetId/);
+  assert.equal(libraryCatalog(root).current,second);
+  assert.equal(publishCollection(root,"effects",[effect],{}),second);
+  assert.deepEqual(libraryCatalog(root).versions,[second,first]);
 });

@@ -6,6 +6,7 @@ import {promisify} from "node:util";
 import {spawn,execFile} from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import {libraryCatalog,glbFolder} from "./asset-library.mjs";
 import {resolveStatic} from "./static-security.mjs";
 
 
@@ -29,7 +30,6 @@ export function nativePreview(project,name,bytes,ref,level){
 
 export function assetCompiler(project,port,onExport=()=>{}){
   const token=randomBytes(32).toString("hex");
-  const base=path.join(project,"data","static-mesh");
   const origin="http://127.0.0.1:"+port;
   let task={state:"idle",log:"",exit:null};
   let child=null;
@@ -117,8 +117,8 @@ export function assetCompiler(project,port,onExport=()=>{}){
     }finally{inspecting=false;}
   }
   function start(kind,source){
-    const mesh=kind==="glb";
-    const args=mesh?["tools/l2-world-extractor/static-glb.mjs"]:
+    const mesh=kind==="glb"||kind==="rebuild";
+    const args=mesh?["tools/l2-world-extractor/static-glb.mjs",...(kind==="rebuild"?["--rebuild"]:[])]:
       ["-NoProfile","-ExecutionPolicy","Bypass","-File","scripts/prepare-chunks.ps1"];
     const command=mesh?process.execPath:"powershell.exe";
     const job=spawn(command,args,{cwd:project,windowsHide:true,shell:false,env:{...process.env,L2_EDITOR_IMPORT_ROOT:source??""}});
@@ -156,16 +156,21 @@ export function assetCompiler(project,port,onExport=()=>{}){
           return reply(200,await scan);
         }catch{return reply(503,{error:"Запустите L2 - Run Client для сборки каталога Rust"});}
       }
-      const name=/^\/asset-compiler\/(catalog\.json|[a-f0-9]{64}\.glb)$/.exec(req.url)?.[1];
+      const catalog=/^\/asset-compiler\/catalog\.json(?:\?revision=([a-f0-9]{64}))?$/.exec(req.url);
+      if(catalog){
+        try{return reply(200,libraryCatalog(project,catalog[1]));}
+        catch{return reply(catalog[1]?404:503,{error:"Проверьте реестр или пересоберите модели"});}
+      }
+      const base=glbFolder(project);
+      const name=/^\/asset-compiler\/([a-f0-9]{64}\.glb)$/.exec(req.url)?.[1];
       if(!name)return reply(404);
       try{
         const file=await resolveStatic({base,file:path.join(base,name)});
         if(!file)return reply(403);
         const bytes=await fs.readFile(file);
-        res.writeHead(200,{"Content-Type":name.endsWith(".glb")?"model/gltf-binary":"application/json","Cache-Control":"no-store"});
+        res.writeHead(200,{"Content-Type":"model/gltf-binary","Cache-Control":"no-store"});
         res.end(bytes);
       }catch(err){
-        if(err.code==="ENOENT"&&name==="catalog.json")return reply(200,{schema:1,models:[]});
         return reply(404);
       }
       return;
@@ -177,7 +182,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
       try{return await settings(req,reply);}
       catch{return reply(503,{error:"Не удалось прочитать параметры источника. Проверьте сборку каталога Rust."});}
     }
-    const kind=/^\/asset-compiler\/(terrain|glb)$/.exec(req.url)?.[1];
+    const kind=/^\/asset-compiler\/(terrain|glb|rebuild)$/.exec(req.url)?.[1];
     if(!kind)return reply(404);
     if(child||changing)return reply(409);
     let source;

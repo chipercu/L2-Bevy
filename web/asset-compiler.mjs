@@ -1,12 +1,12 @@
 export const catalogUrl="/asset-compiler/catalog.json";
 export const modelUrl=m=>"/asset-compiler/"+m.digest+".glb";
 
-async function catalogSnapshot(){
-  const res=await fetch(catalogUrl,{cache:"no-store"});
-  if(!res.ok)throw Error("Каталог недоступен");
+async function catalogSnapshot(revision){
+  const res=await fetch(revision?catalogUrl+"?revision="+encodeURIComponent(revision):catalogUrl,{cache:"no-store"});
+  if(!res.ok)throw Error("Каталог недоступен. Проверьте реестр или пересоберите модели.");
   const doc=await res.json();
   if(doc.schema!==1||!Array.isArray(doc.models)||
-    doc.models.some(m=>!/^[a-f0-9]{64}$/.test(m.digest)))throw Error("Неверный каталог GLB");
+    doc.models.some(m=>!/^[a-f0-9]{64}$/.test(m.digest)||(m.game&&!/^[a-f0-9]{64}$/.test(m.game.digest))))throw Error("Неверный каталог GLB");
   return doc;
 }
 
@@ -78,23 +78,25 @@ export function mountCompiler(panel,root){
     <div class="compiler-row"><button data-edit-sources>Источники…</button><span data-current-source></span></div>
     <div class="compiler-row">
       <button data-compile="glb">Экспорт USX → GLB</button>
+      <button data-compile="rebuild" title="Собрать текущую версию из локальных GLB без исходного клиента">Пересобрать модели</button>
       <button data-compile="terrain">Собрать чанки рельефа</button>
       <strong role="status">Подключение…</strong>
     </div>
     <div class="compiler-row" data-files hidden>
       <label>Готовые модели <select aria-label="Готовые модели"></select></label>
+      <label data-history hidden>Версия <select aria-label="Версия библиотеки"></select></label>
       <button data-dependencies>Связи</button>
       <a>Скачать GLB</a>
       <span></span>
     </div>
     <small data-graph-note></small>
     <pre></pre>
-    <small>Экспорт GLB использует Maps, StaticMeshes, Textures и SysTextures выбранного клиента для 17_22 и 17_23. Готовые модели хранятся в data/static-mesh. Для просмотра выберите объект в разделе Static Mesh.</small>`;
+    <small>Экспорт GLB использует Maps, StaticMeshes, Textures и SysTextures выбранного клиента для 17_22 и 17_23. Рабочие GLB хранятся в content/meshes. Сборки из assets/meshes можно восстановить без исходного клиента. Для просмотра выберите объект в разделе Static Mesh.</small>`;
   const get=s=>panel.querySelector(s);
   const buttons=panel.querySelectorAll("[data-compile]");
 
   const status=get("strong");
-  let token,timer,previous,digest;
+  let token,timer,previous,digest,selectedId;
   const dialog=document.createElement("dialog");
   dialog.className="editor-settings";
   dialog.setAttribute("aria-labelledby","settings-title");
@@ -180,19 +182,33 @@ export function mountCompiler(panel,root){
     }
   });
   controls();
-  async function list(){
-    const {models,registry,errors=[]}=await catalogSnapshot();
+  const versions=get("[data-history] select");
+  let request=0;
+  versions.onchange=()=>list(versions.value).catch(e=>status.textContent=e.message);
+  async function list(revision){
+    const serial=++request;
+    const doc=await catalogSnapshot(revision);
+    if(serial!==request)return;
+    const {models,registry,errors=[]}=doc;
+    get("[data-history]").hidden=!doc.versions?.length;
+    versions.replaceChildren(...(doc.versions??[]).map(id=>new Option(
+      (id===doc.current?"Текущая · ":"")+id.slice(0,10),id,false,id===doc.revision)));
+    versions.title=doc.revision??"";
     const assets=new Map((registry?.schema===1?registry.assets:[]).map(a=>[a.id,a]));
     get("[data-graph-note]").textContent=!models.length?"":!assets.size?"Для просмотра связей повторите экспорт GLB":
       "Моделей · "+models.length+"   /   Ресурсов · "+assets.size+"   /   Проблем со связями · "+registry.issues+
-      (errors.length?"   /   Пропущено моделей · "+errors.length:"");
+      (errors.length?"   /   Пропущено моделей · "+errors.length:"")+
+      (doc.current===doc.revision&&doc.current&&!models[0].game?"   /   Для восстановления сборки нажмите «Пересобрать модели».":"")+
+      (doc.current!==doc.revision?"   /   Архивная версия для просмотра. Сцена использует текущую.":"");
     get("[data-files]").hidden=!models.length;
     select.replaceChildren(...models.map(m=>new Option(m.path,m.digest)));
     if(!models.length)return;
-    if(models.some(m=>m.digest===digest))select.value=digest;
+    const match=models.find(m=>m.assetId&&m.assetId===selectedId)??models.find(m=>m.digest===digest);
+    if(match)select.value=match.digest;
     select.onchange=()=>{
       const m=models[select.selectedIndex];
       digest=m.digest;
+      selectedId=m.assetId;
       const links=get("[data-dependencies]");
       links.disabled=!assets.has(m.assetId);
       links.onclick=()=>inspect(assets,m.assetId);
@@ -216,7 +232,7 @@ export function mountCompiler(panel,root){
       controls();
       if(busy)timer=setTimeout(refresh,650);
       else{
-        if(t.kind==="glb"&&previous==="running")window.dispatchEvent(new Event("l2-glb-update"));
+        if((t.kind==="glb"||t.kind==="rebuild")&&previous==="running")window.dispatchEvent(new Event("l2-glb-update"));
         await list();
       }
       previous=t.state;
