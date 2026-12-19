@@ -7,24 +7,26 @@
 ## Сейчас
 
 - Reference Terrain двух регионов 17_22 и 17_23, свободная камера и материал M1.2.5. После нового экспорта выполните `prepare-terrain-materials.bat` (Node 22.16+).
-- Браузер: тот же URL, что у `l2-client` — **https://fuzzy-app.ru/** (порт `8030`, SSL из `VITE_SSL_DIR`).
-- Desktop: `cargo run` (без HTTPS-оболочки).
-
-Одновременно с `l2-client` на том же порту не поднять — останови один, запусти другой.
+- Локальный [редактор](docs/EDITOR.md) с выбором BSP, просмотром Static Mesh и [экспортом USX в GLB](docs/STATIC_MESH_IMPORT.md).
+- Для нативной проверки доступен `cargo run`.
 
 ## Запуск в IntelliJ IDEA
 
-Для редактирования BSP и [экспорта моделей USX в GLB](docs/STATIC_MESH_IMPORT.md) запустите **L2 - BSP Editor**. Вкладка **Asset Compiler** находится под сценой. Для просмотра через HTTPS используйте **L2 - Run Client**. Обе конфигурации собирают WASM, запускают сервер и открывают браузер. Перед повторным запуском нажмите **Stop**.
+| Конфигурация | Что открывается |
+| --- | --- |
+| **L2 - Run Client** | Клиент с редактором на `http://127.0.0.1:8030/`. Работа с файлами проекта без OPFS. |
+| **L2 - Run Release** | Локальная проверка оптимизированного клиента на `http://127.0.0.1:8033/` с установкой в OPFS. Редактор исключён. |
+| **L2 - Test** | Проверки скриптов, Rust, каталога ресурсов и двух вариантов WASM. |
 
-Две другие конфигурации запускаются по необходимости. **L2 - Test** проверяет клиент, **L2 - Build Release** собирает релиз без публикации. [Памятка по запуску и командам Production](docs/INTELLIJ_IDEA.md).
+Перед повторным запуском нажмите **Stop**. Подготовка локальной версии не публикует клиент. [Настройка и команды выпуска](docs/INTELLIJ_IDEA.md).
 
 ## Запуск без IDE
 
-```text
-start-client.bat
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/run-ide.ps1
 ```
 
-Режимы работы:
+Для релиза добавьте `-Release`. Старые команды для отдельных проверок и HTTPS остаются доступны.
 
 - `start-client.bat` — быстрый профиль web-dev, Cargo проверяет актуальность, wasm-bindgen пропускается при неизменном WASM. Затем HTTPS и браузер.
 - `start-client-only.bat` — запуск готового WASM без Rust-инструментов.
@@ -58,7 +60,7 @@ cargo run
 .\scripts\build-web.ps1
 ```
 
-Нужны: Rust **1.95** (Bevy 0.20+ требует 1.97 — пока 0.19), target `wasm32-unknown-unknown`, `wasm-bindgen-cli` **0.2.130**, Node для `serve.mjs`, сертификаты как у `l2-client` (`VITE_SSL_DIR`, по умолчанию `C:/Users/chipe/Desktop/SSL-SERT/ssl-fuzzy-app`).
+Нужны: Rust **1.95** (Bevy 0.20+ требует 1.97 — пока 0.19), target `wasm32-unknown-unknown`, `wasm-bindgen-cli` **0.2.130**, Node для `serve.mjs`, только для отдельного HTTPS нужны сертификаты как у `l2-client` (`VITE_SSL_DIR`, по умолчанию `C:/Users/chipe/Desktop/SSL-SERT/ssl-fuzzy-app`).
 
 У `l2-client` часто pinned `wasm-bindgen` **0.2.128** — перед его сборкой:
 

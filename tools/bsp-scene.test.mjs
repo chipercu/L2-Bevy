@@ -53,7 +53,16 @@ test("saved game build reloads exact edits, protects current revision and checks
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const p=await openProject(".",root);
   const draft={base,moves:[[9573,3,0,0.01,0]]};
-  const {version,manifest}=p.save(draft,null);
+  assert.deepEqual(p.recover(),{token:null});
+  const {token}=p.autosave({draft,previous:null,token:null});
+  assert.deepEqual(p.recover(),{token,draft});
+  assert.throws(()=>p.autosave({draft,previous:null,token:null}));
+  assert.throws(()=>p.autosave({draft:{base,moves:[[99999,3,1,1,1]]},previous:null,token}));
+  assert.throws(()=>p.save(draft,null));
+  assert.deepEqual(p.recover(),{token,draft});
+  const {version,manifest}=p.save(draft,null,token);
+  assert.deepEqual(p.recover(),{token:null});
+  assert.throws(()=>p.autosave({draft,previous:null,token}));
   assert.equal(manifest.chunks,21);
   if(fs.existsSync("original_utx/FX_E_T.utx")&&fs.existsSync("original_unr/17_22.unr"))
     assert.deepEqual(p.textures.get(-316)?.size,[256,256]);

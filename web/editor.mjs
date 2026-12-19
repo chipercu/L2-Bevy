@@ -1,4 +1,4 @@
-import { assetInspector } from "./asset-inspector.mjs";
+import {mountWorkspace, workspaceHeader, dockHeader} from "./workspace.mjs";
 import { mountBspEdit } from "./bsp-edit.mjs";
 import { mountCompiler } from "./asset-compiler.mjs";
 import { mountStaticMesh } from "./static-mesh.mjs";
@@ -10,7 +10,7 @@ export function mountEditor() {
   const root = document.createElement("aside");
   root.id = "l2-editor";
   root.innerHTML = `
-    <header><strong>L2 World Editor</strong><button id="editor-hide">×</button></header>
+    <header>${workspaceHeader()}</header>
     <nav><button data-tab="performance">Performance</button><button data-tab="terrain">Terrain</button><button data-tab="streaming">Streaming</button></nav>
     <section data-panel="performance">
       <div class="metrics"><strong id="fps">— FPS</strong><span id="frame">— ms</span></div>
@@ -21,14 +21,14 @@ export function mountEditor() {
       <pre id="bench-report"></pre>
     </section>
     <section data-panel="terrain" hidden>
-      <h3>Diagnostics</h3>
-      <div class="buttons"><button data-command="colors">Colors</button><button data-command="yaw">Yaw</button><button data-command="holes">Hidden quads</button><button data-command="borders">Borders</button><button data-command="stitch">Seams</button><button data-command="masks">Masks</button><button data-command="blend">Blend: Ordered</button><button data-command="reset">Reset camera</button></div>
+      <h3>Рельеф</h3>
+      <details class="terrain-debug"><summary>Диагностика рельефа</summary><div class="buttons"><button data-command="colors">Colors</button><button data-command="yaw">Yaw</button><button data-command="holes">Hidden quads</button><button data-command="borders">Borders</button><button data-command="stitch">Seams</button><button data-command="masks">Masks</button><button data-command="blend">Blend: Ordered</button><button data-command="reset">Камера по умолчанию</button></div></details>
       <p id="camera"></p><p id="ground"></p>
     </section>
     <section data-panel="streaming" hidden>
       <h3>Resident terrain</h3><strong id="patches">—</strong><p id="culling"></p>
       <div class="buttons"><button data-command="culling">Streaming (F10)</button><button data-command="lod">Auto LOD (L)</button><button data-command="gpu">GPU height (G)</button></div>
-      <pre></pre><output></output><div class="chunk-maps"></div><h3>BSP diagnostics</h3><div class="buttons"><button data-command="bsp-visual">Visual BSP (F2)</button><button data-command="bsp-split">Split positions (I)</button><button data-command="bsp-ray">Probe ray (P)</button><button data-command="bsp-walker">Test walker (K)</button><button data-command="bsp-surface">Surface group (U)</button><button data-command="bsp-sheets" aria-pressed="false">Sheet colors (H)</button></div>
+      <pre></pre><output></output><div class="chunk-maps"></div><h3>BSP diagnostics</h3><div class="buttons"><button data-command="bsp-visual">Видимость BSP</button><button data-command="bsp-split">Split positions (I)</button><button data-command="bsp-ray">Probe ray (P)</button><button data-command="bsp-walker">Test walker (K)</button><button data-command="bsp-surface">Surface group (U)</button><button data-command="bsp-sheets" aria-pressed="false">Sheet colors (H)</button></div>
       <p id="bsp-sheets-status" hidden></p>
       <div id="bsp-sheet-key" hidden>
         <span style="color:#00e5ff">■</span> ZonePortal · <span style="color:#ff3864">■</span> AntiPortal ·
@@ -56,12 +56,11 @@ export function mountEditor() {
     </section>
   `;
   const header = root.querySelector("header");
-  header.insertAdjacentHTML("beforeend", '<span class="editor-title">Scene workspace</span>');
-  const nav = root.querySelector("nav");
+  const nav = root.querySelector(":scope > nav");
   nav.querySelector('[data-tab="performance"]').remove();
   const left = document.createElement("aside");
   left.className = "outliner";
-  left.innerHTML = '<h3>Инструменты</h3>';
+  left.innerHTML = '<h3>Иерархия мира</h3>';
   const right = document.createElement("aside");
   right.className = "inspector";
   right.innerHTML = "<h3>Свойства</h3>";
@@ -70,6 +69,7 @@ export function mountEditor() {
   const bspPanel = document.createElement("section");
   bspPanel.dataset.panel = "bsp-edit";
   right.append(bspPanel);
+  nav.className="section-buttons";
   left.append(nav);
   const bspTools = document.createElement("div");
   bspTools.className = "bsp-tools";
@@ -81,10 +81,9 @@ export function mountEditor() {
   right.append(meshPanel);
   left.append(meshTools);
   nav.insertAdjacentHTML("beforeend",'<button data-tab="static-mesh">Static Mesh</button>');
-  left.insertAdjacentHTML("beforeend",'<details class="world-tree"><summary>Мир</summary><p>17_22 · Terrain + BSP</p><p>17_23 · Terrain</p></details>');
   const bottom = document.createElement("aside");
   bottom.className = "editor-bottom";
-  bottom.innerHTML = '<nav><button data-bottom="assets">Content Browser</button><button data-bottom="performance">Performance</button><button data-bottom="compiler">Asset Compiler</button><button data-bottom="startup">Startup</button><button data-bottom="manager">Asset Manager</button></nav><section id="asset-browser"><strong>Assets / World / Regions</strong><p>17_22 / height.bin</p><p>17_23 / height.bin</p><small>Reference asset paths. Registry and previews pending.</small></section>';
+  bottom.innerHTML=dockHeader();
   const compiler = document.createElement("section");
   compiler.hidden = true;
   const refreshCompiler=mountCompiler(compiler);
@@ -93,10 +92,6 @@ export function mountEditor() {
   startup.hidden = true;
   bottom.append(startup);
   startupPanel(startup);
-  const managerPanel = document.createElement("section");
-  managerPanel.hidden = true;
-  bottom.append(managerPanel);
-  const refreshManager = assetInspector(managerPanel);
   bottom.append(root.querySelector('[data-panel="performance"]'));
   root.append(left,right,bottom);
   const bottomTabs = [...bottom.querySelectorAll("[data-bottom]")];
@@ -105,13 +100,12 @@ export function mountEditor() {
     compiler.hidden = name !== "compiler";
     if(!compiler.hidden)refreshCompiler();
     startup.hidden = name !== "startup";
-    managerPanel.hidden = name !== "manager";
-    if (!managerPanel.hidden) refreshManager();
+    bottom.querySelector("#editor-console").hidden=name!=="console";
     bottom.querySelector("#asset-browser").hidden = name !== "assets";
     bottom.querySelector('[data-panel="performance"]').hidden = name !== "performance";
   };
   bottomTabs.forEach(b => b.onclick = () => chooseBottom(b.dataset.bottom));
-  chooseBottom("performance");
+  chooseBottom("assets");
   const style = document.createElement("style");
   style.textContent = `
     #l2-editor{position:fixed;inset:0;display:grid;grid-template-columns:var(--left) var(--left-gap) minmax(0,1fr) var(--right-gap) var(--right);grid-template-rows:44px minmax(0,1fr) var(--bottom-gap) var(--bottom);z-index:1000;color:#e5eaf2;font:13px/1.5 system-ui}
@@ -232,10 +226,13 @@ export function mountEditor() {
     #editor-open{position:fixed;right:12px;top:12px;z-index:1000}
     #l2-editor [hidden],#editor-open[hidden],#l2-editor[hidden]{display:none!important}
   `;
-  document.head.append(style);
+  const skin=document.createElement("link");
+  skin.rel="stylesheet";
+  skin.href=new URL("./workspace.css",import.meta.url);
+  document.head.append(style,skin);
   document.body.append(root);
   const open = document.createElement("button");
-  open.id = "editor-open"; open.textContent = "Editor"; open.hidden = true;
+  open.id = "editor-open"; open.textContent = "Редактор · F2"; open.hidden = true;
   document.body.append(open);
   const get = id => root.querySelector("#" + id);
   mountViewport(root, header, open);
@@ -246,12 +243,13 @@ export function mountEditor() {
     root.dataset.section=name;
     bspTools.hidden=name!=="bsp-edit";
     meshTools.hidden=name!=="static-mesh";
-    meshSection(!meshTools.hidden);
+    const ready=meshSection(!meshTools.hidden);
     for(const t of tabs) t.setAttribute("aria-selected", String(t.dataset.tab === name));
     for(const p of right.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== name;
+    return ready;
   };
-  tabs.forEach(t => t.onclick = () => select(t.dataset.tab)); select("bsp-edit");
   globalThis.l2EditorCommands = [];
+  mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bottom,select,chooseBottom});
   for(const b of root.querySelectorAll("[data-command]")) b.onclick = () => {
     if(globalThis.l2EditorCommands.length < 8) globalThis.l2EditorCommands.push(b.dataset.command);
     get("scene-canvas").focus();
@@ -270,6 +268,7 @@ export function mountEditor() {
   const inspect = streamingInspector(right.querySelector('[data-panel="streaming"]'));
   const samples = [];
   const sceneStatus = document.createElement("span");
+  sceneStatus.className="scene-status";
   header.append(sceneStatus);
   const chart = get("frame-chart"), ctx = chart.getContext("2d");
   const drawChart = () => {
@@ -343,7 +342,7 @@ export function mountEditor() {
     } else if(channel === "report") get("bench-report").textContent=value;
     else if(channel === "metrics") {
       const [fps,ms,on,total,culling,camera,ground,...flags]=value.split("|");
-      sceneStatus.textContent=fps+" FPS · "+on+"/"+total+" patches";
+      sceneStatus.textContent=fps+" FPS · "+on+"/"+total+" чанков";
       get("fps").textContent=fps+" FPS";get("frame").textContent=ms+" ms";
       get("patches").textContent=on+" / "+total;get("culling").textContent=culling === "true" ? "Enter 300 m · Exit 380 m" : "All chunks requested";
       get("camera").textContent="Camera: "+camera;get("ground").textContent="Ground: "+ground;

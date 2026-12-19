@@ -1,0 +1,383 @@
+import {readCatalog} from "./asset-compiler.mjs";
+
+const paths={
+  "world": "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M2 12H22M12 2C5 9 5 15 12 22C19 15 19 9 12 2Z",
+  "box": "M12 2L22 7V17L12 22L2 17V7ZM2 7L12 12L22 7M12 12V22",
+  "layers": "M12 3L22 8L12 13L2 8ZM2 12L12 17L22 12M2 16L12 21L22 16",
+  "tree": "M12 3V8M4 12V8H20V12M2 12H7V17H2ZM17 12H22V17H17ZM9 2H15V6H9Z",
+  "folder": "M2 5H10L12 8H22V20H2ZM2 10H22",
+  "search": "M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21",
+  "eye": "M2 12Q12 -3 22 12Q12 27 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12",
+  "off": "M2 2L22 22M5 6Q12 1 22 12L19 15M16 18Q8 22 2 12L4 9",
+  "terrain": "M1 19L9 5L15 14L18 10L23 19ZM6 10L10 12L12 10",
+  "bsp": "M2 4H22V20H2ZM2 9H22M2 15H22M8 4V9M16 9V15M9 15V20",
+  "leaf": "M4 19C-2 3 16 7 20 2C23 14 15 24 4 19ZM2 22L15 10",
+  "drop": "M12 2Q5 12 5 15A7 7 0 1 0 19 15Q19 12 12 2Z",
+  "sun": "M17 12A5 5 0 1 1 7 12A5 5 0 1 1 17 12M12 1V4M12 20V23M1 12H4M20 12H23M4 4L6 6M18 18L20 20M4 20L6 18M18 6L20 4",
+  "light": "M9 18Q9 16 7 14A7 7 0 1 1 17 14Q15 16 15 18ZM10 21H14",
+  "sound": "M2 10V14M6 6V18M10 2V22M14 8V16M18 5V19M22 10V14",
+  "material": "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M3 16C11 17 18 11 17 4M7 20Q17 18 21 9",
+  "texture": "M3 3H21V21H3ZM3 9H21M3 15H21M9 3V21M15 3V21M3 3L9 9M9 15L15 9M15 15L21 21",
+  "anim": "M12 3L21 12L12 21L3 12ZM10 9L15 12L10 15Z",
+  "bone": "M6 14L14 6C12 1 19 1 19 5C24 5 23 12 18 10L10 18C12 23 5 23 5 19C0 19 1 12 6 14Z",
+  "play": "M6 4L20 12L6 20Z",
+  "reset": "M4 12A8 8 0 1 1 6 18M4 5V12H11",
+  "move": "M12 2V22M2 12H22M9 5L12 2L15 5M19 9L22 12L19 15M9 19L12 22L15 19M5 9L2 12L5 15",
+  "rotate": "M21 12A9 9 0 1 1 17 5M21 3V10H14M12 10V14M10 12H14",
+  "scale": "M3 12V21H12V12ZM13 3H21V11M21 3L10 14M3 8V3H8M21 16V21H16",
+  "focus": "M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15M9 9H15V15H9Z",
+  "inspect": "M3 6H8M12 6H21M8 4H12V8H8ZM3 12H14M18 12H21M14 10H18V14H14ZM3 18H6M10 18H21M6 16H10V20H6Z",
+  "save": "M4 3H17L21 7V21H3V3ZM8 3V9H16V3M7 21V14H17V21",
+  "import": "M12 2V15M6 9L12 15L18 9M3 15V21H21V15",
+  "archive": "M3 7H21V21H3ZM2 3H22V7H2ZM9 11H15",
+  "terminal": "M3 4H21V20H3ZM7 9L10 12L7 15M13 15H17",
+  "perf": "M2 13H7L10 5L14 19L17 11H22",
+  "tools": "M14 9L20 3Q24 11 16 13L8 21A3 3 0 0 1 3 16L11 8Q12 1 17 2L13 6Z",
+  "undo": "M9 4L3 10L9 16M4 10H14Q21 10 21 19",
+  "redo": "M15 4L21 10L15 16M20 10H10Q3 10 3 19",
+  "time": "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M12 6V12L16 14",
+  "graph": "M2 4H8V10H2ZM16 14H22V20H16ZM8 7H12V17H16"
+};
+const icon=id=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[id]+'"/></svg>';
+const button=(type,id,key,label,compact=false)=>
+  '<button type="button" data-'+type+'="'+id+'" title="'+label+'" aria-label="'+label+'">'+
+  icon(key)+(compact?'':'<span>'+label+'</span>')+'</button>';
+const pages=[
+  ["world","world","Мир"],["animation","anim","Анимация"],["material","material","Материалы"],
+  ["texture","texture","Текстуры"],["sound","sound","Звук"],["light","sun","Свет"]
+];
+const docks=[
+  ["assets","folder","Ресурсы"],["compiler","import","Импорт"],["console","terminal","Консоль"],
+  ["performance","perf","Производительность"],["startup","time","Загрузка"]
+];
+export function workspaceHeader(){
+  return '<strong><svg width="29" height="31" viewBox="0 0 30 32"><path fill="#65e0c8" d="M1 8L15 0L29 8L23 11.5L15 7L7 11.5V20.5L15 25V32L1 24Z"/><path fill="#98b4ff" d="M29 10V24L17 31V24L23 20.5V13.5Z"/><path fill="#bbf5ee" d="M10 13L15 10L20 13V19L15 22L10 19Z"/></svg>L2 World Editor</strong>'+
+    '<nav>'+pages.map(p=>button("page",...p)).join("")+'</nav>';
+}
+export function dockHeader(){
+  return '<nav>'+docks.map(d=>button("bottom",...d)).join("")+'</nav>'+
+    '<section id="asset-browser"></section><section id="editor-console" hidden><pre></pre></section>';
+}
+
+const categories=[
+  ["all","folder","Все ресурсы"],["model","box","Модели GLB"],["material","material","Материалы BSP"],
+  ["texture","texture","Текстуры BSP"],["animation","anim","Анимации"],
+  ["sound","sound","Звуки"],["source","archive","Исходники"]
+];
+export function matchesAsset(asset,category,query){
+  return (category==="all"||asset.group===category)&&asset.name.toLowerCase().includes(query.trim().toLowerCase());
+}
+export function materialsOf(catalog){
+  const refs=new Map();
+  for(const entry of Object.values(catalog)){
+    if(!Number.isInteger(entry.material))continue;
+    const row=refs.get(entry.material)??{...entry,uses:0,group:"material",name:entry.name||"№ "+entry.material};
+    row.uses++;
+    refs.set(entry.material,row);
+  }
+  return [...refs.values()];
+}
+const url=m=>"/assets/bsp-local/"+m.material+".png";
+function textNode(tag,text,cls){
+  const el=document.createElement(tag);
+  el.textContent=text;
+  if(cls)el.className=cls;
+  return el;
+}
+function thumb(m){
+  const image=new Image();
+  image.alt=m.name;
+  image.loading="lazy";
+  image.src=url(m);
+  return image;
+}
+export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bottom,select,chooseBottom}){
+  const find=s=>root.querySelector(s);
+  const log=msg=>{
+    const output=find("#editor-console pre");
+    output.textContent=(new Date().toLocaleTimeString()+"  "+msg+"\n"+output.textContent).slice(0,12000);
+  };
+  window.addEventListener("error",e=>{if(e.message)log(e.message);});
+  window.addEventListener("unhandledrejection",e=>log(e.reason?.message||String(e.reason)));
+  const toolbar=document.createElement("div");
+  toolbar.className="editor-tools";
+  const actions=[
+    ["save","save","Сохранить и собрать BSP · Ctrl+S"],["undo","undo","Отменить · Ctrl+Z"],
+    ["redo","redo","Повторить · Ctrl+Shift+Z"],["move","move","Перемещение · G"],
+    ["rotate","rotate","Поворот · R"],["scale","scale","Масштаб · S"]
+  ];
+  const original=[...nav.querySelectorAll("[data-tab]")];
+  for(const b of original){
+    const [i,label]={terrain:["terrain","Рельеф"],streaming:["layers","Диагностика"],
+      "bsp-edit":["bsp","BSP"],"static-mesh":["box","Static Mesh"]}[b.dataset.tab];
+    b.title=b.ariaLabel=label;
+    b.innerHTML=icon(i);
+  }
+  toolbar.innerHTML=actions.map(a=>button("action",...a,true)).join("")+
+    '<select aria-label="Выделение BSP" id="pick-mode"></select><i></i>';
+  toolbar.append(nav);
+  toolbar.insertAdjacentHTML("beforeend",'<small id="scene-hint"></small><div class="spacer"></div>'+
+    '<button id="editor-hide" aria-label="Обзор" title="Развернуть сцену · F2">'+icon("focus")+'<span>Обзор · F2</span></button>'+
+    button("action","import","import","Импорт"));
+  header.after(toolbar);
+  const mode=find("#pick-mode");
+  for(const b of bspTools.querySelectorAll("[data-mode]")){
+    mode.add(new Option(b.textContent.slice(1)+" · "+b.textContent[0],b.dataset.mode));
+  }
+  mode.onchange=()=>bspTools.querySelector('[data-mode="'+mode.value+'"]').click();
+  const sync=()=>{
+    const active=root.dataset.section==="bsp-edit";
+    for(const [id] of actions){
+      const b=find('[data-action="'+id+'"]');
+      const op=bspTools.querySelector('[data-op="'+id+'"]');
+      const src=op||bspPanel.querySelector('[data-edit="'+id+'"]');
+      b.disabled=!active||src.matches(":disabled");
+      if(op)b.setAttribute("aria-pressed",op.getAttribute("aria-pressed"));
+    }
+    mode.disabled=!active||bspPanel.dataset.ready!=="true";
+    mode.value=bspTools.querySelector('[data-mode][aria-pressed="true"]').dataset.mode;
+    find("#scene-hint").textContent=active?bspPanel.querySelector(".edit-count").textContent:"";
+    const selected=bspPanel.querySelector(".edit-hit");
+    const info=find(".selection-tag");
+    info.textContent=selected.textContent;
+    info.hidden=!active||selected.textContent==="Нет выбора"||!selected.textContent;
+  };
+  root.addEventListener("bsp-state",sync);
+  const tag=textNode("span","","selection-tag");
+  find("#scene").append(tag);
+  toolbar.onclick=e=>{
+    const id=e.target.closest("[data-action]")?.dataset.action;
+    if(id==="import")return chooseBottom("compiler");
+    if(id){
+      (bspTools.querySelector('[data-op="'+id+'"]')||bspPanel.querySelector('[data-edit="'+id+'"]')).click();
+      sync();
+    }
+  };
+  bspTools.addEventListener("click",sync);
+  bspPanel.addEventListener("change",sync);
+  const tree=document.createElement("div");
+  tree.className="world-tree";
+  tree.innerHTML='<strong>'+icon("world")+' Регион 17_22</strong>'+
+    button("branch","terrain","terrain","Рельеф")+
+    button("branch","bsp-edit","bsp","BSP · Поверхности")+
+    '<details class="brushes"><summary>Кисти BSP</summary><input type="search" placeholder="Номер кисти"><div></div></details>'+
+    button("branch","static-mesh","box","Статические модели")+
+    button("branch","light","sun","Освещение")+
+    button("branch","streaming","layers","Диагностика")+
+    '<details><summary>17_23</summary>'+button("branch","terrain","terrain","Рельеф")+
+    button("branch","region23","box","Статические модели")+'</details>';
+  left.querySelector("h3").after(tree);
+  const light=document.createElement("section");
+  light.dataset.panel="light";
+  light.innerHTML='<h3>Направленный свет</h3><small>Предпросмотр · люксы</small>';
+  for(const [key,label,initial] of [["key","Основной",10000],["fill","Заполняющий",2000]]){
+    const line=document.createElement("label");
+    line.innerHTML=label+'<input type="range" min="0" max="40000" step="100" value="'+initial+'"><output>'+initial+'</output>';
+    const slider=line.querySelector("input");
+    slider.oninput=()=>{
+      const q=globalThis.l2EditorCommands,prefix="light:"+key+":";
+      const i=q.findIndex(s=>s.startsWith(prefix));
+      if(i>=0)q[i]=prefix+slider.value;
+      else if(q.length<8)q.push(prefix+slider.value);
+    };
+    window.addEventListener("l2-editor",({detail:{channel,value}})=>{
+      if(channel==="light"&&value.startsWith(key+":"))line.querySelector("output").value=value.split(":")[1];
+    });
+    light.append(line);
+  }
+  right.append(light);
+  const inspector=document.createElement("section");
+  inspector.dataset.panel="asset";
+  right.append(inspector);
+  const view=document.createElement("div");
+  view.className="asset-view";
+  find("#scene").append(view);
+  const browser=find("#asset-browser");
+  browser.innerHTML='<div class="asset-groups">'+categories.map(a=>button("group",...a)).join("")+'</div>'+
+    '<div class="asset-list"><div><input aria-label="Поиск ресурсов" type="search" placeholder="Поиск ресурсов…">'+
+    '<small></small>'+button("reload","all","reset","Обновить",true)+'</div><div class="asset-grid"></div></div>';
+  const query=browser.querySelector("input");
+  const grid=browser.querySelector(".asset-grid");
+  const modelName=path=>path.split(".").at(-1);
+  let page="world",group="all",models=[],sources=[],materials=[],selected,brushes=[],scanError="";
+  function items(){
+    return [...models,...materials,...materials.filter(m=>m.size).map(m=>({...m,group:"texture"})),...sources];
+  }
+  function library(){
+    for(const b of browser.querySelectorAll("[data-group]"))b.setAttribute("aria-selected",b.dataset.group===group);
+    const hits=items().filter(m=>matchesAsset(m,group,query.value));
+    browser.querySelector("small").textContent="Найдено "+hits.length;
+    grid.replaceChildren();
+    if(!hits.length)grid.append(textNode("small",query.value?"Нет совпадений":scanError||"Нет доступных файлов. Проверьте источники и вкладку «Импорт»."));
+    let offset=0;
+    function more(){
+      for(const a of hits.slice(offset,offset+64)){
+        const b=document.createElement("button");
+        b.type="button";
+        b.title=a.name;
+        b.dataset.kind=a.group;
+        b.setAttribute("aria-selected",a.name===selected?.name&&a.group===selected.group);
+        if(a.size)b.append(thumb(a));
+        else b.innerHTML=icon(categories.find(c=>c[0]===a.group)[1]);
+        b.append(textNode("span",modelName(a.name.replace(/\.(unr|usx|utx|ukx|uax|wav|ogg|mp3|psa)$/i,""))));
+        b.onclick=()=>openAsset(a);
+        grid.append(b);
+      }
+      offset+=64;
+      if(offset<hits.length){
+        const next=textNode("button","Ещё…");
+        next.onclick=()=>{next.remove();more();};
+        grid.append(next);
+      }
+    }
+    more();
+  }
+  function category(id){
+    group=id;query.value="";grid.scrollTop=0;library();
+  }
+  query.oninput=library;
+  browser.querySelectorAll("[data-group]").forEach(b=>b.onclick=()=>category(b.dataset.group));
+  async function reload(){
+    const [glbs,index]=await Promise.allSettled([readCatalog(),fetch("/asset-compiler/sources",{cache:"no-store"}).then(async r=>{
+      if(!r.ok)throw Error("Недоступен каталог Rust. Запустите L2 - Run Client.");
+      return r.json();
+    })]);
+    models=glbs.status==="fulfilled"?glbs.value.map(m=>({...m,name:m.path,group:"model"})):[];
+    if(glbs.status==="rejected")log(glbs.reason.message);
+    scanError=index.status==="rejected"?index.reason.message:"";
+    sources=scanError?[]:index.value.map(m=>({...m,group:["animation","sound"].includes(m.kind)?m.kind:"source"}));
+    log(scanError||"Каталог · "+sources.length+" исходников, "+models.length+" GLB");
+    library();
+    if(["animation","sound"].includes(page))openAsset(sources.find(a=>a.group===page),page);
+  }
+  browser.querySelector("[data-reload]").onclick=reload;
+  window.addEventListener("l2-glb-update",reload);
+  const search=tree.querySelector("input");
+  function listBrushes(){
+    const list=tree.querySelector(".brushes div");
+    list.replaceChildren();
+    for(const [ref,ids] of brushes.filter(([n])=>String(n).includes(search.value))){
+      const b=textNode("button","Кисть "+ref+" · "+ids.length+" тр.");
+      b.onclick=()=>{
+        section("bsp-edit");
+        bspTools.querySelector('[data-mode="brush"]').click();
+        root.dispatchEvent(new CustomEvent("bsp-choose",{detail:ids[0]}));
+      };
+      list.append(b);
+    }
+  }
+  search.oninput=listBrushes;
+  root.addEventListener("bsp-catalog",({detail:{mesh,catalog}})=>{
+    brushes=[...mesh.brushes].sort(([a],[b])=>a-b);
+    materials=materialsOf(catalog);
+    tree.querySelector(".brushes summary").textContent="Кисти BSP · "+brushes.length;
+    listBrushes();library();
+    log("BSP · "+brushes.length+" кистей, "+materials.length+" материалов");
+    if(["texture","material"].includes(page))show(page);
+  });
+  const note=bspPanel.querySelector(".edit-note");
+  new MutationObserver(()=>{if(note.textContent)log(note.textContent);}).observe(note,{childList:true});
+  function section(name){
+    page=name==="light"?"light":name==="asset"?page:"world";
+    view.hidden=name!=="asset";
+    const result=select(name);
+    for(const b of header.querySelectorAll("[data-page]"))b.setAttribute("aria-selected",page===b.dataset.page);
+    for(const b of tree.querySelectorAll("[data-branch]"))b.setAttribute("aria-selected",b.dataset.branch===name);
+    sync();
+    return result;
+  }
+  nav.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>section(b.dataset.tab));
+  tree.onclick=async e=>{
+    const id=e.target.closest("[data-branch]")?.dataset.branch;
+    if(!id)return;
+    if(id==="region23"||id==="static-mesh"){
+      await section("static-mesh");
+      const map=left.querySelector("[data-region]");
+      const index=id==="region23"?1:0;
+      if(map.options[index]){map.selectedIndex=index;map.onchange();}
+    }else section(id);
+  };
+  function show(id){
+    if(id==="world"||id==="light")return section(id==="world"?"bsp-edit":"light");
+    const asset=items().find(a=>a.group===id&&a.name===selected?.name)||
+      items().find(a=>a.group===id&&a.size)||items().find(a=>a.group===id);
+    openAsset(asset,id);
+  }
+  async function openAsset(a,id=a?.group){
+    selected=a;
+    if(id==="model"){
+      await section("static-mesh");
+      root.dispatchEvent(new CustomEvent("mesh-search",{detail:a.path}));
+      library();
+      return;
+    }
+    if(id==="source"){chooseBottom("compiler");log("Исходник · "+a.name);return;}
+    page=id;
+    section("asset");chooseBottom("assets");category(id);
+    const label=pages.find(p=>p[0]===page)[2];
+    inspector.replaceChildren(textNode("h3",label));
+    view.replaceChildren();
+    if(!a){
+      view.append(textNode("h3",label),textNode("p",scanError||"Нет доступных ресурсов этой категории."));
+      return;
+    }
+    inspector.append(textNode("strong",a.name));
+    if(a.bytes!=null){
+      inspector.append(textNode("p",a.bytes.toLocaleString("ru")+" байт"));
+      view.append(textNode("h3",a.name),textNode("p","Исходный файл · только каталог. Редактирование и воспроизведение пока недоступны."));
+      return;
+    }
+    inspector.append(textNode("p","Ссылка "+a.material+" · граней "+a.uses));
+    if(a.size)inspector.append(textNode("p",a.size.join(" × ")+" пикс."));
+    if(id==="material"){
+      const graph=document.createElement("div");
+      graph.className="material-flow";
+      const source=textNode("button",a.size?"Текстура":"Цвет предпросмотра");
+      if(a.size){
+        source.prepend(thumb(a));
+        source.onclick=()=>show("texture");
+      }else source.disabled=true;
+      graph.append(source,textNode("span","→"),textNode("strong",a.name),textNode("span","→"),textNode("b","BSP"));
+      view.append(graph,textNode("small","Связи текущего предпросмотра BSP · только чтение"));
+    }else{
+      const image=thumb(a);
+      image.loading="eager";
+      const canvas=document.createElement("canvas");
+      const controls=document.createElement("div");
+      view.append(canvas,controls);
+      image.onload=()=>{
+        canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
+        const ctx=canvas.getContext("2d",{willReadFrequently:true});
+        function channel(i){
+          ctx.clearRect(0,0,canvas.width,canvas.height);
+          ctx.drawImage(image,0,0);
+          if(i>=0){
+            const data=ctx.getImageData(0,0,canvas.width,canvas.height);
+            for(let j=0;j<data.data.length;j+=4){
+              const v=data.data[j+i];
+              data.data.set([v,v,v,255],j);
+            }
+            ctx.putImageData(data,0,0);
+          }
+          [...controls.children].forEach((b,k)=>b.setAttribute("aria-pressed",i===k-1));
+        }
+        ["RGBA","R","G","B","A"].forEach((key,k)=>{
+          const b=textNode("button",key);
+          b.onclick=()=>channel(k-1);
+          controls.append(b);
+        });
+        channel(-1);
+      };
+      image.onerror=()=>view.replaceChildren(textNode("p","Текстура недоступна"));
+      inspector.append(textNode("small","Каналы декодированного PNG для предпросмотра"));
+    }
+  }
+  for(const b of header.querySelectorAll("[data-page]"))b.onclick=()=>show(b.dataset.page);
+  window.addEventListener("keydown",e=>{
+    if(e.altKey&&!e.repeat&&/^Digit[1-6]$/.test(e.code)&&!root.classList.contains("game")){
+      e.preventDefault();show(pages[Number(e.code.at(-1))-1][0]);
+    }
+  });
+  section("bsp-edit");
+  reload();
+}

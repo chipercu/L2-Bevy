@@ -8,12 +8,17 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
+#[cfg(not(feature = "game-client"))]
 mod benchmark;
+#[cfg(not(feature = "game-client"))]
 mod bsp_viewport;
+#[cfg(not(feature = "game-client"))]
 mod bsp_zones;
+#[cfg(not(feature = "game-client"))]
 mod editor;
 mod gpu_terrain;
 mod residency;
+#[cfg(not(feature = "game-client"))]
 mod static_preview;
 use residency::Residency;
 use std::sync::Arc;
@@ -114,38 +119,44 @@ impl TerrainState {
 }
 #[derive(Resource)]
 struct PatchMaterials(Vec<Handle<TerrainMaterial>>, Handle<TerrainMaterial>);
+#[cfg(not(feature = "game-client"))]
 #[derive(Component)]
 struct Hud;
 #[derive(Component)]
 struct Seam(usize);
+#[cfg(not(feature = "game-client"))]
+#[derive(Component)]
+struct EditorLight(&'static str);
 fn camera_start() -> Transform {
     Transform::from_xyz(260., 240., -220.).looking_at(Vec3::new(0., 0., 150.), Vec3::Y)
 }
 fn main() {
-    App::new()
-        .add_plugins((
-            DefaultPlugins
-                .set(AssetPlugin {
-                    meta_check: AssetMetaCheck::Never,
-                    ..default()
-                })
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "l2-bevy M1.3 patches".into(),
-                        canvas: Some("#scene-canvas".into()),
-                        fit_canvas_to_parent: true,
-                        prevent_default_event_handling: true,
-                        ..default()
-                    }),
+    let mut app = App::new();
+    app.add_plugins((
+        DefaultPlugins
+            .set(AssetPlugin {
+                meta_check: AssetMetaCheck::Never,
+                ..default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "l2-bevy M1.3 patches".into(),
+                    canvas: Some("#scene-canvas".into()),
+                    fit_canvas_to_parent: true,
+                    prevent_default_event_handling: true,
                     ..default()
                 }),
-            FreeCameraPlugin,
-            bsp_viewport::BspViewportPlugin,
-            MaterialPlugin::<TerrainMaterial>::default(),
-            MaterialPlugin::<gpu_terrain::HeightMaterial>::default(),
-        ))
-        .init_resource::<benchmark::Benchmark>()
-        .init_asset::<HeightAsset>()
+                ..default()
+            }),
+        FreeCameraPlugin,
+        #[cfg(not(feature = "game-client"))]
+        bsp_viewport::BspViewportPlugin,
+        MaterialPlugin::<TerrainMaterial>::default(),
+        MaterialPlugin::<gpu_terrain::HeightMaterial>::default(),
+    ));
+    #[cfg(not(feature = "game-client"))]
+    app.init_resource::<benchmark::Benchmark>();
+    app.init_asset::<HeightAsset>()
         .init_asset_loader::<HeightLoader>()
         .init_asset::<PreparedChunk>()
         .init_asset_loader::<PreparedChunkLoader>()
@@ -154,13 +165,18 @@ fn main() {
         .add_systems(
             Update,
             (
+                #[cfg(not(feature = "game-client"))]
                 editor_input,
+                #[cfg(not(feature = "game-client"))]
                 benchmark::update,
+                #[cfg(not(feature = "game-client"))]
                 controls.run_if(benchmark::idle),
                 residency::update,
                 gpu_terrain::sync,
                 seam_visibility,
+                #[cfg(not(feature = "game-client"))]
                 hud,
+                #[cfg(not(feature = "game-client"))]
                 borders,
             )
                 .chain()
@@ -284,6 +300,8 @@ fn setup(
         (Vec3::new(-15., 20., 12.), 2000.),
     ] {
         commands.spawn((
+            #[cfg(not(feature = "game-client"))]
+            EditorLight(if pos.x > 0.0 { "key" } else { "fill" }),
             DirectionalLight {
                 illuminance: lux,
                 shadow_maps_enabled: false,
@@ -293,6 +311,7 @@ fn setup(
         ));
     }
     commands.spawn((Camera3d::default(), camera_start(), FreeCamera::default()));
+    #[cfg(not(feature = "game-client"))]
     commands.spawn((
         Hud,
         Text::new("Terrain diagnostics"),
@@ -346,11 +365,13 @@ fn seam_visibility(
         }
     }
 }
+#[cfg(not(feature = "game-client"))]
 fn editor_input(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut previous: Local<Option<KeyCode>>,
     mut marker_view: Local<Option<Mat4>>,
     mut preview: static_preview::Preview,
+    mut lights: Query<(&EditorLight, &mut DirectionalLight)>,
     mut bsp: ResMut<bsp_viewport::CanonicalLayer>,
     mut cameras: Query<(&Camera, &mut Transform), With<Camera3d>>,
 ) {
@@ -358,6 +379,20 @@ fn editor_input(
         keys.release(key);
     }
     let command = editor::command();
+    if let Some(change) = command.strip_prefix("light:") {
+        if let Some((name, value)) = change.split_once(':')
+            && let Ok(lux) = value.parse::<f32>()
+            && (0.0..=100000.0).contains(&lux)
+        {
+            for (id, mut light) in &mut lights {
+                if id.0 == name {
+                    light.illuminance = lux;
+                    editor::publish("light", change);
+                }
+            }
+        }
+        return;
+    }
     if let Some(payload) = command.strip_prefix("static-preview:") {
         preview.update(payload);
         return;
@@ -395,7 +430,7 @@ fn editor_input(
         "reset" => KeyCode::F8,
         "masks" => KeyCode::F9,
         "culling" => KeyCode::F10,
-        "bsp-visual" => KeyCode::F2,
+        "bsp-visual" => bsp_viewport::VISUAL_TOGGLE,
         "bsp-split" => KeyCode::KeyI,
         command if command.starts_with("bsp-focus:") || command.starts_with("static-focus:") => {
             if let Ok((camera, mut transform)) = cameras.single_mut()
@@ -454,6 +489,7 @@ fn editor_input(
     keys.press(key);
     *previous = Some(key);
 }
+#[cfg(not(feature = "game-client"))]
 fn controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<TerrainState>,
@@ -543,6 +579,7 @@ fn controls(
         }
     }
 }
+#[cfg(not(feature = "game-client"))]
 fn hud(
     bench: Res<benchmark::Benchmark>,
     state: Res<TerrainState>,
@@ -636,7 +673,7 @@ fn hud(
             Visibility::Hidden
         };
         **text = format!(
-            "M1.3 patches | F2 BSP visual | P ray | F11 BSP preview | F12 BSP chunks | F10 streaming | L adaptive LOD | G GPU height | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nResident patches: {}/{} | streaming: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
+            "M1.3 patches | BSP visual | P ray | F11 BSP preview | F12 BSP chunks | F10 streaming | L adaptive LOD | G GPU height | F1 HUD | F3 colors | F4 yaw | F5 holes | F6 borders | F7 stitch | F8 reset | F9 masks/count | B/N bench overview/seam\nO blend: {} | RMB/M mouse | WASD | Q/E | Shift | wheel\nYaw applied: {} | Show hidden: {} | source yaw: -2704 / 0\nFrame: {:.1} ms | Camera: {:.1}, {:.1}, {:.1} m\nL2: {:.0}, {:.0}, {:.0} | Ground: {}\nResident patches: {}/{} | streaming: {}\nSeam triangles: {} | Source border max XZ gap: {:.2} m | mean height delta: {:.2} m\n{}",
             if state.ordered {
                 "ordered (hypothesis)"
             } else {
@@ -662,6 +699,7 @@ fn hud(
         );
     }
 }
+#[cfg(not(feature = "game-client"))]
 fn borders(state: Res<TerrainState>, mut gizmos: Gizmos) {
     if !state.borders {
         return;

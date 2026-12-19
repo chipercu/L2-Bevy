@@ -517,7 +517,7 @@ fn sheet_update(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let status = |s: &str| super::editor::publish("bsp-sheets", s);
-    if keys.just_pressed(KeyCode::F2) {
+    if keys.just_pressed(VISUAL_TOGGLE) {
         layer.colored = false;
         status("Off");
         return;
@@ -526,7 +526,7 @@ fn sheet_update(
         return;
     }
     if !layer.active {
-        status("Load visual BSP with F2 first");
+        status("Load visual BSP first");
         return;
     }
     if !layer.known_sheets {
@@ -607,7 +607,7 @@ fn sheet_colors_are_opt_in_and_leave_solids_alone() {
     );
     assert!(!m.get(&sheet).unwrap().unlit);
     press(&mut app, KeyCode::KeyH);
-    press(&mut app, KeyCode::F2);
+    press(&mut app, VISUAL_TOGGLE);
     assert!(!app.world().resource::<VisualLayer>().colored);
 }
 
@@ -620,7 +620,7 @@ fn visual_update(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    if keys.just_pressed(KeyCode::F2) {
+    if keys.just_pressed(VISUAL_TOGGLE) {
         if layer.active || layer.pending.is_some() {
             layer.pending = None;
             layer.active = false;
@@ -776,7 +776,7 @@ fn canonical_update(
     if keys.just_pressed(KeyCode::KeyK) {
         info!("Diagnostic walker requested");
         if state.world.is_none() {
-            warn!("Diagnostic walker requires loaded canonical collision (F2)");
+            warn!("Diagnostic walker requires loaded canonical collision");
         }
     }
     let Some(h) = state.handle.clone() else {
@@ -1226,7 +1226,7 @@ fn split_update(
         super::editor::publish("bsp-split", message);
     };
     let request = canonical.request.take();
-    if keys.just_pressed(KeyCode::F2) {
+    if keys.just_pressed(VISUAL_TOGGLE) {
         if let Some(entity) = preview.take() {
             commands.entity(entity).despawn();
         }
@@ -1301,7 +1301,7 @@ fn split_update(
                 Ok(None) => unreachable!(),
             }
         } else {
-            super::editor::publish("bsp-edit-result", "Enable F2 and I first");
+            super::editor::publish("bsp-edit-result", "Enable BSP editing first");
         }
         return;
     }
@@ -1309,7 +1309,7 @@ fn split_update(
         return;
     }
     let Some(asset) = asset else {
-        status("Load visual BSP and diagnostic collision with F2 first");
+        status("Load visual BSP and diagnostic collision first");
         return;
     };
     if let Some(entity) = *preview {
@@ -1462,7 +1462,7 @@ fn split_toggle_replaces_only_solids_and_resets_with_f2() {
     press(KeyCode::KeyI, 0, Visibility::Inherited, None, None);
     press(KeyCode::KeyI, 1, Visibility::Hidden, None, None);
     // visual_update despawns both original parts on F2 in the running client.
-    press(KeyCode::F2, 0, Visibility::Hidden, None, None);
+    press(VISUAL_TOGGLE, 0, Visibility::Hidden, None, None);
 }
 
 fn stream_walker(
@@ -1599,3 +1599,10 @@ fn stream_walker(
     gizmos.line(p - Vec3::Y * 0.85, p + Vec3::Y * 0.85, color);
     state.walker = Some(walker);
 }
+
+// F2 belongs to the browser workspace. The native viewer keeps its shortcut.
+pub(crate) const VISUAL_TOGGLE: KeyCode = if cfg!(target_arch = "wasm32") {
+    KeyCode::F13
+} else {
+    KeyCode::F2
+};

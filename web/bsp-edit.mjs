@@ -34,7 +34,7 @@ export function mountBspEdit(panel,tools,root) {
   tools.innerHTML=`
     <h3>Регион 17_22</h3>
     <div class="buttons">
-      <button data-command="bsp-visual">Загрузить BSP · F2</button>
+      <button data-command="bsp-visual">Загрузить BSP</button>
       <button data-command="bsp-split">Включить правки · I</button>
     </div>
     <h3>Выделение</h3>
@@ -91,10 +91,11 @@ export function mountBspEdit(panel,tools,root) {
       <div class="buttons">
         <button data-edit="export">Экспорт JSON</button>
         <button data-edit="import">Импорт JSON</button>
+        <button data-edit="legacy" hidden>Старый черновик</button>
       </div>
       <input type="file" hidden accept=".json,application/json">
     </fieldset>
-    <small>Черновик в браузере. I переключает исходную сетку и правки. После изменения заново включите K и U.</small>`;
+    <small>Черновик сохраняется на диске. Ctrl+S сохраняет проект и собирает чанки.</small>`;
   const get = s => panel.querySelector(s);
   const button = name => get('[data-edit="'+name+'"]');
   const inputs = [...panel.querySelectorAll('input[type="number"]')];
@@ -104,14 +105,31 @@ export function mountBspEdit(panel,tools,root) {
   let view,project,busy=false,failure="";
   let launch=new URLSearchParams(location.search).get("bsp")==="game";
   let visualReady=false,collisionReady=false;
-  if(launch)queueMicrotask(()=>globalThis.l2EditorCommands.push("bsp-visual"));
-  const emptyView=()=>({disabled:new Set(),hidden:new Set(),only:null,game:false});
+  let preparing=true;
+  queueMicrotask(()=>globalThis.l2EditorCommands.push("bsp-visual"));
+  const emptyView=()=>({disabled:new Set(["portal","anti","waterAnti"]),hidden:new Set(),only:null,game:false});
   view=emptyView();
   const operation=()=>({scale:"scale",rotate:"rotate"})[get("select").value]||"move";
   const filters=[...tools.querySelectorAll("[data-kind],[data-filter]")];
   const ops=[...tools.querySelectorAll("[data-op]")];
   const note = text => get(".edit-note").textContent = text;
-  const storage = () => "l2-bsp-" + base;
+  let token=null, unsaved=false;
+  const disk=panel.querySelector(".edit-count");
+  window.addEventListener("beforeunload",e=>{
+    if(unsaved){e.preventDefault();e.returnValue=true;}
+  });
+  async function autosave(){
+    unsaved=true;
+    if(!project){note("Черновик только в памяти. Экспортируйте JSON.");return;}
+    const {signal}=loading;
+    busy=true;
+    try{
+      const saved=await api("/bsp-local/draft",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({previous:project.version,token,draft:{base,moves}})});
+      if(!signal.aborted){token=saved.token;unsaved=false;}
+    }catch(e){if(!signal.aborted)note("Не сохранено · "+e.message);}
+    finally{if(!signal.aborted){busy=false;refresh();}}
+  }
   const absolute=()=>get("select").value==="position";
   function fields(delta=null) {
     const op=operation();
@@ -148,12 +166,17 @@ export function mountBspEdit(panel,tools,root) {
     const history=(e.ctrlKey||e.metaKey) && e.code==="KeyZ";
     const digit=!e.ctrlKey && !e.metaKey && /^Digit[1-5]$/.test(e.code);
     const focus=e.code==="KeyF" && !e.ctrlKey && !e.metaKey;
-    if(!history && !digit && !focus)return;
+    const save=(e.ctrlKey||e.metaKey)&&e.code==="KeyS";
+    const op=!document.pointerLockElement&&!e.ctrlKey&&!e.metaKey&&
+      ({KeyG:"move",KeyR:"rotate",KeyS:"scale"})[e.code];
+    if(!history && !digit && !focus && !save && !op)return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if(e.repeat)return;
     gizmo.cancel();
-    if(history)button(e.shiftKey?"redo":"undo").click();
+    if(save)button("save").click();
+    else if(op)tools.querySelector('[data-op="'+op+'"]').click();
+    else if(history)button(e.shiftKey?"redo":"undo").click();
     else if(focus)button("focus").click();
     else tools.querySelector('[data-mode="'+modes[Number(e.code.slice(-1))-1]+'"]').click();
   },true);
@@ -197,7 +220,8 @@ export function mountBspEdit(panel,tools,root) {
       const data=await loadScene(solid,sheets,catalog);
       if(signal.aborted)return;
       if(data.base!==base)throw Error("Другая версия BSP");
-      mesh=data;project=saved;
+      mesh=data;project=saved;token=saved?.recovery?.token??null;
+      root.dispatchEvent(new CustomEvent("bsp-catalog",{detail:{mesh,catalog}}));
       if(launch){
         launch=false;
         if(saved?.version){
@@ -207,10 +231,16 @@ export function mountBspEdit(panel,tools,root) {
         }else submit({base,moves:[]},[],view,"Сначала сохраните проект");
         return;
       }
-      let draft;
-      try {draft=JSON.parse(localStorage.getItem(storage()));}catch{}
-      const message=!project?"Без записи проекта · запустите L2 - BSP Editor":
-        draft?"Восстановлен черновик браузера":project.version?"Загружен проект":"Выберите поверхность мышью";
+      // Explicit one-way migration only. A browser copy never takes precedence.
+      let legacy;
+      try{legacy=JSON.parse(localStorage.getItem("l2-bsp-"+base));}catch{}
+      button("legacy").hidden=!legacy?.moves?.length;
+      button("legacy").onclick=()=>{
+        if(confirm("Восстановить старый черновик браузера вместо текущих правок?"))submit(legacy);
+      };
+      const draft=saved?.recovery?.draft;
+      const message=!project?"Без записи проекта · проверьте L2 - Run Client":
+        draft?"Восстановлен черновик с диска":project.version?"Загружен проект":"Выберите поверхность мышью";
       if(!submit(draft||saved?.draft||{base,moves:[]},[],view,message)){
         const reason=get(".edit-note").textContent;
         submit({base,moves:[]},[],view,"Черновик не применён · "+reason);
@@ -241,6 +271,11 @@ export function mountBspEdit(panel,tools,root) {
       else filter({...emptyView(),only:new Set(ids)});
     };
   }
+  root.addEventListener("bsp-choose",e=>{
+    if(!enabled())return;
+    gizmo.select(e.detail);
+    if(selected)button("focus").click();
+  });
   button("game").onclick=()=>filter({...view,game:!view.game});
   async function projectAction(action){
     if(!mesh||pending||running||busy)return;
@@ -251,18 +286,18 @@ export function mountBspEdit(panel,tools,root) {
       if(action==="save"){
         const draft={base,moves};
         const result=await api("/bsp-project",{method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({draft,previous:project.version})});
+          body:JSON.stringify({draft,previous:project.version,token})});
         if(signal.aborted)return;
-        project={...result,draft};
+        project={...result,draft};token=null;unsaved=false;
         note("Проект сохранён · чанков "+result.manifest.chunks);
       }else if(action==="load"){
         const saved=await api("/bsp-project");
         if(signal.aborted)return;
-        if(!saved.version)throw Error("Нет сохранённого проекта");
+        if(!saved.version&&!saved.recovery?.draft)throw Error("Нет сохранённого проекта");
         if(moves.length&&!confirm("Заменить черновик сохранённой версией?"))return;
-        project=saved;
+        project=saved;token=saved.recovery?.token??null;
         busy=false;
-        submit(saved.draft,[],emptyView(),"Загружен проект");
+        submit(saved.version?saved.draft:saved.recovery.draft,[],emptyView(),"Загружен проект");
       }else{
         const buffer=await api("/bsp-local/game?version="+encodeURIComponent(project.version),{},true);
         if(signal.aborted)return;
@@ -294,7 +329,7 @@ export function mountBspEdit(panel,tools,root) {
     ].filter(Boolean).join(" · "):"";
     tools.querySelector('[data-command="bsp-split"]').textContent=base?"Выключить правки · I":"Включить правки · I";
     get(".edit-mode").textContent = base ? (mesh?(view.game?"Игровой вид · 17_22":"BSP · 17_22"):failure||"Загрузка привязок…") :
-      "Загрузите BSP слева, затем включите правки.";
+      preparing?"Загрузка BSP…":"BSP отключён · проверьте диагностику";
     get(".edit-hit").textContent = selected ? labels[selected.mode]+" · "+
       ({face:selected.face.key,brush:selected.face.brush,vertex:selected.ids[0],edge:selected.ids.join(" — "),triangle:selected.hit})[selected.mode] : "Нет выбора";
     get(".edit-detail").textContent = selected ?
@@ -306,7 +341,11 @@ export function mountBspEdit(panel,tools,root) {
     button("import").disabled=view.game;
     button("undo").disabled = button("reset").disabled = view.game||!moves.length;
     button("redo").disabled = view.game||!redo.length;
-    get(".edit-count").textContent = "Правок " + moves.length + " из 512";
+    disk.textContent = "Правок " + moves.length + " из 512" + (unsaved?" · не сохранено":token?" · черновик на диске":"");
+    panel.dataset.ready=String(!!mesh&&!pending&&!busy);
+    panel.dataset.dirty=String(unsaved);
+    panel.dataset.preview=String(view.game);
+    root.dispatchEvent(new Event("bsp-state"));
   }
   function submit(draft,future=[],next=view,message="",packet=null) {
     if (pending || !mesh || !base || running || busy) return false;
@@ -360,17 +399,23 @@ export function mountBspEdit(panel,tools,root) {
       gizmo.view(JSON.parse(value));
       return;
     } else if (channel === "bsp" || channel === "bsp-canonical" || channel === "bsp-split") {
-      if(launch){
+      if(preparing){
         if(channel==="bsp")visualReady=value.startsWith("VISUAL ONLY");
         if(channel==="bsp-canonical")collisionReady=value.startsWith("Diagnostic f64");
         if(visualReady&&collisionReady){
+          preparing=false;
           globalThis.l2EditorCommands.push("bsp-split");
           visualReady=collisionReady=false;
         }
       }
       if(channel==="bsp")tools.querySelector('[data-command="bsp-visual"]').textContent=
-        value.startsWith("VISUAL ONLY")?"Выгрузить BSP · F2":"Загрузить BSP · F2";
-      if (!base && value !== "Off") note(value);
+        value.startsWith("VISUAL ONLY")?"Выгрузить BSP":"Загрузить BSP";
+      if (!base && value !== "Off") {
+        if(/error/i.test(value)){
+          preparing=false;refresh();note("Проверьте файлы BSP в assets/world/bsp/visual-preview");
+        }else if(preparing)note("Подготовка поверхностей и коллизий…");
+        else note(value);
+      }
       return;
     } else if (channel === "bsp-selection") {
       if(!view.game&&!pending)gizmo.select(value === "" ? null : Number(value));
@@ -380,11 +425,9 @@ export function mountBspEdit(panel,tools,root) {
         if(view.game||selected&&!visible(selected.face,selected.hit,view))gizmo.select(null);
         gizmo.geometry(mesh,points);
         if(pending.packet&&!root.classList.contains("game"))root.querySelector("#editor-hide").click();
-        note((pending.message||"Применено в браузере")+" · видно "+pending.shown);
+        note((pending.message||"Применено")+" · видно "+pending.shown);
         if(!pending.message||pending.message==="Загружен проект"){
-          try {
-            localStorage.setItem(storage(),JSON.stringify({base,moves}));
-          } catch { note("Только в памяти. Сохраните проект или экспортируйте JSON."); }
+          autosave();
         }
       } else {
         const message={

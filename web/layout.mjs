@@ -1,12 +1,12 @@
-const defaults = {left: 216, right: 320, bottom: 230};
+const defaults = {left: 258, right: 326, bottom: 216};
 const key = "l2-editor-layout-v1";
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 
 export function layout(sizes, width, height) {
   const panel = (side, min, max) => {
     const n = sizes?.[side];
-    if (n === 0 || max < min) return 0;
-    return clamp(Number.isFinite(n) ? n : defaults[side], min, max);
+    if (max < min) return 0;
+    return clamp(Number.isFinite(n) && n>0 ? n : defaults[side], min, max);
   };
   const right = panel("right", 210, Math.min(width * 0.48, width - 260));
   const left = panel("left", 140, Math.min(width * 0.35, width - right - 270));
@@ -28,12 +28,11 @@ export function mountViewport(root, header, open) {
   let current;
   const draw = () => {
     current = layout(sizes, innerWidth, innerHeight);
-    for (const {side, button, grip, panel} of controls) {
+    for (const {side, grip, panel} of controls) {
       const px = current[side];
       root.style.setProperty("--" + side, px + "px");
       root.style.setProperty("--" + side + "-gap", px ? "6px" : "0px");
       panel.hidden = grip.hidden = !px;
-      button.setAttribute("aria-expanded", String(Boolean(px)));
     }
   };
   const save = () => {
@@ -43,13 +42,6 @@ export function mountViewport(root, header, open) {
     ["left", ".outliner", "Инструменты"], ["right", ".inspector", "Свойства"],
     ["bottom", ".editor-bottom", "Dock"]
   ]) {
-    const button = document.createElement("button");
-    button.textContent = name;
-    button.onclick = () => {
-      sizes[side] = current[side] ? 0 : defaults[side];
-      draw(); save();
-    };
-    header.append(button);
     const grip = document.createElement("div");
     grip.className = "grip " + side;
     grip.tabIndex = 0;
@@ -77,19 +69,22 @@ export function mountViewport(root, header, open) {
       draw(); save();
     };
     root.append(grip);
-    controls.push({side, button, grip, panel:root.querySelector(selector)});
+    controls.push({side, grip, panel:root.querySelector(selector)});
   }
   const reset = document.createElement("button");
-  reset.textContent = "Reset layout";
+  reset.className = "reset-layout";
+  reset.title="Сбросить размеры панелей";
+  reset.textContent="↺";
   reset.onclick = () => { sizes = {}; draw(); save(); };
   header.append(reset);
   const toggle = () => {
     open.hidden = !root.classList.toggle("game");
     canvas.focus();
   };
-  root.querySelector("#editor-hide").onclick = open.onclick = toggle;
+  open.onclick = toggle;
+  root.addEventListener("click", e => { if (e.target.closest("#editor-hide")) toggle(); });
   window.addEventListener("keydown", e => {
-    if (e.code === "F2") {
+    if (e.code === "F2" && !e.altKey) {
       e.preventDefault();
       if (!e.repeat) toggle();
     }

@@ -178,6 +178,16 @@ export function mountStaticMesh(panel,tools,root){
     }
     status.value="all";search.value="";filter();
   }
+  root.addEventListener("mesh-search",({detail})=>{
+    const i=all.findIndex(group=>group.some(row=>row.path.toLowerCase()===detail.toLowerCase()));
+    if(i<0)return;
+    map.value=String(i);
+    changeRegion();
+    search.value=detail;
+    filter();
+    const row=matches.find(r=>r.path.toLowerCase()===detail.toLowerCase());
+    if(row)select(row);
+  });
   function focus(){
     if(!selected?.point)return;
     queue("static-focus:"+[...selected.point,4].join(","));
@@ -216,7 +226,7 @@ export function mountStaticMesh(panel,tools,root){
       loading=true;
       try{
         const res=await fetch("/static-mesh/inventory");
-        if(!res.ok)throw Error(res.status===422?"Проверьте исходные UNR и журнал сервера":"Запустите L2 - BSP Editor в IDEA");
+        if(!res.ok)throw Error(res.status===422?"Проверьте исходные UNR и журнал сервера":"Запустите L2 - Run Client в IDEA");
         const data=await res.json();
         regions=data.regions;
         all=regions.map(rowsFor);

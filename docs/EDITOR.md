@@ -1,34 +1,38 @@
-# L2 World Editor
+# L2 World Editor · V231
 
-**[Интерактивный макет 01](design/L2-Editor-01.html)** показывает шесть предлагаемых рабочих областей редактора. Откройте файл из локальной копии проекта в браузере. Сервер и сборка не требуются. Чтобы оставить замечание, нажмите `N` и укажите место на макете. Кнопка «Заметки» позволяет скопировать список. Заметки сохраняются в текущем браузере.
+В IDEA запустите **L2 - Run Client** на компьютере с файлами проекта. Откройте `http://127.0.0.1:8030/` в Chrome с WebGPU. [Настройка](INTELLIJ_IDEA.md) · [Макет 01](design/L2-Editor-01.html) · [Приёмка](OWNER_CHECKLIST.md).
 
-## Текущая версия редактора
+## Работа со сценой
 
-В браузерном редакторе региона 17_22 доступна [правка сетки BSP](BSP_V225.md) через Инструменты → BSP. Слева расположены разделы и режимы выделения, справа — свойства и история. Для загрузки используйте кнопку в панели, так как сама клавиша F2 также переключает вид рабочего пространства.
+Рельеф и BSP региона 17_22 открываются автоматически при наличии данных. По умолчанию выбрана грань. Служебные порталы скрыты. Их можно включить через «Видимость по типам». Для переключения разделов используйте значки над сценой или иерархию слева. Параметры выбранного объекта находятся справа.
 
-Owner direction: evolve the temporary floating diagnostics panel into a Unity/Unreal-inspired docked editor, following the previous project's general workspace layout.
+| Действие | Управление |
+| --- | --- |
+| Выбрать поверхность или объект | ЛКМ в сцене, либо поиск по номеру в «Кисти BSP» |
+| Вершина, ребро, грань, кисть, треугольник | 1–5 или список над сценой |
+| Приблизить выделение | F |
+| Переместить, повернуть, изменить масштаб BSP | G, R, S с отпущенной ПКМ, затем потянуть за ось или ввести значения справа |
+| Точное изменение, привязка к шагу, отмена перетаскивания | Shift, Ctrl, Esc |
+| Отменить, повторить, сохранить проект и собрать чанки | Ctrl+Z, Ctrl+Shift+Z, Ctrl+S |
+| Обзор сцены и возврат в редактор | F2 |
+| Переключить рабочую область | Alt+1…6 |
+| Изменить размеры панелей | Перетянуть разделитель или выбрать его и нажать стрелку. Кнопка ↺ возвращает исходные размеры. |
 
-## Workspace
-- Top menu and toolbar: selection, transform tools, camera and play/editor modes.
-- Left: World Outliner with region, chunk, terrain, static mesh, vegetation and environment hierarchy.
-- Center: Bevy WebGPU scene viewport.
-- Right: Inspector for selected entities, assets and streaming settings.
-- Bottom: Content Browser with folders, search, asset thumbnails; tabs for Console and Performance/benchmarks.
-- Resizable, collapsible panels; persist layout locally. Docking and drag/drop can follow later.
-- F2 switches editor workspace and unobstructed game view. Keep input isolated from scene when interacting with panels.
+«Грань» объединяет треугольники одной исходной поверхности. Деление прямоугольника между несколькими исходными поверхностями сохраняется. «Кисть» выбирает связанный объект исходной карты. Общие вершины влияют на соседние грани. В разделе «Рельеф» проверки Yaw и стыков находятся под «Диагностика рельефа».
 
-## Implementation direction
-Keep browser DOM shell separate from Rust editor logic and Bevy runtime. Reuse existing editor bridge and benchmark export. Do not load every asset for thumbnails; use lazy previews and virtualized lists. Editor UI is optional in game mode; original world data remains immutable, edits stored separately. Build workspace shell alongside M1.3, then integrate real streaming diagnostics and asset registry as available. Mobile game view must not depend on desktop editor layout.
+## Локальный проект
 
-This is a design target, not an implemented or accepted feature.
+После подтверждения правки движком редактор записывает `data/bsp-project/17_22/draft.json`. Дождитесь надписи «черновик на диске». После перезапуска восстанавливается только черновик текущей версии. Если другая вкладка успела сохранить изменения, экспортируйте свои правки в JSON перед перезагрузкой. Кнопка «Старый черновик» появляется при наличии прежних правок в этом профиле браузера.
 
-## Workspace shell v1
-Implemented fixed CSS grid overlay in web/editor.mjs: outliner, inspector, bottom content/performance tabs, top status, transparent center. Existing command and export bridge retained. Outliner and asset paths are static reference placeholders; no selection or asset registry yet. Canvas still renders full window behind panels; true viewport sizing, adjustable docking and persisted layout remain pending. Verify browser input, F2, tabs and benchmark export locally.
+«Сохранить и собрать» создаёт версию проекта. «Открыть чанки» и `?bsp=game` позволяют посмотреть её через тот же локальный сервер. Отдельный **L2 - Run Release** пока показывает игровой рельеф без локального проекта BSP. [Подробнее о сборке региона](BSP_V228.md).
 
-## Scene Viewport
-The web window targets #scene-canvas inside the center grid cell. Winit owns backing resolution. F2 keeps the same canvas mounted. Resize using the three separators or arrow keys with a separator focused. Toolbar toggles collapse the panels. The browser stores panel sizes locally under l2-editor-layout-v1. Narrow windows temporarily suppress panels to keep room for the scene. See [owner checks](OWNER_CHECKLIST.md).
+## Ресурсы и импорт
 
-## Единый конвейер ресурсов
-В **L2 - BSP Editor** вкладка **Asset Compiler** находится под сценой. Доступны [экспорт USX в GLB](STATIC_MESH_IMPORT.md), скачивание готовых моделей и сборка чанков рельефа. Вкладка показывает состояние и журнал последней задачи. Дождитесь окончания сборки перед остановкой IDEA. После пересборки рельефа перезагрузите страницу для проверки новых чанков.
+Внизу доступны поиск по имени, фильтры, обновление каталога, «Импорт», консоль редактора и измерения. Из [макета](design/L2-Editor-01.html) подключены следующие возможности.
 
-Редактор и компилятор используют один локальный сервер на `127.0.0.1`. Запуск задач проверяет Host, Origin и случайный токен. Публичный HTTPS-сервер не подключает эти маршруты. Отмена задачи и гарантированная остановка дочерних процессов при выходе из IDE пока не реализованы.
+- **Мир**. Откройте «Импорт» для экспорта USX → GLB и сборки чанков рельефа. Дождитесь завершения задачи перед остановкой IDEA. Карточка GLB открывает связанное размещение. Нажмите «Показать GLB 1:1». Пока доступен [просмотр одной модели](STATIC_MESH_IMPORT.md) без применения поворота и масштаба из карты.
+- **Материалы** и **Текстуры**. Можно проверить связь материала BSP с изображением и посмотреть каналы RGBA декодированного PNG. Для части поверхностей доступен только цвет. Редактирование графа пока не реализовано.
+- **Свет**. Изменение освещённости основного и заполняющего источников действует до перезапуска.
+- **Анимация** и **Звук**. Доступны имена и размеры локальных исходников. Воспроизведение и редактирование ещё не подключены.
+
+Нативный каталог `tools/asset-index.rs` читает верхний уровень `original_unr/`, `original_usx/`, `original_utx/`, `original_ukx/`, `original_uax/`, `original_music/` и дополнительные папки из `L2_STATIC_MESH_DIR` и `L2_BSP_TEXTURE_DIR`. Исходники и результаты экспорта остаются на ПК владельца. Экспортёр USX и сборка BSP пока используют существующие модули JavaScript. Для редактора и импорта достаточно одного порта.

@@ -2,18 +2,40 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { layout } from "../web/layout.mjs";
 
+import {startupPolicy} from "../web/startup-policy.mjs";
+import {matchesAsset,materialsOf,workspaceHeader,dockHeader} from "../web/workspace.mjs";
+
+test("local launch modes override stale browser flags without weakening production",()=>{
+  const query="?asset-cache=1&launcher=1&release=1";
+  assert.deepEqual(startupPolicy(query,null,false,"editor"),{editor:true,cache:false,launcher:false,release:false});
+  assert.deepEqual(startupPolicy("",null,false,"release"),{editor:false,cache:false,launcher:true,release:true});
+  assert.throws(()=>startupPolicy("",null,true,"editor"));
+  assert.equal(startupPolicy("",{},true,"editor").editor,false);
+});
+test("workspace tabs and asset filters keep signed material identities",()=>{
+  assert.equal(workspaceHeader().match(/data-page=/g).length,6);
+  assert.equal(dockHeader().match(/data-bottom=/g).length,5);
+  assert.doesNotMatch(workspaceHeader()+dockHeader(),/d="undefined"/);
+  const a={name:"Stone",material:-7};
+  const rows=materialsOf([a,a,{material:7},{}]);
+  assert.deepEqual(rows.map(r=>[r.material,r.uses]),[[-7,2],[7,1]]);
+  assert(matchesAsset(rows[0],"material"," STON "));
+  assert(!matchesAsset(rows[0],"texture","Stone"));
+  assert(matchesAsset(rows[1],"all","7"));
+});
+
 test("stored layout survives bad data and preserves scene space", () => {
   for (const width of [320, 520, 800, 1280, 1920]) {
     for (const height of [300, 480, 720, 1080]) {
       for (const sizes of [null, {left:-4, right:"x"}, {left:1e9, right:1e9, bottom:1e9}]) {
         const {left, right, bottom} = layout(sizes, width, height);
         assert.ok(width - left - right - 12 >= 240);
-        assert.ok(height - bottom - 50 >= 160);
+        assert.ok(height - bottom - 92 >= 128);
       }
     }
   }
 });
-test("collapsed panels stay collapsed", () => {
+test("legacy hidden panels reopen when there are no toggle buttons", () => {
   const hidden = {left:0, right:0, bottom:0};
-  assert.deepEqual(layout(hidden, 1280, 720), hidden);
+  assert.deepEqual(layout(hidden, 1280, 720), layout({},1280,720));
 });

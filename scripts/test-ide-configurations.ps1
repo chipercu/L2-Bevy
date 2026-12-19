@@ -4,7 +4,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $expected = @{
     'L2 - Run Client'    = @('run-ide.ps1', '')
     'L2 - Test'          = @('test-client.ps1', '')
-    'L2 - Build Release' = @('build-web.ps1', '-Profile release')
+    'L2 - Run Release'   = @('run-ide.ps1', '-Release')
 }
 $files = @(Get-ChildItem -LiteralPath (Join-Path $root '.run') -Filter 'L2 - *.run.xml' -File)
 if ($files.Count -ne $expected.Count) { throw 'Unexpected shared L2 configuration count' }

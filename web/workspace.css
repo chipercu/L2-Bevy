@@ -1,0 +1,110 @@
+/* Desktop workspace. The WebGPU canvas stays mounted when a resource is open. */
+#l2-editor {
+  --accent:#72e1cc; --edge:#323944; --dim:#9daaba;
+  grid-template-rows:46px 40px minmax(0,1fr) var(--bottom-gap) var(--bottom);
+  background:#101319; color:#dee5ef; color-scheme:dark; font:13px/1.45 "Segoe UI",system-ui,sans-serif;
+  accent-color:var(--accent);
+}
+#l2-editor > * {background:#1c2027;border:0;min-width:0}
+#l2-editor .outliner {grid-row:3;background:#1a1e25}
+#l2-editor .inspector {grid-row:3/6}
+#l2-editor #scene {grid-area:3/3}
+#l2-editor .left {grid-row:3}
+#l2-editor .right {grid-row:3/6}
+#l2-editor .bottom {grid-area:4/1/5/4}
+#l2-editor .editor-bottom {grid-area:5/1/6/4;display:flex;flex-direction:column}
+#l2-editor .grip {background:#0f1217}
+#l2-editor .grip:is(:hover,:focus) {background:var(--accent)}
+#l2-editor button {background:#2b313b;border-color:#3a424e;color:#d6dfeb;border-radius:5px}
+#l2-editor button svg,#l2-editor .world-tree svg {
+  width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;
+}
+#l2-editor :is(header,nav,.editor-tools,.world-tree,.asset-groups) button {
+  display:inline-flex;align-items:center;gap:7px;white-space:nowrap;background:none;border-color:transparent;color:#b1bdcc;
+}
+#l2-editor > header,#l2-editor .editor-tools,#l2-editor nav,#l2-editor header strong {
+  display:flex;align-items:center;gap:3px;flex-wrap:nowrap;padding:0;white-space:nowrap;
+}
+#l2-editor > header,#l2-editor .editor-tools {
+  padding:0 12px;overflow:auto;scrollbar-width:thin;border-bottom:1px solid var(--edge);
+}
+#l2-editor > header {gap:14px;background:#181c22}
+#l2-editor header strong {gap:9px;font-size:15px;min-width:calc(var(--left) - 12px)}
+#l2-editor header nav {margin-right:auto}
+#l2-editor header nav button {padding:7px 12px}
+#l2-editor header button span:last-child {color:inherit}
+#l2-editor .scene-status {font:12px ui-monospace,monospace}
+#l2-editor .reset-layout {font-size:18px}
+#l2-editor .editor-tools {grid-area:2/1/3/-1;background:#20252e}
+#l2-editor .editor-tools button {padding:6px 8px}
+#l2-editor .editor-tools i,#l2-editor [data-action=redo] {margin-right:9px}
+#l2-editor .editor-tools i {border-right:1px solid #414955;height:21px;margin-left:8px}
+#l2-editor .editor-tools small {margin-left:14px}
+#l2-editor .spacer {flex:1}
+#l2-editor [data-action=import],#l2-editor [data-edit=move] {background:#256055;color:#e6fffa;border-color:#32776a}
+#l2-editor :is(select,input:not([type=checkbox],[type=range])) {
+  background:#13171d;border:1px solid #363e4b;border-radius:5px;color:#ecf1f7;padding:5px 8px;min-width:0;font:inherit;
+}
+#l2-editor small {color:var(--dim);font-size:12px}
+#l2-editor summary {cursor:pointer}
+#l2-editor .world-tree {display:grid;gap:1px;margin-top:9px}
+#l2-editor .world-tree strong {display:flex;align-items:center;gap:7px;padding:5px 0;color:#c8d3e2}
+#l2-editor .world-tree svg {color:#8fb8d1}
+#l2-editor .world-tree button {width:100%;white-space:normal}
+#l2-editor .world-tree details {padding:5px 0 5px 14px;color:#b7c4d3}
+#l2-editor .brushes div {max-height:200px;overflow:auto}
+#l2-editor .brushes input {width:100%;margin:6px 0;box-sizing:border-box}
+#l2-editor .bsp-tools {margin-top:0}
+#l2-editor .bsp-tools>h3,#l2-editor .bsp-tools>.buttons:has([data-op],[data-mode],[data-command]) {display:none}
+#l2-editor [data-panel=bsp-edit] fieldset {background:#1a1f26;border-color:var(--edge)}
+#l2-editor [data-panel=bsp-edit] legend {color:#bdccdb}
+#l2-editor [data-panel=light] label {display:grid;grid-template-columns:1fr auto;gap:6px;margin:16px 0}
+#l2-editor [data-panel=light] input {grid-area:2/1/3/3;width:100%}
+#l2-editor [data-panel=asset] {overflow-wrap:anywhere}
+#l2-editor .selection-tag {position:absolute;left:12px;bottom:12px;padding:5px 10px;background:#131821dc;border-radius:5px;color:#ffd397;pointer-events:none}
+#l2-editor .editor-bottom nav {flex:none;border-bottom:1px solid var(--edge);overflow:auto;padding:3px 7px;scrollbar-width:thin}
+#l2-editor .editor-bottom section {overflow:auto}
+#l2-editor #asset-browser {display:grid;grid-template-columns:var(--left) minmax(0,1fr);flex:1;min-height:0;padding:0}
+#l2-editor .asset-groups {overflow:auto;border-right:1px solid var(--edge);padding:5px 9px}
+#l2-editor .asset-groups button {width:100%;padding:3px 7px}
+#l2-editor .asset-list {display:flex;flex-direction:column;min-width:0;min-height:0}
+#l2-editor .asset-list>div:first-child {display:flex;gap:12px;align-items:center;padding:5px 12px}
+#l2-editor .asset-list input {flex:1;max-width:430px}
+#l2-editor [data-reload] {display:flex;margin-left:auto}
+#l2-editor .asset-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:7px;padding:0 12px 8px;align-content:start;overflow:auto}
+#l2-editor .asset-grid button {display:flex;align-items:center;flex-direction:column;min-width:0;gap:4px;padding:6px;background:#232933;border-color:var(--edge)}
+#l2-editor .asset-grid button :is(svg,img) {height:62px;width:100%;object-fit:contain}
+#l2-editor .asset-grid button svg {padding:12px;box-sizing:border-box;color:#8eacca}
+#l2-editor .asset-grid [data-kind=model] svg {color:#68cfbd}
+#l2-editor .asset-grid button span {width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+#l2-editor .asset-grid small {grid-column:1/-1}
+#l2-editor .asset-view {
+  position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:12px;overflow:auto;background:radial-gradient(#303642 1px,transparent 1px) 0 0/18px 18px,#14181e;
+}
+#l2-editor .asset-view :is(h3,p) {margin:0;max-width:88%;text-align:center;overflow-wrap:anywhere}
+#l2-editor .asset-view canvas {max-height:78%;max-width:90%;object-fit:contain}
+#l2-editor .material-flow {display:flex;align-items:center;gap:10px;max-width:95%;overflow-wrap:anywhere}
+#l2-editor .material-flow :is(button,strong,b) {padding:12px;background:#252d36;border:1px solid #48867b;border-radius:7px}
+#l2-editor .material-flow img {width:100px;display:block;margin-bottom:6px}
+#l2-editor button:hover:enabled {background:#33404d;border-color:#4b5c70}
+#l2-editor button:is([aria-pressed=true],[aria-selected=true]),#l2-editor .world-tree button[aria-selected=true] {
+  background:#1c403e;outline:none;color:var(--accent);border-color:#32645d;
+}
+#l2-editor :is(button,select,input):focus-visible {outline:2px solid var(--accent)}
+#l2-editor.game :is(.asset-view,.selection-tag) {display:none}
+@media(max-width:1250px){
+  #l2-editor header strong {min-width:0}
+  #l2-editor header nav button {padding:6px}
+  #l2-editor #scene-hint {display:none}
+}
+@media(max-width:1070px){
+  #l2-editor .scene-status,#l2-editor #editor-hide span {display:none}
+  #l2-editor .editor-tools button {padding:5px}
+}
+@media(max-width:900px){
+  #l2-editor header strong,#l2-editor .editor-bottom nav span {display:none}
+  #l2-editor .editor-bottom nav button {padding:4px 8px}
+  #l2-editor #asset-browser {grid-template-columns:120px minmax(0,1fr)}
+  #l2-editor .asset-groups button {white-space:normal;font-size:11px;text-align:left}
+}

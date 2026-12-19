@@ -182,7 +182,7 @@ pub fn update(
     camera: Query<&Transform, With<Camera3d>>,
 ) {
     let status = |message: &str| publish("bsp-zones", message);
-    if keys.just_pressed(KeyCode::F2) || keys.just_pressed(KeyCode::KeyZ) {
+    if keys.just_pressed(super::bsp_viewport::VISUAL_TOGGLE) || keys.just_pressed(KeyCode::KeyZ) {
         if state.asset.is_some() {
             for part in state.parts.drain(..) {
                 commands.entity(part.entity).despawn();
@@ -193,12 +193,12 @@ pub fn update(
             status("Off");
             return;
         }
-        if keys.just_pressed(KeyCode::F2) {
+        if keys.just_pressed(super::bsp_viewport::VISUAL_TOGGLE) {
             status("Off");
             return;
         }
         if visual.busy() {
-            status("Disable Visual BSP (F2) first");
+            status("Disable Visual BSP first");
             return;
         }
         state.asset = Some(server.load("world/bsp/visual-preview/zones.bzp1"));

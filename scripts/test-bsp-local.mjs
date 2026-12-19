@@ -6,13 +6,13 @@ import {createServer} from 'node:net';
 import {get} from 'node:http';
 import {existsSync} from 'node:fs';
 
-test('local BSP server needs no certificates and only accepts its own loopback host', {timeout:15000}, async t => {
+async function localServer(t,mode){
   const socket = createServer();
   socket.listen(0,'127.0.0.1');
   await once(socket,'listening');
   const {port} = socket.address();
   await new Promise(resolve => socket.close(resolve));
-  const server = spawn(process.execPath,['scripts/serve.mjs','--local-bsp'],{
+  const server = spawn(process.execPath,['scripts/serve.mjs',mode],{
     windowsHide:true, env:{...process.env,L2_STATIC_MESH_DIR:'',VITE_SSL_DIR:'missing-test-directory',VITE_DEV_PORT:String(port)}
   });
   t.after(() => server.kill());
@@ -30,8 +30,25 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   const status = (url,headers={}) => new Promise((resolve,reject)=>{
     get(address+url,{headers},res=>{res.resume(); resolve(res.statusCode);}).once('error',reject);
   });
+  return {address,status,port};
+}
+
+test('release preview excludes editor modules, source assets and local APIs', {timeout:15000}, async t=>{
+  const {address,status}=await localServer(t,'--local-release');
   assert.equal(await status(''),200);
-  assert.equal(await status('bsp-edit.mjs'),200);
+  assert.match(await (await fetch(address+'release-trust.mjs')).text(),/localMode='release'/);
+  for(const route of ['editor.mjs','workspace.css','workspace.mjs','asset-compiler/sources','asset-compiler/status',
+    'bsp-project','bsp-local/catalog','static-mesh/inventory','assets/world/bsp/visual-preview/visual-solids.bsv1','pkg/l2_bevy.js'])
+    assert.equal(await status(route),404,route);
+});
+
+test('local BSP server needs no certificates and only accepts its own loopback host', {timeout:15000}, async t => {
+  const {address,status,port}=await localServer(t,'--local-bsp');
+  assert.match(await (await fetch(address+'release-trust.mjs')).text(),/localMode='editor'/);
+  assert.equal(await status(''),200);
+  for(const file of ['workspace.mjs','workspace.css','bsp-edit.mjs'])assert.equal(await status(file),200);
+  assert.equal(await status('asset-compiler/sources',{Origin:'null'}),403);
+  assert.equal((await fetch(address+'bsp-local/draft',{method:'POST',body:'{}'})).status,403);
   assert.equal(await status('static-mesh.mjs'),200);
   assert.equal(await status('static-glb.mjs'),200);
   assert.equal(await status('asset-compiler.mjs'),200);

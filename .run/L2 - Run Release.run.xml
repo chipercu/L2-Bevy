@@ -1,9 +1,9 @@
 <component name="ProjectRunConfigurationManager">
-  <configuration default="false" name="L2 - BSP Editor" type="ShConfigurationType" factoryName="Shell Script">
+  <configuration default="false" name="L2 - Run Release" type="ShConfigurationType" factoryName="Shell Script">
     <option name="SCRIPT_TEXT" value="" />
     <option name="INDEPENDENT_SCRIPT_PATH" value="true" />
     <option name="SCRIPT_PATH" value="$PROJECT_DIR$/scripts/run-ide.ps1" />
-    <option name="SCRIPT_OPTIONS" value="-LocalBsp" />
+    <option name="SCRIPT_OPTIONS" value="-Release" />
     <option name="INDEPENDENT_SCRIPT_WORKING_DIRECTORY" value="true" />
     <option name="SCRIPT_WORKING_DIRECTORY" value="$PROJECT_DIR$" />
     <option name="INDEPENDENT_INTERPRETER_PATH" value="true" />

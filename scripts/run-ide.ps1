@@ -1,11 +1,13 @@
-param([switch]$Only, [switch]$LocalBsp)
+param([switch]$Only, [switch]$LocalBsp, [switch]$Release)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $server = $null
 try {
     if (!$env:VITE_DEV_PORT) { $env:VITE_DEV_PORT = '8030' }
-    if (!$env:VITE_PUBLIC_PORT) { $env:VITE_PUBLIC_PORT = '443' }
-    if (!$env:VITE_PUBLIC_HOST) { $env:VITE_PUBLIC_HOST = 'fuzzy-app.ru' }
+    if ($LocalBsp -and $Release) { throw 'Choose one client mode' }
+    if ($Release) {
+        $env:VITE_DEV_PORT = if ($env:L2_PREVIEW_PORT) { $env:L2_PREVIEW_PORT } else { '8033' }
+    }
     if (!$env:VITE_READY_TIMEOUT_SEC) { $env:VITE_READY_TIMEOUT_SEC = '60' }
     $port = [int]$env:VITE_DEV_PORT
     $timeout = [int]$env:VITE_READY_TIMEOUT_SEC
@@ -13,7 +15,8 @@ try {
     $node = (Get-Command node -ErrorAction Stop).Source
     if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "Port $port is busy. Stop the previous server first." }
     $serverArgs = @('scripts/serve.mjs')
-    if ($LocalBsp) {
+    $profileName = if ($Release) { "release" } else { "web-dev" }
+    if (!$Release) {
         $url = "http://127.0.0.1:$port/"
         $serverArgs += '--local-bsp'
         foreach ($file in 'visual-solids.bsv1','visual-surfaces.bsv1','diagnostic-collision.bci1','surface-triangles.bscsv') {
@@ -21,14 +24,8 @@ try {
             if (!(Test-Path -LiteralPath $path -PathType Leaf)) { Write-Warning "BSP unavailable without $path. See docs/INTELLIJ_IDEA.md" }
         }
     } else {
-        $publicPort = [int]$env:VITE_PUBLIC_PORT
-        if ($publicPort -lt 1 -or $publicPort -gt 65535) { throw 'Invalid public port' }
-        $url = 'https://' + $env:VITE_PUBLIC_HOST + $(if ($publicPort -ne 443) { ':' + $publicPort }) + '/'
-        $sslDir = $env:VITE_SSL_DIR
-        if (!$sslDir) { $sslDir = 'C:/Users/chipe/Desktop/SSL-SERT/ssl-fuzzy-app' }
-        foreach ($cert in @('certificate.key','certificate.crt','certificate_ca.crt')) {
-            if (!(Test-Path -LiteralPath (Join-Path $sslDir $cert) -PathType Leaf)) { throw "Missing TLS file: $cert in $sslDir" }
-        }
+        $url = "http://127.0.0.1:$port/"
+        $serverArgs += '--local-release'
     }
     Write-Host '[l2-bevy] Check JavaScript syntax'
     foreach ($module in (Get-ChildItem -Path web,scripts -Filter *.mjs -File -Recurse)) {
@@ -39,10 +36,18 @@ try {
         Write-Host "[l2-bevy] Format Rust sources"
         cargo fmt --all
         if ($LASTEXITCODE -ne 0) { throw "Formatting failed (exit $LASTEXITCODE)" }
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-web.ps1 -Profile web-dev
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-web.ps1 -Profile $profileName
         if ($LASTEXITCODE -ne 0) { throw "Build failed (exit $LASTEXITCODE)" }
     }
-    foreach ($file in @('web/pkg/l2_bevy.js','web/pkg/l2_bevy_bg.wasm')) {
+    if ($Release) {
+        & $node scripts/publish-assets.mjs --release --local-preview
+        if ($LASTEXITCODE -ne 0) { throw 'Local release packaging failed' }
+    } else {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-asset-index.ps1
+        if ($LASTEXITCODE -ne 0) { throw 'Asset index failed' }
+    }
+    $pkg = if ($Release) { 'target/release-web/pkg' } else { 'web/pkg' }
+    foreach ($file in @("$pkg/l2_bevy.js","$pkg/l2_bevy_bg.wasm")) {
         if (!(Test-Path $file -PathType Leaf)) { throw "Missing build output: $file" }
     }
     $server = Start-Process -FilePath $node -ArgumentList $serverArgs -WorkingDirectory (Get-Location).Path -NoNewWindow -PassThru

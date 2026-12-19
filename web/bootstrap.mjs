@@ -1,6 +1,7 @@
 import {installModuleIntegrity,requireModuleIntegritySupport} from './release-module-integrity.mjs';
 import {startupPolicy} from './startup-policy.mjs';
-import {releaseTrustKey,productionMode} from './release-trust.mjs';
+import * as trust from './release-trust.mjs';
+const {releaseTrustKey,productionMode,localMode}=trust;
 import { openRelease } from "./client-release.mjs";
 import { launchInstaller } from "./client-launcher.mjs";
 
@@ -18,7 +19,7 @@ try {
   let releaseFiles = [];
   const scoped=/^\/client\/([1-9][0-9]*)\//.exec(location.pathname);
   const expectedSequence=productionMode&&scoped?Number(scoped[1]):null;
-  const policy=startupPolicy(location.search,releaseTrustKey,productionMode);
+  const policy=startupPolicy(location.search,releaseTrustKey,productionMode,localMode);
   if (policy.launcher) {
     const release = policy.release ? await openRelease({publicKey:releaseTrustKey,expectedSequence,descriptorUrl:productionMode?new URL('./assets/distribution/release.signed.json',import.meta.url):null}) : null;
     const installed = await launchInstaller(release);

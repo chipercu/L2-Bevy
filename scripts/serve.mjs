@@ -16,10 +16,15 @@ const root = path.join(project, 'web');
 const assets = path.join(project, 'assets');
 const port = Number(process.env.VITE_DEV_PORT || process.env.PORT || 8030);
 const local = process.argv.includes('--local-bsp');
+const preview=process.argv.includes('--local-release');
+if(preview&&local)throw Error('Choose one client mode');
+const loopback=local||preview;
+const releasePolicy=preview&&await import('./production-policy.mjs');
+const distribution=path.join(project,'target','release-preview','distribution');
 const bsp = local && (await import('./bsp-project.mjs')).localBsp(project,port,process.env.L2_BSP_PROJECT_DIR);
 let staticInventory;
 const compiler=local && (await import('./asset-tools.mjs')).assetCompiler(project,port,()=>{staticInventory=undefined;});
-const bindHost = local ? '127.0.0.1' : '0.0.0.0';
+const bindHost = loopback ? '127.0.0.1' : '0.0.0.0';
 const publicHost = process.env.VITE_PUBLIC_HOST || 'fuzzy-app.ru';
 const sslDir = process.env.VITE_SSL_DIR || 'C:/Users/chipe/Desktop/SSL-SERT/ssl-fuzzy-app';
 
@@ -87,7 +92,7 @@ async function packed(file, stat, encoding) {
   return compressed.get(key);
 }
 async function send(req, res) {
-  if (local && (req.headers.host !== `127.0.0.1:${port}` || req.headers['sec-fetch-site'] === 'cross-site')) {
+  if (loopback && (req.headers.host !== `127.0.0.1:${port}` || req.headers['sec-fetch-site'] === 'cross-site')) {
     res.writeHead(403);
     res.end();
     return;
@@ -116,8 +121,24 @@ async function send(req, res) {
     res.end();
     return;
   }
+  const pathname=req.url.split('?')[0];
+  if(loopback&&pathname==='/release-trust.mjs'){
+    res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});
+    res.end("export const releaseTrustKey=null,productionMode=false,localMode='"+(local?'editor':'release')+"';");
+    return;
+  }
   let file;
-  try {file=locateStatic(req.url || '/',root,assets);} catch {res.writeHead(400);res.end();return;}
+  if(preview){
+    const name=releasePolicy.productionPath(req.url);
+    const prefix='assets/distribution/';
+    if(name&&releasePolicy.productionBootstrapFiles.includes(name)){
+      file={base:root,file:path.join(root,name)};
+    }else if(pathname==='/assets/distribution/release.json'){
+      file={base:distribution,file:path.join(distribution,'release.json')};
+    }else if(name&&(name.startsWith(prefix+'blobs/')||name.startsWith(prefix+'releases/'))){
+      file={base:distribution,file:path.join(distribution,name.slice(prefix.length))};
+    }else{res.writeHead(404);res.end();return;}
+  }else try {file=locateStatic(req.url || '/',root,assets);} catch {res.writeHead(400);res.end();return;}
   if (!file) {
     res.writeHead(403);
     res.end();
@@ -159,7 +180,7 @@ async function send(req, res) {
   });
 }
 
-const server = local ? http.createServer(send) : https.createServer(
+const server = loopback ? http.createServer(send) : https.createServer(
   {
     key: readCert('certificate.key'),
     cert: readCert('certificate.crt'),
@@ -185,9 +206,9 @@ async function warmWasm() {
     console.log('[l2-bevy] WASM compression: original=' + stat.size + ' br=' + br.size + ' gzip=' + gzip.size + ' (' + (Date.now()-started) + ' ms)');
   } catch (e) { console.warn('[l2-bevy] WASM warmup skipped:', e.message); }
 }
-if (!local) await warmWasm();
+if (!loopback) await warmWasm();
 server.listen(port, bindHost, () => {
-  console.log(local ? `[l2-bevy] http://127.0.0.1:${port}/` : `[l2-bevy] https://${publicHost}/`);
+  console.log(loopback ? `[l2-bevy] http://127.0.0.1:${port}/` : `[l2-bevy] https://${publicHost}/`);
   console.log(`[l2-bevy] listen ${bindHost}:${port}`);
   console.log(`[l2-bevy] page ${root}`);
   console.log(`[l2-bevy] assets ${assets}`);

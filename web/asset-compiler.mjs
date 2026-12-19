@@ -57,7 +57,7 @@ export function mountCompiler(panel){
     clearTimeout(timer);
     try{
       const res=await fetch("/asset-compiler/status",{cache:"no-store"});
-      if(!res.ok)throw Error("Для экспорта запустите L2 - BSP Editor в IDEA");
+      if(!res.ok)throw Error("Для экспорта запустите L2 - Run Client в IDEA");
       const t=await res.json();
       token=t.token;
       const busy=t.state==="running";

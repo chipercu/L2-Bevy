@@ -27,7 +27,27 @@ export async function openProject(root,dir=path.join(root,"data","bsp-project","
     if(hash(json)!==manifest.edits)throw Error("Файл правок повреждён");
     return {version,draft:JSON.parse(json),manifest};
   }
-  function save(draft,previous){
+  const scratch=path.join(dir,"draft.json");
+  function recover(state=get()){
+    if(!fs.existsSync(scratch))return {token:null};
+    const bytes=fs.readFileSync(scratch);
+    const data=JSON.parse(bytes);
+    return data.version===state.version?{token:hash(bytes),draft:data.draft}:{token:null};
+  }
+  function autosave({draft,previous,token}){
+    const state=get();
+    if(state.version!==previous||recover(state).token!==token)
+      throw Error("Черновик изменён в другом окне. Загрузите проект.");
+    compileScene(mesh,draft);
+    const bytes=JSON.stringify({version:previous,draft:{base:revision,moves:draft.moves}});
+    fs.mkdirSync(dir,{recursive:true});
+    const temp=path.join(dir,randomUUID()+".tmp");
+    fs.writeFileSync(temp,bytes,{flag:"wx"});
+    fs.renameSync(temp,scratch);
+    return {token:hash(bytes)};
+  }
+  function save(draft,previous,token=null){
+    if(recover().token!==token)throw Error("Черновик изменён. Загрузите проект.");
     if(previous!==get().version)throw Error("Проект изменился. Загрузите сохранённую версию");
     const {header,cells,textured,shown}=compileScene(mesh,draft,{game:true});
     const json=JSON.stringify({base:revision,moves:draft.moves});
@@ -61,7 +81,7 @@ export async function openProject(root,dir=path.join(root,"data","bsp-project","
     });
     return Buffer.concat(chunks);
   }
-  return {catalog,textures,get,save,build};
+  return {catalog,textures,get,save,build,autosave,recover};
 }
 
 export function localBsp(root,port,dir) {
@@ -73,7 +93,7 @@ export function localBsp(root,port,dir) {
     };
     const url=new URL(req.url,"http://127.0.0.1");
     const route=url.pathname;
-    if(req.method!=="GET"&&!(req.method==="POST"&&route==="/bsp-project"&&
+    if(req.method!=="GET"&&!(req.method==="POST"&&["/bsp-project","/bsp-local/draft"].includes(route)&&
        req.headers.origin==="http://127.0.0.1:"+port&&req.headers["content-type"]==="application/json"))
       return reply(403,{});
     try {
@@ -85,10 +105,11 @@ export function localBsp(root,port,dir) {
           if((bytes+=chunk.length)>3*1024*1024)return reply(413,{});
           chunks.push(chunk);
         }
-        const {draft,previous}=JSON.parse(Buffer.concat(chunks));
-        return reply(200,p.save(draft,previous));
+        const data=JSON.parse(Buffer.concat(chunks));
+        if(route==="/bsp-local/draft")return reply(200,p.autosave(data));
+        return reply(200,p.save(data.draft,data.previous,data.token));
       }
-      if(route==="/bsp-project")return reply(200,p.get());
+      if(route==="/bsp-project")return reply(200,{...p.get(),recovery:p.recover()});
       if(route==="/bsp-local/catalog")return reply(200,p.catalog);
       if(route==="/bsp-local/game")return reply(200,p.build(url.searchParams.get("version")),"application/octet-stream");
       const match=/^\/assets\/bsp-local\/(-?\d+)\.png$/.exec(route);

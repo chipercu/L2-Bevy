@@ -1,6 +1,7 @@
 // Mounted only by the loopback editor. No standalone listener or HTML shell.
 import {randomBytes} from "node:crypto";
-import {spawn} from "node:child_process";
+import {promisify} from "node:util";
+import {spawn,execFile} from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {resolveStatic} from "./static-security.mjs";
@@ -11,6 +12,15 @@ export function assetCompiler(project,port,onExport=()=>{}){
   const origin="http://127.0.0.1:"+port;
   let task={state:"idle",log:"",exit:null};
   let child=null;
+  let scan;
+  async function sources(){
+    const exe=path.join(project,"target","editor-tools","asset-index.exe");
+    const {stdout}=await promisify(execFile)(exe,[],{cwd:project,windowsHide:true,timeout:15000,maxBuffer:4*1024*1024});
+    return stdout.split(/\r?\n/).filter(Boolean).map(line=>{
+      const [kind,bytes,name]=line.split("\t");
+      return {kind,name,bytes:Number(bytes)};
+    });
+  }
   function start(kind){
     const mesh=kind==="glb";
     const args=mesh?["tools/l2-world-extractor/static-glb.mjs"]:
@@ -40,6 +50,12 @@ export function assetCompiler(project,port,onExport=()=>{}){
       return reply(403);
     if(req.method==="GET"){
       if(req.url==="/asset-compiler/status")return reply(200,{...task,token});
+      if(req.url==="/asset-compiler/sources"){
+        try{
+          scan??=sources().finally(()=>{scan=null;});
+          return reply(200,await scan);
+        }catch{return reply(503,{error:"Запустите L2 - Run Client для сборки каталога Rust"});}
+      }
       const name=/^\/asset-compiler\/(catalog\.json|[a-f0-9]{64}\.glb)$/.exec(req.url)?.[1];
       if(!name)return reply(404);
       try{

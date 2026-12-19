@@ -6,7 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../assets');
 const production=process.argv.includes('--production');
-const output = production ? path.resolve(root,'../target/release-web/distribution') : path.join(root,'distribution');
+const preview=process.argv.includes('--local-preview');
+if(preview&&(production||!process.argv.includes('--release')))throw Error('Expected local --release only');
+const output = preview ? path.resolve(root,'../target/release-preview/distribution') : production ? path.resolve(root,'../target/release-web/distribution') : path.join(root,'distribution');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 async function atomicWrite(file, bytes) {
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -26,7 +28,7 @@ async function* walk(dir) {
     else if (entry.isFile() && /\.(bin|l2c|ktx2|wgsl|glb|json)$/i.test(entry.name)) yield file;
   }
 }
-const signingKeyPath=process.env.L2_RELEASE_SIGNING_KEY;
+const signingKeyPath=preview?null:process.env.L2_RELEASE_SIGNING_KEY;
 if(signingKeyPath && !process.argv.includes('--release')) throw Error('Signing requires --release');
 let signingKey=null;
 if(signingKeyPath){
@@ -72,18 +74,18 @@ let pkg;
 const files = [];
 // Validate and inventory engine files before mutating the distribution.
 if(process.argv.includes('--release')) {
-  pkg = path.resolve(root,process.argv.includes('--production')?'../target/release-web/pkg':'../web/pkg');
+  pkg = path.resolve(root,production||preview?'../target/release-web/pkg':'../web/pkg');
 
   if(production&&await fs.realpath(pkg)!==pkg)throw Error('Unexpected production package link');
   const names=['l2_bevy.js','l2_bevy_bg.wasm'];
-  const {productionPath}=await import('./production-policy.mjs');
+  const {productionPath}=production||preview?await import('./production-policy.mjs'):{};
   async function collect(dir) {
     for(const entry of (await fs.readdir(path.join(pkg,dir),{withFileTypes:true})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)){
       const name=dir+'/'+entry.name;
       if(entry.isSymbolicLink()) throw Error('Unexpected symlink in engine package');
       if(entry.isDirectory()) await collect(name);
       else if(entry.isFile()) {
-        if(production&&!productionPath('/assets/distribution/releases/'+'0'.repeat(64)+'/'+name)) throw Error('Unexpected production engine file: '+name);
+        if((production||preview)&&!productionPath('/assets/distribution/releases/'+'0'.repeat(64)+'/'+name)) throw Error('Unexpected production engine file: '+name);
         names.push(name);
       }
     }

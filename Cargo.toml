@@ -18,6 +18,7 @@ wasm-bindgen = "0.2.130"
 default = []
 full-bevy = ["bevy/default"]
 terrain-low = []
+game-client = []
 # Сборка под браузер: только WebGPU (без WebGL2).
 webgpu = ["bevy/webgpu"]
 

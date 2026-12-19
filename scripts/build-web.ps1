@@ -11,6 +11,7 @@ if ($LASTEXITCODE -ne 0 -or "$actual".Trim() -ne "wasm-bindgen $required") { thr
 # Always let Cargo check freshness, including dependencies and build scripts.
 Write-Host "Building $Profile (Cargo incremental cache)"
 $features = if ($TerrainLow) { 'webgpu,terrain-low' } else { 'webgpu' }
+if ($Profile -eq 'release') { $features += ',game-client' }
 if ($FullBevy) { $features += ',full-bevy' }
  $buildTimer = [Diagnostics.Stopwatch]::StartNew()
 cargo build --locked --timings --profile $Profile --target wasm32-unknown-unknown --features $features

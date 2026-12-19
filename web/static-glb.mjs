@@ -58,7 +58,7 @@ export function mountPreview(panel,queue){
     button.textContent="Показать GLB 1:1";
     note.textContent=!row?.point||!target?"":model?
       model.triangles+" треугольников · исходная позиция без поворота и масштаба":
-      "Для просмотра запустите экспорт во вкладке Asset Compiler.";
+      "Для просмотра запустите экспорт на вкладке «Импорт».";
     button.onclick=async()=>{
       if(current){reset(row);return;}
       const {signal}=pending=new AbortController();
