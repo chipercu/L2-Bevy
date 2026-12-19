@@ -10,13 +10,21 @@ import {resolveStatic} from "./static-security.mjs";
 
 
 // The index receives a package buffer, never a path supplied by the browser.
-export async function nativeTables(project,name,bytes,lookup=[]){
+async function runIndex(project,args,bytes){
   const exe=path.join(project,"data","editor-tools","asset-index.exe");
-  const pending=promisify(execFile)(exe,["--tables",packageName(name),...lookup],
-    {cwd:project,windowsHide:true,timeout:20000,maxBuffer:33*1024*1024});
+  const pending=promisify(execFile)(exe,args,
+    {cwd:project,windowsHide:true,timeout:20000,encoding:"buffer",maxBuffer:args[0]==="--preview"?72*1024*1024:33*1024*1024});
   pending.child.stdin.on("error",()=>{}); // A rejected input can close stdin early. execFile reports the exit status.
   pending.child.stdin.end(bytes);
-  return JSON.parse((await pending).stdout);
+  return (await pending).stdout;
+}
+
+export async function nativeTables(project,name,bytes,lookup=[]){
+  return JSON.parse(await runIndex(project,["--tables",packageName(name),...lookup],bytes));
+}
+
+export function nativePreview(project,name,bytes,ref,level){
+  return runIndex(project,["--preview",packageName(name),String(ref),String(level)],bytes);
 }
 
 export function assetCompiler(project,port,onExport=()=>{}){
@@ -79,11 +87,14 @@ export function assetCompiler(project,port,onExport=()=>{}){
   async function inspect(req,reply){
     if(inspecting||changing)return reply(409,{error:"Дождитесь завершения чтения пакета"});
     if(req.headers["x-l2-catalog"]!==catalogId)return reply(409,{error:"Источник изменился. Обновите список файлов."});
+    const preview=req.url==="/asset-compiler/preview";
     inspecting=true;
     try{
       const input=await readInput(req,reply);
       if(!input)return;
-      const {file,lookup=[]}=input;
+      const {file,lookup=[],ref,level=0}=input;
+      if(preview&&(!Number.isInteger(ref)||ref<1||ref>1000000||
+        !Number.isInteger(level)||level<0||level>15))return reply(400);
       if(typeof file!=="string"||!/\.(usx|utx|unr|ukx|uax|u)$/i.test(file)||
          !Array.isArray(lookup)||![0,2].includes(lookup.length)||
          lookup.some(s=>typeof s!=="string"||!s||s.length>2048||s.includes("\0")))return reply(400);
@@ -95,11 +106,13 @@ export function assetCompiler(project,port,onExport=()=>{}){
       const meta=await fs.lstat(p);
       if(!meta.isFile()||meta.size>256*1024*1024)return reply(413,{error:"Для просмотра нужен обычный файл до 256 МиБ"});
       const source=await fs.readFile(p);
-      const tables=await scanPackage(source,file,{tableReader:bytes=>nativeTables(project,file,bytes,lookup)});
+      const result=await scanPackage(source,file,{tableReader:bytes=>preview?
+        nativePreview(project,file,bytes,ref,level):nativeTables(project,file,bytes,lookup)});
       if(handle.activeRoot()!==root)return reply(409,{error:"Обновите список файлов"});
-      return reply(200,tables);
+      return reply(200,result);
     }catch(e){
       if(e.code==="ENOENT")return reply(503,{error:"Пересоберите каталог через L2 - Run Client"});
+      if(preview)return reply(422,{error:"Предпросмотр недоступен. Проверьте формат, размер и уровень текстуры или свойства материала."});
       return reply(422,{error:"Не удалось прочитать пакет. Проверьте версию, таблицы и границы объектов."});
     }finally{inspecting=false;}
   }
@@ -123,6 +136,10 @@ export function assetCompiler(project,port,onExport=()=>{}){
   }
   const handle=async (req,res)=>{
     const reply=(status,body={})=>{
+      if(Buffer.isBuffer(body)){
+        res.writeHead(status,{"Content-Type":"application/octet-stream","Cache-Control":"no-store"});
+        return res.end(body);
+      }
       res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});
       res.end(JSON.stringify(body));
     };
@@ -155,7 +172,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
     }
     if(req.method!=="POST")return reply(405);
     if(req.headers.origin!==origin||req.headers["x-l2-token"]!==token)return reply(403);
-    if(req.url==="/asset-compiler/tables")return inspect(req,reply);
+    if(req.url==="/asset-compiler/tables"||req.url==="/asset-compiler/preview")return inspect(req,reply);
     if(req.url==="/asset-compiler/source-root"){
       try{return await settings(req,reply);}
       catch{return reply(503,{error:"Не удалось прочитать параметры источника. Проверьте сборку каталога Rust."});}

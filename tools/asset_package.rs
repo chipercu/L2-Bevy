@@ -2,6 +2,9 @@
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 
+#[path = "asset_texture.rs"]
+pub mod texture;
+
 type Result<T> = std::result::Result<T, &'static str>;
 const LIMIT: usize = 256 * 1024 * 1024;
 const OUTPUT_LIMIT: usize = 32 * 1024 * 1024;
@@ -359,12 +362,16 @@ impl Package {
         Ok(id.to_string())
     }
 }
-pub fn inspect(stem: &str, lookup: &[String]) -> io::Result<()> {
+fn read_input() -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     io::stdin()
         .lock()
         .take(LIMIT as u64 + 1)
         .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+pub fn inspect(stem: &str, lookup: &[String]) -> io::Result<()> {
+    let bytes = read_input()?;
     let package = parse(&bytes).map_err(io::Error::other)?;
     let mut report = package.json(stem).map_err(io::Error::other)?;
     match lookup {

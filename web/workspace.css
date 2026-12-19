@@ -138,3 +138,8 @@
 #l2-editor .package-row code {color:#9ec7fa}
 #l2-editor .package-row>:last-child {justify-self:end}
 #l2-editor .package-row.linked {background:#173f40;box-shadow:inset 3px 0 #65e0c8}
+#l2-editor .object-preview .package-tabs {flex-wrap:wrap}
+#l2-editor .object-preview select {margin-right:auto}
+#l2-editor .object-preview canvas {margin:auto;width:auto;height:auto;max-width:100%;max-height:46vh;aspect-ratio:auto;image-rendering:pixelated;background:repeating-conic-gradient(#363e47 0 25%,#242a31 0 50%) 0 0/20px 20px}
+#l2-editor .material-field {display:grid;grid-template-columns:24% 1fr;align-items:center;gap:10px;padding:10px;overflow-wrap:anywhere;border-bottom:1px solid var(--edge)}
+#l2-editor .material-field button {justify-self:start;color:#8ae1d2;white-space:normal;text-align:left}

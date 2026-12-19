@@ -117,6 +117,103 @@ function mountPackageViewer(root,sources){
   const back=get("[data-back]"),tabs=[...dialog.querySelectorAll("[data-table]")];
   let current,mode,request,history=[];
   const classOf=r=>r.classPath??r.classPackage+"."+r.className;
+  const viewer=textNode("div","","object-preview");
+  dialog.append(viewer);
+  const supports=r=>["Engine.Texture","Engine.Shader","Engine.Combiner","Engine.FinalBlend"].includes(r?.classPath);
+  const trail=[];
+  function showList(){
+    viewer.replaceChildren();
+    rows.hidden=false;
+    get(".package-tabs").hidden=false;
+    back.hidden=!history.length;
+  }
+  function showTexture(r,meta,bytes,channel){
+    const {format,width,height,levels,level}=meta;
+    if(bytes.length!==width*height*4)throw Error("Некорректный размер изображения");
+    const controls=textNode("div","","package-tabs");
+    controls.append(textNode("strong",format+" · "+width+" × "+height));
+    const select=document.createElement("select");
+    select.ariaLabel="Уровень детализации";
+    for(let i=0;i<levels;i++)select.add(new Option("Mip "+i,String(i),false,i===level));
+    select.onchange=()=>preview(r,Number(select.value),channel);
+    controls.append(select);
+    const canvas=document.createElement("canvas");
+    canvas.width=width;
+    canvas.height=height;
+    canvas.ariaLabel=meta.path;
+    const ctx=canvas.getContext("2d");
+    function draw(index){
+      channel=index;
+      const pixels=new Uint8ClampedArray(bytes);
+      if(index>=0)for(let i=0;i<pixels.length;i+=4){
+        pixels[i]=pixels[i+1]=pixels[i+2]=bytes[i+index];
+        pixels[i+3]=255;
+      }
+      ctx.putImageData(new ImageData(pixels,width,height),0,0);
+      for(const b of controls.querySelectorAll("button"))b.setAttribute("aria-pressed",Number(b.dataset.channel)===index);
+    }
+    for(const [i,name] of ["RGBA","R","G","B","A"].entries()){
+      const b=textNode("button",name);
+      b.dataset.channel=i-1;
+      b.onclick=()=>draw(i-1);
+      controls.append(b);
+    }
+    draw(channel);
+    viewer.append(controls,canvas);
+  }
+  function showMaterial(fields){
+    const {table}=current;
+    viewer.append(textNode("small","Сохранённые ссылки и логические свойства материала"));
+    for(const {name,ref,value} of fields){
+      const line=textNode("div","","material-field");
+      line.append(textNode("strong",name));
+      if(ref===undefined)line.append(textNode("span",value?"Да":"Нет"));
+      else if(!ref)line.append(textNode("span","Не назначено"));
+      else{
+        const target=ref>0?table.exports[ref-1]:table.imports[-ref-1];
+        const link=textNode(supports(target)?"button":"span",target.path+" · № "+ref);
+        if(supports(target)){
+          link.dataset.ref=ref;
+          link.onclick=()=>visit(target);
+        }
+        line.append(link);
+      }
+      viewer.append(line);
+    }
+    if(!fields.length)viewer.append(textNode("p","Таких свойств в объекте нет"));
+  }
+  function visit(r){
+    if(trail.some(t=>t.ref===r.ref)){note.textContent="Циклическая ссылка на "+r.path;return;}
+    trail.push(r);
+    preview(r);
+  }
+  async function preview(r,level=0,channel=-1){
+    const {asset,token}=current;
+    request?.abort();
+    request=new AbortController();
+    const {signal}=request;
+    rows.hidden=true;
+    get(".package-tabs").hidden=true;
+    back.hidden=false;
+    viewer.replaceChildren();
+    note.textContent="Читаю "+r.path+"…";
+    try{
+      const res=await fetch("/asset-compiler/preview",{method:"POST",signal,
+        headers:{"Content-Type":"application/json","X-L2-Token":token,"X-L2-Catalog":asset.catalogId},
+        body:JSON.stringify({file:asset.name,ref:r.ref,level})});
+      if(!res.ok)throw Error((await res.json()).error||"Объект недоступен");
+      const data=new Uint8Array(await res.arrayBuffer());
+      if(signal.aborted)return;
+      const end=data.indexOf(10);
+      if(end<0)throw Error("Нет описания объекта");
+      const meta=JSON.parse(new TextDecoder().decode(data.subarray(0,end)));
+      if(meta.path!==r.path)throw Error("Объект изменился. Откройте пакет заново.");
+      note.textContent=r.path+" · "+r.classPath;
+      if(meta.fields)showMaterial(meta.fields);
+      else showTexture(r,meta,data.subarray(end+1),channel);
+    }catch(e){if(!signal.aborted)note.textContent=e.message;}
+  }
+
   function render(){
     if(!current)return;
     const {table}=current;
@@ -136,7 +233,12 @@ function mountPackageViewer(root,sources){
         row.dataset.ref=r.ref;
         row.append(textNode("small","№ "+r.ref),textNode("span",r.path),textNode("code",classOf(r)));
         if(mode==="exports"){
-          row.append(textNode("small",r.size.toLocaleString("ru")+" Б"));
+          if(supports(r)){
+            const view=textNode("button",r.classPath==="Engine.Texture"?"Просмотр":"Свойства");
+            view.dataset.preview=r.ref;
+            view.onclick=()=>visit(r);
+            row.append(view);
+          }else row.append(textNode("small",r.size.toLocaleString("ru")+" Б"));
           row.title="Смещение "+r.offset+" · Владелец "+r.outer+" · Класс "+r.classRef;
           if(table.lookup===r.ref)row.classList.add("linked");
         }else{
@@ -183,7 +285,7 @@ function mountPackageViewer(root,sources){
       const table=await res.json();
       if(signal.aborted)return;
       if(!res.ok)throw Error(table.error||"Пакет недоступен");
-      current={asset,table};
+      current={asset,table,token};
       mode=restore.mode??"exports";
       query.value=restore.term??(lookup[0]||"");
       get("[data-summary]").textContent="Версия "+table.version+" / "+table.license+" · Имен "+table.nameCount+" · "+asset.bytes.toLocaleString("ru")+" Б";
@@ -198,9 +300,19 @@ function mountPackageViewer(root,sources){
   }
   for(const tab of tabs)tab.onclick=()=>{mode=tab.dataset.table;query.value="";render();};
   query.oninput=render;
-  back.onclick=()=>{const prev=history.pop();if(prev)open(prev.asset,[],prev);};
+  back.onclick=()=>{
+    if(trail.length){
+      request?.abort();
+      trail.pop();
+      if(trail.length)preview(trail.at(-1));
+      else {showList();note.textContent="Объекты пакета · "+current.table.exports.length;}
+      return;
+    }
+    const prev=history.pop();
+    if(prev)open(prev.asset,[],prev);
+  };
   get("[data-close]").onclick=()=>dialog.close();
-  dialog.onclose=()=>{request?.abort();current=null;history=[];rows.replaceChildren();};
+  dialog.onclose=()=>{request?.abort();current=null;history=[];trail.length=0;showList();rows.replaceChildren();};
   window.addEventListener("l2-source-change",()=>dialog.close());
   return asset=>open(asset);
 }

@@ -10,7 +10,10 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer as createHttpServer} from 'node:http';
 import {scanPackage} from '../tools/l2-world-extractor/materials/package-tables.mjs';
-import {nativeTables,assetCompiler} from './asset-tools.mjs';
+import {openPackage} from '../tools/l2-world-extractor/legacy/unreal-package.mjs';
+import {readTexture,rgba} from '../tools/l2-world-extractor/textures.mjs';
+import {readMaterialProperties} from '../tools/l2-world-extractor/materials/properties.mjs';
+import {nativeTables,nativePreview,assetCompiler} from './asset-tools.mjs';
 
 async function localServer(t,mode){
   const socket = createServer();
@@ -68,7 +71,7 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   assert.equal(state,'idle');
   const origin=address.slice(0,-1);
   const post=async (route,headers)=> (await fetch(address+'asset-compiler/'+route,{method:'POST',headers})).status;
-  for(const route of ['glb','terrain','source-root','tables']){
+  for(const route of ['glb','terrain','source-root','tables','preview']){
     assert.equal(await status('asset-compiler/'+route),404);
     assert.equal(await post(route,{origin}),403);
     assert.equal(await post(route,{'x-l2-token':token}),403);
@@ -133,17 +136,25 @@ test("editor switches client roots without merging packages or changing a reject
     assert.equal((await inspect("StaticMeshes/Test.usx","bad")).status,403);
     assert.equal((await inspect("../Test.usx",key)).status,404);
     assert.equal((await inspect("StaticMeshes/Test.usx",key)).status,422);
+    const preview=(ref,level=0,file="StaticMeshes/Empty.usx")=>fetch(url+"preview",{method:"POST",
+      headers:{origin,"X-L2-Token":key,"X-L2-Catalog":catalog,"Content-Type":"application/json"},
+      body:JSON.stringify({file,ref,level})});
+    for(const ref of [0,-1,0.5,"1",1000001])assert.equal((await preview(ref)).status,400);
+    for(const level of [-1,16,null])assert.equal((await preview(1,level)).status,400);
+    assert.equal((await preview(1,0,"../Test.usx")).status,404);
     const header=Buffer.alloc(36);
     header.writeUInt32LE(0x9e2a83c1);
     header.writeUInt32LE((37<<16)|123,4);
     writeFileSync(join(first,"StaticMeshes/Empty.usx"),header);
     const empty=await inspect("StaticMeshes/Empty.usx",key);
     assert.equal(empty.status,200);
+    assert.equal((await preview(1)).status,422);
     assert.deepEqual(await empty.json(),{version:123,license:37,flags:0,nameCount:0,imports:[],exports:[]});
     const stale=await fetch(url+"glb",{method:"POST",headers:{origin,"X-L2-Token":key,"X-L2-Source":encodeURIComponent(second)}});
     assert.equal(stale.status,409);
     assert.deepEqual((await (await post(second,key)).json()).paths,[second,first]);
     assert.equal((await inspect('StaticMeshes/Test.usx',key)).status,409);
+    assert.equal((await preview(1)).status,409);
     restart();
     assert.deepEqual((await (await post(undefined,await token())).json()).paths,[second,first]);
     assert.deepEqual(await (await fetch(url+"sources")).json(),[{kind:"mesh",name:"StaticMeshes/Test.usx",bytes:2}]);
@@ -182,3 +193,44 @@ test("Rust package metadata matches reference tables and resolves a mesh texture
     }
   }
 });
+
+// Exercise a representative mip chain for each available format. No fixture pixels are stored in Git.
+for(const [file,formats] of [
+  ["Textures/GL_sl_tx.utx",[[5,"BGRA8"]]],
+  ["Textures/GL_CV_LOD_T.utx",[[3,"DXT1"],[7,"DXT3"]]],
+  ["Textures/Foliage.utx",[[8,"DXT5"]]]
+]){
+  test("Rust source preview matches reference pixels and material links in "+file,{
+    skip:!existsSync("data/editor-tools/asset-index.exe")||!existsSync(clientFile(file)),timeout:30000
+  },async()=>{
+    const original=openPackage(clientFile(file));
+    let raw;
+    const table=scanPackage(readFileSync(clientFile(file)),file,{onPackage:p=>{raw=p;}});
+    async function preview(e,level=0){
+      const bytes=await nativePreview(process.cwd(),file,raw.data,e.ref,level);
+      const split=bytes.indexOf(10);
+      assert.ok(split>0);
+      const meta=JSON.parse(bytes.subarray(0,split));
+      assert.equal(meta.path,e.path);
+      return {meta,pixels:bytes.subarray(split+1)};
+    }
+    for(const [format,label] of formats){
+      const e=table.exports.find(r=>r.texture?.format===format&&(format!==5||r.name==="Stone004"));
+      assert.ok(e,label);
+      const t=readTexture(original,original.exports[e.ref-1]);
+      for(const [level,mip] of t.mips.entries()){
+        const {meta,pixels}=await preview(e,level);
+        assert.deepEqual(meta,{path:e.path,format:label,width:mip.w,height:mip.h,levels:t.mips.length,level});
+        assert.ok(pixels.equals(rgba(mip,t.f,t.palette)),e.path+" mip "+level);
+      }
+      await assert.rejects(preview(e,t.mips.length));
+    }
+    for(const e of table.exports.filter(e=>e.classPath==="Engine.Shader")){
+      const {meta,pixels}=await preview(e);
+      assert.equal(pixels.length,0);
+      const {tags}=readMaterialProperties(raw.data,raw.names,e);
+      assert.deepEqual(meta.fields,tags.filter(t=>t.index===null&&[3,5].includes(t.type)).map(t=>
+        t.type===3?{name:t.name,value:t.decoded.value}:{name:t.name,ref:t.decoded.ref}));
+    }
+  });
+}

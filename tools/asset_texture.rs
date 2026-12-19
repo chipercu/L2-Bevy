@@ -1,0 +1,414 @@
+//! Read only the serialized properties and mip data needed by the local inspector.
+use super::*;
+
+impl Reader<'_> {
+    fn byte(&mut self) -> Result<u8> {
+        Ok(self.take(1)?[0])
+    }
+    fn skip_string(&mut self) -> Result<()> {
+        let n = self.compact()?;
+        let bytes = n.unsigned_abs() as usize * if n < 0 { 2 } else { 1 };
+        if bytes > 65536 {
+            return Err("service string limit");
+        }
+        self.take(bytes)?;
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Properties {
+    format: Option<u8>,
+    width: Option<u32>,
+    height: Option<u32>,
+    fields: Vec<String>,
+}
+fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Properties> {
+    let mut props = Properties::default();
+    let start = r.data.len();
+    for _ in 0..4096 {
+        if start - r.data.len() > 4 * 1024 * 1024 {
+            return Err("property limit");
+        }
+        let name = &p.names[r.id(p.names.len())?];
+        if name == "None" {
+            return Ok(props);
+        }
+        let info = r.byte()?;
+        let ty = info & 15;
+        let code = (info >> 4) & 7;
+        let flag = info & 128 != 0;
+        if ty == 10 {
+            r.id(p.names.len())?;
+        }
+        let scalar = !material && matches!(name.as_str(), "Format" | "USize" | "VSize");
+        if material && name.len() > 256 {
+            return Err("property name limit");
+        }
+        if ty == 3 {
+            if scalar || code > 5 || (code == 5 && r.byte()? != 0) {
+                return Err("invalid boolean tag");
+            }
+            if material {
+                props
+                    .fields
+                    .push(format!(r#"{{"name":{},"value":{flag}}}"#, quoted(name)));
+            }
+            continue;
+        }
+        let size = match code {
+            0..=4 => [1, 2, 4, 12, 16][code as usize],
+            5 => r.byte()? as usize,
+            6 => u16::from_le_bytes(r.take(2)?.try_into().unwrap()) as usize,
+            _ => r.word()? as usize,
+        };
+        if size > 1024 * 1024 {
+            return Err("property size limit");
+        }
+        if flag && (scalar || r.byte()? >= 128) {
+            return Err("unsupported property index");
+        }
+        let data = r.take(size)?;
+        if scalar {
+            let duplicate = match (name.as_str(), ty, size) {
+                ("Format", 1, 1) => props.format.replace(data[0]).is_some(),
+                ("USize", 2, 4) => props
+                    .width
+                    .replace(u32::from_le_bytes(data.try_into().unwrap()))
+                    .is_some(),
+                ("VSize", 2, 4) => props
+                    .height
+                    .replace(u32::from_le_bytes(data.try_into().unwrap()))
+                    .is_some(),
+                _ => return Err("invalid texture scalar"),
+            };
+            if duplicate {
+                return Err("duplicate texture scalar");
+            }
+        } else if material && ty == 5 && !flag {
+            let mut value = Reader { data };
+            let id = value.compact()?;
+            if !value.data.is_empty()
+                || (id > 0 && id as usize > p.exports.len())
+                || (id < 0 && id.unsigned_abs() as usize > p.imports.len())
+            {
+                return Err("invalid material reference");
+            }
+            props
+                .fields
+                .push(format!(r#"{{"name":{},"ref":{id}}}"#, quoted(name)));
+        }
+    }
+    Err("property count limit")
+}
+
+#[derive(Clone, Copy)]
+enum Format {
+    Bgra8,
+    Dxt1,
+    Dxt3,
+    Dxt5,
+}
+impl Format {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Bgra8 => "BGRA8",
+            Self::Dxt1 => "DXT1",
+            Self::Dxt3 => "DXT3",
+            Self::Dxt5 => "DXT5",
+        }
+    }
+    fn size(self, w: usize, h: usize) -> usize {
+        match self {
+            Self::Bgra8 => w * h * 4,
+            Self::Dxt1 => w.div_ceil(4) * h.div_ceil(4) * 8,
+            _ => w.div_ceil(4) * h.div_ceil(4) * 16,
+        }
+    }
+}
+struct Mip<'a> {
+    w: usize,
+    h: usize,
+    data: &'a [u8],
+}
+fn mips<'a>(
+    mut r: Reader<'a>,
+    version: u32,
+    end: usize,
+    props: Properties,
+    fmt: Format,
+) -> Result<Vec<Mip<'a>>> {
+    if version >> 16 != 0 {
+        let skip = match version & 65535 {
+            123 | 125 => 36,
+            131 | 132 => 92,
+            _ => return Err("unknown texture layout"),
+        };
+        r.take(skip)?;
+        let count = r.compact()?;
+        if !(0..=64).contains(&count) {
+            return Err("service block limit");
+        }
+        for _ in 0..count {
+            r.skip_string()?;
+            for _ in 0..r.byte()? {
+                r.skip_string()?;
+            }
+        }
+        r.skip_string()?;
+        r.word()?;
+    }
+    let count = r.compact()?;
+    if !(1..=16).contains(&count) {
+        return Err("mip count limit");
+    }
+    let mut levels: Vec<Mip<'a>> = Vec::new();
+    for _ in 0..count {
+        let stop = r.word()? as usize;
+        let size = r.compact()? as usize;
+        let data = r.take(size)?;
+        if end - r.data.len() != stop {
+            return Err("invalid mip extent");
+        }
+        let w = r.word()? as usize;
+        let h = r.word()? as usize;
+        r.take(2)?;
+        if !(1..=8192).contains(&w) || !(1..=8192).contains(&h) || data.len() != fmt.size(w, h) {
+            return Err("invalid mip dimensions or length");
+        }
+        if let Some(prev) = levels.last() {
+            if (w, h) != ((prev.w / 2).max(1), (prev.h / 2).max(1)) {
+                return Err("invalid mip chain");
+            }
+        } else if props.width.is_some_and(|n| n as usize != w)
+            || props.height.is_some_and(|n| n as usize != h)
+        {
+            return Err("dimension mismatch");
+        }
+        levels.push(Mip { w, h, data });
+    }
+    if !r.data.is_empty() {
+        return Err("unexpected texture tail");
+    }
+    Ok(levels)
+}
+
+fn rgb565(x: u16) -> [u8; 4] {
+    let scale = |n: u16, d: u16| ((n * 255 + d / 2) / d) as u8;
+    [
+        scale(x >> 11, 31),
+        scale((x >> 5) & 63, 63),
+        scale(x & 31, 31),
+        255,
+    ]
+}
+fn mix(a: u8, b: u8, k: u16, d: u16) -> u8 {
+    ((u16::from(a) * (d - k) + u16::from(b) * k) / d) as u8
+}
+fn decode_block(block: &[u8], fmt: Format) -> [[u8; 4]; 16] {
+    let colors = &block[block.len() - 8..];
+    let a = u16::from_le_bytes([colors[0], colors[1]]);
+    let b = u16::from_le_bytes([colors[2], colors[3]]);
+    let indices = u32::from_le_bytes(colors[4..].try_into().unwrap());
+    let (first, second) = (rgb565(a), rgb565(b));
+    let blend = |k, d| std::array::from_fn(|i| mix(first[i], second[i], k, d));
+    let palette = if matches!(fmt, Format::Dxt1) && a <= b {
+        [first, second, blend(1, 2), [0; 4]]
+    } else {
+        [first, second, blend(1, 3), blend(2, 3)]
+    };
+    let alpha = u64::from_le_bytes(block[..8].try_into().unwrap());
+    std::array::from_fn(|j| {
+        let mut pixel = palette[((indices >> (2 * j)) & 3) as usize];
+        pixel[3] = match fmt {
+            Format::Dxt3 => ((alpha >> (4 * j)) & 15) as u8 * 17,
+            Format::Dxt5 => {
+                let (lo, hi) = (block[0], block[1]);
+                match (alpha >> (16 + 3 * j)) & 7 {
+                    0 => lo,
+                    1 => hi,
+                    6 if lo <= hi => 0,
+                    7 if lo <= hi => 255,
+                    i => mix(lo, hi, i as u16 - 1, if lo > hi { 7 } else { 5 }),
+                }
+            }
+            _ => pixel[3],
+        };
+        pixel
+    })
+}
+impl Mip<'_> {
+    fn rgba(&self, fmt: Format) -> Result<Vec<u8>> {
+        let Self { w, h, data } = *self;
+        if w * h > 4096 * 4096 {
+            return Err("preview pixel limit");
+        }
+        if matches!(fmt, Format::Bgra8) {
+            let mut pixels = data.to_vec();
+            for p in pixels.chunks_exact_mut(4) {
+                p.swap(0, 2);
+            }
+            return Ok(pixels);
+        }
+        let mut pixels = vec![0; w * h * 4];
+        let cols = w.div_ceil(4);
+        for (i, b) in data.chunks_exact(fmt.size(4, 4)).enumerate() {
+            for (j, pixel) in decode_block(b, fmt).iter().enumerate() {
+                let x = i % cols * 4 + j % 4;
+                let y = i / cols * 4 + j / 4;
+                if x < w && y < h {
+                    let off = (y * w + x) * 4;
+                    pixels[off..off + 4].copy_from_slice(pixel);
+                }
+            }
+        }
+        Ok(pixels)
+    }
+}
+
+fn preview(bytes: &[u8], stem: &str, id: usize, level: usize) -> Result<(String, Vec<u8>)> {
+    let p = parse(bytes)?;
+    let e = id
+        .checked_sub(1)
+        .and_then(|i| p.exports.get(i))
+        .ok_or("invalid export")?;
+    let class = p.path(stem, e.class)?;
+    let material = match class.as_str() {
+        "Engine.Texture" => false,
+        "Engine.Shader" | "Engine.Combiner" | "Engine.FinalBlend" => true,
+        _ => return Err("unsupported class"),
+    };
+    let end = e.offset as usize + e.size as usize;
+    let mut r = Reader {
+        data: &bytes[e.offset as usize..end],
+    };
+    let props = properties(&mut r, &p, material)?;
+    let path = quoted(&p.path(stem, id as i32)?);
+    if material {
+        if level != 0 {
+            return Err("material has no mip");
+        }
+        let fields = props.fields.join(",");
+        return Ok((
+            format!(r#"{{"path":{path},"fields":[{fields}]}}"#),
+            Vec::new(),
+        ));
+    }
+    let fmt = match props.format {
+        Some(3) => Format::Dxt1,
+        Some(5) => Format::Bgra8,
+        Some(7) => Format::Dxt3,
+        Some(8) => Format::Dxt5,
+        _ => return Err("unsupported texture format"),
+    };
+    let levels = mips(r, p.version, end, props, fmt)?;
+    let mip = levels.get(level).ok_or("invalid mip level")?;
+    let header = format!(
+        r#"{{"path":{path},"format":"{}","width":{},"height":{},"levels":{},"level":{level}}}"#,
+        fmt.name(),
+        mip.w,
+        mip.h,
+        levels.len()
+    );
+    Ok((header, mip.rgba(fmt)?))
+}
+
+// A single JSON line, followed by tightly packed RGBA8 pixels only for textures.
+pub fn inspect(stem: &str, id: &str, level: &str) -> io::Result<()> {
+    let number = |s: &str| s.parse::<usize>().map_err(io::Error::other);
+    let bytes = read_input()?;
+    let (header, pixels) =
+        preview(&bytes, stem, number(id)?, number(level)?).map_err(io::Error::other)?;
+    let mut out = io::stdout().lock();
+    writeln!(out, "{header}")?;
+    out.write_all(&pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn alpha_and_color_modes() {
+        let mut block = [0u8; 16];
+        block[12] = 0b1110_0100;
+        block[10..12].copy_from_slice(&0xf800u16.to_le_bytes());
+        let pixels = decode_block(&block[8..], Format::Dxt1);
+        assert_eq!(pixels[2], [127, 0, 0, 255]);
+        assert_eq!(pixels[3], [0; 4]);
+        block[1] = 0x53;
+        assert_eq!(decode_block(&block, Format::Dxt3)[3], [170, 0, 0, 85]);
+        block[2] = 6 | (7 << 3);
+        let pixels = decode_block(&block, Format::Dxt5);
+        assert_eq!((pixels[0][3], pixels[1][3]), (0, 255));
+        block[0] = 255;
+        block[1] = 0;
+        assert_eq!(decode_block(&block, Format::Dxt5)[1][3], 36);
+    }
+    #[test]
+    fn bounded_mip_chain() {
+        let mut buf = vec![
+            1, 10, 0, 0, 0, 4, 3, 2, 1, 255, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0,
+        ];
+        fn parse(data: &[u8]) -> Result<Vec<Mip<'_>>> {
+            mips(
+                Reader { data },
+                123,
+                20,
+                Properties::default(),
+                Format::Bgra8,
+            )
+        }
+        assert_eq!(
+            parse(&buf).unwrap()[0].rgba(Format::Bgra8).unwrap(),
+            [1, 2, 3, 255]
+        );
+        for n in 0..buf.len() {
+            assert!(parse(&buf[..n]).is_err());
+        }
+        buf[1] = 11;
+        assert!(parse(&buf).is_err());
+        buf[1] = 10;
+        buf[10] = 2;
+        assert!(parse(&buf).is_err());
+    }
+    #[test]
+    fn reject_duplicate_format_and_invalid_links() {
+        let p = Package {
+            version: 123,
+            flags: 0,
+            names: vec!["None".into(), "Format".into(), "Diffuse".into()],
+            imports: vec![],
+            exports: vec![],
+        };
+        assert!(
+            properties(
+                &mut Reader {
+                    data: &[1, 1, 5, 1, 1, 3, 0]
+                },
+                &p,
+                false
+            )
+            .is_err()
+        );
+        assert!(
+            properties(
+                &mut Reader {
+                    data: &[2, 5, 1, 0]
+                },
+                &p,
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            properties(
+                &mut Reader {
+                    data: &[2, 5, 0, 0]
+                },
+                &p,
+                true
+            )
+            .is_ok()
+        );
+    }
+}

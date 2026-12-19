@@ -190,6 +190,11 @@ fn main() -> io::Result<()> {
     let config = Path::new("data/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
     if !args.is_empty() {
+        if let [flag, stem, id, level] = args.as_slice()
+            && flag == "--preview"
+        {
+            return asset_package::texture::inspect(stem, id, level);
+        }
         if let [flag, stem, lookup @ ..] = args.as_slice()
             && flag == "--tables"
         {
