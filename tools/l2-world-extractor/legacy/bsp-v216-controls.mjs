@@ -85,7 +85,7 @@ function query(nodes,p) {
 
 // Every finite box boundary, the first brush and all partition planes split
 // the domain. One point suffices for each open rectangular cell.
-export function cells(nodes,boxes,first) {
+export function cells(nodes,boxes,first,onCell) {
   const cuts = [0,1,2].map(k=>new Set([...boxes,first].flatMap(b=>b.axes[k])));
   for (const {p} of nodes) {
     const axis = p.findIndex((x,i)=>i<3 && Math.abs(x)===1);
@@ -101,6 +101,7 @@ export function cells(nodes,boxes,first) {
   for (const x of xs) for (const y of ys) for (const z of zs) {
     const p = [x,y,z], observed = query(nodes,p).zone>0;
     const inside = boxes.some(b=>contains(b.axes,p));
+    onCell?.(p,inside);
     open+=Number(observed);
     errors.full+=Number(observed!==inside);
     errors.empty+=Number(!observed);
@@ -175,7 +176,7 @@ export function inspectRegion() {
   return {first:first.name,firstModel:first.fields.Brush,leaves,sheet:sheetProbe(tree,brushes[i].ref)};
 }
 
-export function inspectControl(dir,name) {
+export function inspectControl(dir,name,checkTree) {
   const {tree,brushes} = readControl(dir,name);
   const [[ref,first],...rest] = brushes;
   if (first.fields.CsgOper!==undefined || tree.surfaces.some(s=>s.ref===ref))
@@ -184,7 +185,7 @@ export function inspectControl(dir,name) {
     CsgOper:id===ref?'CSG_Subtract':a.fields.CsgOper,
     Location:explicit(a.fields.Location),PrePivot:explicit(a.fields.PrePivot)}},id);
   const boxes = rest.filter(([,a])=>a.fields.CsgOper==='CSG_Subtract').map(asBox);
-  const grid = cells(tree.nodes,boxes,asBox([ref,first]));
+  const grid = cells(tree.nodes,boxes,asBox([ref,first]),checkTree?.(tree));
   const geometry = verifyWalls(tree,boxes);
   const sheets = rest.filter(([,a])=>a.fields.CsgOper==='CSG_Add').map(([id,a])=>{
     if (a.polygons.length!==1 || a.polygons[0].attrs.Item!=='Sheet' || a.fields.PolyFlags!=='8')

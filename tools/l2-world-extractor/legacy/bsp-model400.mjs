@@ -109,14 +109,14 @@ export function readModelTables(data, positions, model, matchesSurface, onSurfac
     return p;
   }
   expect(...layout.nodes);
-  const ranges = [];
+  const ranges = [], planeOffsets = [];
   const nodes = Array.from({length: layout.nodes[1]}, () => {
     const p = plane();
     const mask = data.readBigUInt64LE(cursor.offset);
     const byte = data.readUInt8(cursor.offset + 8);
     cursor.offset += 9;
     const first = index(), surface = index(), links = [index(), index(), index()];
-    index();
+    planeOffsets.push(index());
     index();
     const pair = [data.readUInt8(cursor.offset+32),data.readUInt8(cursor.offset+33)];
     cursor.offset += 34;
@@ -166,7 +166,7 @@ export function readModelTables(data, positions, model, matchesSurface, onSurfac
     });
     return {ids, face: s.face, ref: s.ref};
   });
-  return {data,nodes,surfaces,polygons,positions,ranges,pool,second,liveCorners:slots.size,maxPlaneErrorUE};
+  return {data,nodes,surfaces,polygons,positions,ranges,planeOffsets,pool,second,liveCorners:slots.size,maxPlaneErrorUE};
 }
 
 export function inspectModel(data, positions, brushes, onSurface, onTree) {
