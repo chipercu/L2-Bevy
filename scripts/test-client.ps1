@@ -6,17 +6,35 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 node --test scripts/editor-layout.test.mjs scripts/test-bsp-local.mjs tools/bsp-edit.test.mjs tools/bsp-selection.test.mjs tools/bsp-scene.test.mjs tools/l2-world-extractor/static-mesh.test.mjs tools/l2-world-extractor/static-glb.test.mjs
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+& (Join-Path $PSScriptRoot 'test-build-cache.ps1')
+try {
+    & (Join-Path $PSScriptRoot 'maintain-build-cache.ps1') -Apply -Daily
+} catch {
+    Write-Warning "Cache maintenance skipped: $_"
+}
 Write-Host "[l2-bevy] Format Rust sources"
 cargo fmt --all
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 cargo fmt --all -- --check
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-cargo check --locked
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-# Linking many Bevy examples concurrently exhausts Windows commit space.
-if (!$env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '2' }
-cargo test --locked
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (!$env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '8' }
+# IDEA supplies the full rustc path. Switching RUSTC between that value and
+# an unset variable invalidates cpufeatures and its native Bevy dependents.
+$previousRustc = $env:RUSTC
+try {
+    if (!$previousRustc) {
+        $env:RUSTC = (Get-Command rustc.exe -CommandType Application | Select-Object -First 1).Source
+    }
+    cargo check --locked --all-targets
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    # Only bsp_preview currently has example tests. Type-check all other examples above.
+    cargo test --locked --tests --example bsp_preview
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    cargo test --locked --doc
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+    $env:RUSTC = $previousRustc
+}
 $env:RUSTFLAGS = '--cfg getrandom_backend="wasm_js"'
 cargo check --locked --profile web-dev --target wasm32-unknown-unknown --features webgpu
 if ($LASTEXITCODE) { exit $LASTEXITCODE }

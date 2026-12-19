@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -40,7 +41,7 @@ test('third links are traversed but do not contribute a split plane',()=>{
 });
 
 const available = ['original_unr/17_22.unr','bsp-v188-test2.bundle/candidate.json',
-  'target/v199/out/myLevel.t3d','original_system/Engine.u','target/v199/L2Editor/Engine.u'].every(existsSync);
+  bspFixture('v199/out/myLevel.t3d'),'original_system/Engine.u',bspFixture('v199/L2Editor/Engine.u')].every(existsSync);
 test('Model400 separates short sequences from actual node contours',{skip:!available},()=>{
   const {prefix:p,axisAligned,planes,counts,summary:s,issues} = inspectSplits();
   assert.deepEqual([p.anchors,p.inferred,p.unresolved,p.tail],[1624,1004,22,16]);

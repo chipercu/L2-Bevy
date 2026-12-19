@@ -1,4 +1,5 @@
 // Diagnostic only, tied to the V199 and V209 fingerprints.
+import {bspFixture} from './bsp-research-path.mjs';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {openPackage} from './unreal-package.mjs';
@@ -67,7 +68,7 @@ function readEffect(pkg,e) {
 }
 
 function effects(pkg,nodes,rows,leaves) {
-  const source=readFileSync('target/v199/out/myLevel.t3d');
+  const source=readFileSync(bspFixture('v199/out/myLevel.t3d'));
   const list=samples(source).filter(a=>['Emitter','L2FogInfo'].includes(a.type));
   const exports=new Map(pkg.exports.map(e=>[pkg.names[e.name],e]));
   const groups={};

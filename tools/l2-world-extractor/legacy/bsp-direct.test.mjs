@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync,readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -122,13 +123,13 @@ test('direct UNR to BSM1 preserves every accepted loop and isolates all exceptio
   assert.deepEqual(sky[0],sky[1]);
 });
 
-const audited = available && ['target/v199/out/myLevel.t3d','target/v199/neighbor/myLevel.t3d',
+const audited = available && [bspFixture('v199/out/myLevel.t3d'),bspFixture('v199/neighbor/myLevel.t3d'),
   'bsp-v188-test2.bundle/candidate.json'].every(existsSync);
 test('native indices and bindings agree with the bundle and T3D audit',{skip:!audited},()=>{
   for (const region of maps) {
     const {report:r} = extract(region);
     const dir = region==='17_22'?'out':'neighbor';
-    const actors = parseLevel(readFileSync('target/v199/'+dir+'/myLevel.t3d','latin1'));
+    const actors = parseLevel(readFileSync(bspFixture('v199/'+dir+'/myLevel.t3d'),'latin1'));
     const brushes = new Map(actors.filter(a=>a.type==='Brush').map(a=>[a.name,a]));
     const xyz = v=>['X','Y','Z'].map(k=>Number(new RegExp(k+'=([^,)]+)').exec(v)?.[1]));
     let bases=0;

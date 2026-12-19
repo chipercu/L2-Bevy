@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
@@ -38,7 +39,7 @@ test('adjacent boxes share one cap while disjoint coplanar sides stay separate',
   assert.throws(()=>classify(nodes,boxes),/Ambiguous/);
 });
 
-const local = ['target/v199/neighbor/myLevel.t3d','target/v199/out/myLevel.t3d',
+const local = [bspFixture('v199/neighbor/myLevel.t3d'),bspFixture('v199/out/myLevel.t3d'),
   'bsp-v188-test2.bundle/manifest.json','original_unr/17_22.unr','original_unr/17_23.unr'].every(existsSync);
 test('two saved models agree on shell occupancy with different sky zone indices',{skip:!local},()=>{
   const reports = [inspect(false),inspect(true)];

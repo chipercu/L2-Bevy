@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -58,7 +59,7 @@ test('pinned Model5 rejects corrupted offsets, plane directions, bounds and trun
     });
   });
 
-const dir = 'target/v216-ue2';
+const dir = bspFixture('v216-ue2');
 test('stored volumes and box subtraction agree in every V216 control cell',
   {skip:!existsSync(dir+'/Maps/Entry.unr')},()=>{
     assert.deepEqual(checkControls(dir),[
@@ -67,7 +68,7 @@ test('stored volumes and box subtraction agree in every V216 control cell',
     ]);
   });
 
-const preview = ['target/v217-trace','target/v214-trace','target/v214-run','target/v203-trace']
+const preview = [bspFixture('v217-trace'),bspFixture('v214-trace'),bspFixture('v214-run'),bspFixture('v203-trace')]
   .map(d=>d+'/visual-preview').find(d=>existsSync(d+'/solid-owners.csv'));
 test('V198 four-ray contacts differ from the saved cells at both ends and inside the narrow sector',
   {skip:!preview || !existsSync('original_unr/17_22.unr') || !existsSync('original_unr/17_23.unr')},()=>{

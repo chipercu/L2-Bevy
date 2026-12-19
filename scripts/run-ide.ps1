@@ -33,6 +33,11 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $($module.FullName)" }
     }
     if (!$Only) {
+        try {
+            & (Join-Path $PSScriptRoot 'maintain-build-cache.ps1') -Apply -Daily
+        } catch {
+            Write-Warning "Cache maintenance skipped: $_"
+        }
         Write-Host "[l2-bevy] Format Rust sources"
         cargo fmt --all
         if ($LASTEXITCODE -ne 0) { throw "Formatting failed (exit $LASTEXITCODE)" }

@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -12,7 +13,7 @@ test('272 strip requires a crossing at the same X on both horizontal edges',()=>
   assert.throws(()=>strip(base,cutter),/geometry/);
 });
 
-const root = 'target/v222-final';
+const root = bspFixture('v222-final');
 test('V198 strip, Model400 depth and V222 probe regressions',
   {skip:!existsSync(root+'/runs.json')},()=>{
     const {box,stages,oppositeArea,bounds,sections,regressions} = audit(root);

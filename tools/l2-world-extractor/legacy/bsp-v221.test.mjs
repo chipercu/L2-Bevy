@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -39,9 +40,9 @@ test('changing an offset in a query copy reports both improvements and regressio
   assert.throws(()=>trial(nodes,0,[-81918],rows),/Ambiguous/);
 });
 
-const dir = ['target/v221b-trace','target/v221-final-trace'].find(d=>existsSync(d+'/history.jsonl'));
+const dir = [bspFixture('v221b-trace'),bspFixture('v221-final-trace')].find(d=>existsSync(d+'/history.jsonl'));
 test('verified history localizes both plane offsets and the crossing of face 237/0',
-  {skip:!dir || !existsSync('target/v199/out/myLevel.t3d')},()=>{
+  {skip:!dir || !existsSync(bspFixture('v199/out/myLevel.t3d'))},()=>{
     const r = inspect(dir);
     assert.deepEqual([r.steps,r.rows.length,r.modelDifferences,r.pairDifferences],[240,56,18,4]);
     assert.equal(r.rows.filter(p=>p.model.backOnZeroLeaf!==p.model.leaf).length,6);

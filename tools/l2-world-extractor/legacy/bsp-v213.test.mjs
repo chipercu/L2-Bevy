@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -56,10 +57,10 @@ test('shell has no comparison, missing BCI1 and unknown variants fail closed',()
   assert.throws(()=>measureOwner([],[block([[[NaN,0],[1,0],[0,1]]])],null),/coordinate/);
 });
 
-const preview = ['v208-run','v208-trace','v203-trace'].map(p=>'target/'+p+'/visual-preview')
+const preview = ['v208-run','v208-trace','v203-trace'].map(p=>bspFixture(p+'/visual-preview'))
   .find(p=>existsSync(p+'/diagnostic-collision.bci1'));
 const available = preview && ['original_unr/17_22.unr','bsp-v188-test2.bundle/candidate.json',
-  'target/v199/out/myLevel.t3d','original_system/Engine.u','target/v199/L2Editor/Engine.u'].every(existsSync);
+  bspFixture('v199/out/myLevel.t3d'),'original_system/Engine.u',bspFixture('v199/L2Editor/Engine.u')].every(existsSync);
 test('all V206 exclusions are accounted for, with V212 probes checked against entire faces',{skip:!available},()=>{
   const {totals:t,matched,shell,opposed} = inspectOwners(preview);
   assert.deepEqual([t.owners,t.nodes,t.model,t.v198],[10,45,159,76]);

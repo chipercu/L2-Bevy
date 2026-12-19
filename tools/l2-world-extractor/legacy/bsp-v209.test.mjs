@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -44,9 +45,9 @@ test('independent editor export must agree in both identity and ordered corners'
 });
 
 const available = ['original_unr/17_22.unr','bsp-v188-test2.bundle/candidate.json',
-  'target/v199/out/myLevel.t3d','original_system/Engine.u','target/v199/L2Editor/Engine.u'].every(existsSync);
+  bspFixture('v199/out/myLevel.t3d'),'original_system/Engine.u',bspFixture('v199/L2Editor/Engine.u')].every(existsSync);
 test('Model400 contacts distinguish rounding, shared indices and finite edges',{skip:!available},()=>{
-  const dir = 'target/v207-ucc/t3d';
+  const dir = bspFixture('v207-ucc/t3d');
   const r = inspectCorners(existsSync(dir)?dir:undefined);
   assert.deepEqual(r.points,{points:4398,live:3853,baseOnly:545});
   assert.equal(r.corners.total,2205);

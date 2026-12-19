@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -66,12 +67,12 @@ test('V198 does not assign an ambiguous boundary probe to a coverage class',()=>
   assert.throws(()=>sampleOwner([],row),/Missing/);
 });
 
-const preview = ['v208-run','v208-trace','v203-trace'].map(p=>'target/'+p+'/visual-preview')
+const preview = ['v208-run','v208-trace','v203-trace'].map(p=>bspFixture(p+'/visual-preview'))
   .find(p=>existsSync(p+'/diagnostic-collision.bci1'));
 const available = preview && ['original_unr/17_22.unr','bsp-v188-test2.bundle/candidate.json',
-  'target/v199/out/myLevel.t3d','original_system/Engine.u','target/v199/L2Editor/Engine.u'].every(existsSync);
+  bspFixture('v199/out/myLevel.t3d'),'original_system/Engine.u',bspFixture('v199/L2Editor/Engine.u')].every(existsSync);
 test('Model400 classification is stable in local coordinates and keeps all nodes rejected',{skip:!available},()=>{
-  const model = 'target/v207-ucc/t3d/Model400.t3d';
+  const model = bspFixture('v207-ucc/t3d/Model400.t3d');
   const {rows,hits,model:editor} = inspectCoverage(preview,existsSync(model)?model:undefined);
   if (editor) assert.equal(editor.polygons,0);
   assert.deepEqual(hits,[]);

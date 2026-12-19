@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -58,10 +59,10 @@ test('V198 section requires a unique reversed triangle edge at the plane',()=>{
   assert.throws(check,/one shared/);
 });
 
-const preview = ['v208-run','v208-trace','v203-trace'].map(p=>'target/'+p+'/visual-preview')
+const preview = ['v208-run','v208-trace','v203-trace'].map(p=>bspFixture(p+'/visual-preview'))
   .find(p=>existsSync(p+'/diagnostic-collision.bci1'));
 const available = preview && ['original_unr/17_22.unr','bsp-v188-test2.bundle/candidate.json',
-  'target/v199/out/myLevel.t3d','original_system/Engine.u','target/v199/L2Editor/Engine.u'].every(existsSync);
+  bspFixture('v199/out/myLevel.t3d'),'original_system/Engine.u',bspFixture('v199/L2Editor/Engine.u')].every(existsSync);
 
 test('Model400 neighbouring indices recover 1281 only on active contours',{skip:!available},()=>{
   const {clipped,live,reduced,section,issues} = inspectEdges(preview);

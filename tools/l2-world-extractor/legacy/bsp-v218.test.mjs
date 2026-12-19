@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -60,7 +61,7 @@ test('an anchor can occupy just one of the zones spanned by the placed brush',()
 });
 
 const haveMap=existsSync('original_unr/17_22.unr');
-const preview=['target/v217-trace','target/v214-trace','target/v214-run']
+const preview=[bspFixture('v217-trace'),bspFixture('v214-trace'),bspFixture('v214-run')]
   .map(d=>d+'/visual-preview').find(d=>existsSync(d+'/solid-owners.csv'));
 
 test('three native sightlines terminate beyond the direct neighbors of the camera',
@@ -83,7 +84,7 @@ test('three native sightlines terminate beyond the direct neighbors of the camer
   });
 
 test('pinned UNR effect records agree with T3D and retain conflicts with the zone table',
-  {skip:!haveMap || !existsSync('target/v199/out/myLevel.t3d')},()=>{
+  {skip:!haveMap || !existsSync(bspFixture('v199/out/myLevel.t3d'))},()=>{
     const {counts,effects,models}=inspectBounds();
     assert.deepEqual(counts,{models:292,possibleMultiple:111,sampledMultiple:2,outsideAnchor:37});
     assert.deepEqual(models.filter(m=>m.stable.length>1).map(m=>[m.ref,...m.stable]),[[254,2,5],[159,2,13]]);

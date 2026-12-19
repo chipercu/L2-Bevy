@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
@@ -147,8 +148,8 @@ export function inspect(second,{onLoop,onTree}={}) {
   const model = second?'Model5':'Model400';
   if (second) pinned(map,'04523530e178b8300a0c7c07b3d4d484611892588e11379c5b29d0ebb17a4462');
   const text = (second ?
-    pinned('target/v199/neighbor/myLevel.t3d','7d922c9deaf3b6f49bac2d3604d85e5d3378dff5f727033e198fac28e2261c69') :
-    pinned('target/v199/out/myLevel.t3d','093fa0ca9c1e00d0bcf83562fef3e0054696a8e5308827363a784e97b391ebe7')).toString('latin1');
+    pinned(bspFixture('v199/neighbor/myLevel.t3d'),'7d922c9deaf3b6f49bac2d3604d85e5d3378dff5f727033e198fac28e2261c69') :
+    pinned(bspFixture('v199/out/myLevel.t3d'),'093fa0ca9c1e00d0bcf83562fef3e0054696a8e5308827363a784e97b391ebe7')).toString('latin1');
   const brushes = new Map(parseLevel(text).filter(a=>a.type==='Brush').map(a=>[a.name,a]));
   const pkg = openPackage(map);
   let tree;

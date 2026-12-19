@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
@@ -47,7 +48,7 @@ test('the two UE owners must span the interval with opposite transformed winding
   assert.ok(!hit());
 });
 
-const root = 'target/v222-final';
+const root = bspFixture('v222-final');
 test('five rejected V222 variants preserve the control and distinguish contacts from ownership',
   {skip:!existsSync(root+'/runs.json')},()=>{
     const {runs,planes} = inspect(root);

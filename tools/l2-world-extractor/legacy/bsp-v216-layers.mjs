@@ -1,4 +1,5 @@
 // Counterfactual only. No edit of CSG or the original geometry.
+import {bspFixture} from './bsp-research-path.mjs';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {directFaces} from './bsp-direct-compare.mjs';
@@ -52,7 +53,7 @@ export function retainedPair(report,byKey,incomplete,replay) {
 }
 
 export function inspectLayers(preview) {
-  const bytes = readFileSync('target/bsp-v198-verified/roles.candidate.json');
+  const bytes = readFileSync(bspFixture('bsp-v198-verified/roles.candidate.json'));
   if (createHash('sha256').update(bytes).digest('hex')!==
       '0b6757c4082974879f821b0e802ead0b688f983540bbf676c6c542fe72c92ee8')
     throw Error('Unexpected V198 roles');

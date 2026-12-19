@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -21,10 +22,10 @@ test('both measurement and camera records must describe the same scene and WASM 
   assert.throws(()=>checkCaptures(scene,a,b),/capture/);
 });
 
-const dir=['target/v219-trace','target/v217-trace','target/v214-run']
+const dir=[bspFixture('v219-trace'),bspFixture('v217-trace'),bspFixture('v214-run')]
   .find(d=>existsSync(d+'/visual-preview/solid-owners.csv'));
 test('a passing regression run retains the strict compiler refusal and the distinct installed asset',
-  {skip:!dir || !existsSync('original_unr/17_22.unr') || !existsSync('target/v199/out/myLevel.t3d') ||
+  {skip:!dir || !existsSync('original_unr/17_22.unr') || !existsSync(bspFixture('v199/out/myLevel.t3d')) ||
     !existsSync('assets/world/bsp/visual-preview/diagnostic-collision.bci1')},()=>{
     const report=checkReplay(dir);
     assert.equal(report.strictCompilePass,false);

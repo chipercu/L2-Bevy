@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -54,8 +55,8 @@ test('clipping distinguishes missing and matching footprints without counting pe
   assert.deepEqual(trial(index,'1/0',v,v,v).changes[5],{removed:0,lost:1});
 });
 
-const dir = 'target/v216-ue2';
-const preview = ['target/v214-trace','target/v214-run'].map(d=>d+'/visual-preview')
+const dir = bspFixture('v216-ue2');
+const preview = [bspFixture('v214-trace'),bspFixture('v214-run')].map(d=>d+'/visual-preview')
   .find(d=>existsSync(d+'/solid-owners.csv'));
 const haveControls = existsSync(dir+'/Maps/Entry.unr');
 

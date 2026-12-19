@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -22,10 +23,10 @@ test('ambiguous winding and coincident vertices are not occupancy evidence',()=>
   assert.throws(()=>enclosed(tetrahedron.concat(tetrahedron),[0.1,0.1,0.1]),/winding/);
 });
 
-const capped = ['target/v203-trace/visual-preview','target/v203-local-trace']
+const capped = [bspFixture('v203-trace/visual-preview'),bspFixture('v203-local-trace')]
   .find(p=>existsSync(p+'/solid-owners.csv'));
-const open = 'target/v205-surface/visual-preview';
-const local = capped && existsSync(open+'/solid-owners.csv') && existsSync('target/v199/neighbor/myLevel.t3d');
+const open = bspFixture('v205-surface/visual-preview');
+const local = capped && existsSync(open+'/solid-owners.csv') && existsSync(bspFixture('v199/neighbor/myLevel.t3d'));
 test('sky-only role replay preserves source triangles and exposes artificial cap',{skip:!local},()=>{
   const r = compareRoles(capped,open);
   assert.equal(r.otherSolid,9338);

@@ -14,7 +14,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
   let child=null;
   let scan;
   async function sources(){
-    const exe=path.join(project,"target","editor-tools","asset-index.exe");
+    const exe=path.join(project,"data","editor-tools","asset-index.exe");
     const {stdout}=await promisify(execFile)(exe,[],{cwd:project,windowsHide:true,timeout:15000,maxBuffer:4*1024*1024});
     return stdout.split(/\r?\n/).filter(Boolean).map(line=>{
       const [kind,bytes,name]=line.split("\t");

@@ -1,4 +1,5 @@
 // Private 17_22 audit, run from repository root.
+import {bspFixture} from './bsp-research-path.mjs';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -16,7 +17,7 @@ const [preview,out,mode] = process.argv.slice(2);
 if (mode && !['--direct','--localize'].includes(mode)) throw Error('Unexpected mode');
 if (!out) throw Error('Expected replay visual-preview directory and new JSON path');
 const bundle='bsp-v188-test2.bundle', map='original_unr/17_22.unr';
-const verified='target/bsp-v198-verified', installed='assets/world/bsp/visual-preview';
+const verified=bspFixture('bsp-v198-verified'), installed='assets/world/bsp/visual-preview';
 const json = path=>JSON.parse(readFileSync(path));
 const collision = 'diagnostic-collision.bci1';
 const original = readFileSync(join(verified,'visual-preview',collision));

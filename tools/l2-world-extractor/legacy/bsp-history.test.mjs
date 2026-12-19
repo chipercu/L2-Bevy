@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -41,7 +42,7 @@ test('segment traversal detects a thin intermediate leaf even if endpoints agree
   }
 });
 
-const dir = ['target/v208-trace','target/v208-run'].find(d=>existsSync(d+'/history.jsonl') &&
+const dir = [bspFixture('v208-trace'),bspFixture('v208-run')].find(d=>existsSync(d+'/history.jsonl') &&
   existsSync(d+'/visual-preview/diagnostic-collision.bci1'));
 test('pinned history separates source gaps, clipping and native tree intervals',{skip:!dir},()=>{
   const r = analyze(dir);

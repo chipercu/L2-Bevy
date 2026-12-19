@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {existsSync} from 'node:fs';
@@ -74,7 +75,7 @@ test('Model5 independently checks the incoming tag interpretation',
     assert.deepEqual(result,{untagged:30,groups:92,pairs:92});
   });
 
-const dir = ['target/v214-trace','target/v214-run'].find(d=>existsSync(d+'/history.jsonl') &&
+const dir = [bspFixture('v214-trace'),bspFixture('v214-run')].find(d=>existsSync(d+'/history.jsonl') &&
   existsSync(d+'/visual-preview/diagnostic-collision.bci1'));
 test('Model400 distinguishes altitude witnesses and preserves the 16 strict rejections',{skip:!dir},()=>{
   const {points,spans,hidden,active,hypothetical,contours} = inspectGeometry(dir);

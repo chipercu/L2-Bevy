@@ -1,3 +1,4 @@
+import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
@@ -43,7 +44,7 @@ test('overlapping peers contribute to the union once and the same rounded cutout
   assert.equal(r.residualDifference,0);
 });
 
-const dir = ['target/v214-trace','target/v214-run'].find(d=>existsSync(d+'/history.jsonl') &&
+const dir = [bspFixture('v214-trace'),bspFixture('v214-run')].find(d=>existsSync(d+'/history.jsonl') &&
   existsSync(d+'/visual-preview/diagnostic-collision.bci1'));
 test('V214 trace separates vertical source gaps from projected rounded cutouts',{skip:!dir},()=>{
   const {history,model,faces,projectionM2:p} = inspectTrace(dir);
