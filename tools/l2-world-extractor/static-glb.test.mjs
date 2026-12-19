@@ -1,4 +1,7 @@
-import {clientFile} from "../../scripts/client-sources.mjs";
+import {zstdDecompressSync} from "node:zlib";
+import {openPackage} from "./legacy/unreal-package.mjs";
+import {readTexture,rgba} from "./textures.mjs";
+import {clientRoot,clientFile} from "../../scripts/client-sources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
@@ -9,7 +12,7 @@ import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {glb,compileModels} from "./static-glb.mjs";
-import {publishCollection,libraryCatalog,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-library.mjs";
+import {importSurfaces,publishCollection,libraryCatalog,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-library.mjs";
 import {previewPacket,preparedPacket} from "../../web/static-glb.mjs";
 
 const json=b=>JSON.parse(b.toString("utf8",20,20+b.readUInt32LE(12)));
@@ -139,6 +142,7 @@ test("offline catalog reuses files and all shipped render streams round-trip",{s
   assert.throws(()=>libraryCatalog(dir,"../catalog"));
   assert.equal(publishMeshes(".",dir,prior),current);
   assert.deepEqual(libraryCatalog(dir).versions,[current,next]);
+  if(fs.existsSync(clientFile("Textures/Gludio_Tree_T.utx")))await compareTree(dir,prior,tree);
 });
 
 test("independent collections share IDs and broken updates keep the last snapshot",t=>{
@@ -157,3 +161,65 @@ test("independent collections share IDs and broken updates keep the last snapsho
   assert.equal(publishCollection(root,"effects",[effect],{}),second);
   assert.deepEqual(libraryCatalog(root).versions,[second,first]);
 });
+
+async function compareTree(dir,prior,tree){
+  const file="Textures/Gludio_Tree_T.utx";
+  const client=clientRoot();
+  const oldRevision=libraryCatalog(dir).current;
+  const current=importSurfaces(".",dir,client,oldRevision,tree.assetId);
+  const built=libraryCatalog(dir);
+  const model=built.models.find(m=>m.assetId===tree.assetId);
+  assert.equal(model.game.digest,tree.game.digest);
+  assert.equal(model.game.surfaces.length,3);
+  assert.notEqual(current,oldRevision);
+  assert.throws(()=>importSurfaces(".",dir,client,oldRevision,tree.assetId),/Версия/);
+  assert.throws(()=>importSurfaces(".",dir,dir,current,tree.assetId),/пакет/);
+  assert.equal(libraryCatalog(dir).current,current);
+  const source=clientFile(file,client);
+  const original=openPackage(source);
+  let raw;
+  const table=scanPackage(fs.readFileSync(source),file,{onPackage:p=>raw=p});
+  const assets=new Map(built.registry.assets.map(a=>[a.id,a]));
+  const load=relative=>fs.readFileSync(path.join(dir,relative));
+  let levels=0;
+  for(const s of model.game.surfaces){
+    const a=assets.get(s.texture);
+    assert.equal(a.packageHash,table.sha256);
+    const source=readTexture(original,original.exports[a.ref-1]);
+    const ktx=load("assets/textures/"+s.digest+".ktx2");
+    assert.equal(createHash("sha256").update(ktx).digest("hex"),s.digest);
+    assert.equal(ktx.readUInt32LE(12),43);
+    assert.equal(ktx.readUInt32LE(40),Math.log2(Math.max(source.mips[0].w,source.mips[0].h))+1);
+    for(const [i,mip] of source.mips.entries()){
+      const at=80+i*24;
+      const start=Number(ktx.readBigUInt64LE(at)),size=Number(ktx.readBigUInt64LE(at+8));
+      const actual=zstdDecompressSync(ktx.subarray(start,start+size));
+      assert.ok(actual.equals(rgba(mip,source.f,source.palette)),a.path+" mip "+i);
+      levels++;
+    }
+    if(s.slot===2){
+      const material=assets.get(s.id);
+      const {tags}=readMaterialProperties(raw.data,raw.names,table.exports[material.ref-1]);
+      const values=Object.fromEntries(tags.map(t=>[t.name,t.decoded.value??t.decoded.ref]));
+      assert.deepEqual(values,{Diffuse:a.ref,Opacity:a.ref,TreatAsTwoSided:true,AlphaTest:true,AlphaRef:10});
+      assert.deepEqual(JSON.parse(load("assets/materials/"+s.material+".json")),
+        {schema:1,type:"mask",texture:a.id,alphaRef:values.AlphaRef,doubleSided:values.TreatAsTwoSided});
+    }else assert.equal(s.texture,s.id);
+  }
+  assert.equal(levels,27);
+  const input=Uint8Array.from(load("assets/meshes/"+model.game.digest+".l2m")).buffer;
+  const ready=await preparedPacket(input,model,[10,20,30],async url=>new Response(load(url)));
+  const gray=await preparedPacket(input,tree,[10,20,30]);
+  assert.deepEqual(ready.bytes.slice(0,gray.bytes.length),gray.bytes);
+  const tail=Buffer.from(ready.bytes.slice(gray.bytes.length));
+  assert.equal(tail.subarray(0,4).toString(),"SUR1");
+  assert.deepEqual([0,1,2].map(i=>tail.readUInt32LE(12+44*i)),[0,0,11]);
+  await assert.rejects(preparedPacket(input,model,[0,0,0],async()=>new Response("{}")),/SHA-256/);
+  fs.renameSync(path.join(dir,"assets/textures"),path.join(dir,"previous-textures"));
+  fs.renameSync(path.join(dir,"assets/materials"),path.join(dir,"previous-materials"));
+  assert.equal(rebuildLibrary(".",dir),current);
+  assert.equal(importSurfaces(".",dir,client,current,tree.assetId),current);
+  assert.equal(publishMeshes(".",dir,prior),current);
+  assert.deepEqual(libraryCatalog(dir),built);
+  assert.equal(libraryCatalog(dir,oldRevision).models.find(m=>m.assetId===tree.assetId).game.surfaces,undefined);
+}

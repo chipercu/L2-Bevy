@@ -18,6 +18,10 @@ impl Reader<'_> {
 
 #[derive(Default)]
 struct Properties {
+    alpha_ref: Option<u8>,
+    alpha_test: Option<bool>,
+    two_sided: Option<bool>,
+    profile_ok: bool,
     format: Option<u8>,
     width: Option<u32>,
     height: Option<u32>,
@@ -25,7 +29,10 @@ struct Properties {
     links: Vec<(String, i32)>,
 }
 fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Properties> {
-    let mut props = Properties::default();
+    let mut props = Properties {
+        profile_ok: true,
+        ..Default::default()
+    };
     let start = r.data.len();
     for _ in 0..4096 {
         if start - r.data.len() > 4 * 1024 * 1024 {
@@ -51,6 +58,11 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
                 return Err("invalid boolean tag");
             }
             if material {
+                props.profile_ok &= match name.as_str() {
+                    "AlphaTest" => props.alpha_test.replace(flag).is_none(),
+                    "TreatAsTwoSided" => props.two_sided.replace(flag).is_none(),
+                    _ => false,
+                };
                 props
                     .fields
                     .push(format!(r#"{{"name":{},"value":{flag}}}"#, quoted(name)));
@@ -70,6 +82,15 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
             return Err("unsupported property index");
         }
         let data = r.take(size)?;
+        if material && ty != 5 {
+            props.profile_ok &= name == "AlphaRef"
+                && ty == 1
+                && !flag
+                && size == 1
+                && props.alpha_ref.replace(data[0]).is_none();
+        } else if material && flag {
+            props.profile_ok = false;
+        }
         if scalar {
             let duplicate = match (name.as_str(), ty, size) {
                 ("Format", 1, 1) => props.format.replace(data[0]).is_some(),
@@ -272,6 +293,113 @@ impl Mip<'_> {
     }
 }
 
+fn texture_format(format: Option<u8>) -> Result<Format> {
+    Ok(match format {
+        Some(3) => Format::Dxt1,
+        Some(5) => Format::Bgra8,
+        Some(7) => Format::Dxt3,
+        Some(8) => Format::Dxt5,
+        _ => return Err("unsupported texture format"),
+    })
+}
+
+// Only the explicitly serialized, single-texture foliage profile is supported.
+// Inspector and registry can still read other materials without compiling them.
+fn foliage(props: &Properties) -> Result<(i32, u8)> {
+    if !props.profile_ok
+        || props.alpha_test != Some(true)
+        || props.two_sided != Some(true)
+        || props.links.len() != 2
+    {
+        return Err("unsupported shader settings");
+    }
+    let reference = |key: &str| {
+        props
+            .links
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|v| v.1)
+    };
+    let diffuse = reference("Diffuse").ok_or("missing Diffuse")?;
+    if diffuse == 0 || reference("Opacity") != Some(diffuse) {
+        return Err("separate opacity unsupported");
+    }
+    Ok((diffuse, props.alpha_ref.ok_or("missing AlphaRef")?))
+}
+
+// Each record is a JSON line and exactly 'bytes' raw bytes. Decode every
+// authored level once, with a cumulative budget for the whole package request.
+fn surfaces(bytes: &[u8], stem: &str, ids: &[String], mut out: impl Write) -> Result<()> {
+    if ids.is_empty() || ids.len() > 128 {
+        return Err("surface count limit");
+    }
+    let p = parse(bytes)?;
+    let mut budget = 64usize * 1024 * 1024;
+    for text in ids {
+        let id = text.parse::<i32>().map_err(|_| "invalid surface ref")?;
+        if id <= 0 {
+            return Err("invalid surface ref");
+        }
+        let e = p.exports.get(id as usize - 1).ok_or("unknown surface")?;
+        let class = p.path(stem, e.class)?;
+        let path = quoted(&p.path(stem, id)?);
+        let end = e.offset as usize + e.size as usize;
+        let mut r = Reader {
+            data: &bytes[e.offset as usize..end],
+        };
+        if class == "Engine.Shader" {
+            let props = properties(&mut r, &p, true)?;
+            let (texture, alpha) = foliage(&props)?;
+            writeln!(out,r#"{{"ref":{id},"path":{path},"type":"mask","textureRef":{texture},"alphaRef":{alpha},"doubleSided":true,"bytes":0}}"#)
+                .map_err(|_|"surface write failed")?;
+        } else if class == "Engine.Texture" {
+            let props = properties(&mut r, &p, false)?;
+            let fmt = texture_format(props.format)?;
+            let levels = mips(r, p.version, end, props, fmt)?;
+            let top = &levels[0];
+            if top.w.max(top.h) > 2048 || !top.w.is_power_of_two() || !top.h.is_power_of_two() {
+                return Err("unsupported texture dimensions");
+            }
+            let size = levels.iter().map(|m| m.w * m.h * 4).sum::<usize>();
+            budget = budget.checked_sub(size).ok_or("surface memory limit")?;
+            writeln!(out,r#"{{"ref":{id},"path":{path},"type":"texture","format":"{}","width":{},"height":{},"levels":{},"bytes":{size}}}"#,fmt.name(),top.w,top.h,levels.len())
+                .map_err(|_|"surface write failed")?;
+            for mip in &levels {
+                out.write_all(&mip.rgba(fmt)?)
+                    .map_err(|_| "mip write failed")?;
+            }
+        } else {
+            return Err("unsupported surface class");
+        }
+    }
+    Ok(())
+}
+
+pub fn export_surfaces(stem: &str, ids: &[String]) -> io::Result<()> {
+    surfaces(&read_input()?, stem, ids, io::stdout().lock()).map_err(io::Error::other)
+}
+
+#[test]
+fn mask_requires_explicit_two_sided_test_and_shared_input() {
+    let mut p = Properties {
+        profile_ok: true,
+        alpha_test: Some(true),
+        two_sided: Some(true),
+        alpha_ref: Some(10),
+        links: vec![("Opacity".into(), 33), ("Diffuse".into(), 33)],
+        ..Default::default()
+    };
+    assert_eq!(foliage(&p).unwrap(), (33, 10));
+    p.links[0].1 = 34;
+    assert!(foliage(&p).is_err());
+    p.links[0].1 = 33;
+    p.alpha_test = None;
+    assert!(foliage(&p).is_err());
+    p.alpha_test = Some(true);
+    p.alpha_ref = None;
+    assert!(foliage(&p).is_err());
+}
+
 fn preview(bytes: &[u8], stem: &str, id: usize, level: usize) -> Result<(String, Vec<u8>)> {
     let p = parse(bytes)?;
     let e = id
@@ -300,13 +428,7 @@ fn preview(bytes: &[u8], stem: &str, id: usize, level: usize) -> Result<(String,
             Vec::new(),
         ));
     }
-    let fmt = match props.format {
-        Some(3) => Format::Dxt1,
-        Some(5) => Format::Bgra8,
-        Some(7) => Format::Dxt3,
-        Some(8) => Format::Dxt5,
-        _ => return Err("unsupported texture format"),
-    };
+    let fmt = texture_format(props.format)?;
     let levels = mips(r, p.version, end, props, fmt)?;
     let mip = levels.get(level).ok_or("invalid mip level")?;
     let header = format!(

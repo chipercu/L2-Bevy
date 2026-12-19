@@ -116,9 +116,10 @@ export function assetCompiler(project,port,onExport=()=>{}){
       return reply(422,{error:"Не удалось прочитать пакет. Проверьте версию, таблицы и границы объектов."});
     }finally{inspecting=false;}
   }
-  function start(kind,source){
-    const mesh=kind==="glb"||kind==="rebuild";
-    const args=mesh?["tools/l2-world-extractor/static-glb.mjs",...(kind==="rebuild"?["--rebuild"]:[])]:
+  function start(kind,source,selection){
+    const mesh=kind!=="terrain";
+    const options=kind==="rebuild"?["--rebuild"]:selection??[];
+    const args=mesh?["tools/l2-world-extractor/static-glb.mjs",...options]:
       ["-NoProfile","-ExecutionPolicy","Bypass","-File","scripts/prepare-chunks.ps1"];
     const command=mesh?process.execPath:"powershell.exe";
     const job=spawn(command,args,{cwd:project,windowsHide:true,shell:false,env:{...process.env,L2_EDITOR_IMPORT_ROOT:source??""}});
@@ -182,17 +183,23 @@ export function assetCompiler(project,port,onExport=()=>{}){
       try{return await settings(req,reply);}
       catch{return reply(503,{error:"Не удалось прочитать параметры источника. Проверьте сборку каталога Rust."});}
     }
-    const kind=/^\/asset-compiler\/(terrain|glb|rebuild)$/.exec(req.url)?.[1];
+    const kind=/^\/asset-compiler\/(terrain|glb|rebuild|surfaces)$/.exec(req.url)?.[1];
     if(!kind)return reply(404);
     if(child||changing)return reply(409);
     let source;
-    if(kind==="glb"){
+    if(kind==="glb"||kind==="surfaces"){
       try{source=handle.activeRoot();}catch{return reply(503);}
       if(!source)return reply(422,{error:"Выберите источник в настройках редактора"});
       if(req.headers["x-l2-source"]!==encodeURIComponent(source))
         return reply(409,{error:"Источник изменился. Проверьте папку перед экспортом."});
     }
-    start(kind,source);
+    let selection;
+    if(kind==="surfaces"){
+      const id=req.headers["x-l2-mesh"],revision=req.headers["x-l2-revision"];
+      if(!/^[a-f0-9]{16}$/.test(id)||!/^[a-f0-9]{64}$/.test(revision))return reply(400,{error:"Выберите модель текущей версии"});
+      selection=["--surfaces",revision,id];
+    }
+    start(kind,source,selection);
     reply(202,task);
   };
   handle.activeRoot=()=>clientRoot(project);

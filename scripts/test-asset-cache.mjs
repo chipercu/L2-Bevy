@@ -305,6 +305,7 @@ test('publisher retains previous distinct release across A B B C',async()=>{
     for(const extra of ['assets/world/bsp/chunks-backup-a/draft.json','assets/world/bsp/visual-preview/editor.bin',
       'assets/shaders/bsp_split.wgsl','assets/world/regions/17_22/terrain/edits.json','assets/world/regions/17_22/height.bin','assets/terrain/materials/17_22/mask0.png',
       'content/world/regions/17_22/terrain/height.bin','data/cache/test.glb',
+      'assets/materials/'+'b'.repeat(64)+'.json','assets/textures/'+'c'.repeat(64)+'.ktx2',
       'assets/meshes/'+'a'.repeat(64)+'.l2m','assets/registry/'+'b'.repeat(64)+'.json']){
       await fs.mkdir(path.dirname(path.join(root,extra)),{recursive:true});
       await fs.writeFile(path.join(root,extra),'private');

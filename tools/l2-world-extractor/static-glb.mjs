@@ -3,7 +3,7 @@ import {spawnSync} from "node:child_process";
 import {clientFile,clientRoot} from "../../scripts/client-sources.mjs";
 import path from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
-import {meshFolder,migrateLibrary,publishMeshes,libraryCatalog,rebuildLibrary} from "../../scripts/asset-library.mjs";
+import {importSurfaces,meshFolder,migrateLibrary,publishMeshes,libraryCatalog,rebuildLibrary} from "../../scripts/asset-library.mjs";
 import {createHash} from "node:crypto";
 import {scanPackage} from "./materials/package-tables.mjs";
 import {geometry} from "./usx-geometry.mjs";
@@ -182,7 +182,12 @@ export function compileModels(root,workspace=root,client=clientRoot(root)){
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const root=fileURLToPath(new URL("../../",import.meta.url));
-  if(process.argv[2]==="--rebuild"){
+  if(process.argv[2]==="--surfaces"){
+    try{
+      const revision=importSurfaces(root,root,process.env.L2_EDITOR_IMPORT_ROOT,process.argv[3],process.argv[4]);
+      console.log("Материалы модели готовы · версия "+revision.slice(0,12));
+    }catch(error){console.error(error.message);process.exitCode=1;}
+  }else if(process.argv[2]==="--rebuild"){
     const revision=migrateLibrary(root)||rebuildLibrary(root);
     console.log("Сборка из локальных GLB · "+revision.slice(0,12));
     console.log("Моделей · "+libraryCatalog(root).models.length);

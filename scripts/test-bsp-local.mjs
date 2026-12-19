@@ -73,7 +73,7 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   assert.equal(state,'idle');
   const origin=address.slice(0,-1);
   const post=async (route,headers)=> (await fetch(address+'asset-compiler/'+route,{method:'POST',headers})).status;
-  for(const route of ['glb','rebuild','terrain','source-root','tables','preview']){
+  for(const route of ['glb','rebuild','surfaces','terrain','source-root','tables','preview']){
     assert.equal(await status('asset-compiler/'+route),404);
     assert.equal(await post(route,{origin}),403);
     assert.equal(await post(route,{'x-l2-token':token}),403);

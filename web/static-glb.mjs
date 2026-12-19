@@ -46,7 +46,7 @@ export async function previewPacket(buffer,model,position){
   return packet(buffer,model,position,bin,min,max);
 }
 
-export async function preparedPacket(buffer,model,position){
+export async function preparedPacket(buffer,model,position,fetcher=globalThis.fetch){
   const check=ok=>{if(!ok)throw Error("Повреждена сборка модели L2M1");};
   check(buffer.byteLength===model.game.bytes&&buffer.byteLength>=48&&buffer.byteLength<=16*1024*1024);
   await checkDigest(buffer,model.game.digest);
@@ -65,7 +65,53 @@ export async function preparedPacket(buffer,model,position){
   const vector=at=>[0,4,8].map(i=>view.getFloat32(at+i,true));
   const min=vector(24),max=vector(36);
   check(min.every((v,i)=>Number.isFinite(v)&&Number.isFinite(max[i])&&v<=max[i]));
-  return packet(buffer,model,position,bin,min,max);
+  const preview=packet(buffer,model,position,bin,min,max);
+  return model.game.surfaces?attachSurfaces(preview,view,slots,model.game.surfaces,fetcher,check):preview;
+}
+
+// Only populated L2M1 slots produce draw ranges. Resolve by slot and AssetId,
+// never by the order or name of the material files.
+async function attachSurfaces(preview,view,slots,surfaces,fetcher,check){
+  const bindings=new Map(surfaces.map(s=>[s.slot,s]));
+  check(bindings.size===surfaces.length&&bindings.size>0&&bindings.size<=slots);
+  const base=preview.bytes.length;
+  const data=new Uint8Array(base+4+44*bindings.size);
+  data.set(preview.bytes);
+  data.set([83,85,82,49],base);
+  const out=new DataView(data.buffer);
+  const descriptors=new Map();
+  let offset=base+4;
+  for(let i=0;i<slots;i++){
+    const at=48+i*24,length=view.getUint32(at+8,true);
+    if(!length)continue;
+    const surface=bindings.get(i);
+    check(surface&&view.getUint32(at+12,true)===1&&
+      view.getBigUint64(at+16,true).toString(16).padStart(16,"0")===surface.id&&
+      /^[0-9a-f]{64}$/.test(surface.digest));
+    let mode=0;
+    if(surface.material){
+      check(/^[0-9a-f]{64}$/.test(surface.material));
+      if(!descriptors.has(surface.material)){
+        const res=await fetcher("./assets/materials/"+surface.material+".json");
+        if(!res.ok)throw Error("Материал недоступен. Пересоберите модели.");
+        const buffer=await res.arrayBuffer();
+        check(buffer.byteLength<=4096);
+        await checkDigest(buffer,surface.material);
+        descriptors.set(surface.material,JSON.parse(new TextDecoder().decode(buffer)));
+      }
+      const d=descriptors.get(surface.material);
+      check(d.schema===1&&d.type==="mask"&&d.doubleSided===true&&d.texture===surface.texture&&
+        Number.isInteger(d.alphaRef)&&d.alphaRef>=0&&d.alphaRef<=255);
+      mode=d.alphaRef+1;
+    }else check(surface.id===surface.texture);
+    out.setUint32(offset,view.getUint32(at+4,true),true);
+    out.setUint32(offset+4,length,true);
+    out.setUint32(offset+8,mode,true);
+    data.set(surface.digest.match(/../g).map(v=>parseInt(v,16)),offset+12);
+    offset+=44;
+  }
+  check(offset===data.length);
+  return {...preview,bytes:data};
 }
 
 function packet(buffer,model,position,bin,min,max){
@@ -95,7 +141,7 @@ export function mountPreview(panel,queue){
     button.disabled=false;
     button.textContent=model?.game?"Показать модель 1:1":"Показать GLB 1:1";
     note.textContent=!row?.point||!target?"":model?
-      model.triangles+" треугольников · исходная позиция без поворота и масштаба":
+      model.triangles+" треугольников · "+(model.game?.surfaces?"Секции с текстурами · "+model.game.surfaces.length:"Без материала")+" · исходная позиция без поворота и масштаба":
       "Для просмотра запустите экспорт на вкладке «Импорт».";
     button.onclick=async()=>{
       if(current){reset(row);return;}
@@ -105,7 +151,7 @@ export function mountPreview(panel,queue){
         const url=model.game?"./assets/meshes/"+model.game.digest+".l2m":modelUrl(model);
         const res=await fetch(url,{signal});
         if(!res.ok)throw Error("Файл модели недоступен");
-        const preview=await (model.game?preparedPacket:previewPacket)(await res.arrayBuffer(),model,row.point);
+        const preview=await (model.game?preparedPacket:previewPacket)(await res.arrayBuffer(),model,row.point,url=>fetch(url,{signal}));
         if(signal.aborted)return;
         if(globalThis.l2EditorCommands.length>5)throw Error("Очередь занята");
         globalThis.l2StaticPreview=preview.bytes;

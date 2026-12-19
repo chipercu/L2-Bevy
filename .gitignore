@@ -27,6 +27,8 @@
 /assets/world/regions/*/terrain/chunks/
 /assets/world/regions/*/bsp/
 /assets/meshes/
+/assets/textures/*.ktx2
+/assets/materials/
 /assets/registry/
 /assets/world/bsp/chunks/
 /assets/world/bsp/chunks-backup-*/

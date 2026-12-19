@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {spawnSync} from "node:child_process";
+import {texture2D} from "./terrain-mips.mjs";
+import {readSurfaces} from "./mesh-surfaces.mjs";
 import {glbProfile} from "../web/static-glb.mjs";
 
 const hash=b=>createHash("sha256").update(b).digest("hex");
@@ -147,9 +149,11 @@ export function libraryCatalog(root,revision){
     check(mesh?.kind==="mesh"&&mesh.working?.assetId===id);
     if(!runtime)return mesh.working;
     check(digest.test(file?.sha256));
-    return {...mesh.working,game:{digest:file.sha256,bytes:file.bytes}};
+    const game={digest:file.sha256,bytes:file.bytes};
+    if(mesh.surface)game.surfaces=bindings(mesh,byId,files);
+    return {...mesh.working,game};
   });
-  return {schema:1,models,...report,registry:{schema:1,issues,assets:assets.map(({working,...a})=>a)},
+  return {schema:1,models,...report,registry:{schema:1,issues,assets:assets.map(({working,surface,...a})=>a)},
     revision,current:index.current,versions:index.versions};
 }
 
@@ -210,6 +214,110 @@ function compile(root,workspace,models,byId){
   return outputs;
 }
 
+
+function writeSurfaces(root,assets,outputs){
+  for(const a of assets){
+    const s=a.surface;
+    if(!s||a.kind==="mesh")continue;
+    let bytes,folder,ext;
+    if(s.type==="texture"){
+      check(digest.test(s.digest));
+      const pixels=verified(path.join(root,"content/textures",s.digest+".rgba"),s.digest);
+      let w=s.width,h=s.height,offset=0;
+      const levels=[];
+      check(w<=2048&&h<=2048&&s.levels>0&&s.levels<=16);
+      for(let i=0;i<s.levels;i++){
+        const size=4*w*h;
+        levels.push({w,h,pixels:pixels.subarray(offset,offset+size)});
+        offset+=size;
+        w=Math.max(1,w>>1);h=Math.max(1,h>>1);
+      }
+      check(offset===pixels.length,"Размер текстуры изменился");
+      bytes=texture2D(levels);
+      folder="textures";ext="ktx2";
+    }else{
+      check(s.type==="mask"&&s.doubleSided===true&&Number.isInteger(s.alphaRef)&&s.alphaRef>=0&&s.alphaRef<=255&&
+        a.dependencies.length===1&&a.dependencies[0]===s.texture,"Неверное описание листвы");
+      bytes=json({schema:1,...s});
+      folder="materials";ext="json";
+    }
+    const sha256=hash(bytes),file=folder+"/"+sha256+"."+ext;
+    store(path.join(root,"assets",file),bytes,sha256,true);
+    outputs.set(a.id,{file,sha256,bytes:bytes.length});
+  }
+}
+
+function bindings(mesh,byId,files){
+  if(!mesh.surface)return;
+  return mesh.surface.slots.map(slot=>{
+    const id=mesh.links[slot].targetId;
+    const resource=byId.get(id);
+    const masked=resource.kind==="material";
+    const texture=masked?resource.surface.texture:id;
+    const file=files.get(texture);
+    check(file?.kind==="texture"&&digest.test(file.sha256),"Нет сборки текстуры");
+    const entry={slot,id,texture,digest:file.sha256};
+    if(masked){
+      const material=files.get(id);
+      check(digest.test(material?.sha256));
+      entry.material=material.sha256;
+    }
+    return entry;
+  });
+}
+
+export function importSurfaces(root,workspace,client,revision,id){
+  const index=history(workspace);
+  check(index&&index.current===revision,"Версия изменилась. Обновите библиотеку.");
+  const state=snapshot(workspace,revision);
+  const byId=validate(state.assets),mesh=byId.get(id);
+  check(mesh?.kind==="mesh"&&mesh.working&&digest.test(mesh.working.digest),"Выберите модель текущей версии");
+  const m=mesh.working;
+  const bytes=verified(path.join(meshFolder(workspace),m.digest+".glb"),m.digest);
+  const {mesh:geometry}=glbProfile(Uint8Array.from(bytes).buffer,m);
+  const slots=geometry.primitives.map(p=>p.extras.sourceSlot);
+  const result=readSurfaces(root,client,byId,mesh,slots);
+  for(const [key,{pixels,...surface}] of result){
+    if(pixels){
+      surface.digest=hash(pixels);
+      store(path.join(workspace,"content/textures",surface.digest+".rgba"),pixels,surface.digest);
+    }
+    byId.get(key).surface=surface;
+  }
+  mesh.surface={slots};
+  check(history(workspace).current===revision,"Версия изменилась. Обновите библиотеку.");
+  return rebuildSnapshot(root,workspace,state);
+}
+
+// Keep imported surfaces only while the complete linked source revision matches.
+function carrySurfaces(root,assets){
+  const index=history(root);
+  if(!index)return;
+  const previous=snapshot(root,index.current);
+  const current=new Map(assets.map(a=>[a.id,a]));
+  const matching=new Map();
+  for(const old of previous.assets){
+    const next=current.get(old.id);
+    if(old.surface&&next&&next.packageHash===old.packageHash&&next.ref===old.ref&&
+       JSON.stringify(next.links)===JSON.stringify(old.links))matching.set(old.id,old.surface);
+  }
+  for(const mesh of assets){
+    const surface=matching.get(mesh.id);
+    if(mesh.kind!=="mesh"||!surface)continue;
+    const keep=new Set([mesh.id]);
+    const ok=surface.slots.every(slot=>{
+      const id=mesh.links[slot]?.targetId;
+      const entry=matching.get(id);
+      if(!entry)return false;
+      keep.add(id);
+      if(entry.type==="texture")return true;
+      keep.add(entry.texture);
+      return matching.get(entry.texture)?.type==="texture";
+    });
+    if(ok)for(const id of keep)current.get(id).surface=matching.get(id);
+  }
+}
+
 export function publishMeshes(root,workspace,catalog){
   const {schema,models,registry,errors,warnings,unlinked}=catalog;
   const report={errors,warnings,unlinked};
@@ -217,7 +325,9 @@ export function publishMeshes(root,workspace,catalog){
   const assets=registry.assets.map(a=>({...a}));
   const byId=validate(assets);
   check(assets.filter(a=>a.kind==="mesh").length===models.length,"Неполный список моделей");
+  carrySurfaces(workspace,assets);
   const outputs=compile(root,workspace,models,byId);
+  writeSurfaces(workspace,assets,outputs);
   return publishCollection(workspace,"staticMesh",assets,
     {...report,issues:registry.issues,models:models.map(m=>m.assetId)},outputs);
 }
@@ -227,7 +337,10 @@ export function rebuildLibrary(root,workspace=root){
   const index=history(workspace);
   check(index,"Сначала экспортируйте модели");
   const {current}=index;
-  const {assets,imports}=snapshot(workspace,current);
+  return rebuildSnapshot(root,workspace,snapshot(workspace,current));
+}
+
+function rebuildSnapshot(root,workspace,{assets,imports}){
   const records=new Map(assets.map(a=>[a.id,a]));
   check(imports.staticMesh,"Сначала экспортируйте модели");
   const {models:order,ids,...report}=imports.staticMesh;
@@ -235,6 +348,7 @@ export function rebuildLibrary(root,workspace=root){
   const owned=ids?ids.map(id=>records.get(id)):assets;
   for(const a of owned)delete a.working;
   const outputs=compile(root,workspace,models,validate(assets));
+  writeSurfaces(workspace,owned,outputs);
   return publishCollection(workspace,"staticMesh",owned,{...report,models:order},outputs);
 }
 

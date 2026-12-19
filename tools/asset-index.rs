@@ -191,6 +191,11 @@ fn main() -> io::Result<()> {
     let config = Path::new("data/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
     if !args.is_empty() {
+        if let [flag, stem, ids @ ..] = args.as_slice()
+            && flag == "--surfaces"
+        {
+            return asset_package::texture::export_surfaces(stem, ids);
+        }
         if args == ["--compile-meshes"] {
             return mesh_build::export();
         }
