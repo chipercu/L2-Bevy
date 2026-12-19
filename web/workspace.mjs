@@ -64,8 +64,11 @@ const categories=[
   ["texture","texture","Текстуры BSP"],["animation","anim","Анимации"],
   ["sound","sound","Звуки"],["source","archive","Исходники"]
 ];
-export function matchesAsset(asset,category,query){
-  return (category==="all"||asset.group===category)&&asset.name.toLowerCase().includes(query.trim().toLowerCase());
+export function matchesAsset(asset,category,query,folder=""){
+  const source=asset.kind!=null&&asset.bytes!=null&&["source","animation","sound"].includes(asset.group);
+  return (category==="all"||asset.group===category||(category==="source"&&!!source))&&
+    (!folder||!!source&&asset.name.startsWith(folder+"/"))&&
+    asset.name.toLowerCase().includes(query.trim().toLowerCase());
 }
 export function materialsOf(catalog){
   const refs=new Map();
@@ -194,10 +197,12 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   find("#scene").append(view);
   const browser=find("#asset-browser");
   browser.innerHTML='<div class="asset-groups">'+categories.map(a=>button("group",...a)).join("")+'</div>'+
-    '<div class="asset-list"><div><input aria-label="Поиск ресурсов" type="search" placeholder="Поиск ресурсов…">'+
+    '<div class="asset-list"><div><select aria-label="Папка оригинала" hidden></select><input aria-label="Поиск ресурсов" type="search" placeholder="Поиск ресурсов…">'+
     '<small></small>'+button("reload","all","reset","Обновить",true)+'</div><div class="asset-grid"></div></div>';
   const query=browser.querySelector("input");
   const grid=browser.querySelector(".asset-grid");
+  const folder=browser.querySelector("select");
+  folder.onchange=()=>{grid.scrollTop=0;library();};
   const modelName=path=>path.split(".").at(-1);
   let page="world",group="all",models=[],sources=[],materials=[],selected,brushes=[],scanError="";
   function items(){
@@ -205,8 +210,11 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   }
   function library(){
     for(const b of browser.querySelectorAll("[data-group]"))b.setAttribute("aria-selected",b.dataset.group===group);
-    const hits=items().filter(m=>matchesAsset(m,group,query.value));
-    browser.querySelector("small").textContent="Найдено "+hits.length;
+    folder.hidden=group!=="source"||folder.options.length<2;
+    const hits=items().filter(m=>matchesAsset(m,group,query.value,folder.hidden?"":folder.value));
+    const info=browser.querySelector("small");
+    info.textContent="Найдено "+hits.length;
+    if(group==="source"&&hits.length)info.textContent+=" · "+(hits.reduce((sum,m)=>sum+m.bytes,0)/1024**2).toLocaleString("ru",{maximumFractionDigits:1})+" МиБ";
     grid.replaceChildren();
     if(!hits.length)grid.append(textNode("small",query.value?"Нет совпадений":scanError||"Нет доступных файлов. Проверьте источники и вкладку «Импорт»."));
     let offset=0;
@@ -219,8 +227,8 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
         b.setAttribute("aria-selected",a.name===selected?.name&&a.group===selected.group);
         if(a.size)b.append(thumb(a));
         else b.innerHTML=icon(categories.find(c=>c[0]===a.group)[1]);
-        b.append(textNode("span",modelName(a.name.replace(/\.(unr|usx|utx|ukx|uax|wav|ogg|mp3|psa)$/i,""))));
-        b.onclick=()=>openAsset(a);
+        b.append(textNode("span",a.bytes!=null&&a.group!=="model"?a.name.split("/").at(-1):modelName(a.name)));
+        b.onclick=()=>openAsset(a,group==="source"?"source":a.group);
         grid.append(b);
       }
       offset+=64;
@@ -239,13 +247,23 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   browser.querySelectorAll("[data-group]").forEach(b=>b.onclick=()=>category(b.dataset.group));
   async function reload(){
     const [glbs,index]=await Promise.allSettled([readCatalog(),fetch("/asset-compiler/sources",{cache:"no-store"}).then(async r=>{
-      if(!r.ok)throw Error("Недоступен каталог Rust. Запустите L2 - Run Client.");
+      if(!r.ok)throw Error("Каталог недоступен. Проверьте data/original-client.txt и запуск L2 - Run Client.");
       return r.json();
     })]);
     models=glbs.status==="fulfilled"?glbs.value.map(m=>({...m,name:m.path,group:"model"})):[];
     if(glbs.status==="rejected")log(glbs.reason.message);
     scanError=index.status==="rejected"?index.reason.message:"";
     sources=scanError?[]:index.value.map(m=>({...m,group:["animation","sound"].includes(m.kind)?m.kind:"source"}));
+    const previous=folder.value;
+    const counts=new Map();
+    for(const {name} of sources){
+      if(!name.includes("/"))continue;
+      const dir=name.split("/")[0];
+      counts.set(dir,(counts.get(dir)??0)+1);
+    }
+    folder.replaceChildren(new Option("Все папки",""));
+    for(const [dir,n] of [...counts].sort())folder.add(new Option(dir+" · "+n,dir));
+    if(counts.has(previous))folder.value=previous;
     log(scanError||"Каталог · "+sources.length+" исходников, "+models.length+" GLB");
     library();
     if(["animation","sound"].includes(page))openAsset(sources.find(a=>a.group===page),page);
@@ -311,7 +329,12 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       library();
       return;
     }
-    if(id==="source"){chooseBottom("compiler");log("Исходник · "+a.name);return;}
+    if(id==="source"){
+      for(const b of grid.querySelectorAll("[aria-selected]"))b.setAttribute("aria-selected",b.title===a.name);
+      browser.querySelector("small").textContent=a.name+" · "+a.bytes.toLocaleString("ru")+" байт";
+      log("Исходник · "+a.name);
+      return;
+    }
     page=id;
     section("asset");chooseBottom("assets");category(id);
     const label=pages.find(p=>p[0]===page)[2];

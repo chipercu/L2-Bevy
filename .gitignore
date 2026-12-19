@@ -31,9 +31,5 @@
 /bsp-v*-verified/
 /bsp-diagnostic-*/
 /bsp-*.exe
-/original_unr/
-/original_usx/
-/original_utx/
-/original_ukx/
-/original_uax/
-/original_music/
+# Локальные пакеты и тестовые копии оригинального клиента
+/original_*/

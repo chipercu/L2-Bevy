@@ -69,7 +69,9 @@
 #l2-editor .asset-groups button {width:100%;padding:3px 7px}
 #l2-editor .asset-list {display:flex;flex-direction:column;min-width:0;min-height:0}
 #l2-editor .asset-list>div:first-child {display:flex;gap:12px;align-items:center;padding:5px 12px}
-#l2-editor .asset-list input {flex:1;max-width:430px}
+#l2-editor .asset-list input {flex:1;min-width:56px;max-width:430px}
+#l2-editor .asset-list select {max-width:35%}
+#l2-editor .asset-list small {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 #l2-editor [data-reload] {display:flex;margin-left:auto}
 #l2-editor .asset-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:7px;padding:0 12px 8px;align-content:start;overflow:auto}
 #l2-editor .asset-grid button {display:flex;align-items:center;flex-direction:column;min-width:0;gap:4px;padding:6px;background:#232933;border-color:var(--edge)}

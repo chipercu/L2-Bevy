@@ -39,3 +39,12 @@ test("legacy hidden panels reopen when there are no toggle buttons", () => {
   const hidden = {left:0, right:0, bottom:0};
   assert.deepEqual(layout(hidden, 1280, 720), layout({},1280,720));
 });
+
+test("original sources include audio and animation and distinguish same-named packages",()=>{
+  const voice={group:"sound",kind:"sound",name:"Voice/A.ogg",bytes:12};
+  assert(matchesAsset(voice,"source","a.OGG","Voice"));
+  assert(!matchesAsset(voice,"source","a.OGG","Music"));
+  assert(matchesAsset(voice,"sound","voice/"));
+  assert(matchesAsset({group:"animation",kind:"animation",name:"Animations/A.ukx",bytes:1},"source",""));
+  assert(!matchesAsset({group:"model",kind:"mesh",bytes:12,name:"Music/A"},"source",""));
+});

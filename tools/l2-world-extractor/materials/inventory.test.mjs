@@ -1,3 +1,8 @@
+import {execFileSync} from "node:child_process";
+import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {fileURLToPath} from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { scanPackage } from "./package-tables.mjs";
@@ -47,4 +52,22 @@ test("case-insensitive package collision does not resolve silently",()=>{
   const report=buildInventory([p,q]);
   assert.equal(report.summary.packageCollisions[0].id,"engine");
   assert.equal(report.summary.materialObjects,0);
+});
+
+test("inventory CLI scans a clean project without any original client files",t=>{
+  const root=mkdtempSync(join(tmpdir(),"l2-inventory-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  for(const kind of ["system","utx","usx","ukx","unr"])mkdirSync(join(root,"original_"+kind));
+  // Empty package tables are valid. The other fixtures intentionally have incomplete object bodies.
+  const header=Buffer.alloc(36);
+  header.writeUInt32LE(0x9e2a83c1);
+  header.writeUInt32LE((37<<16)|123,4);
+  for(const field of [16,24,32])header.writeUInt32LE(header.length,field);
+  writeFileSync(join(root,"original_system","Example.u"),header);
+  const report=JSON.parse(execFileSync(process.execPath,[
+    fileURLToPath(new URL("./inventory.mjs",import.meta.url)),root,"--summary"
+  ],{encoding:"utf8"}));
+  assert.equal(report.summary.packages,1);
+  assert.equal(report.summary.failures,0);
+  assert.deepEqual(report.summary.missingRoots,[]);
 });
