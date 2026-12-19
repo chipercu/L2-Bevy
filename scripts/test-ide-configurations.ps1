@@ -30,3 +30,20 @@ foreach ($file in $files) {
     if ($errors) { throw $errors[0] }
     Write-Output "$name -> $script $arguments"
 }
+
+# A nested worktree exposes its own shared launchers to the parent IDE project.
+if ((Test-Path -LiteralPath (Join-Path $root '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    $prefix = [IO.Path]::GetFullPath($root).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    $trees = git -C $root -c core.quotepath=false worktree list --porcelain
+    if ($LASTEXITCODE) { throw 'Cannot inspect Git worktrees for nested IDEA configurations' }
+    foreach ($line in $trees) {
+        if (!$line.StartsWith('worktree ')) { continue }
+        $tree = [IO.Path]::GetFullPath($line.Substring(9))
+        if (!$tree.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $launchers = Join-Path $tree '.run'
+        if ((Test-Path -LiteralPath $launchers -PathType Container) -and
+            (Get-ChildItem -LiteralPath $launchers -File -Filter 'L2 - *.run.xml')) {
+            throw "Nested L2 launchers in $launchers. Move the worktree outside the project with git worktree move."
+        }
+    }
+}
