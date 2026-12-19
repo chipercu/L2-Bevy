@@ -1,4 +1,5 @@
 import {projection} from "./bsp-selection.mjs";
+import {mountPreview} from "./static-glb.mjs";
 
 const colors=["#ffb35d","#5ce0cb"];
 const labels={
@@ -42,7 +43,7 @@ export function mountStaticMesh(panel,tools,root){
     <p style="color:${colors[1]}">● Модель найдена</p>
     <p style="color:${colors[0]}">● Нет привязки</p>
     <small>ЛКМ · выбрать точку<br>Двойной щелчок · приблизить</small>
-    <small>Метки показывают исходные позиции сквозь рельеф. Геометрия моделей пока не загружена.</small>
+    <small>Метки видны сквозь рельеф. Выберите метку и нажмите «Показать GLB 1:1» в свойствах для просмотра экспортированной модели.</small>
     <button data-clear>Сбросить фильтры</button>`;
   panel.innerHTML=`
     <h3>Static Mesh</h3>
@@ -51,6 +52,8 @@ export function mountStaticMesh(panel,tools,root){
     <div class="mesh-name">Выберите объект</div>
     <div class="mesh-details"></div>
     <button data-focus disabled>К объекту</button>
+    <button data-glb hidden>Показать GLB 1:1</button>
+    <small data-glb-info></small>
     <small data-results></small>
     <div class="mesh-list"></div>
     <div class="buttons"><button data-prev>Назад</button><button data-next>Далее</button></div>
@@ -71,6 +74,7 @@ export function mountStaticMesh(panel,tools,root){
     if(q.length>=8){get("[data-warning]").textContent="Очередь занята. Откройте раздел заново.";return;}
     q.push(cmd);
   };
+  const preview=mountPreview(panel,queue);
   function draw(){
     markers=[];
     if(!active||!matrix||!ctx||root.classList.contains("game"))return;
@@ -125,6 +129,7 @@ export function mountStaticMesh(panel,tools,root){
   }
   function select(row){
     selected=row;
+    preview.reset(row);
     const details=get(".mesh-details");
     get("[data-focus]").disabled=!row?.point;
     get(".mesh-name").textContent=row?row.actor.name+" · № "+row.actor.ref:"Выберите объект";
@@ -204,7 +209,8 @@ export function mountStaticMesh(panel,tools,root){
   return async visible=>{
     if(active===visible)return;
     active=visible;
-    if(!active){matrix=null;queue("static-points:");return;}
+    if(!active){matrix=null;preview.reset(null);queue("static-points:");return;}
+    preview.refresh();
     if(loading)return;
     if(!regions){
       loading=true;

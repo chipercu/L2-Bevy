@@ -33,6 +33,25 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   assert.equal(await status(''),200);
   assert.equal(await status('bsp-edit.mjs'),200);
   assert.equal(await status('static-mesh.mjs'),200);
+  assert.equal(await status('static-glb.mjs'),200);
+  assert.equal(await status('asset-compiler.mjs'),200);
+  assert.equal(await status('asset-compiler/status',{Host:'example.org'}),403);
+  assert.equal(await status('asset-compiler/status',{Origin:'null'}),403);
+  assert.equal(await status('asset-compiler/catalog.json'),200);
+  assert.equal(await status('asset-compiler/example.glb'),404);
+  assert.equal(await status('data/static-mesh/catalog.json'),404);
+  const {token,state}=await (await fetch(address+'asset-compiler/status')).json();
+  assert.match(token,/^[a-f0-9]{64}$/);
+  assert.equal(state,'idle');
+  const origin=address.slice(0,-1);
+  const post=async (route,headers)=> (await fetch(address+'asset-compiler/'+route,{method:'POST',headers})).status;
+  for(const route of ['glb','terrain']){
+    assert.equal(await status('asset-compiler/'+route),404);
+    assert.equal(await post(route,{origin}),403);
+    assert.equal(await post(route,{'x-l2-token':token}),403);
+    assert.equal(await post(route,{origin:'https://example.org','x-l2-token':token}),403);
+  }
+  assert.equal(await post('glb?path=test',{origin,'x-l2-token':token}),404);
   assert.equal(await status('static-mesh/inventory',{Host:'example.org'}),403);
   assert.equal((await fetch(address+'static-mesh/inventory',{method:'POST'})).status,405);
   if(existsSync('original_unr/17_22.unr')){

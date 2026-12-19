@@ -18,6 +18,7 @@ const port = Number(process.env.VITE_DEV_PORT || process.env.PORT || 8030);
 const local = process.argv.includes('--local-bsp');
 const bsp = local && (await import('./bsp-project.mjs')).localBsp(project,port,process.env.L2_BSP_PROJECT_DIR);
 let staticInventory;
+const compiler=local && (await import('./asset-tools.mjs')).assetCompiler(project,port,()=>{staticInventory=undefined;});
 const bindHost = local ? '127.0.0.1' : '0.0.0.0';
 const publicHost = process.env.VITE_PUBLIC_HOST || 'fuzzy-app.ru';
 const sslDir = process.env.VITE_SSL_DIR || 'C:/Users/chipe/Desktop/SSL-SERT/ssl-fuzzy-app';
@@ -92,6 +93,7 @@ async function send(req, res) {
     return;
   }
   for(const [name,value] of Object.entries(isolationHeaders)) res.setHeader(name,value);
+  if (compiler && req.url.startsWith('/asset-compiler/'))return compiler(req,res);
   if (bsp && (req.url==='/bsp-project' || req.url.startsWith('/bsp-local/') || req.url.startsWith('/assets/bsp-local/')))
     return bsp(req,res);
   if (!['GET','HEAD'].includes(req.method)) {res.writeHead(405,{'Allow':'GET, HEAD'});res.end();return;}

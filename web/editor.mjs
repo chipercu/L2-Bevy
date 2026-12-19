@@ -1,5 +1,6 @@
 import { assetInspector } from "./asset-inspector.mjs";
 import { mountBspEdit } from "./bsp-edit.mjs";
+import { mountCompiler } from "./asset-compiler.mjs";
 import { mountStaticMesh } from "./static-mesh.mjs";
 import { startupPanel } from "./startup.mjs";
 import { streamingInspector } from "./streaming.mjs";
@@ -86,7 +87,7 @@ export function mountEditor() {
   bottom.innerHTML = '<nav><button data-bottom="assets">Content Browser</button><button data-bottom="performance">Performance</button><button data-bottom="compiler">Asset Compiler</button><button data-bottom="startup">Startup</button><button data-bottom="manager">Asset Manager</button></nav><section id="asset-browser"><strong>Assets / World / Regions</strong><p>17_22 / height.bin</p><p>17_23 / height.bin</p><small>Reference asset paths. Registry and previews pending.</small></section>';
   const compiler = document.createElement("section");
   compiler.hidden = true;
-  compiler.innerHTML = '<h3>Asset Compiler</h3><p>Подготовка ресурсов выполняется локальным сервисом на компьютере разработчика.</p><a href="http://127.0.0.1:8031/" target="_blank" rel="noopener noreferrer" style="color:#abd9ff">Открыть компилятор ресурсов</a><p><small>Запускается вместе с L2 - Run Client. После подготовки чанков перезагрузите сцену.</small></p>';
+  const refreshCompiler=mountCompiler(compiler);
   bottom.append(compiler);
   const startup = document.createElement("section");
   startup.hidden = true;
@@ -102,6 +103,7 @@ export function mountEditor() {
   const chooseBottom = name => {
     bottomTabs.forEach(b => b.setAttribute("aria-selected", String(b.dataset.bottom === name)));
     compiler.hidden = name !== "compiler";
+    if(!compiler.hidden)refreshCompiler();
     startup.hidden = name !== "startup";
     managerPanel.hidden = name !== "manager";
     if (!managerPanel.hidden) refreshManager();
@@ -141,6 +143,11 @@ export function mountEditor() {
     #l2-editor #zone-report{white-space:pre-line;margin:6px 0;color:#c5ddf6}
     #l2-editor .zone-box small{display:block;color:#aabed2;margin-top:8px}
     #l2-editor .zone-box button[aria-pressed=true]{border-color:#72d7e5;background:#204651}
+    #l2-editor .compiler-row{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:10px}
+    #l2-editor .compiler-row select{max-width:min(50vw,460px);padding:5px;background:#171f29;color:white}
+    #l2-editor .compiler-row a{color:#8dcaff}
+    #l2-editor .compiler-row strong{color:#9de3bf}
+    #l2-editor .compiler-row [data-compile="glb"]{background:#245d65}
     #l2-editor .editor-bottom nav{padding:5px 12px}
     #l2-editor .editor-bottom section{padding:6px 12px}
     #l2-editor #scene{grid-area:2/3;min-width:0;overflow:hidden;border:none;background:#10141c}

@@ -108,7 +108,7 @@ export function inventory(maps,packages){
     packages:packages.map(meta),regions};
 }
 
-export function loadInventory(root,extra=process.env.L2_STATIC_MESH_DIR){
+export function loadInventory(root,extra=process.env.L2_STATIC_MESH_DIR,sources=null){
   const maps=[],warnings=[];
   for(const file of ["17_22.unr","17_23.unr"]){
     try{maps.push(scanMap(read(path.join(root,"original_unr",file)),file));}
@@ -131,7 +131,10 @@ export function loadInventory(root,extra=process.env.L2_STATIC_MESH_DIR){
       try{
         const p=scanPackage(read(path.join(dir,file)),file,{textureMetadata:false});
         if(p.issues.length)throw Error("Invalid package references");
-        if(!packages.some(q=>key(q.package)===key(p.package)&&q.sha256===p.sha256))packages.push(p);
+        if(!packages.some(q=>key(q.package)===key(p.package)&&q.sha256===p.sha256)){
+          packages.push(p);
+          sources?.set(p.sha256,path.join(dir,file));
+        }
       }catch(err){
         warnings.push(file+" · "+(err.code??err.message));
       }

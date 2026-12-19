@@ -14,6 +14,7 @@ mod bsp_zones;
 mod editor;
 mod gpu_terrain;
 mod residency;
+mod static_preview;
 use residency::Residency;
 use std::sync::Arc;
 mod terrain_material;
@@ -349,6 +350,7 @@ fn editor_input(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut previous: Local<Option<KeyCode>>,
     mut marker_view: Local<Option<Mat4>>,
+    mut preview: static_preview::Preview,
     mut bsp: ResMut<bsp_viewport::CanonicalLayer>,
     mut cameras: Query<(&Camera, &mut Transform), With<Camera3d>>,
 ) {
@@ -356,7 +358,12 @@ fn editor_input(
         keys.release(key);
     }
     let command = editor::command();
+    if let Some(payload) = command.strip_prefix("static-preview:") {
+        preview.update(payload);
+        return;
+    }
     if let Some(payload) = command.strip_prefix("static-points:") {
+        preview.update("");
         *marker_view = None;
         if !payload.is_empty() {
             if let Some(points) = editor::static_points(payload) {
