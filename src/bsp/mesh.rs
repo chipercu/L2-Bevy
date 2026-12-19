@@ -70,6 +70,33 @@ pub fn render_buffers(
     polygons: &[Polygon],
     epsilon: f64,
 ) -> Result<std::collections::BTreeMap<i32, RenderBuffers>, &'static str> {
+    build_buffers(polygons, epsilon, false)
+}
+
+/// A closed boundary in f64 can still lose triangles when serialized as BSM1.
+/// Keep the diagnostic preview separate so rejected geometry remains inspectable.
+pub(super) fn solid_render_buffers(
+    polygons: &[Polygon],
+    epsilon: f64,
+) -> Result<std::collections::BTreeMap<i32, RenderBuffers>, &'static str> {
+    build_buffers(polygons, epsilon, true)
+}
+
+fn area_vector([a, b, c]: [[f64; 3]; 3]) -> [f64; 3] {
+    let u = std::array::from_fn::<_, 3, _>(|i| b[i] - a[i]);
+    let v = std::array::from_fn::<_, 3, _>(|i| c[i] - a[i]);
+    [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ]
+}
+
+fn build_buffers(
+    polygons: &[Polygon],
+    epsilon: f64,
+    check_orientation: bool,
+) -> Result<std::collections::BTreeMap<i32, RenderBuffers>, &'static str> {
     let mut groups = std::collections::BTreeMap::<i32, RenderBuffers>::new();
     for p in polygons {
         let m = boundary_mesh(p, epsilon).ok_or("invalid mesh")?;
@@ -83,7 +110,7 @@ pub fn render_buffers(
         let base = u32::try_from(g.positions.len()).map_err(|_| "index overflow")?;
         let count = u32::try_from(m.positions.len()).map_err(|_| "index overflow")?;
         base.checked_add(count).ok_or("index overflow")?;
-        for (v, uv) in m.positions.into_iter().zip(m.uv) {
+        for (v, uv) in m.positions.iter().zip(m.uv) {
             let v = v.map(|x| x as f32);
             let uv = uv.map(|x| x as f32);
             if !v.iter().chain(&uv).all(|x| x.is_finite()) {
@@ -94,6 +121,14 @@ pub fn render_buffers(
             g.uv.push(uv);
         }
         for t in m.triangles {
+            if check_orientation {
+                let before = area_vector(t.map(|i| m.positions[i as usize]));
+                let after = area_vector(t.map(|i| g.positions[(base + i) as usize].map(f64::from)));
+                let dot: f64 = before.iter().zip(after).map(|(a, b)| a * b).sum();
+                if !dot.is_finite() || dot <= 0. {
+                    return Err("solid render precision loss");
+                }
+            }
             g.indices.extend(t.map(|i| base + i));
         }
     }
@@ -117,6 +152,27 @@ mod tests {
                 texture_u: [1., 0., 0.],
                 texture_v: [0., 1., 0.],
             },
+        }
+    }
+    #[test]
+    fn solid_export_rejects_collapsed_and_reversed_fans_after_rounding() {
+        let mut p = triangle(-1);
+        assert!(solid_render_buffers(&[p.clone()], 1e-8).is_ok());
+        let h = 16_777_216.;
+        let cases = [
+            [[0., h, 0.], [1., h, 0.], [0., h + 1., 0.]],
+            [[8., h + 2.9, 0.], [0., h, 0.], [4., h + 1.01, 0.]],
+        ];
+        for (i, points) in cases.into_iter().enumerate() {
+            p.vertices = points.to_vec();
+            let preview = render_buffers(&[p.clone()], 1e-8).unwrap();
+            let g = &preview[&-1];
+            let tri = [0, 1, 2].map(|j| g.positions[g.indices[j] as usize].map(f64::from));
+            assert_eq!(area_vector(tri)[2], [0., -8.][i]);
+            assert_eq!(
+                solid_render_buffers(&[p.clone()], 1e-8).err(),
+                Some("solid render precision loss")
+            );
         }
     }
     #[test]

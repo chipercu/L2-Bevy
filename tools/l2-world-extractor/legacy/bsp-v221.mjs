@@ -39,7 +39,7 @@ export function plan(preview) {
     throw Error('Expected 56 distinct probes');
   const request = [...keys.map(k=>'face '+k.replace('/',' ')),
     ...probes.map(r=>'point '+r.point.join(' '))].join('\n')+'\n';
-  return {probes,request};
+  return {probes,request,keys};
 }
 
 const dot = (p,n)=>p.reduce((s,v,k)=>s+v*n[k],0);

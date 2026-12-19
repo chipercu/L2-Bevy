@@ -211,7 +211,7 @@ export function update(state,op,hit) {
 }
 
 // Shared validation for both the V208 triples and V221 transverse probes.
-export function readHistory(dir,keys,request,count) {
+export function readHistory(dir,keys,request,count,roleFile=join(dir,'roles.candidate.json')) {
   const read = file=>readFileSync(join(dir,file));
   if (read('history.txt').toString()!==request) throw Error('Wrong probes');
   const bytes = read('compile.log');
@@ -221,7 +221,7 @@ export function readHistory(dir,keys,request,count) {
     'b080f753939ac4ff034796f88c066b88cb2989e664cfdd4ab790df65ee367b65'));
   const editable = JSON.parse(pinned('bsp-v188-test2.bundle/editable.json',
     '3b04d1873c8965da6632e8dc5908af131001ca167fda02cecef608ff6d65fa0b'));
-  const roles = JSON.parse(pinned(join(dir,'roles.candidate.json'),
+  const roles = JSON.parse(pinned(roleFile,
     '0b6757c4082974879f821b0e802ead0b688f983540bbf676c6c542fe72c92ee8')).brushes;
   const history = read('history.jsonl').toString().trim().split(/\r?\n/).map(line=>JSON.parse(line));
   const steps = [...log.matchAll(/^CSG brush (\d+) order (\d+) (\w+): .*local polygons (\d+) -> (\d+)\r?$/gm)];

@@ -923,11 +923,22 @@ pub(super) fn compile_in_frame(
                 "rebuilt boundary: polygons {}, invalid 0, missing reverse 0, repeated 0, closed true, signed volume {volume}",
                 repaired.len()
             );
+            // Run the same indexed audit for a requested native preview even
+            // when no repeated half-edges led through the contact branch.
+            #[cfg(not(target_arch = "wasm32"))]
+            if cap.is_some()
+                && frame.is_some()
+                && let Some(dir) = std::env::var_os("L2_BSP_PREVIEW_DIRECTORY")
+            {
+                let topology = contacts::build(&repaired, epsilon, repair_budget / 2)?;
+                write_visual_preview(std::path::Path::new(&dir), &repaired, &surfaces, epsilon)?;
+                contacts::triangulate(&topology, &repaired, epsilon)?;
+            }
         }
         repaired
     };
     Ok(MixedMeshes {
-        solids: render_buffers(&solid, epsilon)?,
+        solids: super::mesh::solid_render_buffers(&solid, epsilon)?,
         surfaces: render_buffers(&surfaces, epsilon)?,
     })
 }

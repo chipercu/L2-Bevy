@@ -30,7 +30,7 @@ export function trial(index,key,z,v,model) {
 
 // Check both sides independently in native coordinates. Require complete
 // groups and a single exact height per side, in opposite orientations.
-function retainedPair(report,byKey,incomplete,replay) {
+export function retainedPair(report,byKey,incomplete,replay) {
   const base = '323/4', peers = ['137/5','176/5','212/5','153/5'];
   function side(keys,sign) {
     const nodes = report.nodes.filter(n=>{
