@@ -40,7 +40,7 @@ export function mountViewport(root, header, open) {
     try { localStorage.setItem(key, JSON.stringify(sizes)); } catch {}
   };
   for (const [side, selector, name] of [
-    ["left", ".outliner", "Outliner"], ["right", ".inspector", "Inspector"],
+    ["left", ".outliner", "Инструменты"], ["right", ".inspector", "Свойства"],
     ["bottom", ".editor-bottom", "Dock"]
   ]) {
     const button = document.createElement("button");

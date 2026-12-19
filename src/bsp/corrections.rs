@@ -16,9 +16,10 @@ fn normal([a, b, c]: [[f64; 3]; 3]) -> [f64; 3] {
 }
 
 /// Replay from the immutable input so undo and reset do not accumulate rounding.
-/// Each record is triangle, corner (0..2 or 3 for all), and XYZ in millimetres.
+/// The second field is a legacy corner (3 for all) or an explicit set of
+/// indexed vertices. Shared vertices move once, even for an entire brush.
 pub fn apply(base: &[u8], request: &str) -> Result<Vec<u8>, &'static str> {
-    if request.len() > 65536 {
+    if request.len() > 2 * 1024 * 1024 {
         return Err("Patch too large");
     }
     let mut rows = request.split(';');
@@ -34,7 +35,7 @@ pub fn apply(base: &[u8], request: &str) -> Result<Vec<u8>, &'static str> {
         let mut fields = row.split(',');
         let mut next = || fields.next().ok_or("Missing patch value");
         let id: usize = next()?.parse().map_err(|_| "Invalid triangle")?;
-        let corner: usize = next()?.parse().map_err(|_| "Invalid corner")?;
+        let target = next()?;
         let ids = triangles.get(id).ok_or("Unknown triangle")?;
         let mut delta = [0.; 3];
         for d in &mut delta {
@@ -43,15 +44,33 @@ pub fn apply(base: &[u8], request: &str) -> Result<Vec<u8>, &'static str> {
                 return Err("Invalid distance");
             }
         }
-        if corner > 3 || fields.next().is_some() || delta == [0.; 3] {
+        if fields.next().is_some() || delta == [0.; 3] {
             return Err("Invalid edit");
         }
-        for (i, &vertex) in ids.iter().enumerate() {
-            if corner == 3 || corner == i {
-                for (p, d) in points[vertex].iter_mut().zip(delta) {
-                    *p += d / 1000.;
-                }
+        let mut translate = |vertex: usize| {
+            let p = points.get_mut(vertex).ok_or("Unknown vertex")?;
+            for (x, d) in p.iter_mut().zip(delta) {
+                *x += d / 1000.;
             }
+            Ok::<_, &'static str>(())
+        };
+        if let Some(list) = target.strip_prefix("v:") {
+            let mut previous = None;
+            for field in list.split(':') {
+                let vertex: usize = field.parse().map_err(|_| "Invalid vertex")?;
+                if previous.is_some_and(|i| i >= vertex) {
+                    return Err("Expected sorted unique indices");
+                }
+                translate(vertex)?;
+                previous = Some(vertex);
+            }
+        } else if target == "3" {
+            for &vertex in ids {
+                translate(vertex)?;
+            }
+        } else {
+            let corner: usize = target.parse().map_err(|_| "Invalid corner")?;
+            translate(*ids.get(corner).ok_or("Invalid corner")?)?;
         }
     }
     for ids in &triangles {
@@ -91,6 +110,18 @@ mod tests {
         assert!((b[0][2] - a[0][2] - 0.001).abs() < 1e-10);
         assert_eq!(a[1..], b[1..]);
         assert_eq!(apply(&bytes, &id).unwrap(), bytes);
+    }
+    #[test]
+    fn indexed_selection_moves_each_point_once() {
+        let base = tetra();
+        let run = |ids: &str| apply(&base, &format!("{};0,{ids},10,20,30", key(&base)));
+        let (v, _) = decode_indexed(&run("v:0:1:2:3").unwrap(), 4, 4).unwrap();
+        assert_eq!(v[0], [0.01, 0.02, 0.03]);
+        assert_eq!(v[3], [0.01, 0.02, 1.03]);
+        assert_eq!(run("v:0:1:2"), run("3"));
+        for bad in ["v:", "v:0:0", "v:1:0", "v:4", "v:0:foo"] {
+            assert!(run(bad).is_err());
+        }
     }
     #[test]
     fn shared_vertices_and_collision_follow_the_draft() {

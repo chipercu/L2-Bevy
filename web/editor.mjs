@@ -59,16 +59,20 @@ export function mountEditor() {
   nav.querySelector('[data-tab="performance"]').remove();
   const left = document.createElement("aside");
   left.className = "outliner";
-  left.innerHTML = '<h3>World Outliner</h3><details open><summary>World</summary><details open><summary>17_22</summary><span>Terrain</span><div><button data-command="bsp-visual">BSP visual (F2)</button></div></details><details open><summary>17_23</summary><span>Terrain</span></details></details><hr><small>Reference regions · read-only hierarchy</small>';
+  left.innerHTML = '<h3>Инструменты</h3>';
   const right = document.createElement("aside");
   right.className = "inspector";
-  right.innerHTML = "<h3>Inspector</h3>";
-  right.append(nav, root.querySelector('[data-panel="terrain"]'), root.querySelector('[data-panel="streaming"]'));
+  right.innerHTML = "<h3>Свойства</h3>";
+  right.append(root.querySelector('[data-panel="terrain"]'), root.querySelector('[data-panel="streaming"]'));
   nav.insertAdjacentHTML("beforeend", '<button data-tab="bsp-edit">BSP</button>');
   const bspPanel = document.createElement("section");
   bspPanel.dataset.panel = "bsp-edit";
   right.append(bspPanel);
-  mountBspEdit(bspPanel);
+  left.append(nav);
+  const bspTools = document.createElement("div");
+  bspTools.className = "bsp-tools";
+  left.append(bspTools);
+  left.insertAdjacentHTML("beforeend",'<details class="world-tree"><summary>Мир</summary><p>17_22 · Terrain + BSP</p><p>17_23 · Terrain</p></details>');
   const bottom = document.createElement("aside");
   bottom.className = "editor-bottom";
   bottom.innerHTML = '<nav><button data-bottom="assets">Content Browser</button><button data-bottom="performance">Performance</button><button data-bottom="compiler">Asset Compiler</button><button data-bottom="startup">Startup</button><button data-bottom="manager">Asset Manager</button></nav><section id="asset-browser"><strong>Assets / World / Regions</strong><p>17_22 / height.bin</p><p>17_23 / height.bin</p><small>Reference asset paths. Registry and previews pending.</small></section>';
@@ -101,7 +105,7 @@ export function mountEditor() {
   const style = document.createElement("style");
   style.textContent = `
     #l2-editor{position:fixed;inset:0;display:grid;grid-template-columns:var(--left) var(--left-gap) minmax(0,1fr) var(--right-gap) var(--right);grid-template-rows:44px minmax(0,1fr) var(--bottom-gap) var(--bottom);z-index:1000;color:#e5eaf2;font:13px/1.5 system-ui}
-    #l2-editor > *{pointer-events:auto;background:#24272c;border:1px solid #42464d;min-height:0;overflow:auto}
+    #l2-editor > *{pointer-events:auto;background:#24272c;border:1px solid #42464d;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#516074 #20252c}
     #l2-editor > header{grid-column:1/-1;grid-row:1}
     #l2-editor .outliner{grid-column:1;grid-row:2;padding:8px}
     #l2-editor .inspector{grid-column:5;grid-row:2}
@@ -133,8 +137,12 @@ export function mountEditor() {
     #l2-editor .editor-bottom section{padding:6px 12px}
     #l2-editor #scene{grid-area:2/3;min-width:0;overflow:hidden;border:none;background:#10141c}
     #scene #scene-canvas{display:block;width:100%;height:100%;outline:0}
-    #l2-editor:has([data-panel="bsp-edit"][data-active="true"]:not([hidden])):not(.game) #scene{position:relative}
-    #l2-editor:has([data-panel="bsp-edit"][data-active="true"]:not([hidden])):not(.game) #scene::after{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:9px;height:9px;border:2px solid white;border-radius:50%;box-shadow:0 0 2px black,inset 0 0 2px black;pointer-events:none}
+    #l2-editor #scene{position:relative}
+    #l2-editor .bsp-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;touch-action:none}
+    #l2-editor:not([data-section="bsp-edit"]) .bsp-overlay,#l2-editor.game .bsp-overlay{display:none}
+    #l2-editor .bsp-overlay [data-axis]{pointer-events:all;cursor:grab}
+    #l2-editor .bsp-overlay [data-axis]:hover{filter:brightness(1.45)}
+    #l2-editor .bsp-overlay:active [data-axis]{cursor:grabbing}
     #l2-editor.game{display:block}
     #l2-editor.game > :not(#scene){display:none}
     #l2-editor.game #scene{width:100%;height:100%}
@@ -160,6 +168,24 @@ export function mountEditor() {
     #l2-editor button[aria-pressed=true]{outline:2px solid #85ccf7}
     #l2-editor output{display:block;white-space:pre-line;font:12px/1.5 monospace;color:#abd9ff}
     #l2-editor h3{font-size:13px;margin:12px 0 6px}
+    #l2-editor .outliner{padding:0 12px 14px;background:#20252c}
+    #l2-editor .outliner [data-mode] span{float:right;color:#a4b6ce}
+    #l2-editor .inspector [data-panel="bsp-edit"]{padding-top:0}
+    #l2-editor [data-panel="bsp-edit"] p{margin:8px 0}
+    #l2-editor [data-panel="bsp-edit"] .edit-note:empty{display:none}
+    #l2-editor .outliner button:hover:not(:disabled),#l2-editor .inspector button:hover:not(:disabled){border-color:#789ccb}
+    #l2-editor .outliner nav,#l2-editor .bsp-tools .buttons{display:grid;padding:0;grid-template-columns:1fr;gap:4px}
+    #l2-editor .outliner button{text-align:left;border-color:transparent;background:#2b323d}
+    #l2-editor .outliner button[aria-selected="true"],#l2-editor .bsp-tools button[aria-pressed="true"]{background:#254868;border-color:#558abe;outline:none}
+    #l2-editor .outliner h3,#l2-editor .inspector>h3{color:#a4b6ce;font-size:11px;text-transform:uppercase;letter-spacing:1.1px}
+    #l2-editor .bsp-tools,#l2-editor .world-tree{margin-top:14px;border-top:1px solid #39424e;padding:10px 0}
+    #l2-editor .bsp-tools small,#l2-editor [data-panel="bsp-edit"] small{display:block;color:#aab8cc;margin:8px 0}
+    #l2-editor .edit-hit{font-size:16px;font-weight:600;color:#ffbf63;margin:4px 0}
+    #l2-editor .edit-detail{color:#adbed1;overflow-wrap:anywhere}
+    #l2-editor .edit-axes{margin-bottom:10px}
+    #l2-editor .edit-axes label:nth-child(1){color:#ff8290}
+    #l2-editor .edit-axes label:nth-child(2){color:#8ade8d}
+    #l2-editor .edit-axes label:nth-child(3){color:#7fbcff}
     #l2-editor .metrics{display:flex;justify-content:space-between;align-items:center}
     #fps{font-size:24px;color:#a6e2bb}
     #l2-editor #frame-chart{width:100%;height:54px;min-width:0;background:#111720}
@@ -175,12 +201,15 @@ export function mountEditor() {
   document.body.append(open);
   const get = id => root.querySelector("#" + id);
   mountViewport(root, header, open);
+  mountBspEdit(bspPanel,bspTools,root);
   const tabs = [...root.querySelectorAll("[data-tab]")];
   const select = name => {
+    root.dataset.section=name;
+    bspTools.hidden=name!=="bsp-edit";
     for(const t of tabs) t.setAttribute("aria-selected", String(t.dataset.tab === name));
     for(const p of right.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== name;
   };
-  tabs.forEach(t => t.onclick = () => select(t.dataset.tab)); select("terrain");
+  tabs.forEach(t => t.onclick = () => select(t.dataset.tab)); select("bsp-edit");
   globalThis.l2EditorCommands = [];
   for(const b of root.querySelectorAll("[data-command]")) b.onclick = () => {
     if(globalThis.l2EditorCommands.length < 8) globalThis.l2EditorCommands.push(b.dataset.command);

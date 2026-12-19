@@ -734,6 +734,8 @@ impl AssetLoader for SurfaceCollisionLoader {
 #[derive(Resource, Default)]
 pub(crate) struct CanonicalLayer {
     pub(crate) request: Option<String>,
+    pub(crate) pick: Option<Vec2>,
+    last_view: Option<Mat4>,
     editing: bool,
     selection: Option<usize>,
     draft: Option<std::sync::Arc<l2_bevy::bsp::collision::CollisionMesh>>,
@@ -750,7 +752,7 @@ fn canonical_update(
     server: Res<AssetServer>,
     assets: Res<Assets<CanonicalAsset>>,
     mut state: ResMut<CanonicalLayer>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     mut gizmos: Gizmos,
     time: Res<Time>,
     terrain: Option<Res<super::TerrainState>>,
@@ -876,7 +878,8 @@ fn canonical_update(
             warn!("Diagnostic surface asset not ready");
         }
     }
-    let Ok(camera) = cameras.single() else {
+    let pick = state.pick.take().filter(|_| state.editing);
+    let Ok((lens, camera)) = cameras.single() else {
         if keys.just_pressed(KeyCode::KeyK) {
             warn!("Diagnostic walker requires exactly one Camera3d");
         }
@@ -884,6 +887,35 @@ fn canonical_update(
     };
     let o = camera.translation();
     let d = *camera.forward();
+    if state.editing {
+        let matrix = lens.clip_from_view() * camera.to_matrix().inverse();
+        if matrix.is_finite() && state.last_view != Some(matrix) {
+            state.last_view = Some(matrix);
+            super::editor::publish("bsp-view", &format!("{:?}", matrix.to_cols_array()));
+        }
+    }
+    if let Some(uv) = pick {
+        state.probe = None;
+        state.selection = lens.logical_viewport_rect().and_then(|rect| {
+            let ray = lens
+                .viewport_to_world(camera, rect.min + rect.size() * uv)
+                .ok()?;
+            collision
+                .raycast(
+                    ray.origin.as_dvec3().to_array(),
+                    ray.direction.as_dvec3().to_array(),
+                    2000.,
+                    100_000,
+                )
+                .ok()
+                .flatten()
+                .map(|hit| hit.triangle)
+        });
+        super::editor::publish(
+            "bsp-selection",
+            &state.selection.map(|i| i.to_string()).unwrap_or_default(),
+        );
+    }
     if keys.just_pressed(KeyCode::KeyP) {
         if let Some(world) = &state.world {
             match world.ground(o.to_array().map(f64::from), 2000., 100_000) {
@@ -942,6 +974,7 @@ fn canonical_update(
             );
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if state.editing
         && let Some(tri) = state.selection.and_then(|i| collision.triangle(i))
     {
@@ -1230,6 +1263,7 @@ fn split_update(
             asset.collision.len()
         ));
         canonical.editing = true;
+        canonical.last_view = None;
         canonical.selection = None;
         super::editor::publish(
             "bsp-edit-base",

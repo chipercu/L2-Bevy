@@ -349,6 +349,7 @@ fn editor_input(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut previous: Local<Option<KeyCode>>,
     mut bsp: ResMut<bsp_viewport::CanonicalLayer>,
+    mut cameras: Query<(&Camera, &mut Transform), With<Camera3d>>,
 ) {
     if let Some(key) = previous.take() {
         keys.release(key);
@@ -367,6 +368,35 @@ fn editor_input(
         "culling" => KeyCode::F10,
         "bsp-visual" => KeyCode::F2,
         "bsp-split" => KeyCode::KeyI,
+        command if command.starts_with("bsp-focus:") => {
+            if let Ok((camera, mut transform)) = cameras.single_mut()
+                && let Some([x, y, z, r]) = command["bsp-focus:".len()..]
+                    .split(',')
+                    .map(str::parse::<f32>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok()
+                    .and_then(|v| <[f32; 4]>::try_from(v).ok())
+                && [x, y, z, r]
+                    .iter()
+                    .all(|v| v.is_finite() && v.abs() < 100_000.)
+                && r >= 0.
+            {
+                let projection = camera.clip_from_view();
+                let zoom = projection.x_axis.x.abs().max(projection.y_axis.y.abs());
+                let distance = (r * (1. + zoom * 1.4)).max(1.);
+                transform.translation = Vec3::new(x, y, z) - transform.forward() * distance;
+            }
+            return;
+        }
+        command if command.starts_with("bsp-pick:") => {
+            bsp.pick = command["bsp-pick:".len()..]
+                .split_once(',')
+                .and_then(|(x, y)| {
+                    let p = Vec2::new(x.parse().ok()?, y.parse().ok()?);
+                    (p.min_element() >= 0. && p.max_element() <= 1. && p.is_finite()).then_some(p)
+                });
+            return;
+        }
         command if command.starts_with("bsp-edit:") => {
             bsp.request = Some(command["bsp-edit:".len()..].to_owned());
             return;
