@@ -18,9 +18,20 @@ const POSITION_LOW: MeshVertexAttribute =
 pub struct SplitMaterial {
     #[uniform(0)]
     pub color: LinearRgba,
+    #[texture(1)]
+    #[sampler(2)]
+    pub texture: Option<Handle<Image>>,
 }
 
 impl Material for SplitMaterial {
+    fn alpha_mode(&self) -> AlphaMode {
+        if self.color.alpha < 1. {
+            AlphaMode::Blend
+        } else {
+            AlphaMode::Opaque
+        }
+    }
+
     fn vertex_shader() -> ShaderRef {
         "shaders/bsp_split.wgsl".into()
     }
@@ -47,6 +58,7 @@ impl Material for SplitMaterial {
         descriptor.vertex.buffers = vec![layout.0.get_layout(&[
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
             POSITION_LOW.at_shader_location(1),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
         ])?];
         descriptor.primitive.cull_mode = None;
         Ok(())
@@ -62,12 +74,21 @@ fn normal([a, b, c]: [DVec3; 3]) -> DVec3 {
 pub fn split_mesh(bytes: &[u8]) -> Result<Mesh, &'static str> {
     let (vertices, triangles) =
         crate::bsp::mixed::contacts::decode_indexed(bytes, 1_000_000, 250_000)?;
+    let uv = vec![[0., 0.]; vertices.len()];
+    build(&vertices, &triangles, uv)
+}
+
+pub(super) fn build(
+    vertices: &[[f64; 3]],
+    triangles: &[[usize; 3]],
+    uv: Vec<[f32; 2]>,
+) -> Result<Mesh, &'static str> {
     if triangles.is_empty() {
         return Err("empty BSP mesh");
     }
     let mut high = Vec::with_capacity(vertices.len());
     let mut low = Vec::with_capacity(vertices.len());
-    for &vertex in &vertices {
+    for &vertex in vertices {
         let p = DVec3::from_array(vertex);
         let hi = p.as_vec3();
         let lo = (p - hi.as_dvec3()).as_vec3();
@@ -79,7 +100,7 @@ pub fn split_mesh(bytes: &[u8]) -> Result<Mesh, &'static str> {
     }
 
     let mut indices = Vec::with_capacity(triangles.len() * 3);
-    for ids in triangles {
+    for &ids in triangles {
         let exact = normal(ids.map(|i| DVec3::from_array(vertices[i])));
         let decoded =
             normal(ids.map(|i| {
@@ -97,6 +118,7 @@ pub fn split_mesh(bytes: &[u8]) -> Result<Mesh, &'static str> {
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, high);
     mesh.insert_attribute(POSITION_LOW, low);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
     mesh.insert_indices(Indices::U32(indices));
     Ok(mesh)
 }

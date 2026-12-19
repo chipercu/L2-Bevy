@@ -132,6 +132,7 @@ mod browser {
                 assert_eq!(cleared, 1);
             }
             let mat = split.add(SplitMaterial {
+                texture: None,
                 color: LinearRgba::new(0.18, 0.8, 0.4, 1.),
             });
             commands.spawn((

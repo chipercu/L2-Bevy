@@ -141,6 +141,7 @@ export function mountEditor() {
     #l2-editor .bsp-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;touch-action:none}
     #l2-editor:not([data-section="bsp-edit"]) .bsp-overlay,#l2-editor.game .bsp-overlay{display:none}
     #l2-editor .bsp-overlay [data-axis]{pointer-events:all;cursor:grab}
+    #l2-editor .bsp-overlay [data-axis] circle[fill="none"]{pointer-events:stroke}
     #l2-editor .bsp-overlay [data-axis]:hover{filter:brightness(1.45)}
     #l2-editor .bsp-overlay:active [data-axis]{cursor:grabbing}
     #l2-editor.game{display:block}
@@ -182,6 +183,15 @@ export function mountEditor() {
     #l2-editor .bsp-tools small,#l2-editor [data-panel="bsp-edit"] small{display:block;color:#aab8cc;margin:8px 0}
     #l2-editor .edit-hit{font-size:16px;font-weight:600;color:#ffbf63;margin:4px 0}
     #l2-editor .edit-detail{color:#adbed1;overflow-wrap:anywhere}
+    #l2-editor .layers label{display:flex;align-items:center;gap:5px;padding:3px 0;cursor:pointer}
+    #l2-editor .layers{margin:6px 0 10px}
+    #l2-editor .bsp-tools details{margin:10px 0}
+    #l2-editor .bsp-tools summary{cursor:pointer;color:#bcd5ea;font-weight:600;padding:6px 0}
+    #l2-editor .bsp-tools [data-mode]{font-size:12px;padding:4px 6px}
+    #l2-editor .bsp-tools .buttons.modes{grid-template-columns:repeat(2,minmax(0,1fr))}
+    #l2-editor .bsp-tools [data-mode="triangle"]{grid-column:1/-1}
+    #l2-editor .edit-material{overflow-wrap:anywhere;font-size:12px;color:#aaccef}
+    #l2-editor .edit-note{color:#8ed7b5;overflow-wrap:anywhere}
     #l2-editor .edit-axes{margin-bottom:10px}
     #l2-editor .edit-axes label:nth-child(1){color:#ff8290}
     #l2-editor .edit-axes label:nth-child(2){color:#8ade8d}

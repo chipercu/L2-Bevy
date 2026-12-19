@@ -1,5 +1,6 @@
 //! Adapter from renderer-neutral BSP buffers to Bevy mesh assets.
 pub mod precision;
+pub mod scene;
 
 use crate::bsp::mesh::RenderBuffers;
 use bevy::{

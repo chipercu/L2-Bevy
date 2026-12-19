@@ -1,4 +1,4 @@
-import {editorMesh,replay} from "./bsp-selection.mjs";
+import {compileScene,loadScene,kinds,visible} from "./bsp-scene.mjs";
 import {mountGizmo} from "./bsp-gizmo.mjs";
 
 function validTarget(target) {
@@ -38,26 +38,49 @@ export function mountBspEdit(panel,tools,root) {
       <button data-command="bsp-split">Включить правки · I</button>
     </div>
     <h3>Выделение</h3>
-    <div class="buttons">${modes.map((key,i)=>
+    <div class="buttons modes">${modes.map((key,i)=>
       '<button data-mode="'+key+'" aria-pressed="'+(key==="face")+'"><span>'+(i+1)+'</span>'+labels[key]+'</button>').join("")}</div>
-    <small>ЛКМ · выбрать в сцене<br>ПКМ · поворот камеры<br>P · луч из центра</small>
-    <h3>Перемещение</h3>
-    <small>Тяните стрелку X, Y или Z.<br>Shift · точная правка<br>Ctrl · шаг 10 мм<br>Esc · отменить перенос</small>`;
+    <small>ЛКМ · выбор, ПКМ · обзор<br>F · приблизить, P · луч</small>
+    <details><summary>Видимость по типам</summary><div class="layers">${Object.entries(kinds).map(([k,v])=>
+      '<label><input type="checkbox" checked data-kind="'+k+'">'+v+'</label>').join("")}</div></details>
+    <div class="buttons">
+      <button data-filter="hide">Скрыть выбранное</button>
+      <button data-filter="only">Изолировать</button>
+      <button data-filter="all">Показать всё</button>
+    </div>
+    <h3>Трансформация</h3>
+    <div class="buttons">
+      <button data-op="move" aria-pressed="true">Перемещение</button>
+      <button data-op="rotate">Поворот</button>
+      <button data-op="scale">Масштаб</button>
+    </div>
+    <small>Shift · точнее, Ctrl · с шагом<br>Esc · отменить</small>`;
   panel.innerHTML = `
     <p class="edit-mode"></p>
+    <p class="edit-note" role="status"></p>
     <p class="edit-hit">Нет выбора</p>
     <p class="edit-detail"></p>
+    <p class="edit-material"></p>
     <button data-edit="focus">К выделению · F</button>
     <fieldset disabled>
       <legend>Трансформация</legend>
       <label><select aria-label="Вид координат">
         <option value="delta">Смещение · мм</option>
         <option value="position">Положение центра · м</option>
+        <option value="rotate">Поворот XYZ · градусы</option>
+        <option value="scale">Масштаб · множители</option>
       </select></label>
       <div class="edit-axes">${["X","Y","Z"].map(axis =>
         '<label>'+axis+'<input type="number" step="any" min="-10000" max="10000" value="0" required></label>').join("")}</div>
       <small>Y вверх. Общие вершины двигаются и на соседних гранях.</small>
       <button data-edit="move">Применить</button>
+      <h3>Проект</h3>
+      <div class="buttons">
+        <button data-edit="game">Игровой вид</button>
+        <button data-edit="save">Сохранить и собрать</button>
+        <button data-edit="load">Загрузить проект</button>
+        <button data-edit="chunks">Открыть чанки</button>
+      </div>
       <h3>История</h3>
       <div class="buttons">
         <button data-edit="undo" title="Ctrl+Z">Отменить</button>
@@ -71,26 +94,46 @@ export function mountBspEdit(panel,tools,root) {
       </div>
       <input type="file" hidden accept=".json,application/json">
     </fieldset>
-    <p class="edit-note" role="status"></p>
-    <small>Локальная копия. I переключает исходную сетку и правки. После изменения заново включите K и U.</small>`;
+    <small>Черновик в браузере. I переключает исходную сетку и правки. После изменения заново включите K и U.</small>`;
   const get = s => panel.querySelector(s);
   const button = name => get('[data-edit="'+name+'"]');
   const inputs = [...panel.querySelectorAll('input[type="number"]')];
   const file = get('input[type="file"]');
   let base = "", moves = [], redo = [], pending = null, selected = null, running = false;
-  let mesh, points, center, loading, lastHit=null;
+  let mesh, points, center, loading;
+  let view,project,busy=false,failure="";
+  let launch=new URLSearchParams(location.search).get("bsp")==="game";
+  let visualReady=false,collisionReady=false;
+  if(launch)queueMicrotask(()=>globalThis.l2EditorCommands.push("bsp-visual"));
+  const emptyView=()=>({disabled:new Set(),hidden:new Set(),only:null,game:false});
+  view=emptyView();
+  const operation=()=>({scale:"scale",rotate:"rotate"})[get("select").value]||"move";
+  const filters=[...tools.querySelectorAll("[data-kind],[data-filter]")];
+  const ops=[...tools.querySelectorAll("[data-op]")];
   const note = text => get(".edit-note").textContent = text;
   const storage = () => "l2-bsp-" + base;
   const absolute=()=>get("select").value==="position";
   function fields(delta=null) {
+    const op=operation();
+    for(const b of ops)b.setAttribute("aria-pressed",String(b.dataset.op===op));
     inputs.forEach((input,k)=>{
+      if(op!=="move"){
+        input.min=op==="scale"?"0.01":"-360";
+        input.max=op==="scale"?"100":"360";
+        input.value=String(delta?.[k]??(op==="scale"?1:0));
+        return;
+      }
       input.value=absolute()?String((center?.[k]??0)+(delta?.[k]??0)/1000):String(delta?.[k]??0);
       input.min=String(absolute()?(center?.[k]??0)-10:-10000);
       input.max=String(absolute()?(center?.[k]??0)+10:10000);
     });
   }
-  get("select").onchange=()=>fields();
-  const enabled=()=>base && mesh && !pending && !running && root.dataset.section==="bsp-edit" &&
+  get("select").onchange=()=>{gizmo.operation(operation());fields();};
+  for(const b of ops)b.onclick=()=>{
+    get("select").value=b.dataset.op==="move"?"delta":b.dataset.op;
+    get("select").onchange();
+  };
+  const enabled=()=>base && mesh && !busy && !view.game && !pending && !running && root.dataset.section==="bsp-edit" &&
     !root.classList.contains("game");
   button("focus").onclick=()=>{
     if(!enabled() || !selected || globalThis.l2EditorCommands.length>=8)return;
@@ -116,7 +159,9 @@ export function mountBspEdit(panel,tools,root) {
   },true);
   function move(delta) {
     if(!enabled() || !selected)return;
-    submit({base,moves:[...moves,[selected.hit,selected.ids,...delta]]});
+    const row=[selected.hit,selected.ids,...delta];
+    if(operation()!=="move")row.push(operation());
+    submit({base,moves:[...moves,row]});
   }
   const gizmo=mountGizmo(root,{
     enabled,commit:move,preview:fields,
@@ -132,51 +177,149 @@ export function mountBspEdit(panel,tools,root) {
     for(const item of tools.querySelectorAll("[data-mode]"))item.setAttribute("aria-pressed",String(item===b));
     gizmo.mode(b.dataset.mode);
   };
+  async function api(url,options={},binary=false){
+    const res=await fetch(url,{...options,signal:loading.signal});
+    if(!res.ok)throw Error((await res.json().catch(()=>({}))).error||"Недоступно · "+url);
+    return binary?res.arrayBuffer():res.json();
+  }
   async function loadMesh() {
     loading?.abort();
-    mesh=null;lastHit=null;
+    mesh=null;project=null;busy=false;failure="";view=emptyView();
     gizmo.geometry(null);
     if(!base)return;
     const {signal}=loading=new AbortController();
     try {
-      const response=await fetch("./assets/world/bsp/visual-preview/diagnostic-collision.bci1",{signal});
-      if(!response.ok)throw Error("Ошибка загрузки BSP "+response.status);
-      const data=await editorMesh(await response.arrayBuffer(),base);
+      const asset=name=>api("./assets/world/bsp/visual-preview/"+name,{},true);
+      const [solid,sheets,catalog,saved]=await Promise.all([
+        asset("diagnostic-collision.bci1"),asset("surface-triangles.bscsv"),
+        api("/bsp-local/catalog").catch(()=>({})),api("/bsp-project").catch(()=>null)
+      ]);
+      const data=await loadScene(solid,sheets,catalog);
       if(signal.aborted)return;
-      mesh=data;
-      points=replay(mesh,moves);
-      gizmo.geometry(mesh,points);
-      gizmo.select(lastHit);
-    } catch(e) {if(!signal.aborted)note(e.message);}
+      if(data.base!==base)throw Error("Другая версия BSP");
+      mesh=data;project=saved;
+      if(launch){
+        launch=false;
+        if(saved?.version){
+          const buffer=await api("/bsp-local/game?version="+encodeURIComponent(saved.version),{},true);
+          if(signal.aborted)return;
+          submit(saved.draft,[],{...view,game:true},"Чанки проекта · "+saved.manifest.chunks,new Uint8Array(buffer));
+        }else submit({base,moves:[]},[],view,"Сначала сохраните проект");
+        return;
+      }
+      let draft;
+      try {draft=JSON.parse(localStorage.getItem(storage()));}catch{}
+      const message=!project?"Без записи проекта · запустите L2 - BSP Editor":
+        draft?"Восстановлен черновик браузера":project.version?"Загружен проект":"Выберите поверхность мышью";
+      if(!submit(draft||saved?.draft||{base,moves:[]},[],view,message)){
+        const reason=get(".edit-note").textContent;
+        submit({base,moves:[]},[],view,"Черновик не применён · "+reason);
+      }
+    } catch(e) {
+      if(!signal.aborted){
+        failure="Ошибка загрузки BSP";
+        note(e.message);
+        refresh();
+      }
+    }
   }
+  function filter(next){
+    submit({base,moves},redo,next,"Видимость обновлена");
+  }
+  for(const b of filters){
+    const kind=b.dataset.kind;
+    if(kind)b.onchange=()=>{
+      const disabled=new Set(view.disabled);
+      if(b.checked)disabled.delete(kind);else disabled.add(kind);
+      filter({...view,disabled});
+    };
+    else b.onclick=()=>{
+      if(b.dataset.filter==="all")return filter(emptyView());
+      if(!selected)return;
+      const ids=selected.triangles.length?selected.triangles:mesh.polygons.get(selected.face.key);
+      if(b.dataset.filter==="hide")filter({...view,hidden:new Set([...view.hidden,...ids])});
+      else filter({...emptyView(),only:new Set(ids)});
+    };
+  }
+  button("game").onclick=()=>filter({...view,game:!view.game});
+  async function projectAction(action){
+    if(!mesh||pending||running||busy)return;
+    const {signal}=loading;
+    busy=true;
+    refresh();
+    try{
+      if(action==="save"){
+        const draft={base,moves};
+        const result=await api("/bsp-project",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({draft,previous:project.version})});
+        if(signal.aborted)return;
+        project={...result,draft};
+        note("Проект сохранён · чанков "+result.manifest.chunks);
+      }else if(action==="load"){
+        const saved=await api("/bsp-project");
+        if(signal.aborted)return;
+        if(!saved.version)throw Error("Нет сохранённого проекта");
+        if(moves.length&&!confirm("Заменить черновик сохранённой версией?"))return;
+        project=saved;
+        busy=false;
+        submit(saved.draft,[],emptyView(),"Загружен проект");
+      }else{
+        const buffer=await api("/bsp-local/game?version="+encodeURIComponent(project.version),{},true);
+        if(signal.aborted)return;
+        busy=false;
+        submit(project.draft,redo,{...view,game:true},"Чанки проекта · "+project.manifest.chunks,new Uint8Array(buffer));
+      }
+    }catch(e){if(!signal.aborted)note(e.message);}
+    finally {if(!signal.aborted){busy=false;refresh();}}
+  }
+  for(const action of ["save","load","chunks"])button(action).onclick=()=>projectAction(action);
   function refresh() {
     panel.dataset.active = String(Boolean(base));
-    get("fieldset").disabled = !base || !!pending || running;
+    const locked=!mesh||!!pending||running||busy;
+    get("fieldset").disabled = locked;
+    for(const b of filters){
+      if(b.dataset.kind)b.checked=!view.disabled.has(b.dataset.kind);
+      b.disabled=locked||view.game||(!selected&&["only","hide"].includes(b.dataset.filter));
+    }
+    for(const b of ops)b.disabled=locked||view.game;
+    button("game").textContent=view.game?"Вернуться в редактор":"Игровой вид";
+    button("save").disabled=button("load").disabled=!project||view.game;
+    button("chunks").disabled=!project?.version||JSON.stringify(project.draft.moves)!==JSON.stringify(moves);
+    button("chunks").title=button("chunks").disabled?"Сначала сохраните текущие изменения":"Открыть сохранённый регион на весь экран";
+    get(".edit-material").textContent=selected?[
+      kinds[selected.face.kind],selected.face.name||"Материал без привязки",
+      selected.face.material==null?"":"№ "+selected.face.material,
+      selected.face.flags==null?"":"Флаги 0x"+(selected.face.flags>>>0).toString(16).padStart(8,"0"),
+      selected.face.size?(selected.face.kind==="water"?"Вода · статичная текстура ":"Текстура ")+selected.face.size.join("×"):"Предпросмотр цветом"
+    ].filter(Boolean).join(" · "):"";
     tools.querySelector('[data-command="bsp-split"]').textContent=base?"Выключить правки · I":"Включить правки · I";
-    get(".edit-mode").textContent = base ? (mesh?"BSP · 17_22":"Загрузка привязок…") :
+    get(".edit-mode").textContent = base ? (mesh?(view.game?"Игровой вид · 17_22":"BSP · 17_22"):failure||"Загрузка привязок…") :
       "Загрузите BSP слева, затем включите правки.";
     get(".edit-hit").textContent = selected ? labels[selected.mode]+" · "+
       ({face:selected.face.key,brush:selected.face.brush,vertex:selected.ids[0],edge:selected.ids.join(" — "),triangle:selected.hit})[selected.mode] : "Нет выбора";
     get(".edit-detail").textContent = selected ?
       "Вершин "+selected.ids.length+(selected.triangles.length?" · Треугольников "+selected.triangles.length:"") :
-      base?"Щёлкните по поверхности в сцене.":"";
+      view.game?"Служебные поверхности скрыты. Для правок вернитесь в редактор.":mesh?"Щёлкните по поверхности в сцене.":"";
     button("move").disabled = !selected;
-    button("focus").disabled = !selected || !!pending || running;
+    button("focus").disabled = !selected || locked;
     for(const field of [...inputs,get("select")])field.disabled=!selected;
-    button("undo").disabled = button("reset").disabled = !moves.length;
-    button("redo").disabled = !redo.length;
+    button("import").disabled=view.game;
+    button("undo").disabled = button("reset").disabled = view.game||!moves.length;
+    button("redo").disabled = view.game||!redo.length;
     get(".edit-count").textContent = "Правок " + moves.length + " из 512";
   }
-  function submit(draft, future = []) {
-    if (pending || !base || running) return;
+  function submit(draft,future=[],next=view,message="",packet=null) {
+    if (pending || !mesh || !base || running || busy) return false;
     try {
-      const command = encodeDraft(base,draft);
       if (globalThis.l2EditorCommands.length >= 8) throw Error("Очередь занята, повторите");
-      pending = {moves:draft.moves, redo:future};
-      globalThis.l2EditorCommands.push(command);
+      const scene=packet?{points:mesh.points,shown:project.manifest.shown}:compileScene(mesh,draft,next);
+      pending = {moves:draft.moves,redo:future,points:scene.points,view:next,message,shown:scene.shown,packet:!!packet};
+      globalThis.l2BspPacket=packet||scene.bytes;
+      globalThis.l2EditorCommands.push("bsp-edit:scene");
       note("Проверяем сетку и коллизии…");
       refresh();
-    } catch (e) { note(e.message); }
+      return true;
+    } catch (e) { note(e.message);refresh();return false; }
   }
   button("move").onclick = () => {
     if (!selected || !inputs.every(i => i.reportValidity())) return;
@@ -202,7 +345,7 @@ export function mountBspEdit(panel,tools,root) {
     try {
       if (f.size > 3*1024*1024) throw Error("Файл больше 3 МБ");
       const draft = JSON.parse(await f.text());
-      encodeDraft(base,draft);
+      compileScene(mesh,draft);
       if (!moves.length || confirm("Заменить текущие правки данными из файла?")) submit(draft);
     } catch (e) { note(e.message); }
   };
@@ -213,35 +356,36 @@ export function mountBspEdit(panel,tools,root) {
       moves = []; redo = [];
       note("");
       loadMesh();
-      if (base) {
-        try {
-          const saved = localStorage.getItem(storage());
-          if (saved) submit(JSON.parse(saved));
-        } catch { note("Не удалось прочитать локальные правки"); }
-      }
     } else if(channel==="bsp-view") {
       gizmo.view(JSON.parse(value));
       return;
     } else if (channel === "bsp" || channel === "bsp-canonical" || channel === "bsp-split") {
+      if(launch){
+        if(channel==="bsp")visualReady=value.startsWith("VISUAL ONLY");
+        if(channel==="bsp-canonical")collisionReady=value.startsWith("Diagnostic f64");
+        if(visualReady&&collisionReady){
+          globalThis.l2EditorCommands.push("bsp-split");
+          visualReady=collisionReady=false;
+        }
+      }
       if(channel==="bsp")tools.querySelector('[data-command="bsp-visual"]').textContent=
         value.startsWith("VISUAL ONLY")?"Выгрузить BSP · F2":"Загрузить BSP · F2";
       if (!base && value !== "Off") note(value);
       return;
     } else if (channel === "bsp-selection") {
-      lastHit = value === "" ? null : Number(value);
-      gizmo.select(lastHit);
+      if(!view.game&&!pending)gizmo.select(value === "" ? null : Number(value));
     } else if (channel === "bsp-edit-result" && pending) {
       if (value === "ok") {
-        ({moves,redo} = pending);
-        if(mesh) {
-          points=replay(mesh,moves);
-          gizmo.geometry(mesh,points);
+        ({moves,redo,points,view}=pending);
+        if(view.game||selected&&!visible(selected.face,selected.hit,view))gizmo.select(null);
+        gizmo.geometry(mesh,points);
+        if(pending.packet&&!root.classList.contains("game"))root.querySelector("#editor-hide").click();
+        note((pending.message||"Применено в браузере")+" · видно "+pending.shown);
+        if(!pending.message||pending.message==="Загружен проект"){
+          try {
+            localStorage.setItem(storage(),JSON.stringify({base,moves}));
+          } catch { note("Только в памяти. Сохраните проект или экспортируйте JSON."); }
         }
-        try {
-          if (moves.length) localStorage.setItem(storage(),JSON.stringify({base,moves}));
-          else localStorage.removeItem(storage());
-          note("Применено и сохранено в браузере");
-        } catch { note("Применено только в памяти. Экспортируйте JSON до выхода из режима."); }
       } else {
         const message={
           "Collapsed or flipped triangle":"сдвиг вырождает или переворачивает соседнюю грань. Уменьшите расстояние.",

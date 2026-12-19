@@ -1,0 +1,91 @@
+import {editorMesh,replay} from "./bsp-selection.mjs";
+
+export const revision="17_22-v1-bf618e63c3ab2c7d";
+export const kinds={solid:"Твёрдые",sheet:"Стены и листы",water:"Вода",portal:"Порталы",anti:"Антипорталы",waterAnti:"Антипорталы воды",sky:"Облака"};
+const service=new Set(["portal","anti","waterAnti"]);
+const surfaceKinds={"-118":"portal","-93":"anti","-261":"waterAnti","-316":"water","-368":"sky","-129":"sheet"};
+
+export async function loadScene(buffer,sheets,catalog={}) {
+  const mesh=await editorMesh(buffer,revision);
+  const digest=await crypto.subtle.digest("SHA-256",sheets);
+  if(Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("")!==
+    "7572b63953383cd04d418c4ed93c00302771c73c3f7473c6afb1dc379a639cff")
+    throw Error("Другая версия открытых поверхностей");
+  const {faces,points,brushes,polygons}=mesh;
+  for(const face of faces)Object.assign(face,catalog[face.key],{kind:"solid"});
+  const verticesByBrush=new Map();
+  for(const row of new TextDecoder().decode(sheets).trim().split(/\r?\n/).slice(1)){
+    const [b,p,m,f,...xyz]=row.split(",");
+    const brush=+b,polygon=+p,material=+m,key=b+"/"+p,kind=surfaceKinds[m];
+    if(!kind)throw Error("Неизвестный тип поверхности");
+    const vertices=[0,3,6].map(i=>{
+      const point=xyz.slice(i,i+3).map(Number);
+      const id=brush+"/"+point.join(",");
+      if(!verticesByBrush.has(id))verticesByBrush.set(id,points.push(point)-1);
+      return verticesByBrush.get(id);
+    });
+    if(!brushes.has(brush))brushes.set(brush,[]);
+    if(!polygons.has(key))polygons.set(key,[]);
+    brushes.get(brush).push(faces.length);
+    polygons.get(key).push(faces.length);
+    faces.push({...catalog[key],brush,polygon,key,kind,vertices,material,flags:parseInt(f,16)});
+  }
+  return mesh;
+}
+
+export function visible(face,id,{game=false,disabled,hidden,only}={}) {
+  if(game)return !service.has(face.kind);
+  return !disabled?.has(face.kind)&&!hidden?.has(id)&&(!only||only.has(id));
+}
+
+// Texture lock. Evaluate source axes at the unmodified corner in UE units.
+function uv(face,[x,y,z]){
+  if(!face.size)return [0,0];
+  const d=[100*x-81920,100*z+147456,100*y].map((v,k)=>v-face.origin[k]);
+  return face.axes.map((axis,i)=>axis.reduce((sum,v,k)=>sum+v*d[k],0)/face.size[i]);
+}
+
+function normal([a,b,c]){
+  const u=b.map((v,i)=>v-a[i]),v=c.map((x,i)=>x-a[i]);
+  return [u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+}
+
+// Header and shared f64 table followed by fixed 56-byte records, in any order.
+// Partition by XZ centroid, as in bsp::spatial. Never clip or weld contacts.
+export function compileScene(mesh,draft,view={}) {
+  if(draft?.base!==mesh.base)throw Error("Файл от другой версии BSP");
+  const points=replay(mesh,draft.moves);
+  const offset=12+points.length*24;
+  const bytes=new Uint8Array(offset+mesh.faces.length*56);
+  const out=new DataView(bytes.buffer);
+  bytes.set(new TextEncoder().encode("BSPED228"));
+  out.setUint32(8,points.length,true);
+  const decoded=points.map((p,i)=>p.map((v,k)=>{
+    if(!Number.isFinite(v)||Math.abs(v)>100000)throw Error("Координата вне региона");
+    out.setFloat64(12+i*24+k*8,v,true);
+    return Math.fround(v)+Math.fround(v-Math.fround(v));
+  }));
+  const cells=new Map();
+  let shown=0,textured=0;
+  mesh.faces.forEach((face,id)=>{
+    const corners=face.vertices.map(i=>points[i]);
+    const n=normal(corners),split=normal(face.vertices.map(i=>decoded[i]));
+    if(!(n.reduce((sum,v,k)=>sum+v*split[k],0)>0))throw Error("Вырождение треугольника "+id);
+    const style=!visible(face,id,view)?0:face.kind==="water"?(face.size?6:3):service.has(face.kind)?5:
+      face.size?4:face.kind==="solid"?1:2;
+    if(style)shown++;
+    if(style===4||style===6)textured++;
+    const pos=offset+56*id;
+    [id,face.material??0,face.flags??0,style,...face.vertices].forEach((v,k)=>out.setUint32(pos+4*k,v,true));
+    face.vertices.forEach((i,j)=>uv(face,mesh.points[i]).forEach((v,k)=>{
+      if(!Number.isFinite(Math.fround(v)))throw Error("Неверные UV грани "+face.key);
+      out.setFloat32(pos+28+j*8+k*4,v,true);
+    }));
+    const cell=[0,2].map(k=>view.game?Math.floor((corners[0][k]+corners[1][k]+corners[2][k])/3/64):0);
+    cell.forEach((v,k)=>out.setInt16(pos+52+2*k,v,true));
+    const key=cell.join("_");
+    if(!cells.has(key))cells.set(key,[]);
+    cells.get(key).push(bytes.subarray(pos,pos+56));
+  });
+  return {points,bytes,header:bytes.subarray(0,offset),cells,shown,textured};
+}

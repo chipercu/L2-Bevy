@@ -2,14 +2,18 @@
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> color: vec4f;
 
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var diffuse: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var tex_sampler: sampler;
+
 struct VertexOut {
     @builtin(position) clip: vec4f,
     @location(0) relative: vec3f,
+    @location(1) uv: vec2f,
 }
 
 // BSPIDX01 is already in viewer coordinates. The mesh has identity transform.
 @vertex
-fn vertex(@location(0) high: vec3f, @location(1) low: vec3f) -> VertexOut {
+fn vertex(@location(0) high: vec3f, @location(1) low: vec3f, @location(2) uv: vec2f) -> VertexOut {
     let large = high - view.world_position;
     let b = large - high;
     let residual = (high - (large - b)) - (view.world_position + b);
@@ -24,6 +28,7 @@ fn vertex(@location(0) high: vec3f, @location(1) low: vec3f) -> VertexOut {
     var out: VertexOut;
     out.clip = (clip_hi + clip_lo) + view.clip_from_view[3];
     out.relative = hi;
+    out.uv = uv;
     return out;
 }
 
@@ -32,5 +37,6 @@ fn fragment(input: VertexOut) -> @location(0) vec4f {
     // Flat diagnostic shading without splitting vertices at face boundaries.
     let n = cross(dpdx(input.relative), dpdy(input.relative));
     let light = abs(dot(n, normalize(vec3f(0.35, 1.0, 0.6)))) / max(length(n), 1e-20);
-    return vec4f(color.rgb * (0.25 + 0.75 * light), color.a);
+    let texel = textureSample(diffuse, tex_sampler, fract(input.uv));
+    return vec4f(texel.rgb * color.rgb * (0.25 + 0.75 * light), color.a);
 }

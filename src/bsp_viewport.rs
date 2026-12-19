@@ -741,6 +741,7 @@ pub(crate) struct CanonicalLayer {
     draft: Option<std::sync::Arc<l2_bevy::bsp::collision::CollisionMesh>>,
     surface: Option<Handle<SurfaceCollisionAsset>>,
     group: usize,
+    picker: Option<l2_bevy::bsp_render::scene::Picker>,
     handle: Option<Handle<CanonicalAsset>>,
     reported: bool,
     world: Option<l2_bevy::bsp::collision_world::CollisionWorld>,
@@ -820,15 +821,21 @@ fn canonical_update(
         .unwrap_or_else(|| asset.collision.clone());
     // Explicit diagnostic opt-in: cycle exact flag groups, never infer production policy.
     if keys.just_pressed(KeyCode::KeyU) {
-        if state.surface.is_none() {
+        if state.picker.is_none() && state.surface.is_none() {
             state.surface = Some(server.load("world/bsp/visual-preview/surface-triangles.bscsv"));
             info!("Loading diagnostic surface groups; press U again when loaded");
             super::editor::publish(
                 "bsp-ray",
                 "Loading surface groups; press U again when loaded",
             );
-        } else if let Some(csv) = state.surface.as_ref().and_then(|h| surfaces.get(h)) {
-            let groups = match l2_bevy::bsp::collision::surface_flag_groups(&csv.0, 250_000) {
+        } else if let Some(csv) = state.picker.as_ref().map(|p| &p.surfaces).or_else(|| {
+            state
+                .surface
+                .as_ref()
+                .and_then(|h| surfaces.get(h))
+                .map(|a| &a.0)
+        }) {
+            let groups = match l2_bevy::bsp::collision::surface_flag_groups(csv, 250_000) {
                 Ok(groups) => groups,
                 Err(e) => {
                     warn!("Invalid surface groups: {e}");
@@ -840,7 +847,7 @@ fn canonical_update(
             let result = (|| {
                 if next != 0 {
                     let mesh = l2_bevy::bsp::collision::CollisionMesh::from_surface_csv(
-                        &csv.0,
+                        csv,
                         |f| f == groups[next - 1],
                         250_000,
                     )?;
@@ -900,7 +907,10 @@ fn canonical_update(
             let ray = lens
                 .viewport_to_world(camera, rect.min + rect.size() * uv)
                 .ok()?;
-            collision
+            state
+                .picker
+                .as_ref()
+                .map_or(&*collision, |p| &p.mesh)
                 .raycast(
                     ray.origin.as_dvec3().to_array(),
                     ray.direction.as_dvec3().to_array(),
@@ -909,7 +919,12 @@ fn canonical_update(
                 )
                 .ok()
                 .flatten()
-                .map(|hit| hit.triangle)
+                .map(|hit| {
+                    state
+                        .picker
+                        .as_ref()
+                        .map_or(hit.triangle, |p| p.ids[hit.triangle])
+                })
         });
         super::editor::publish(
             "bsp-selection",
@@ -934,25 +949,33 @@ fn canonical_update(
     }
     if keys.just_pressed(KeyCode::KeyP) {
         state.selection = None;
-        match collision.raycast(
-            o.to_array().map(f64::from),
-            d.to_array().map(f64::from),
-            2000.,
-            100_000,
-        ) {
+        match state
+            .picker
+            .as_ref()
+            .map_or(&*collision, |p| &p.mesh)
+            .raycast(
+                o.to_array().map(f64::from),
+                d.to_array().map(f64::from),
+                2000.,
+                100_000,
+            ) {
             Ok(Some(hit)) => {
-                state.selection = Some(hit.triangle);
+                let selected = state
+                    .picker
+                    .as_ref()
+                    .map_or(hit.triangle, |p| p.ids[hit.triangle]);
+                state.selection = Some(selected);
                 let p = Vec3::from_array(hit.position.map(|x| x as f32));
                 state.probe = Some((o, p, true));
                 info!(
                     "Canonical ray hit: triangle {}, distance {:.6}, position {:?}",
-                    hit.triangle, hit.distance, hit.position
+                    selected, hit.distance, hit.position
                 );
                 super::editor::publish(
                     "bsp-ray",
                     &format!(
                         "Hit #{} at {:.3} m; {:?}; frozen probe",
-                        hit.triangle, hit.distance, hit.position
+                        selected, hit.distance, hit.position
                     ),
                 );
             }
@@ -1177,6 +1200,7 @@ fn replace_draft(
     };
     let world = CollisionWorld::diagnostic_region(Cell(0, 0), collision.clone())?;
     layer.world = Some(world);
+    layer.picker = None;
     layer.draft = request.map(|_| collision);
     layer.walker = None;
     layer.probe = None;
@@ -1195,6 +1219,7 @@ fn split_update(
     mut materials: ResMut<Assets<SplitMaterial>>,
     mut parts: Query<(&VisualOnlyBspPart, &mut Visibility)>,
     mut preview: Local<Option<Entity>>,
+    server: Option<Res<AssetServer>>,
 ) {
     let status = |message: &str| {
         info!("BSP split: {message}");
@@ -1216,6 +1241,57 @@ fn split_update(
         .filter(|_| visual.active);
     if let Some(request) = request {
         if let (Some(entity), Some(asset)) = (*preview, asset) {
+            if request == "scene" {
+                let decoded =
+                    l2_bevy::bsp_render::scene::decode(&asset.indexed, &super::editor::packet())
+                        .and_then(|scene| {
+                            let world =
+                                l2_bevy::bsp::collision_world::CollisionWorld::diagnostic_region(
+                                    Cell(0, 0),
+                                    scene.solids.clone(),
+                                )?;
+                            Ok((scene, world))
+                        });
+                let (scene, world) = match decoded {
+                    Ok(data) => data,
+                    Err(e) => {
+                        super::editor::publish("bsp-edit-result", e);
+                        return;
+                    }
+                };
+                canonical.world = Some(world);
+                canonical.picker = Some(scene.picker);
+                canonical.draft = Some(scene.solids);
+                canonical.group = 0;
+                canonical.walker = None;
+                canonical.probe = None;
+                canonical.selection = None;
+                commands.entity(entity).despawn();
+                *preview = Some(
+                    commands
+                        .spawn((Transform::default(), Visibility::Inherited))
+                        .with_children(|parent| {
+                            for (mesh, color, id) in scene.batches {
+                                let texture = id.and_then(|i| {
+                                    server
+                                        .as_ref()
+                                        .map(|s| s.load(format!("bsp-local/{i}.png")))
+                                });
+                                parent.spawn((
+                                    Mesh3d(meshes.add(mesh)),
+                                    MeshMaterial3d(materials.add(SplitMaterial { color, texture })),
+                                ));
+                            }
+                        })
+                        .id(),
+                );
+                for (_, mut v) in &mut parts {
+                    *v = Visibility::Hidden;
+                }
+                super::editor::publish("bsp-ray", "Surface collision off");
+                super::editor::publish("bsp-edit-result", "ok");
+                return;
+            }
             match replace_draft(&mut canonical, asset, Some(&request)) {
                 Ok(Some(mesh)) => {
                     commands.entity(entity).insert(Mesh3d(meshes.add(mesh)));
@@ -1274,6 +1350,7 @@ fn split_update(
                 .spawn((
                     Mesh3d(meshes.add(mesh)),
                     MeshMaterial3d(materials.add(SplitMaterial {
+                        texture: None,
                         color: LinearRgba::rgb(0.35, 0.85, 0.5),
                     })),
                 ))
@@ -1281,7 +1358,7 @@ fn split_update(
         );
     }
     for (part, mut visibility) in &mut parts {
-        if !part.surface {
+        if !part.surface || preview.is_none() {
             *visibility = if preview.is_some() {
                 Visibility::Hidden
             } else {

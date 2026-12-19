@@ -17,7 +17,7 @@ try {
     if ($LocalBsp) {
         $url = "http://127.0.0.1:$port/"
         $serverArgs += '--local-bsp'
-        foreach ($file in 'visual-solids.bsv1','visual-surfaces.bsv1','diagnostic-collision.bci1') {
+        foreach ($file in 'visual-solids.bsv1','visual-surfaces.bsv1','diagnostic-collision.bci1','surface-triangles.bscsv') {
             $path = "assets/world/bsp/visual-preview/$file"
             if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing $path. See docs/INTELLIJ_IDEA.md" }
         }

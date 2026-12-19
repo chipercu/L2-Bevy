@@ -16,6 +16,7 @@ const root = path.join(project, 'web');
 const assets = path.join(project, 'assets');
 const port = Number(process.env.VITE_DEV_PORT || process.env.PORT || 8030);
 const local = process.argv.includes('--local-bsp');
+const bsp = local && (await import('./bsp-project.mjs')).localBsp(project,port,process.env.L2_BSP_PROJECT_DIR);
 const bindHost = local ? '127.0.0.1' : '0.0.0.0';
 const publicHost = process.env.VITE_PUBLIC_HOST || 'fuzzy-app.ru';
 const sslDir = process.env.VITE_SSL_DIR || 'C:/Users/chipe/Desktop/SSL-SERT/ssl-fuzzy-app';
@@ -90,6 +91,8 @@ async function send(req, res) {
     return;
   }
   for(const [name,value] of Object.entries(isolationHeaders)) res.setHeader(name,value);
+  if (bsp && (req.url==='/bsp-project' || req.url.startsWith('/bsp-local/') || req.url.startsWith('/assets/bsp-local/')))
+    return bsp(req,res);
   if (!['GET','HEAD'].includes(req.method)) {res.writeHead(405,{'Allow':'GET, HEAD'});res.end();return;}
   if ((req.url||'').length>8192) {res.writeHead(414);res.end();return;}
   if (req.method === 'GET' && (req.url === '/favicon.ico' || req.url === '/favicon.png')) {

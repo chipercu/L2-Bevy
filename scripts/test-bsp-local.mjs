@@ -34,4 +34,10 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   assert.equal(await status('',{Host:'example.org'}),403);
   assert.equal(await status('',{'Sec-Fetch-Site':'cross-site'}),403);
   assert.equal(await status('Cargo.toml'),404);
+  for(const origin of ['https://example.org','null','http://localhost:'+port]){
+    const res=await fetch(address+'bsp-project',{method:'POST',headers:{origin,'content-type':'application/json'},body:'{}'});
+    assert.equal(res.status,403);
+  }
+  assert.equal((await fetch(address+'bsp-project',{method:'POST',body:'{}'})).status,403);
+  assert.equal((await fetch(address+'bsp-local/game',{method:'POST'})).status,403);
 });

@@ -25,15 +25,59 @@ export async function editorMesh(buffer, base) {
     }
   }
   if (faces.length!==triangles) throw Error("Неверная таблица граней");
-  return {points,faces,brushes,polygons};
+  return {base,points,faces,brushes,polygons};
+}
+
+export function transform(point,pivot,op,values) {
+  if(op==="move")return point.map((v,k)=>v+values[k]/1000);
+  if(op==="scale")return point.map((v,k)=>pivot[k]+(v-pivot[k])*values[k]);
+  const p=point.map((v,k)=>v-pivot[k]);
+  for(let k=0;k<3;k++) {
+    const i=(k+1)%3,j=(k+2)%3,r=values[k]*Math.PI/180;
+    const c=Math.cos(r),s=Math.sin(r);
+    [p[i],p[j]]=[p[i]*c-p[j]*s,p[i]*s+p[j]*c];
+  }
+  return p.map((v,k)=>v+pivot[k]);
+}
+
+function normal(points,ids){
+  const [a,b,c]=ids.map(i=>points[i]);
+  return [0,1,2].map(k=>{
+    const i=(k+1)%3,j=(k+2)%3;
+    return (b[i]-a[i])*(c[j]-a[j])-(b[j]-a[j])*(c[i]-a[i]);
+  });
 }
 
 export function replay(mesh,moves) {
+  if(!Array.isArray(moves)||moves.length>512||JSON.stringify(moves).length>2*1024*1024)
+    throw Error("Превышен лимит правок");
   const points=mesh.points.map(p=>p.slice());
-  for(const [hit,target,...delta] of moves) {
-    const tri=mesh.faces[hit].vertices;
+  if(!mesh.adjacent){
+    mesh.adjacent=points.map(()=>[]);
+    for(const {vertices} of mesh.faces)for(const i of vertices)mesh.adjacent[i].push(vertices);
+  }
+  const adjacent=mesh.adjacent;
+  for(const row of moves) {
+    if(!Array.isArray(row)||![5,6].includes(row.length))throw Error("Неверная запись правки");
+    const [hit,target,x,y,z,op="move"]=row,values=[x,y,z];
+    const tri=mesh.faces[hit]?.vertices;
+    if(!Number.isInteger(hit)||!tri||!["move","rotate","scale"].includes(op)||
+       !values.every(v=>Number.isFinite(v)&&(op==="scale"?v>=0.01&&v<=100:Math.abs(v)<=(op==="move"?10000:360)))||
+       values.every(v=>v===(op==="scale"?1:0)))throw Error("Проверьте параметры трансформации");
+    if(Array.isArray(target)?!target.length||target.some((v,i)=>!Number.isInteger(v)||!points[v]||i&&v<=target[i-1]):
+       !Number.isInteger(target)||target<0||target>3)throw Error("Неверные номера вершин");
     const ids=Array.isArray(target)?target:target===3?tri:[tri[target]];
-    for(const id of ids) for(let k=0;k<3;k++) points[id][k]+=delta[k]/1000;
+    const pivot=center(points,ids);
+    const touched=new Set(ids);
+    const guard=new Map();
+    for(const id of ids)for(const face of adjacent[id]) {
+      if(!guard.has(face)&&!face.every(i=>touched.has(i)))guard.set(face,normal(points,face));
+    }
+    for(const id of ids)points[id]=transform(points[id],pivot,op,values);
+    for(const [face,n] of guard) {
+      const after=normal(points,face);
+      if(!(n.reduce((sum,v,i)=>sum+v*after[i],0)>0))throw Error("Изменение переворачивает соседнюю грань");
+    }
   }
   return points;
 }

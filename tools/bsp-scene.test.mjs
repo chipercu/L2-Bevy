@@ -1,0 +1,74 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {compileScene,loadScene,revision,visible} from "../web/bsp-scene.mjs";
+import {replay,selectGeometry} from "../web/bsp-selection.mjs";
+import {openProject} from "../scripts/bsp-project.mjs";
+
+const base=revision;
+const sample={base,points:[[0,0,0],[2,0,0],[0,2,0]],faces:[{vertices:[0,1,2],kind:"solid"}]};
+test("pivot rotation, scale, old translation, undo and invalid edits",()=>{
+  const turn=[0,[0,1,2],0,0,90,"rotate"];
+  const scale=[0,[0,1,2],2,1,1,"scale"];
+  const points=replay(sample,[turn,scale,[0,3,0,0,10]]);
+  assert.deepEqual(points.map(p=>p.map(x=>Math.round(x*100))),[[300,0,1],[300,200,1],[-100,0,1]]);
+  assert.deepEqual(replay(sample,[]),sample.points);
+  for(const row of [[0,[2],0,-3000,0],[0,[],1,2,3],[0,[1,1],1,2,3],[1,0,1,1,1],
+      [0,3,1,0,1,"scale"],[0,3,361,0,0,"rotate"],[0,3,1,1,1,"other"]])
+    assert.throws(()=>replay(sample,[row]));
+  assert.throws(()=>compileScene(sample,{base:"other",moves:[]}));
+});
+test("hidden and isolated faces are independent of game service filtering",()=>{
+  const game={game:true,hidden:new Set([1])};
+  for(const kind of ["water","sheet","solid","sky"])assert(visible({kind},1,game));
+  for(const kind of ["anti","portal","waterAnti"])assert(!visible({kind},1,game));
+  assert(!visible({kind:"sheet"},1,{only:new Set([2])}));
+  assert(!visible({kind:"sheet"},1,{disabled:new Set(["sheet"])}));
+  assert.equal(compileScene(sample,{base,moves:[]},{hidden:new Set([0])}).shown,0);
+});
+const dir="assets/world/bsp/visual-preview/";
+const bci=dir+"diagnostic-collision.bci1",csv=dir+"surface-triangles.bscsv";
+const skip=![bci,csv].every(f=>fs.existsSync(f));
+const read=f=>Uint8Array.from(fs.readFileSync(f)).buffer;
+test("installed sheet index, source faces, f64 replay, move isolated water",{skip},async()=>{
+  const sheets=read(csv);
+  const m=await loadScene(read(bci),sheets);
+  assert.deepEqual([m.faces.length,m.points.length,m.polygons.size,m.brushes.size],[9806,5107,1239,289]);
+  const hit=m.faces.findIndex(f=>f.kind==="water");
+  const water=selectGeometry(m,hit,"face");
+  assert.equal(water.triangles.length,4);
+  assert(water.ids.every(i=>i>=4818));
+  const scene=compileScene(m,{base,moves:[[hit,water.ids,0,250,0]]},{game:true});
+  assert.equal(scene.shown,9558);
+  assert.equal(scene.cells.size,21);
+  assert.deepEqual(scene.points.slice(0,4818),m.points.slice(0,4818));
+  for(const i of water.ids)assert.equal(scene.points[i][1],m.points[i][1]+0.25);
+  new Uint8Array(sheets)[21]^=1;
+  await assert.rejects(()=>loadScene(read(bci),sheets));
+});
+test("saved game build reloads exact edits, protects current revision and checks chunk hashes",{skip},async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"bsp-test-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const p=await openProject(".",root);
+  const draft={base,moves:[[9573,3,0,0.01,0]]};
+  const {version,manifest}=p.save(draft,null);
+  assert.equal(manifest.chunks,21);
+  if(fs.existsSync("original_utx/FX_E_T.utx")&&fs.existsSync("original_unr/17_22.unr"))
+    assert.deepEqual(p.textures.get(-316)?.size,[256,256]);
+  if(fs.existsSync("original_unr/17_22.unr")&&fs.existsSync("original_utx/GL_V_T.utx")){
+    assert(p.textures.size>0);
+    assert(manifest.textured>0);
+  }
+  assert.deepEqual(p.get().draft,draft);
+  assert.throws(()=>p.save(draft,null));
+  assert.throws(()=>p.save({base,moves:[[99999,3,1,1,1]]},version));
+  assert.equal(p.get().version,version);
+  const bytes=p.build(version);
+  assert.equal(bytes.length,12+5107*24+9806*56);
+  assert.equal(new Set(Array.from({length:9806},(_,i)=>bytes.readUInt32LE(12+5107*24+56*i))).size,9806);
+  const file=path.join(root,version,Object.keys(manifest.files)[1]);
+  fs.appendFileSync(file,"bad");
+  assert.throws(()=>p.build(version));
+});
