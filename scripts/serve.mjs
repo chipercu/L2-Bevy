@@ -1,4 +1,5 @@
 import https from 'node:https';
+import http from 'node:http';
 import {locateStatic,resolveStatic} from './static-security.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +15,8 @@ const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const root = path.join(project, 'web');
 const assets = path.join(project, 'assets');
 const port = Number(process.env.VITE_DEV_PORT || process.env.PORT || 8030);
-const bindHost = '0.0.0.0';
+const local = process.argv.includes('--local-bsp');
+const bindHost = local ? '127.0.0.1' : '0.0.0.0';
 const publicHost = process.env.VITE_PUBLIC_HOST || 'fuzzy-app.ru';
 const sslDir = process.env.VITE_SSL_DIR || 'C:/Users/chipe/Desktop/SSL-SERT/ssl-fuzzy-app';
 
@@ -82,6 +84,11 @@ async function packed(file, stat, encoding) {
   return compressed.get(key);
 }
 async function send(req, res) {
+  if (local && (req.headers.host !== `127.0.0.1:${port}` || req.headers['sec-fetch-site'] === 'cross-site')) {
+    res.writeHead(403);
+    res.end();
+    return;
+  }
   for(const [name,value] of Object.entries(isolationHeaders)) res.setHeader(name,value);
   if (!['GET','HEAD'].includes(req.method)) {res.writeHead(405,{'Allow':'GET, HEAD'});res.end();return;}
   if ((req.url||'').length>8192) {res.writeHead(414);res.end();return;}
@@ -133,7 +140,7 @@ async function send(req, res) {
   });
 }
 
-const server = https.createServer(
+const server = local ? http.createServer(send) : https.createServer(
   {
     key: readCert('certificate.key'),
     cert: readCert('certificate.crt'),
@@ -159,9 +166,9 @@ async function warmWasm() {
     console.log('[l2-bevy] WASM compression: original=' + stat.size + ' br=' + br.size + ' gzip=' + gzip.size + ' (' + (Date.now()-started) + ' ms)');
   } catch (e) { console.warn('[l2-bevy] WASM warmup skipped:', e.message); }
 }
-await warmWasm();
+if (!local) await warmWasm();
 server.listen(port, bindHost, () => {
-  console.log(`[l2-bevy] https://${publicHost}/`);
+  console.log(local ? `[l2-bevy] http://127.0.0.1:${port}/` : `[l2-bevy] https://${publicHost}/`);
   console.log(`[l2-bevy] listen ${bindHost}:${port}`);
   console.log(`[l2-bevy] page ${root}`);
   console.log(`[l2-bevy] assets ${assets}`);

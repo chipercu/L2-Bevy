@@ -1,5 +1,23 @@
 # Запуск в IntelliJ IDEA
 
+## Редактор BSP на другом компьютере с Windows
+
+1. На том ПК, где будет работать браузер, открыть корень проекта с `Cargo.toml`. В существующем клоне с чистой рабочей копией выполнить `git switch dev`, затем `git pull --ff-only origin dev`. Для нового клона использовать `git clone --branch dev https://github.com/chipercu/L2-Bevy.git`.
+2. Проверить каталог `assets/world/bsp/visual-preview/`. Для F2 и I нужны `visual-solids.bsv1`, `visual-surfaces.bsv1` и `diagnostic-collision.bci1`. Если они уже есть с V203, сохранить их. Для U и Z нужны также `surface-triangles.bscsv` и `zones.bzp1`. Эти частные данные отсутствуют в Git. Если каталога нет, перенести с рабочего ПК `data/local-archive/L2-Bevy-BSP-V224.zip` и распаковать в корень проекта рядом с `Cargo.toml`. Не заменять собственные изменённые файлы. Контрольная сумма SHA-256 архива `BF43C86C9F8BC140C1F751FB4ED835D1A14060DB3EE78DF9B874EFDECE0D69E4`.
+3. Нужны Node.js, Rust 1.95 с Cargo и rustfmt, цель WASM, wasm-bindgen-cli из Cargo.lock и плагин Shell Script. Для установленного rustup при отсутствии компонентов выполнить из корня проекта следующие команды.
+
+```powershell
+rustup toolchain install 1.95.0 --component rustfmt --target wasm32-unknown-unknown
+rustup override set 1.95.0
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+```
+
+4. В IDEA выбрать **L2 - BSP Editor** и нажать **Run**. Браузер откроет `http://127.0.0.1:8030/` на этом же ПК. Порт можно изменить через `VITE_DEV_PORT`. Сертификаты и компилятор ресурсов не требуются. Перейти в [Inspector → BSP](BSP_V224.md). Для остановки нажать **Stop**.
+
+Если конфигурация ещё не появилась, переоткрыть проект или запустить из терминала IDEA `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/run-ide.ps1 -LocalBsp`. Для переноса собственных правок использовать экспорт и импорт JSON. Хранилище браузера зависит от компьютера, профиля и адреса сайта.
+
+## Обычный запуск с HTTPS
+
 **Для обычной работы достаточно `L2 - Run Client`.** Откройте корень проекта, выберите эту конфигурацию и нажмите **Run**. Сборка, HTTPS-сервер, компилятор ресурсов и открытие браузера входят в один запуск. Для проверки BSP после загрузки сцены нажмите **F2**, затем **I** для сравнения сеток.
 
 | Что нужно | Что выбрать | Результат |

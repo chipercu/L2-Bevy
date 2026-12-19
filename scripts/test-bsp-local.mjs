@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createServer} from 'node:net';
+import {get} from 'node:http';
+
+test('local BSP server needs no certificates and only accepts its own loopback host', {timeout:15000}, async t => {
+  const socket = createServer();
+  socket.listen(0,'127.0.0.1');
+  await once(socket,'listening');
+  const {port} = socket.address();
+  await new Promise(resolve => socket.close(resolve));
+  const server = spawn(process.execPath,['scripts/serve.mjs','--local-bsp'],{
+    windowsHide:true, env:{...process.env,VITE_SSL_DIR:'missing-test-directory',VITE_DEV_PORT:String(port)}
+  });
+  t.after(() => server.kill());
+  const address = 'http://127.0.0.1:'+port+'/';
+  await new Promise((resolve,reject) => {
+    let output = '';
+    server.once('error',reject);
+    server.once('exit',code=>reject(Error('Server exited '+code+' '+output)));
+    server.stderr.on('data',chunk=>output+=chunk);
+    server.stdout.on('data',chunk=>{
+      output += chunk;
+      if (output.includes('listen 127.0.0.1:'+port)) resolve();
+    });
+  });
+  const status = (url,headers={}) => new Promise((resolve,reject)=>{
+    get(address+url,{headers},res=>{res.resume(); resolve(res.statusCode);}).once('error',reject);
+  });
+  assert.equal(await status(''),200);
+  assert.equal(await status('bsp-edit.mjs'),200);
+  assert.equal(await status('',{Host:'example.org'}),403);
+  assert.equal(await status('',{'Sec-Fetch-Site':'cross-site'}),403);
+  assert.equal(await status('Cargo.toml'),404);
+});
