@@ -14,6 +14,15 @@ function expect(ok,message){
 // when importing or rebuilding a saved descriptor.
 export function shaderSurface(asset,record){
   const {type,textureRef,alphaRef,doubleSided,outputBlending,twoSided}=record;
+  if(type==="finalBlend"){
+    const [input]=asset.links;
+    const {frame,mode}=record;
+    expect(asset.classPath==="Engine.FinalBlend"&&asset.links.length===1&&input.property==="Material"&&
+      input.targetId&&input.ref===textureRef&&asset.dependencies.length===1&&asset.dependencies[0]===input.targetId&&
+      Number.isInteger(frame)&&({0:"opaque",2:"alpha",8:"add"})[frame]===mode&&typeof mode==="string"&&
+      (twoSided===null||typeof twoSided==="boolean"),"Неподдерживаемый FinalBlend");
+    return {type,texture:input.targetId,frame,mode,twoSided};
+  }
   const texture=asset.links.find(l=>l.property==="Diffuse")?.targetId;
   const inputs={
     mask:"Diffuse,Opacity",
@@ -38,7 +47,7 @@ export function readSurfaces(root,client,byId,mesh,slots){
   function add(id){
     if(selected.has(id))return;
     const asset=byId.get(id);
-    expect(asset&&["Engine.Texture","Engine.Shader"].includes(asset.classPath),
+    expect(asset&&["Engine.Texture","Engine.Shader","Engine.FinalBlend"].includes(asset.classPath),
       "Для этого слота пока нет поддерживаемого материала");
     expect(selected.size<128,"Слишком много входов модели");
     selected.add(id);
@@ -75,7 +84,9 @@ export function readSurfaces(root,client,byId,mesh,slots){
         data=data.subarray(entry.bytes);
         budget-=entry.bytes;
         const {format,width,height,levels}=entry;
-        surfaces.set(asset.id,{type:"texture",format,width,height,levels,pixels});
+        const record={type:"texture",format,width,height,levels,pixels};
+        if(pixels.some((v,i)=>i%4===3&&v!==255))record.hasAlpha=true;
+        surfaces.set(asset.id,record);
       }else{
         expect(entry.bytes===0);
         surfaces.set(asset.id,shaderSurface(asset,entry));
@@ -86,7 +97,7 @@ export function readSurfaces(root,client,byId,mesh,slots){
   for(const slot of slots){
     const surface=surfaces.get(mesh.links[slot].targetId);
     if(surface.type==="texture"){
-      expect(surface.pixels.every((v,i)=>i%4!==3||v===255),"Текстура с альфа-каналом требует явного режима прозрачности");
+      expect(!surface.hasAlpha||["blend","rgb"].includes(byId.get(mesh.links[slot].targetId).ir?.direct),"Текстура с альфа-каналом требует явного режима прозрачности");
     }else expect(surfaces.get(surface.texture)?.type==="texture","Нет текстуры материала");
   }
   return surfaces;

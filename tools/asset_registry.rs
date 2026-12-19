@@ -61,16 +61,19 @@ impl Source {
         for row in roots_text.split(';').filter(|s| !s.is_empty()) {
             let (id, list) = row.split_once(':').ok_or("invalid root")?;
             let id = number(id)?;
-            let slots = list
-                .split(',')
-                .map(|x| {
-                    if x.is_empty() {
-                        Ok(None)
-                    } else {
-                        number(x).map(Some)
-                    }
-                })
-                .collect::<GraphResult<Vec<_>>>()?;
+            let slots = if list == "@" {
+                vec![]
+            } else {
+                list.split(',')
+                    .map(|x| {
+                        if x.is_empty() {
+                            Ok(None)
+                        } else {
+                            number(x).map(Some)
+                        }
+                    })
+                    .collect::<GraphResult<Vec<_>>>()?
+            };
             if id < 1
                 || id as usize > package.exports.len()
                 || slots.len() > 1024
@@ -99,8 +102,15 @@ impl Source {
             self.path(class)
         }
     }
-    fn inputs(&self, id: i32, class: &str) -> GraphResult<(&'static str, Vec<Input>)> {
-        if let Some(slots) = self.roots.get(&id) {
+    fn inputs(
+        &self,
+        id: i32,
+        class: &str,
+        node: &mut material_ir::Node,
+    ) -> GraphResult<(&'static str, Vec<Input>)> {
+        if let Some(slots) = self.roots.get(&id)
+            && !slots.is_empty()
+        {
             if class != "Engine.StaticMesh" {
                 return Err("unexpected mesh class".into());
             }
@@ -110,6 +120,7 @@ impl Source {
                     .iter()
                     .enumerate()
                     .map(|(slot, &reference)| Input {
+                        name: slot.to_string(),
                         port: format!("\"slot\":{slot}"),
                         reference,
                     })
@@ -117,18 +128,25 @@ impl Source {
             ));
         }
         match class {
-            "Engine.Texture" => Ok(("texture", Vec::new())),
-            "Engine.Shader" | "Engine.Combiner" | "Engine.FinalBlend" | "Engine.FadeColor"
-            | "Engine.TexPanner" => {
+            _ if class == "Engine.Texture" || material_ir::is_material(class) => {
                 let e = &self.package.exports[id as usize - 1];
                 let start = e.offset as usize;
                 let data = &self.bytes[start..start + e.size as usize];
-                let links = texture::links(data, &self.package)?;
+                if data.is_empty() && class == "Engine.Texture" {
+                    return Ok(("texture", vec![]));
+                }
+                let (tags, links) = texture::node(data, &self.package, class != "Engine.Texture")?;
+                node.tags = tags;
                 Ok((
-                    "material",
+                    if class == "Engine.Texture" {
+                        "texture"
+                    } else {
+                        "material"
+                    },
                     links
                         .into_iter()
                         .map(|(name, id)| Input {
+                            name: name.clone(),
                             port: format!("\"property\":{}", quoted(&name)),
                             reference: Some(id),
                         })
@@ -141,6 +159,7 @@ impl Source {
 }
 
 struct Input {
+    name: String,
     port: String,
     reference: Option<i32>,
 }
@@ -216,6 +235,7 @@ impl<'a> Registry<'a> {
             }
         }
         let mut records = BTreeMap::new();
+        let mut graph = material_ir::Graph::new();
         let mut issues = 0;
         let mut size = 0;
         while let Some((i, id)) = queue.pop_front() {
@@ -225,19 +245,29 @@ impl<'a> Registry<'a> {
             let source = &self.sources[i];
             let path = source.path(id)?;
             let class = source.class(id)?;
+            let mut node = material_ir::Node {
+                class: class.clone(),
+                ..Default::default()
+            };
             let (kind, inputs) = source
-                .inputs(id, &class)
+                .inputs(id, &class, &mut node)
                 .map_err(|e| format!("{path}: {e}"))?;
             if kind == "unsupported" {
                 issues += 1;
             }
             let mut deps = BTreeSet::new();
             let mut links = Vec::new();
-            for Input { port, reference } in inputs {
+            for Input {
+                port,
+                reference,
+                name,
+            } in inputs
+            {
                 let mut link = format!("{{{port}");
                 let status = match reference {
                     None => "absent",
                     Some(0) => {
+                        node.inputs.push((name.clone(), None));
                         link.push_str(",\"ref\":0");
                         "null"
                     }
@@ -251,10 +281,12 @@ impl<'a> Registry<'a> {
                                     queue.push_back(key);
                                 }
                                 deps.insert(dep);
+                                node.inputs.push((name.clone(), Some(dep)));
                                 write!(link, ",\"targetId\":\"{dep:016x}\"").unwrap();
                                 if r > 0 { "local" } else { "external" }
                             }
                             Err(reason) => {
+                                node.missing = true;
                                 issues += 1;
                                 reason
                             }
@@ -274,6 +306,9 @@ impl<'a> Registry<'a> {
                 .collect::<Vec<_>>()
                 .join(",");
             let key = asset_id(&path);
+            if kind != "mesh" {
+                graph.insert(key, node);
+            }
             let record = format!(
                 concat!(
                     r#"{{"id":"{:016x}","kind":"{}","path":{},"classPath":{},"file":{},"packageHash":"{}","ref":{},"#,
@@ -295,6 +330,17 @@ impl<'a> Registry<'a> {
             }
             if records.insert(key, record).is_some() {
                 return Err(format!("AssetId collision at {path}"));
+            }
+        }
+        for (key, record) in &mut records {
+            if graph.contains_key(key) {
+                let ir = material_ir::compile(*key, &graph);
+                size += ir.len() + 6;
+                if size > OUTPUT_LIMIT {
+                    return Err("material report limit".into());
+                }
+                record.pop();
+                write!(record, ",\"ir\":{ir}}}").unwrap();
             }
         }
         Ok(format!(

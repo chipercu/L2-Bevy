@@ -66,9 +66,9 @@ export async function openProject(root,override){
   const zones=path.join(source,"zones.bzp1");
   const mesh=await loadScene(Uint8Array.from(indexed).buffer,read(path.join(source,"surface-triangles.bscsv")));
   const topology=Buffer.concat([indexed.subarray(0,16),indexed.subarray(16+24*indexed.readUInt32LE(8))]);
-  let catalog={},textures=new Map();
+  let catalog={},textures=new Map(),graphs={nodes:[],roots:{}};
   try {
-    ({catalog,textures}=materials(root,mesh));
+    ({catalog,textures,graphs}=materials(root,mesh));
     for(const face of mesh.faces)Object.assign(face,catalog[face.key],{flags:face.flags??catalog[face.key].flags});
   }catch(err){console.warn("BSP materials unavailable",err.message);}
   const current=path.join(dir,"current.json");
@@ -173,7 +173,7 @@ export async function openProject(root,override){
     if(!fs.existsSync(output)||!fs.readFileSync(output).equals(bytes))install(output,bytes);
     return bytes;
   }
-  return {catalog,textures,get,save,build,game,autosave,recover};
+  return {catalog,textures,graphs,get,save,build,game,autosave,recover};
 }
 
 export function localBsp(root,port,dir) {
@@ -202,6 +202,7 @@ export function localBsp(root,port,dir) {
         return reply(200,p.save(data.draft,data.previous,data.token));
       }
       if(route==="/bsp-project")return reply(200,{...p.get(),recovery:p.recover()});
+      if(route==="/bsp-local/graphs")return reply(200,p.graphs);
       if(route==="/bsp-local/catalog")return reply(200,p.catalog);
       if(route==="/bsp-local/game")return reply(200,p.game(url.searchParams.get("version")),"application/octet-stream");
       const match=/^\/assets\/bsp-local\/(-?\d+)\.(png|ktx2)$/.exec(route);

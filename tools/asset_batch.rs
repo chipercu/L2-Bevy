@@ -21,6 +21,7 @@ struct Entry<'a> {
     kind: Kind,
     cached: bool,
     has_alpha: bool,
+    preview_alpha: bool,
 }
 #[derive(Default)]
 struct Plan<'a> {
@@ -78,6 +79,12 @@ impl<'a> Plan<'a> {
                 {
                     return Err("invalid asset identity");
                 }
+                let preview_alpha = code == "T"
+                    && match fields.next() {
+                        Some("rgb" | "blend") => true,
+                        Some("mask" | "unresolved") | None => false,
+                        _ => return Err("bad direct profile"),
+                    };
                 let kind = match code {
                     "T" => Kind::Texture,
                     "S" => Kind::Shader(
@@ -101,6 +108,7 @@ impl<'a> Plan<'a> {
                             kind,
                             cached,
                             has_alpha,
+                            preview_alpha,
                         },
                     )
                     .is_some()
@@ -223,7 +231,7 @@ fn run(mut input: impl Read, mut out: impl Write) -> io::Result<()> {
                 }
             }
             for &key in slots {
-                if transparent.contains(&key) {
+                if transparent.contains(&key) && !plan.assets[&key].preview_alpha {
                     return Err((key, "direct alpha"));
                 }
             }

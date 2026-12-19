@@ -79,6 +79,16 @@ test("offline catalog reuses files and all shipped render streams round-trip",{s
   assert.equal(byId.size,assets.length);
   for(const a of assets){
     assert.match(a.id,/^[a-f0-9]{16}$/);
+    if(a.kind!=="mesh"){
+      assert.equal(a.ir.schema,1);
+      if(a.ir.status==="linked"){
+        assert.equal(a.ir.order.at(-1),a.id);
+        assert.equal(a.ir.order.length,new Set(a.ir.order).size);
+        for(const [index,key] of a.ir.order.entries()){
+          for(const dep of byId.get(key).dependencies)assert(a.ir.order.slice(0,index).includes(dep));
+        }
+      }else assert.deepEqual(a.ir.order,[]);
+    }
     assert.deepEqual(a.dependencies,[...new Set(a.links.map(l=>l.targetId).filter(Boolean))].sort());
     for(const l of a.links)if(l.targetId)assert.equal(byId.get(l.targetId).path.toLowerCase(),l.path.toLowerCase());
   }
@@ -244,6 +254,14 @@ async function compareTree(dir,prior,tree){
   const packages=built.registry.assets.filter(a=>a.file?.toLowerCase().endsWith(".utx"));
   if(packages.every(a=>fs.existsSync(clientFile(a.file,client))))await compareBatch(dir,client,current,prior,built);
 }
+
+test("FinalBlend preserves the framebuffer operation and rejects mismatched modes",()=>{
+  const asset={classPath:"Engine.FinalBlend",links:[{property:"Material",ref:8,targetId:"a"}],dependencies:["a"]};
+  const record={type:"finalBlend",textureRef:8,frame:2,mode:"alpha",twoSided:true};
+  assert.equal(shaderSurface(asset,record).mode,"alpha");
+  assert.throws(()=>shaderSurface(asset,{...record,mode:"add"}));
+  assert.throws(()=>shaderSurface(asset,{...record,frame:1}));
+});
 
 test("shared shader slots preserve authoring flags and reject divergent links",()=>{
   const link=property=>({property,targetId:"tex",ref:5});

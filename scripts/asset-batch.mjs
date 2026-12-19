@@ -37,9 +37,9 @@ function sourceBytes(client,asset,decode){
 function row(a,cached){
   check(!/[\r\n\t]/.test(a.path));
   const base=[a.id,a.path,a.packageHash,a.ref,cached];
-  if(a.classPath==="Engine.Texture")return ["T",...base];
-  const input=a.links.find(l=>l.property==="Diffuse");
-  if(a.classPath==="Engine.Shader"&&input?.targetId&&a.dependencies.length===1&&
+  if(a.classPath==="Engine.Texture")return ["T",...base,a.ir?.direct??"unresolved"];
+  const input=a.links.find(l=>l.property===(a.classPath==="Engine.FinalBlend"?"Material":"Diffuse"));
+  if(["Engine.Shader","Engine.FinalBlend"].includes(a.classPath)&&input?.targetId&&a.dependencies.length===1&&
      a.links.every(l=>l.targetId===input.targetId&&l.ref===input.ref))
     return ["S",...base,input.targetId,input.ref];
   return ["X",...base];
@@ -133,7 +133,9 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
           check(a.kind==="texture"&&pixels.length>0);
           const {type,format,width,height,levels}=r,digest=sha(pixels);
           stage(digest,pixels);
-          results.set(a.id,{type,format,width,height,levels,digest});
+          const record={type,format,width,height,levels,digest};
+          if(pixels.some((v,i)=>i%4===3&&v!==255))record.hasAlpha=true;
+          results.set(a.id,record);
         }else{
           check(r.bytes===0);
           results.set(a.id,shaderSurface(a,r));

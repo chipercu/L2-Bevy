@@ -2,7 +2,7 @@ import {placementSnapshot} from "./mesh-placements.mjs";
 import {scanPackage,packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
 import {clientFile,clientRoot} from "./client-sources.mjs";
 // Mounted only by the loopback editor. No standalone listener or HTML shell.
-import {randomBytes} from "node:crypto";
+import {createHash,randomBytes} from "node:crypto";
 import {promisify} from "node:util";
 import {spawn,execFile} from "node:child_process";
 import fs from "node:fs/promises";
@@ -107,6 +107,16 @@ export function assetCompiler(project,port,onExport=()=>{}){
       const meta=await fs.lstat(p);
       if(!meta.isFile()||meta.size>256*1024*1024)return reply(413,{error:"Для просмотра нужен обычный файл до 256 МиБ"});
       const source=await fs.readFile(p);
+      if(preview&&input.graph===true){
+        if(!Number.isInteger(input.time)||input.time<0||input.time>60000||
+          !/^[a-f0-9]{64}$/.test(input.digest??""))return reply(400);
+        if(createHash("sha256").update(source).digest("hex")!==input.digest)
+          return reply(409,{error:"Пакет изменился. Повторите импорт."});
+        const sample=await scanPackage(source,file,{tableReader:bytes=>runIndex(project,
+          ["--graph-preview",packageName(file),String(ref),String(input.time)],bytes)});
+        if(handle.activeRoot()!==root)return reply(409,{error:"Обновите список файлов"});
+        return reply(200,sample);
+      }
       const result=await scanPackage(source,file,{tableReader:bytes=>preview?
         nativePreview(project,file,bytes,ref,level):nativeTables(project,file,bytes,lookup)});
       if(handle.activeRoot()!==root)return reply(409,{error:"Обновите список файлов"});

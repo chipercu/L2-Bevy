@@ -18,6 +18,7 @@ impl Reader<'_> {
 
 #[derive(Default)]
 struct Properties {
+    tags: material_ir::Tags,
     alpha_ref: Option<u8>,
     output_blending: Option<u8>,
     shader_two_sided: Option<bool>,
@@ -48,9 +49,11 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
         let ty = info & 15;
         let code = (info >> 4) & 7;
         let flag = info & 128 != 0;
-        if ty == 10 {
-            r.id(p.names.len())?;
-        }
+        let structure = if ty == 10 {
+            Some(p.names[r.id(p.names.len())?].as_str())
+        } else {
+            None
+        };
         let scalar = !material && matches!(name.as_str(), "Format" | "USize" | "VSize");
         if material && name.len() > 256 {
             return Err("property name limit");
@@ -58,6 +61,14 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
         if ty == 3 {
             if scalar || code > 5 || (code == 5 && r.byte()? != 0) {
                 return Err("invalid boolean tag");
+            }
+            if material
+                || matches!(
+                    name.as_str(),
+                    "bAlphaTexture" | "bMasked" | "bTwoSided" | "bAlphaTest"
+                )
+            {
+                props.tags.boolean(name, flag)?;
             }
             if material {
                 props.profile_ok &= match name.as_str() {
@@ -85,6 +96,15 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
             return Err("unsupported property index");
         }
         let data = r.take(size)?;
+        if (material && (ty != 5 || flag))
+            || scalar
+            || matches!(
+                name.as_str(),
+                "AlphaRef" | "UClamp" | "VClamp" | "UClampMode" | "VClampMode"
+            )
+        {
+            props.tags.field(name, ty, structure, data, flag)?;
+        }
         if material && ty != 5 {
             props.profile_ok &= ty == 1
                 && !flag
@@ -92,6 +112,7 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
                 && match name.as_str() {
                     "AlphaRef" => props.alpha_ref.replace(data[0]).is_none(),
                     "OutputBlending" => props.output_blending.replace(data[0]).is_none(),
+                    "FrameBufferBlending" => !props.tags.duplicate,
                     _ => false,
                 };
         } else if material && flag {
@@ -131,8 +152,13 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
     Err("property count limit")
 }
 
-pub(super) fn links(data: &[u8], p: &Package) -> Result<Vec<(String, i32)>> {
-    Ok(properties(&mut Reader { data }, p, true)?.links)
+pub(super) fn node(
+    data: &[u8],
+    p: &Package,
+    material: bool,
+) -> Result<(material_ir::Tags, Vec<(String, i32)>)> {
+    let props = properties(&mut Reader { data }, p, material)?;
+    Ok((props.tags, props.links))
 }
 
 #[derive(Clone, Copy)]
@@ -337,7 +363,56 @@ fn foliage(props: &Properties) -> Result<(i32, u8)> {
 
 // Explicit editor approximations. Preserve the authored tags without assuming
 // the numeric OutputBlending enum or an implicit alpha-test threshold.
+fn final_blend(props: &Properties) -> Result<(i32, String)> {
+    let [(name, texture)] = props.links.as_slice() else {
+        return Err("unsupported final blend");
+    };
+    if name != "Material"
+        || *texture == 0
+        || !props.profile_ok
+        || props.tags.duplicate
+        || props.alpha_test.is_some()
+        || props.alpha_ref.is_some()
+        || props.two_sided.is_some()
+        || props.output_blending.is_some()
+    {
+        return Err("unsupported final blend");
+    }
+    let (ordinal, mode) = match props.tags.frame {
+        Some(0) => (0, "opaque"),
+        Some(2) => (2, "alpha"),
+        Some(8) => (8, "add"),
+        _ => return Err("unsupported final blend"),
+    };
+    let sided = match props.shader_two_sided {
+        Some(true) => "true",
+        Some(false) => "false",
+        None => "null",
+    };
+    Ok((
+        *texture,
+        format!(r#""type":"finalBlend","frame":{ordinal},"mode":"{mode}","twoSided":{sided}"#),
+    ))
+}
+
+#[test]
+fn final_blend_does_not_assume_missing_state() {
+    let mut p = Properties {
+        profile_ok: true,
+        links: vec![("Material".into(), 7)],
+        ..Default::default()
+    };
+    assert!(final_blend(&p).is_err());
+    p.tags.frame = Some(2);
+    assert!(final_blend(&p).unwrap().1.contains("alpha"));
+    p.tags.frame = Some(4);
+    assert!(final_blend(&p).is_err());
+}
+
 fn shader_descriptor(props: &Properties) -> Result<(i32, String)> {
+    if props.tags.frame.is_some() {
+        return Err("unexpected frame state");
+    }
     if props.alpha_test.is_some() || props.alpha_ref.is_some() || props.two_sided.is_some() {
         let (input, cutoff) = foliage(props)?;
         return Ok((
@@ -413,6 +488,8 @@ fn preview_profiles_require_one_shared_texture_and_known_tags() {
 }
 #[path = "asset_batch.rs"]
 pub mod batch;
+#[path = "material_preview.rs"]
+pub mod swatch;
 
 struct SurfaceRecord {
     header: String,
@@ -432,9 +509,13 @@ fn extract(bytes: &[u8], p: &Package, stem: &str, id: i32) -> Result<SurfaceReco
         data: &bytes[e.offset as usize..end],
     };
     match class.as_str() {
-        "Engine.Shader" => {
+        "Engine.Shader" | "Engine.FinalBlend" => {
             let props = properties(&mut r, p, true)?;
-            let (texture, descriptor) = shader_descriptor(&props)?;
+            let (texture, descriptor) = if class == "Engine.FinalBlend" {
+                final_blend(&props)?
+            } else {
+                shader_descriptor(&props)?
+            };
             Ok(SurfaceRecord {
                 header: format!(
                     r#"{{"ref":{id},"path":{path},{descriptor},"textureRef":{texture},"bytes":0}}"#
@@ -525,7 +606,7 @@ fn preview(bytes: &[u8], stem: &str, id: usize, level: usize) -> Result<(String,
     let class = p.path(stem, e.class)?;
     let material = match class.as_str() {
         "Engine.Texture" => false,
-        "Engine.Shader" | "Engine.Combiner" | "Engine.FinalBlend" => true,
+        _ if material_ir::is_material(&class) => true,
         _ => return Err("unsupported class"),
     };
     let end = e.offset as usize + e.size as usize;

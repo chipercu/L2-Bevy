@@ -151,6 +151,7 @@ fn sections(
             0 => AlphaMode::Opaque,
             n @ 1..=256 => AlphaMode::Mask((n - 1) as f32 / 255.0),
             257 => AlphaMode::Blend,
+            258 => AlphaMode::Add,
             _ => return Err("Invalid alpha reference"),
         };
         end += length;
@@ -433,6 +434,11 @@ fn sections_keep_opaque_and_masked_ranges() {
         Some((_, AlphaMode::Blend))
     ));
     records[56..60].copy_from_slice(&258u32.to_le_bytes());
+    assert!(matches!(
+        sections(&records, 6).unwrap()[1].1,
+        Some((_, AlphaMode::Add))
+    ));
+    records[56..60].copy_from_slice(&259u32.to_le_bytes());
     assert!(sections(&records, 6).is_err());
     records[56..60].copy_from_slice(&0u32.to_le_bytes());
     records[48] = 2;

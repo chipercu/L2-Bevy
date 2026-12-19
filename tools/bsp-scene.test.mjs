@@ -100,8 +100,21 @@ test("saved game build reloads exact edits, protects current revision and checks
   assert.deepEqual(p.recover(),{token:null});
   assert.throws(()=>p.autosave({draft,previous:null,token}));
   assert.equal(manifest.chunks,21);
-  if(fs.existsSync(clientFile("Textures/FX_E_T.utx"))&&fs.existsSync(clientFile("Maps/17_22.unr")))
+  if(fs.existsSync(clientFile("Textures/FX_E_T.utx"))&&fs.existsSync(clientFile("Maps/17_22.unr"))){
     assert.deepEqual(p.textures.get(-316)?.size,[256,256]);
+    const nodes=new Map(p.graphs.nodes.map(n=>[n.id,n]));
+    const water=nodes.get(p.graphs.roots[-316]);
+    assert.equal(water.ir.op,"shader");
+    const reflection=nodes.get(water.links.find(l=>l.property==="Diffuse").targetId);
+    assert.equal(reflection.ir.op,"combine");
+    assert.equal(reflection.ir.tags.find(t=>t.name==="CombineOperation").symbol,"CO_Add_With_Mask_Modulation");
+    assert.equal(water.ir.status,"unsupported");
+    assert.deepEqual(water.ir.order,[]);
+    const wave=nodes.get(reflection.links.find(l=>l.property==="Material1").targetId);
+    assert.equal(wave.ir.op,"oscillate");
+    assert.equal(wave.ir.status,"linked");
+    assert.deepEqual(wave.ir.order,[wave.links.find(l=>l.property==="Material").targetId,wave.id]);
+  }
   if(fs.existsSync(clientFile("Maps/17_22.unr"))&&fs.existsSync(clientFile("Textures/GL_V_T.utx"))){
     assert(p.textures.size>0);
     assert(manifest.textured>0);

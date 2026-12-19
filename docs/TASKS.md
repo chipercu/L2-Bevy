@@ -256,6 +256,7 @@ Windows desktop, обязательная Strict CSP, локальный HTTPS �
 
 ## M1.7 — система материалов и Material Editor (согласовано 14.12.2026)
 [Подробный план M1.7.0–M1.7.22](M1.7_MATERIAL_PLAN.md), [аудит оригинала](M1.7_MATERIAL_AUDIT.md). Реализация M1.7.1 начата в dev, приёмка открыта.
+- [x] V251 — [инвентаризация классов Salvation](MATERIAL_TYPES_V251.md), общий граф импортированных материалов BSP и Static Mesh на Rust, просмотр связей и локальных образцов в редакторе.
 - [ ] M1.7.0–3: закончить аудит, inventory, strict property decoder/resolver, graph export.
   - [x] M1.7.1: добавить CLI-инвентаризатор таблиц, диагностику и синтетические тесты ([733b8f4](https://github.com/chipercu/L2-Bevy/commit/733b8f4d26b8e64760153c8dc1bb396079161c3e)).
   - [x] M1.7.1: CI чтения таблиц всех 61 доступных пакетов и 4/4 теста ([CI 49334654144](https://github.com/chipercu/L2-Bevy/actions/runs/49334654144)).

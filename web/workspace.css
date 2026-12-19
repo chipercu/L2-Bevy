@@ -143,3 +143,18 @@
 #l2-editor .object-preview canvas {margin:auto;width:auto;height:auto;max-width:100%;max-height:46vh;aspect-ratio:auto;image-rendering:pixelated;background:repeating-conic-gradient(#363e47 0 25%,#242a31 0 50%) 0 0/20px 20px}
 #l2-editor .material-field {display:grid;grid-template-columns:24% 1fr;align-items:center;gap:10px;padding:10px;overflow-wrap:anywhere;border-bottom:1px solid var(--edge)}
 #l2-editor .material-field button {justify-self:start;color:#8ae1d2;white-space:normal;text-align:left}
+
+#l2-editor .ir-panel {display:grid;grid-template-columns:minmax(140px,31%) 1fr;gap:16px;width:min(90%,880px);height:90%;min-height:0}
+#l2-editor .ir-list,#l2-editor .ir-detail {display:flex;flex-direction:column;gap:9px;overflow:auto;padding:12px}
+#l2-editor .ir-list button {flex:none;display:grid;text-align:left;gap:4px;height:auto;padding:10px;border-left:3px solid #447f80}
+#l2-editor .ir-list button[aria-pressed=true] {background:#16453f;border-color:#6ae1c2;color:white}
+#l2-editor .ir-list small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#l2-editor .ir-detail {background:#1b212b;border:1px solid #3b505b;border-radius:10px;align-items:center;overflow-wrap:anywhere}
+#l2-editor .ir-detail h3 {color:#72dbbf}
+#l2-editor .ir-inputs,#l2-editor .ir-toolbar {display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
+#l2-editor .ir-sample {display:grid;justify-items:center;gap:10px;margin:auto}
+#l2-editor .ir-sample canvas {max-height:none;max-width:100%;background:repeating-conic-gradient(#24303b 0 25%,#37424b 0 50%) 0/16px 16px}
+#l2-editor .ir-fields {overflow-wrap:anywhere}
+#l2-editor .ir-tag {display:grid;gap:3px;padding:7px 0;border-top:1px solid #353e48}
+#l2-editor .ir-tag small {color:#9babbc}
+#l2-editor .ir-tag span {color:#8bdac7}

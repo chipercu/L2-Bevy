@@ -237,7 +237,7 @@ function writeSurfaces(root,assets,outputs){
       bytes=texture2D(levels);
       folder="textures";ext="ktx2";
     }else{
-      const textureRef=a.links.find(l=>l.property==="Diffuse")?.ref;
+      const textureRef=a.links.find(l=>l.property===(s.type==="finalBlend"?"Material":"Diffuse"))?.ref;
       const normalized=shaderSurface(a,{...s,textureRef});
       check(JSON.stringify(normalized)===JSON.stringify(s),"Неверное описание материала");
       bytes=json({schema:1,...s});
@@ -259,6 +259,10 @@ function bindings(mesh,byId,files){
     const file=files.get(texture);
     check(file?.kind==="texture"&&digest.test(file.sha256),"Нет сборки текстуры");
     const entry={slot,id,texture,digest:file.sha256};
+    if(!shader&&resource.surface.hasAlpha){
+      check(["blend","rgb"].includes(resource.ir?.direct),"Нет режима прямой текстуры");
+      entry.preview=resource.ir.direct==="blend"?"textureAlpha":"textureRgb";
+    }
     if(shader){
       if(resource.surface.type!=="mask")entry.preview=resource.surface.type;
       const material=files.get(id);
@@ -282,7 +286,10 @@ export function importSurfaces(root,workspace,client,revision,id){
   const result=readSurfaces(root,client,byId,mesh,slots);
   for(const [key,{pixels,...surface}] of result){
     if(pixels){
+      const alpha=surface.hasAlpha;
+      delete surface.hasAlpha;
       surface.digest=hash(pixels);
+      if(alpha)surface.hasAlpha=true;
       store(path.join(workspace,"content/textures",surface.digest+".rgba"),pixels,surface.digest);
     }
     byId.get(key).surface=surface;
@@ -317,7 +324,14 @@ function carrySurfaces(root,assets){
       keep.add(entry.texture);
       return matching.get(entry.texture)?.type==="texture";
     });
-    if(ok)for(const id of keep)current.get(id).surface=matching.get(id);
+    if(ok)for(const id of keep){
+      const next=current.get(id),entry=matching.get(id);
+      if(!next.surface&&entry.type==="texture"&&next.ir&&!entry.hasAlpha){
+        const pixels=verified(path.join(root,"content/textures",entry.digest+".rgba"),entry.digest);
+        if(pixels.some((v,i)=>i%4===3&&v!==255))entry.hasAlpha=true;
+      }
+      next.surface=entry;
+    }
   }
 }
 
@@ -372,7 +386,7 @@ export function migrateLibrary(root,workspace=root){
 
 // The negative cache belongs to one immutable snapshot and one decoder profile.
 // Missing or unreadable reports trigger a fresh attempt, never a library change.
-const profile="mesh-materials-2";
+const profile="mesh-materials-3";
 function previousFailures(file,revision,missing){
   try{
     const data=JSON.parse(fs.readFileSync(file));
@@ -404,6 +418,7 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
         check(digest.test(a.surface.digest));
         const raw=verified(path.join(workspace,"content/textures",a.surface.digest+".rgba"),a.surface.digest);
         alpha=raw.some((v,i)=>i%4===3&&v!==255);
+        if(alpha)a.surface.hasAlpha=true;
       }
       cached.set(id,alpha?2:1);
       if(!fs.existsSync(local)||hash(fs.readFileSync(local))!==sha256)continue;

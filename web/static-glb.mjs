@@ -104,12 +104,19 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check){
       if(d.type==="mask"){
         check(!surface.preview&&d.doubleSided===true&&Number.isInteger(d.alphaRef)&&d.alphaRef>=0&&d.alphaRef<=255);
         mode=d.alphaRef+1;
+      }else if(d.type==="finalBlend"){
+        check(surface.preview===d.type&&Number.isInteger(d.frame)&&typeof d.mode==="string"&&
+          ({0:"opaque",2:"alpha",8:"add"})[d.frame]===d.mode&&(d.twoSided===null||typeof d.twoSided==="boolean"));
+        mode=d.frame===8?258:d.frame===2?257:0;
       }else{
         check(surface.preview===d.type&&["diffusePreview","litDiffusePreview","opacityPreview"].includes(d.type)&&
           (d.outputBlending===null||d.outputBlending===1)&&(d.twoSided===null||typeof d.twoSided==="boolean"));
         mode=d.type==="opacityPreview"?257:0;
       }
-    }else check(surface.id===surface.texture);
+    }else{
+      check(surface.id===surface.texture&&[undefined,"textureRgb","textureAlpha"].includes(surface.preview));
+      if(surface.preview==="textureAlpha")mode=257;
+    }
     out.setUint32(offset,view.getUint32(at+4,true),true);
     out.setUint32(offset+4,length,true);
     out.setUint32(offset+8,mode,true);
@@ -238,7 +245,8 @@ export function mountPreview(panel,queue,regionRows){
     const singleText=model?.game?"Показать модель 1:1":"Показать GLB 1:1";
     const noteText=!row?.point?"":issue?issue:!target?"":model?
       model.triangles+" треугольников · "+(model.game?.surfaces?"Секции с текстурами · "+model.game.surfaces.length+
-        (model.game.surfaces.some(s=>s.preview)?" · Упрощённый шейдер, без самосвечения":""):"Без материала")+" · "+placementNote(row.actor):
+        (model.game.surfaces.some(s=>s.preview==="textureRgb")?" · RGB без подтверждённого режима альфа":"")+
+        (model.game.surfaces.some(s=>s.preview?.endsWith("Preview"))?" · Упрощённый шейдер, без самосвечения":""):"Без материала")+" · "+placementNote(row.actor):
       "Для просмотра запустите экспорт на вкладке «Импорт».";
     const plan=row?.point?nearbyModels(row,regionRows(),models,Number(radius.value)):null;
     get("[data-nearby-tools]").hidden=!plan;

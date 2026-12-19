@@ -3,38 +3,45 @@ import {clientFile,clientRoot} from "./client-sources.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {createHash} from "node:crypto";
-import {openPackage,readProperties} from "../tools/l2-world-extractor/legacy/unreal-package.mjs";
+import {spawnSync} from "node:child_process";
+import {openPackage} from "../tools/l2-world-extractor/legacy/unreal-package.mjs";
 import {coordinateTables,readModelTables} from "../tools/l2-world-extractor/legacy/bsp-model400.mjs";
 import {buildEditableBsp} from "../tools/l2-world-extractor/legacy/bsp-export.mjs";
 import {readTexture,rgba,png} from "../tools/l2-world-extractor/textures.mjs";
 
-// One verified diffuse input and uniform opacity for a static water preview.
-// No inference about the operation order or animated texture transforms.
-function waterPreview(pkg,shader){
-  function link(object,property,name,cls){
-    let index;
-    pkg.offset=object.dataOffset;
-    readProperties(pkg,(key,start,size,type)=>{
-      if(key===property&&type===5){
-        pkg.offset=start;
-        index=pkg.compact();
-      }
-    });
-    const e=pkg.exports[index-1];
-    if(!e||pkg.objectName(index)!==name||pkg.objectName(e.classRef)!==cls)
-      throw Error("Unknown water input "+property);
-    return e;
-  }
-  const diffuse=link(shader,"Diffuse","WaterSurfaceShaderSet.reflection","Engine.Combiner");
-  const layer=link(diffuse,"Material1","WaterSurfaceShaderSet.TexOscillator0","Engine.TexOscillator");
-  const mask=link(shader,"Opacity","WaterSurfaceSet.base1","Engine.Texture");
-  const {mips,f,palette}=readTexture(pkg,mask);
-  if(mips[0].w!==8||mips[0].h!==8||!rgba(mips[0],f,palette).every((v,i)=>i%4!==3||v===150))
-    throw Error("Unknown water opacity");
-  return link(layer,"Material","WaterSurfaceSet.ocean011","Engine.Texture");
+// The same Rust registry and material compiler serve mesh slots and BSP faces.
+// A root marked @ is a material export, not a synthetic mesh or a file path.
+function compilePackage(root,file,source,pkg,ids){
+  const hash=createHash("sha256").update(source).digest("hex");
+  const header=Buffer.from([file,hash,ids.map(id=>id+":@").join(";")].join("\t"));
+  const word=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n);return b;};
+  const input=Buffer.concat([word(header.length),header,word(pkg.data.length),pkg.data,word(0)]);
+  const job=spawnSync(path.resolve(root,"data/editor-tools/asset-index.exe"),["--asset-graph"],
+    {input,windowsHide:true,encoding:"utf8",timeout:60000,maxBuffer:33*1024*1024});
+  if(job.status!==0)throw Error("Ошибка графа BSP · "+(job.error?.message??job.stderr?.slice(-200)));
+  return JSON.parse(job.stdout).assets;
 }
 
-function diffuse(root,names) {
+// Keep the static water preview until every animated branch has passed review.
+// Resolve the selected layers from the compiled input graph.
+function waterPreview(pkg,node,nodes){
+  function input(source,port,op){
+    const link=source.links.find(l=>l.property===port);
+    const target=nodes.get(link?.targetId);
+    if(!target||target.ir?.op!==op||target.packageHash!==node.packageHash)throw Error("Unknown water input "+port);
+    return target;
+  }
+  const diffuse=input(node,"Diffuse","combine");
+  const layer=input(diffuse,"Material1","oscillate");
+  const mask=input(node,"Opacity","sample");
+  const {mips,f,palette}=readTexture(pkg,pkg.exports[mask.ref-1]);
+  if(mips[0].w!==8||mips[0].h!==8||!rgba(mips[0],f,palette).every((v,i)=>i%4!==3||v===150))
+    throw Error("Unknown water opacity");
+  return pkg.exports[input(layer,"Material","sample").ref-1];
+}
+
+function diffuse(project,root,names) {
+  const graphs={nodes:[],roots:{}};
   const textures=new Map();
   const dirs=[clientFile("Textures",root),clientFile("SysTextures",root)].filter(Boolean);
   const wanted=new Set([...names.keys()].map(n=>n.split(".")[0]));
@@ -44,7 +51,21 @@ function diffuse(root,names) {
       const {name,ext}=path.parse(file);
       if(ext.toLowerCase()!==".utx"||!wanted.has(name.toLowerCase()))continue;
       try {
-        const pkg=openPackage(clientFile(file,dir));
+        const host=clientFile(file,dir);
+        const pkg=openPackage(host);
+        const ids=pkg.exports.flatMap((e,i)=>names.has((name+"."+pkg.objectName(i+1)).toLowerCase())?[i+1]:[]);
+        if(!ids.length)continue;
+        const nodes=new Map();
+        try{
+          const relative=path.basename(dir)+"/"+file;
+          const records=compilePackage(project,relative,fs.readFileSync(host),pkg,ids);
+          for(const a of records){
+            nodes.set(a.id,a);
+            graphs.nodes.push(a);
+            const ref=names.get(a.path.toLowerCase());
+            if(ref!==undefined)graphs.roots[ref]=a.id;
+          }
+        }catch(error){console.warn("BSP graph",name,error.message);}
         for(const [i,e] of pkg.exports.entries()){
           const ref=names.get((name+"."+pkg.objectName(i+1)).toLowerCase());
           if(ref===undefined||textures.has(ref))continue;
@@ -52,7 +73,9 @@ function diffuse(root,names) {
             const cls=pkg.objectName(e.classRef);
             const water=ref===-316&&cls==="Engine.Shader";
             if(!water&&cls!=="Engine.Texture")continue;
-            const {f,mips,palette}=readTexture(pkg,water?waterPreview(pkg,e):e);
+            const node=nodes.get(graphs.roots[ref]);
+            if(node&&node.ref!==i+1)throw Error("Другая привязка материала");
+            const {f,mips,palette}=readTexture(pkg,water?waterPreview(pkg,node,nodes):e);
             const m=mips[0];
             if(f===10||!m||m.w*m.h>4096**2)continue;
             const pixels=rgba(m,f,palette);
@@ -64,7 +87,7 @@ function diffuse(root,names) {
       }catch(err){console.warn("BSP package",name,err.message);}
     }
   }
-  return textures;
+  return {textures,graphs};
 }
 
 // The compiled model stores the final world-space base and two texture
@@ -118,7 +141,7 @@ export function materials(root,mesh) {
     catalog[key]={material,name,flags,...frame};
     names.set(name.toLowerCase(),material);
   }
-  const textures=diffuse(client,names);
+  const {textures,graphs}=diffuse(root,client,names);
   for(const f of Object.values(catalog))f.size=textures.get(f.material)?.size;
-  return {catalog,textures};
+  return {catalog,textures,graphs};
 }

@@ -1,4 +1,5 @@
-import {readCatalog} from "./asset-compiler.mjs";
+import {catalogSnapshot} from "./asset-compiler.mjs";
+import {showGraph} from "./material-graph.mjs";
 
 const paths={
   settings:"M3 6H8M12 6H21M3 12H14M18 12H21M3 18H6M10 18H21M12 6A2 2 0 1 1 8 6A2 2 0 1 1 12 6M18 12A2 2 0 1 1 14 12A2 2 0 1 1 18 12M10 18A2 2 0 1 1 6 18A2 2 0 1 1 10 18",
@@ -61,7 +62,7 @@ export function dockHeader(){
 }
 
 const categories=[
-  ["all","folder","Все ресурсы"],["model","box","Модели GLB"],["material","material","Материалы BSP"],
+  ["all","folder","Все ресурсы"],["model","box","Модели GLB"],["material","material","Материалы"],
   ["texture","texture","Текстуры BSP"],["animation","anim","Анимации"],
   ["sound","sound","Звуки"],["source","archive","Исходники"]
 ];
@@ -431,8 +432,9 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   const inspect=browser.querySelector("[data-inspect]");
   const viewPackage=mountPackageViewer(root,()=>sources);
   inspect.onclick=()=>{if(selected?.catalogId)viewPackage(selected);};
+  let materialNodes=[],registryNodes=new Map();
   function items(){
-    return [...models,...materials,...materials.filter(m=>m.size).map(m=>({...m,group:"texture"})),...sources];
+    return [...models,...materials,...materialNodes,...materials.filter(m=>m.size).map(m=>({...m,group:"texture"})),...sources];
   }
   function library(){
     for(const b of browser.querySelectorAll("[data-group]"))b.setAttribute("aria-selected",b.dataset.group===group);
@@ -476,14 +478,17 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   let loadId=0;
   async function reload(){
     const id=++loadId;
-    const [glbs,index]=await Promise.allSettled([readCatalog(),fetch("/asset-compiler/sources",{cache:"no-store"}).then(async r=>{
+    const [glbs,index]=await Promise.allSettled([catalogSnapshot(),fetch("/asset-compiler/sources",{cache:"no-store"}).then(async r=>{
       if(!r.ok)throw Error("Каталог недоступен. Проверьте источник в настройках редактора и запуск L2 - Run Client.");
       const catalogId=r.headers.get("X-L2-Catalog");
       return (await r.json()).map(a=>({...a,catalogId}));
     })]);
     if(id!==loadId)return;
-    models=glbs.status==="fulfilled"?glbs.value.map(m=>({...m,name:m.path,group:"model"})):[];
+    models=glbs.status==="fulfilled"?glbs.value.models.map(m=>({...m,name:m.path,group:"model"})):[];
     if(glbs.status==="rejected")log(glbs.reason.message);
+    registryNodes=new Map((glbs.value?.registry?.assets??[]).map(a=>[a.id,a]));
+    materialNodes=[...registryNodes.values()].filter(a=>a.kind==="material"&&a.ir)
+      .map(node=>({name:node.path,group:"material",node}));
     scanError=index.status==="rejected"?index.reason.message:"";
     sources=scanError?[]:index.value.map(m=>({...m,group:["animation","sound"].includes(m.kind)?m.kind:"source"}));
     const previous=folder.value;
@@ -574,7 +579,9 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       return;
     }
     page=id;
-    section("asset");chooseBottom("assets");category(id);
+    section("asset");chooseBottom("assets");
+    if(id==="material"&&group===id)library();
+    else category(id);
     const label=pages.find(p=>p[0]===page)[2];
     inspector.replaceChildren(textNode("h3",label));
     view.replaceChildren();
@@ -588,9 +595,33 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       view.append(textNode("h3",a.name),textNode("p","Исходный файл · только каталог. Редактирование и воспроизведение пока недоступны."));
       return;
     }
+    if(a.node){
+      inspector.append(textNode("p","Static Mesh · "+a.node.classPath));
+      showGraph(view,inspector,a.node,registryNodes,sources[0]?.catalogId);
+      return;
+    }
     inspector.append(textNode("p","Ссылка "+a.material+" · граней "+a.uses));
     if(a.size)inspector.append(textNode("p",a.size.join(" × ")+" пикс."));
     if(id==="material"){
+      try{
+        const response=await fetch("/bsp-local/graphs",{cache:"no-store"});
+        if(response.ok){
+          const data=await response.json();
+          if(selected!==a||page!==id)return;
+          const nodes=new Map(data.nodes.map(n=>[n.id,n]));
+          const node=nodes.get(data.roots[a.material]);
+          if(node?.ir){
+            showGraph(view,inspector,node,nodes,sources[0]?.catalogId);
+            if(a.size){
+              const texture=textNode("button","Текстура BSP");
+              texture.onclick=()=>show("texture");
+              inspector.append(texture);
+            }
+            return;
+          }
+        }
+      }catch{log("Граф BSP недоступен");}
+      if(selected!==a||page!==id)return;
       const graph=document.createElement("div");
       graph.className="material-flow";
       const source=textNode("button",a.size?"Текстура":"Цвет предпросмотра");

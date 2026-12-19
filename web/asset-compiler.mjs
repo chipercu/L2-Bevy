@@ -1,7 +1,7 @@
 export const catalogUrl="/asset-compiler/catalog.json";
 export const modelUrl=m=>"/asset-compiler/"+m.digest+".glb";
 
-async function catalogSnapshot(revision){
+export async function catalogSnapshot(revision){
   const res=await fetch(revision?catalogUrl+"?revision="+encodeURIComponent(revision):catalogUrl,{cache:"no-store"});
   if(!res.ok)throw Error("Каталог недоступен. Проверьте реестр или пересоберите модели.");
   const doc=await res.json();
@@ -51,6 +51,10 @@ function mountDependencies(root){
         }else el.textContent=fallback;
         line.append(port,el);
         body.append(line);
+      }
+      if(a.ir){
+        heading("Параметры · "+a.ir.op+" · узлов "+a.ir.order.length);
+        for(const p of a.ir.tags)row(p.name,null,p.symbol??(p.value===null?p.kind:String(p.value)));
       }
       if(a.kind==="unsupported")heading("Связи этого класса пока не читаются");
       else if(a.links.length){

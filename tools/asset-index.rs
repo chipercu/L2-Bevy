@@ -216,6 +216,11 @@ fn main() -> io::Result<()> {
             return asset_package::registry::export();
         }
         if let [flag, stem, id, level] = args.as_slice()
+            && flag == "--graph-preview"
+        {
+            return asset_package::texture::swatch::export(stem, id, level);
+        }
+        if let [flag, stem, id, level] = args.as_slice()
             && flag == "--preview"
         {
             return asset_package::texture::inspect(stem, id, level);
