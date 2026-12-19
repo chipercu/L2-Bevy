@@ -144,46 +144,138 @@ function placementNote({rotation,drawScale,drawScale3D}){
     (scale[0]*scale[1]*scale[2]<0?" · отражение":"");
 }
 
-export function mountPreview(panel,queue){
-  const button=panel.querySelector("[data-glb]"),note=panel.querySelector("[data-glb-info]");
-  let selected,models=[],current,pending;
+const matchModel=(models,row)=>{
+  const target=row?.found&&row.mesh?.target;
+  return target&&models.find(m=>m.packageHash===target.packageHash&&m.ref===target.ref);
+};
+
+// Use the full active region, independent of the text and package filters.
+// Keep the selection first even when several origins coincide.
+export function nearbyModels(anchor,rows,models,radius){
+  if(!anchor?.point||![3,10,25].includes(radius))throw Error("Проверьте точку и радиус");
+  const candidates=[];
+  for(const row of rows){
+    if(!row.point||row.actor.levelIndex===null)continue;
+    const distance=Math.hypot(...row.point.map((v,i)=>v-anchor.point[i]));
+    if(distance<=radius)candidates.push({row,distance:row===anchor?-1:distance});
+  }
+  candidates.sort((a,b)=>a.distance-b.distance||a.row.actor.ref-b.row.actor.ref);
+  const groups=new Map();
+  let count=0,missing=0,invalid=0,limited=0,bytes=0,gray=0;
+  for(const {row} of candidates){
+    if(placementIssue(row.actor)){invalid++;continue;}
+    const model=matchModel(models,row);
+    if(!model?.game){missing++;continue;}
+    const key=model.assetId;
+    const extra=groups.has(key)?0:model.game.bytes;
+    if(count>=32||bytes+extra>16*1024*1024){limited++;continue;}
+    if(!groups.has(key))groups.set(key,{model,instances:[]});
+    groups.get(key).instances.push(row);
+    if(!model.game.surfaces)gray++;
+    count++;
+    bytes+=extra;
+  }
+  return {groups:[...groups.values()],count,missing,invalid,limited,gray};
+}
+
+async function loadPreview(model,point,fetcher){
+  const url=model.game?"./assets/meshes/"+model.game.digest+".l2m":modelUrl(model);
+  const res=await fetcher(url);
+  if(!res.ok)throw Error("Файл модели недоступен");
+  return (model.game?preparedPacket:previewPacket)(await res.arrayBuffer(),model,point,fetcher);
+}
+
+export async function groupPreview(plan,fetcher){
+  const lines=["static-preview:group"],packets=[];
+  let size=0;
+  for(const {model,instances} of plan.groups){
+    const {bytes}=await loadPreview(model,[0,0,0],fetcher);
+    size+=bytes.length;
+    if(size>16*1024*1024)throw Error("Группа больше 16 МиБ. Уменьшите радиус.");
+    packets.push(bytes);
+    for(const [index,{actor,point}] of instances.entries()){
+      const fields=placementCommand(actor).slice("static-preview:".length);
+      lines.push([index?0:bytes.length,point.join(","),fields].join(":"));
+    }
+  }
+  const bytes=new Uint8Array(size);
+  let offset=0;
+  for(const packet of packets){
+    bytes.set(packet,offset);
+    offset+=packet.length;
+  }
+  return {bytes,command:lines.join("\n")};
+}
+
+function summary(plan){
+  return ["В группе · "+plan.count,"Моделей · "+plan.groups.length,
+    plan.gray&&"Без материалов · "+plan.gray,plan.missing&&"Нет сборки · "+plan.missing,
+    plan.invalid&&"Без размещения · "+plan.invalid,plan.limited&&"Сверх лимита · "+plan.limited
+  ].filter(Boolean).join(" / ");
+}
+
+export function mountPreview(panel,queue,regionRows){
+  const get=selector=>panel.querySelector(selector);
+  const button=get("[data-glb]"),note=get("[data-glb-info]");
+  const group=get("[data-nearby]"),radius=get("[data-nearby-radius]"),stats=get("[data-nearby-info]");
+  let selected,models=[],current,pending,refreshId=0;
   function reset(row){
     pending?.abort();
     if(current)queue("static-preview:hide");
     current=null;
     selected=row;
-    const target=row?.found&&row.mesh.target;
-    const model=target&&models.find(m=>m.packageHash===target.packageHash&&m.ref===target.ref);
+    const target=row?.found&&row.mesh?.target;
+    const model=matchModel(models,row);
     if(model)window.dispatchEvent(new CustomEvent("l2-glb-select",{detail:model.digest}));
     const issue=row?.actor&&placementIssue(row.actor);
     button.hidden=!row?.point||!model||!!issue;
-    button.disabled=false;
-    button.textContent=model?.game?"Показать модель 1:1":"Показать GLB 1:1";
-    note.textContent=!row?.point||!target?"":issue?issue:model?
+    const singleText=model?.game?"Показать модель 1:1":"Показать GLB 1:1";
+    const noteText=!row?.point?"":issue?issue:!target?"":model?
       model.triangles+" треугольников · "+(model.game?.surfaces?"Секции с текстурами · "+model.game.surfaces.length:"Без материала")+" · "+placementNote(row.actor):
       "Для просмотра запустите экспорт на вкладке «Импорт».";
-    button.onclick=async()=>{
-      if(issue)return;
-      if(current){reset(row);return;}
+    const plan=row?.point?nearbyModels(row,regionRows(),models,Number(radius.value)):null;
+    get("[data-nearby-tools]").hidden=!plan;
+    stats.textContent=plan?summary(plan):"";
+    function controls(busy){
+      button.disabled=radius.disabled=busy;
+      group.disabled=busy||!plan?.count;
+      button.textContent=current==="single"?"Скрыть модель":singleText;
+      group.textContent=current==="group"?"Скрыть группу":"Показать рядом";
+    }
+    note.textContent=noteText;
+    controls(false);
+    async function show(mode){
+      if(current===mode){reset(row);return;}
+      if(!plan||mode==="single"&&button.hidden||mode==="group"&&!plan.count)return;
       const {signal}=pending=new AbortController();
-      button.disabled=true;
+      const fetcher=url=>fetch(url,{signal});
+      controls(true);
+      note.textContent="Загрузка моделей…";
       try{
-        const url=model.game?"./assets/meshes/"+model.game.digest+".l2m":modelUrl(model);
-        const res=await fetch(url,{signal});
-        if(!res.ok)throw Error("Файл модели недоступен");
-        const preview=await (model.game?preparedPacket:previewPacket)(await res.arrayBuffer(),model,row.point,url=>fetch(url,{signal}));
+        const preview=mode==="group"?await groupPreview(plan,fetcher):await loadPreview(model,row.point,fetcher);
         if(signal.aborted)return;
-        if(globalThis.l2EditorCommands.length>5)throw Error("Очередь занята");
+        if(globalThis.l2EditorCommands.length>5||globalThis.l2StaticPreview)throw Error("Очередь занята");
         globalThis.l2StaticPreview=preview.bytes;
-        current=model;
-        queue(placementCommand(row.actor));
-        button.textContent="Скрыть модель";
+        current=mode;
+        queue(preview.command??placementCommand(row.actor));
+        note.textContent=noteText;
       }catch(err){if(!signal.aborted)note.textContent=err.message;}
-      finally{if(!signal.aborted)button.disabled=false;}
+      finally{if(!signal.aborted)controls(false);}
+    }
+    button.onclick=()=>show("single");
+    group.onclick=()=>show("group");
+    radius.onchange=()=>{
+      const reopen=current==="group";
+      reset(row);
+      if(reopen&&!group.disabled)group.click();
     };
   }
   async function refresh(){
-    try{models=await readCatalog();}catch{models=[];}
+    const id=++refreshId;
+    let catalog;
+    try{catalog=await readCatalog();}catch{catalog=[];}
+    if(id!==refreshId)return;
+    models=catalog;
     reset(selected);
   }
   window.addEventListener("l2-glb-update",refresh);

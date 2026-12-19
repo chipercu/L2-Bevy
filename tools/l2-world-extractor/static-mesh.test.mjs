@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {actorTags,inventory,loadInventory,inspectorData,scanMap} from "./static-mesh.mjs";
-import {placementCommand,placementIssue} from "../../web/static-glb.mjs";
+import {nearbyModels,placementCommand,placementIssue} from "../../web/static-glb.mjs";
 import {pickMarker,rowsFor} from "../../web/static-mesh.mjs";
 
 test("preview keeps missing fields distinct from zero and rejects unsupported placement",()=>{
@@ -83,6 +83,7 @@ test("two original Level arrays match every actor and preserve source properties
   const stable=JSON.stringify(report);
   assert.equal(JSON.stringify(loadInventory(".")),stable);
   const [a,b]=report.regions;
+  compareLandmarks(a);
   assert.deepEqual(a.summary,{actors:1933,inLevel:1933,located:1933,resolved:a.summary.resolved,invalid:0,instances:1658});
   assert.deepEqual(b.summary,{actors:473,inLevel:473,located:473,resolved:b.summary.resolved,invalid:0,instances:351});
   assert(a.summary.resolved>=365&&b.summary.resolved>=122);
@@ -129,3 +130,52 @@ test("18_16 retains source pivots and never previews them as origin pivots",{
   assert.equal(placementCommand(reflected),"static-preview:show|4,14899,0|0.5|-0.5,1,1|0,-400,0");
   assert.deepEqual(cases.find(a=>a.ref===752).prePivot,[0,0,50]);
 });
+
+test("nearby preview keeps selected actor, resolves exact builds and reports skipped rows",()=>{
+  const make=(ref,x)=>({point:[x,0,0],found:true,mesh:{target:{ref:5,packageHash:"usx"}},
+    actor:{ref,levelIndex:ref,drawScale:null,rotation:null,drawScale3D:null,prePivot:null}});
+  const anchor=make(70,0);
+  const models=[{ref:5,packageHash:"other",assetId:"a",game:{bytes:100}},
+    {ref:5,packageHash:"usx",assetId:"b",game:{bytes:100,surfaces:[{}]}}];
+  const invalid=make(90,0);invalid.actor.drawScale=0;
+  const missing=make(91,0);missing.found=false;
+  const outside=make(92,0);outside.actor.levelIndex=null;
+  const rows=[make(3,3),make(2,0),make(4,3.001),invalid,missing,outside,anchor];
+  const plan=nearbyModels(anchor,rows,models,3);
+  assert.deepEqual(plan.groups[0].instances.map(r=>r.actor.ref),[70,2,3]);
+  assert.equal(plan.groups[0].model.assetId,"b");
+  assert.deepEqual([plan.count,plan.invalid,plan.missing,plan.limited,plan.gray],[3,1,1,0,0]);
+  const dense=nearbyModels(anchor,[...Array.from({length:40},(_,i)=>make(i,0)),anchor],models,10);
+  assert.equal(dense.groups[0].instances[0],anchor);
+  assert.deepEqual([dense.count,dense.limited],[32,9]);
+  assert.throws(()=>nearbyModels(anchor,rows,models,Infinity),/радиус/);
+  const big=make(99,0);big.mesh.target.ref=6;
+  const capped=nearbyModels(anchor,[big,anchor],models.concat({ref:6,packageHash:"usx",assetId:"c",
+    game:{bytes:16*1024*1024}}),10);
+  assert.equal(capped.limited,1);
+});
+
+function compareLandmarks(region){
+  const actor=ref=>region.actors.find(a=>a.ref===ref);
+  const pathOf=a=>region.models.find(m=>m.ref===a.meshRef).path;
+  // Recover the local position of the same nested door frame from three
+  // independent pairs of source origins. No mesh bounds are used here.
+  const local=[[466,802],[438,2199],[459,6914]].map(([building,door])=>{
+    const a=actor(building),b=actor(door);
+    assert.equal(pathOf(a),"GL_V_S.GL_Azit01_out_body");
+    assert.ok(pathOf(b).endsWith(".H_Frame_01"));
+    const [x,y,z]=b.location.map((v,i)=>v-a.location[i]);
+    const yaw=a.rotation[1]*Math.PI/32768;
+    return [(x*Math.cos(yaw)+y*Math.sin(yaw))/(a.drawScale3D?.[0]??1),
+      y*Math.cos(yaw)-x*Math.sin(yaw),z];
+  });
+  for(const p of local.slice(1)){
+    assert.ok(Math.hypot(...p.map((x,i)=>x-local[0][i]))<4);
+    assert.ok(Math.abs(p[0]+local[0][0])>100);
+  }
+  const a=actor(850),b=actor(6686);
+  assert.equal(pathOf(a),pathOf(b));
+  assert.deepEqual(a.rotation,b.rotation);
+  const dy=b.location[1]-a.location[1],dz=b.location[2]-a.location[2];
+  assert.ok(Math.abs(dz+dy*Math.tan(a.rotation[2]*Math.PI/32768))<1.1);
+}

@@ -54,6 +54,15 @@ export function mountStaticMesh(panel,tools,root){
     <button data-focus disabled>К объекту</button>
     <button data-glb hidden>Показать GLB 1:1</button>
     <small data-glb-info></small>
+    <div data-nearby-tools hidden>
+      <div class="buttons">
+        <button data-nearby title="До 32 объектов текущей карты, включая выбранный. Фильтры поиска не применяются.">Показать рядом</button>
+        <select data-nearby-radius aria-label="Радиус просмотра соседних моделей">
+          <option value="3">3 м</option><option value="10" selected>10 м</option><option value="25">25 м</option>
+        </select>
+      </div>
+      <small data-nearby-info aria-live="polite"></small>
+    </div>
     <small data-results></small>
     <div class="mesh-list"></div>
     <div class="buttons"><button data-prev>Назад</button><button data-next>Далее</button></div>
@@ -74,7 +83,7 @@ export function mountStaticMesh(panel,tools,root){
     if(q.length>=8){get("[data-warning]").textContent="Очередь занята. Откройте раздел заново.";return;}
     q.push(cmd);
   };
-  const preview=mountPreview(panel,queue);
+  const preview=mountPreview(panel,queue,()=>rows);
   function draw(){
     markers=[];
     if(!active||!matrix||!ctx||root.classList.contains("game"))return;

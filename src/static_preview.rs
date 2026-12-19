@@ -1,4 +1,4 @@
-//! Single static mesh preview. This entity has no collision or saved placement.
+//! Temporary editor previews. No collisions or saved placements.
 use bevy::{
     asset::RenderAssetUsages,
     ecs::system::SystemParam,
@@ -19,67 +19,91 @@ pub struct Preview<'w, 's> {
 
 impl Preview<'_, '_> {
     pub fn update(&mut self, action: &str) -> Option<Vec4> {
-        if let Some(id) = self.current.take() {
-            self.commands.entity(id).despawn();
-        }
         if action.is_empty() || action == "hide" {
+            self.clear();
             return None;
         }
-        let result = actor_fields(action)
-            .ok_or("Неверные поля размещения")
-            .and_then(|actor| decode(&super::editor::static_packet(), actor));
-        let Placed {
-            transform,
-            focus,
-            parts,
-        } = match result {
-            Ok(v) => v,
+        // Validate the entire selection before creating any entity or asset.
+        let scene = match prepare(action, &super::editor::static_packet()) {
+            Ok(scene) => scene,
             Err(e) => {
                 super::editor::publish("static-preview", e);
                 return None;
             }
         };
-        let parent = self.commands.spawn((transform, Visibility::Inherited)).id();
-        *self.current = Some(parent);
-        for (mesh, surface) in parts {
-            let mut material = StandardMaterial {
-                perceptual_roughness: 0.8,
-                cull_mode: None,
-                double_sided: true,
-                ..default()
-            };
-            if let Some((digest, alpha_mode)) = surface {
-                let hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-                let texture = self
-                    .server
-                    .load_builder()
-                    .with_settings(|s: &mut ImageLoaderSettings| {
-                        s.is_srgb = true;
-                        s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                            address_mode_u: ImageAddressMode::Repeat,
-                            address_mode_v: ImageAddressMode::Repeat,
-                            ..ImageSamplerDescriptor::linear()
-                        });
-                    })
-                    .load(format!("textures/{hash}.ktx2"));
-                material.base_color_texture = Some(texture);
-                // Preview lighting for thin, two-sided cutouts. This is a Bevy
-                // rendering choice, independent of the imported alpha threshold.
-                if matches!(alpha_mode, AlphaMode::Mask(_)) {
-                    material.diffuse_transmission = 0.4;
+        self.clear();
+        let root = self
+            .commands
+            .spawn((Transform::IDENTITY, Visibility::Inherited))
+            .id();
+        *self.current = Some(root);
+        for batch in scene.batches {
+            let parts: Vec<_> = batch
+                .model
+                .parts
+                .into_iter()
+                .map(|(mesh, surface)| {
+                    let handle = self.meshes.add(mesh);
+                    let material = self.preview_material(surface);
+                    (handle, material)
+                })
+                .collect();
+            for transform in batch.transforms {
+                let parent = self
+                    .commands
+                    .spawn((ChildOf(root), transform, Visibility::Inherited))
+                    .id();
+                for (mesh, material) in &parts {
+                    self.commands.spawn((
+                        ChildOf(parent),
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(material.clone()),
+                    ));
                 }
-                material.alpha_mode = alpha_mode;
-            } else {
-                material.base_color = Color::srgb(0.77, 0.79, 0.82);
             }
-            self.commands.spawn((
-                ChildOf(parent),
-                Mesh3d(self.meshes.add(mesh)),
-                MeshMaterial3d(self.materials.add(material)),
-            ));
         }
         super::editor::publish("static-preview", "ok");
-        Some(focus)
+        Some(scene.focus)
+    }
+
+    fn clear(&mut self) {
+        if let Some(id) = self.current.take() {
+            self.commands.entity(id).despawn();
+        }
+    }
+
+    fn preview_material(&mut self, surface: Surface) -> Handle<StandardMaterial> {
+        let mut material = StandardMaterial {
+            perceptual_roughness: 0.8,
+            cull_mode: None,
+            double_sided: true,
+            ..default()
+        };
+        if let Some((digest, alpha_mode)) = surface {
+            let hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+            let texture = self
+                .server
+                .load_builder()
+                .with_settings(|s: &mut ImageLoaderSettings| {
+                    s.is_srgb = true;
+                    s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                        address_mode_u: ImageAddressMode::Repeat,
+                        address_mode_v: ImageAddressMode::Repeat,
+                        ..ImageSamplerDescriptor::linear()
+                    });
+                })
+                .load(format!("textures/{hash}.ktx2"));
+            material.base_color_texture = Some(texture);
+            // Preview lighting for thin, two-sided cutouts. This is a Bevy
+            // rendering choice, independent of the imported alpha threshold.
+            if matches!(alpha_mode, AlphaMode::Mask(_)) {
+                material.diffuse_transmission = 0.4;
+            }
+            material.alpha_mode = alpha_mode;
+        } else {
+            material.base_color = Color::srgb(0.77, 0.79, 0.82);
+        }
+        self.materials.add(material)
     }
 }
 
@@ -122,16 +146,16 @@ fn sections(
     Ok(result)
 }
 
+fn triple<T: std::str::FromStr>(s: &str) -> Option<[T; 3]> {
+    let mut iter = s.split(',');
+    let v = [
+        iter.next()?.parse().ok()?,
+        iter.next()?.parse().ok()?,
+        iter.next()?.parse().ok()?,
+    ];
+    iter.next().is_none().then_some(v)
+}
 fn actor_fields(action: &str) -> Option<ActorPlacement> {
-    fn triple<T: std::str::FromStr>(s: &str) -> Option<[T; 3]> {
-        let mut iter = s.split(',');
-        let v = [
-            iter.next()?.parse().ok()?,
-            iter.next()?.parse().ok()?,
-            iter.next()?.parse().ok()?,
-        ];
-        iter.next().is_none().then_some(v)
-    }
     let mut fields = action.strip_prefix("show|")?.split('|');
     let actor = ActorPlacement {
         rotation: match fields.next()? {
@@ -156,8 +180,116 @@ fn actor_fields(action: &str) -> Option<ActorPlacement> {
 
 struct Placed {
     transform: Transform,
-    focus: Vec4,
+    min: Vec3,
+    max: Vec3,
     parts: Parts,
+}
+
+const BAD_GROUP: &str = "Неверный набор размещений";
+
+struct Scene {
+    focus: Vec4,
+    batches: Vec<Batch>,
+}
+struct Batch {
+    model: Placed,
+    transforms: Vec<Transform>,
+}
+
+// The first line for a model consumes its geometry, subsequent zero sizes
+// reuse that packet. Opposite handedness requires a separate index order.
+fn prepare(action: &str, bytes: &[u8]) -> Result<Scene, &'static str> {
+    let Some(lines) = action.strip_prefix("group\n") else {
+        let actor = actor_fields(action).ok_or("Неверные поля размещения")?;
+        let model = decode(bytes, actor)?;
+        let focus = frame(&model.transform, model.min, model.max)?;
+        return Ok(Scene {
+            focus,
+            batches: vec![Batch {
+                transforms: vec![model.transform],
+                model,
+            }],
+        });
+    };
+    if lines.len() > 8192 || bytes.len() > 16 * 1024 * 1024 {
+        return Err(BAD_GROUP);
+    }
+    let mut remaining = bytes;
+    let mut packet = None;
+    let mut variants = [None; 2];
+    let mut batches: Vec<Batch> = Vec::new();
+    let mut corners = Vec::new();
+    let mut sections = 0;
+    for (i, line) in lines.lines().enumerate() {
+        if i >= 32 {
+            return Err(BAD_GROUP);
+        }
+        let mut fields = line.splitn(3, ':');
+        let size = fields
+            .next()
+            .and_then(|v| v.parse::<usize>().ok())
+            .ok_or(BAD_GROUP)?;
+        if size != 0 {
+            let (chunk, rest) = remaining.split_at_checked(size).ok_or(BAD_GROUP)?;
+            packet = Some(chunk);
+            remaining = rest;
+            variants = [None; 2];
+        }
+        let bytes = packet.ok_or(BAD_GROUP)?;
+        let point = triple(fields.next().ok_or(BAD_GROUP)?).ok_or(BAD_GROUP)?;
+        let actor = fields.next().and_then(actor_fields).ok_or(BAD_GROUP)?;
+        let transform = actor.preview_transform(Vec3::from_array(point))?;
+        let variant = usize::from(reflected(&transform));
+        let index = match variants[variant] {
+            Some(index) => index,
+            None => {
+                let model = decode(bytes, actor)?;
+                let index = batches.len();
+                batches.push(Batch {
+                    model,
+                    transforms: vec![],
+                });
+                variants[variant] = Some(index);
+                index
+            }
+        };
+        let batch = &mut batches[index];
+        sections += batch.model.parts.len();
+        if sections > 1024 {
+            return Err("Слишком много секций. Уменьшите радиус.");
+        }
+        batch.transforms.push(transform);
+        let (lo, hi) = (batch.model.min, batch.model.max);
+        for x in [lo.x, hi.x] {
+            for y in [lo.y, hi.y] {
+                for z in [lo.z, hi.z] {
+                    let p = transform.transform_point(Vec3::new(x, y, z));
+                    if !p.is_finite() || p.abs().max_element() >= 100_000. {
+                        return Err(BAD_GROUP);
+                    }
+                    corners.push(p);
+                }
+            }
+        }
+    }
+    if !remaining.is_empty() || corners.is_empty() {
+        return Err(BAD_GROUP);
+    }
+    let lo = corners.iter().copied().reduce(Vec3::min).unwrap();
+    let hi = corners.iter().copied().reduce(Vec3::max).unwrap();
+    let center = (lo + hi) * 0.5;
+    let radius = corners
+        .iter()
+        .map(|p| p.distance(center))
+        .fold(0., f32::max);
+    Ok(Scene {
+        focus: center.extend(radius),
+        batches,
+    })
+}
+
+fn reflected(t: &Transform) -> bool {
+    t.scale.x * t.scale.y * t.scale.z < 0.
 }
 
 fn frame(transform: &Transform, min: Vec3, max: Vec3) -> Result<Vec4, &'static str> {
@@ -222,9 +354,9 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
         }
         indices.push(index);
     }
-    let focus = frame(&transform, min, max)?;
+
     // A reflected parent reverses front faces. Correct only the preview copy.
-    if transform.scale.x * transform.scale.y * transform.scale.z < 0. {
+    if reflected(&transform) {
         for triangle in indices.chunks_exact_mut(3) {
             triangle.swap(1, 2);
         }
@@ -259,7 +391,8 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
     }
     Ok(Placed {
         transform,
-        focus,
+        min,
+        max,
         parts,
     })
 }
@@ -333,4 +466,45 @@ fn preview_checks_size_indices_and_coordinates() {
     bytes[120] = 2;
     bytes[20..24].copy_from_slice(&f32::NAN.to_le_bytes());
     assert!(decode(&bytes, ActorPlacement::default()).is_err());
+}
+
+#[test]
+fn comparison_reuses_sections_and_accounts_for_handedness_and_bounds() {
+    let mut bytes = vec![0u8; 124];
+    bytes[0] = 3;
+    bytes[4] = 3;
+    bytes[118] = 1;
+    bytes[120] = 2;
+    bytes[32..36].copy_from_slice(&2_f32.to_le_bytes());
+    bytes[48..52].copy_from_slice(&1_f32.to_le_bytes());
+    let line = "124:0,0,0:show||||";
+    let repeat = "0:4,0,0:show|0,16384,0|||";
+    let mirror = "0:-4,0,0:show||2|-1,1,1|";
+    let action = format!("group\n{line}\n{repeat}\n{mirror}");
+    let scene = prepare(&action, &bytes).unwrap();
+    assert_eq!(scene.batches.len(), 2);
+    assert_eq!(scene.batches[0].transforms.len(), 2);
+    assert_eq!(scene.batches[1].transforms.len(), 1);
+    assert!(
+        scene
+            .focus
+            .truncate()
+            .abs_diff_eq(Vec3::new(-2., 1., 1.), 1e-5)
+    );
+    let pair = format!("group\n{line}\n{line}");
+    let data = [bytes.as_slice(), bytes.as_slice()].concat();
+    assert_eq!(prepare(&pair, &data).unwrap().batches.len(), 2);
+    assert!(prepare(&pair, &bytes).is_err());
+    assert!(prepare(&action, &data).is_err());
+    assert!(prepare(&format!("group\n{repeat}"), &bytes).is_err());
+    assert!(prepare(&format!("group\n{line}\n0:NaN,0,0:show||||"), &bytes).is_err());
+    assert!(prepare(&format!("group\n{line}\n0:0,0,0:show||||0,1,0"), &bytes).is_err());
+    assert!(
+        prepare(
+            &format!("group\n{line}{}", format!("\n{repeat}").repeat(32)),
+            &bytes
+        )
+        .is_err()
+    );
+    assert!(prepare("show||||", &bytes).is_ok());
 }

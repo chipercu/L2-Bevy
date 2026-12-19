@@ -15,7 +15,7 @@ import {scanMap} from "./static-mesh.mjs";
 import {glb,compileModels} from "./static-glb.mjs";
 import {batchFrames} from "../../scripts/asset-batch.mjs";
 import {importBatch,importSurfaces,publishCollection,libraryCatalog,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-library.mjs";
-import {previewPacket,preparedPacket} from "../../web/static-glb.mjs";
+import {groupPreview,previewPacket,preparedPacket} from "../../web/static-glb.mjs";
 
 const json=b=>JSON.parse(b.toString("utf8",20,20+b.readUInt32LE(12)));
 const packet=(b,m)=>previewPacket(Uint8Array.from(b).buffer,m,[10,20,30]);
@@ -79,6 +79,18 @@ test("offline catalog reuses files and all shipped render streams round-trip",{s
     for(const l of a.links)if(l.targetId)assert.equal(byId.get(l.targetId).path.toLowerCase(),l.path.toLowerCase());
   }
   const tree=catalog.models.find(m=>m.path==="gludio_tree_S.General.Gludio_ge_tree05");
+  const plan={groups:[{model:tree,instances:[
+    {actor:{rotation:[0,16384,0]},point:[1,2,3]},
+    {actor:{drawScale3D:[-1,1,1]},point:[4,5,6]}]}]};
+  let reads=0;
+  const grouped=await groupPreview(plan,async url=>{
+    reads++;
+    return new Response(fs.readFileSync(path.join(dir,url)));
+  });
+  assert.equal(reads,1);
+  assert.equal(grouped.command,"static-preview:group\n"+grouped.bytes.length+
+    ":1,2,3:show|0,16384,0|||\n0:4,5,6:show|||-1,1,1|");
+  await assert.rejects(groupPreview(plan,async()=>new Response(new Uint8Array(tree.game.bytes))),/SHA-256/);
   const mesh=byId.get(tree.assetId);
   assert.equal(mesh.path,tree.path);
   assert.deepEqual(mesh.links.map(l=>l.slot),[0,1,2]);
