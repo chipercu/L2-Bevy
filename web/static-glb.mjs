@@ -178,7 +178,7 @@ export function nearbyModels(anchor,rows,models,radius){
   return {groups:[...groups.values()],count,missing,invalid,limited,gray};
 }
 
-async function loadPreview(model,point,fetcher){
+export async function loadPreview(model,point,fetcher){
   const url=model.game?"./assets/meshes/"+model.game.digest+".l2m":modelUrl(model);
   const res=await fetcher(url);
   if(!res.ok)throw Error("Файл модели недоступен");

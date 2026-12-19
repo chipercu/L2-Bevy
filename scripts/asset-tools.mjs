@@ -1,3 +1,4 @@
+import {placementSnapshot} from "./mesh-placements.mjs";
 import {scanPackage,packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
 import {clientFile,clientRoot} from "./client-sources.mjs";
 // Mounted only by the loopback editor. No standalone listener or HTML shell.
@@ -149,6 +150,10 @@ export function assetCompiler(project,port,onExport=()=>{}){
        (req.headers["sec-fetch-site"]&&req.headers["sec-fetch-site"]!=="same-origin"))
       return reply(403);
     if(req.method==="GET"){
+      if(req.url==="/asset-compiler/placements.json"){
+        try{return reply(200,placementSnapshot(project));}
+        catch{return reply(409,{error:"Обновите размещения в редакторе"});}
+      }
       if(req.url==="/asset-compiler/status")return reply(200,{...task,token});
       if(req.url==="/asset-compiler/sources"){
         try{

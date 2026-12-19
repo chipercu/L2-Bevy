@@ -8,6 +8,10 @@ use bevy::{
 };
 use l2_bevy::static_mesh::ActorPlacement;
 
+#[derive(Component)]
+pub(super) struct Isolated;
+pub(super) type SharedParts = Vec<(Handle<Mesh>, Handle<StandardMaterial>)>;
+
 #[derive(SystemParam)]
 pub struct Preview<'w, 's> {
     server: Res<'w, AssetServer>,
@@ -34,20 +38,11 @@ impl Preview<'_, '_> {
         self.clear();
         let root = self
             .commands
-            .spawn((Transform::IDENTITY, Visibility::Inherited))
+            .spawn((Transform::IDENTITY, Visibility::Inherited, Isolated))
             .id();
         *self.current = Some(root);
         for batch in scene.batches {
-            let parts: Vec<_> = batch
-                .model
-                .parts
-                .into_iter()
-                .map(|(mesh, surface)| {
-                    let handle = self.meshes.add(mesh);
-                    let material = self.preview_material(surface);
-                    (handle, material)
-                })
-                .collect();
+            let parts = self.upload(batch.model.parts);
             for transform in batch.transforms {
                 let parent = self
                     .commands
@@ -64,6 +59,26 @@ impl Preview<'_, '_> {
         }
         super::editor::publish("static-preview", "ok");
         Some(scene.focus)
+    }
+
+    fn upload(&mut self, parts: Parts) -> SharedParts {
+        parts
+            .into_iter()
+            .map(|(mesh, surface)| (self.meshes.add(mesh), self.preview_material(surface)))
+            .collect()
+    }
+
+    pub(super) fn shared(
+        &mut self,
+        bytes: &[u8],
+        mirrored: bool,
+    ) -> Result<SharedParts, &'static str> {
+        // Only the winding matters here. The manifest provides the full transform.
+        let actor = ActorPlacement {
+            draw_scale_3d: mirrored.then_some([-1., 1., 1.]),
+            ..default()
+        };
+        Ok(self.upload(decode(bytes, actor)?.parts))
     }
 
     fn clear(&mut self) {

@@ -1,4 +1,5 @@
 import {projection} from "./bsp-selection.mjs";
+import {mountWorld} from "./static-world.mjs";
 import {mountPreview} from "./static-glb.mjs";
 
 const colors=["#ffb35d","#5ce0cb"];
@@ -47,6 +48,9 @@ export function mountStaticMesh(panel,tools,root){
     <button data-clear>Сбросить фильтры</button>`;
   panel.innerHTML=`
     <h3>Static Mesh</h3>
+    <label><input type="checkbox" data-mesh-world checked> Модели на карте</label>
+    <label><input type="checkbox" data-mesh-markers> Все метки размещений</label>
+    <small data-mesh-stats role="status"></small>
     <p data-summary role="status">Чтение карты…</p>
     <small data-warning></small>
     <div class="mesh-name">Выберите объект</div>
@@ -75,6 +79,9 @@ export function mountStaticMesh(panel,tools,root){
   layer.className="mesh-markers";
   canvas.parentElement.append(layer);
   const ctx=layer.getContext("2d");
+  const showMarkers=get("[data-mesh-markers]");
+  showMarkers.onchange=draw;
+  let pointer=null;
   let regions,all=[],located=[],rows=[],matches=[],markers=[],selected=null;
   let active=false,loading=false,matrix,page=0;
   const size=25;
@@ -83,6 +90,7 @@ export function mountStaticMesh(panel,tools,root){
     if(q.length>=8){get("[data-warning]").textContent="Очередь занята. Откройте раздел заново.";return;}
     q.push(cmd);
   };
+  mountWorld(panel);
   const preview=mountPreview(panel,queue,()=>rows);
   function draw(){
     markers=[];
@@ -100,9 +108,11 @@ export function mountStaticMesh(panel,tools,root){
       if(!p||p[0]<0||p[0]>w||p[1]<0||p[1]>h)continue;
       markers.push({row,x:p[0],y:p[1],depth:p[2]});
     }
+    const hover=pointer&&pickMarker(markers,...pointer);
     for(const found of [false,true]){
       ctx.beginPath();
-      for(const m of markers)if(m.row.found===found){
+      for(const m of markers)if(m.row.found===found&&
+          (showMarkers.checked||m.row===selected||m.row===hover)){
         ctx.moveTo(m.x+2.6,m.y);ctx.arc(m.x,m.y,2.6,0,2*Math.PI);
       }
       ctx.lineWidth=1.4;ctx.strokeStyle="#10141c";ctx.stroke();
@@ -171,7 +181,7 @@ export function mountStaticMesh(panel,tools,root){
     if(!regions?.[i])return;
     rows=all[i];
     const s=regions[i].summary;
-    get("[data-summary]").textContent="Объектов "+s.actors+" · модель найдена для "+s.resolved;
+    get("[data-summary]").textContent="Объектов "+s.actors+" · ссылок на модели в исходнике "+s.resolved;
     const counts=new Map(),missing=new Map();
     for(const row of rows)if(row.pkg){
       counts.set(row.pkg,(counts.get(row.pkg)||0)+1);
@@ -208,6 +218,16 @@ export function mountStaticMesh(panel,tools,root){
   map.onchange=changeRegion;
   tools.querySelector("[data-clear]").onclick=changeRegion;
   search.oninput=pkg.onchange=status.onchange=filter;
+  canvas.addEventListener("pointermove",e=>{
+    if(!active||document.pointerLockElement||root.classList.contains("game"))return;
+    const r=canvas.getBoundingClientRect();
+    const before=pointer&&pickMarker(markers,...pointer);
+    pointer=[e.clientX-r.left,e.clientY-r.top];
+    if(!showMarkers.checked&&pickMarker(markers,...pointer)!==before)draw();
+  });
+  canvas.addEventListener("pointerleave",()=>{
+    if(pointer){pointer=null;draw();}
+  });
   canvas.addEventListener("pointerdown",e=>{
     if(!active||e.button!==0||document.pointerLockElement||root.classList.contains("game"))return;
     const r=canvas.getBoundingClientRect();
@@ -247,7 +267,7 @@ export function mountStaticMesh(panel,tools,root){
   async function activate(visible){
     if(active===visible)return;
     active=visible;
-    if(!active){matrix=null;preview.reset(null);queue("static-points:");return;}
+    if(!active){matrix=null;pointer=null;preview.reset(null);queue("static-points:");return;}
     preview.refresh();
     if(loading)return;
     if(!regions){

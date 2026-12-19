@@ -25,8 +25,13 @@ fn orientation(angles: [i32; 3]) -> [f32; 4] {
 }
 
 fn cell(h: &Heightfield, local: [f64; 3]) -> Option<[usize; 2]> {
-    let (gx, gy) =
-        reference::grid_at_with(h, REFERENCE_ORIGIN, local[0], local[2], Default::default())?;
+    let (gx, gy) = reference::grid_at_with(
+        h,
+        REFERENCE_ORIGIN,
+        local[0],
+        local[2],
+        reference::GeometryOptions::STARTUP,
+    )?;
     // A point on the final vertex belongs to the last cell, exactly as in height_at.
     Some([
         (gx.floor() as usize).min(h.quads_x() - 1) / CHUNK_CELLS,
@@ -83,7 +88,13 @@ fn row(h: &Heightfield, line: &str, output: &mut impl Write) -> io::Result<()> {
     let Some([cx, cy]) = cell(h, local) else {
         return writeln!(output, r#"{{"ref":{id},"reason":"outside"}}"#);
     };
-    let mut origin = reference::vertex(h, cx * CHUNK_CELLS, cy * CHUNK_CELLS, REFERENCE_ORIGIN);
+    let mut origin = reference::vertex_with(
+        h,
+        cx * CHUNK_CELLS,
+        cy * CHUNK_CELLS,
+        REFERENCE_ORIGIN,
+        reference::GeometryOptions::STARTUP,
+    );
     origin[1] = 0.;
     let position: [f32; 3] = std::array::from_fn(|i| (local[i] - origin[i]) as f32);
     if !position.iter().all(|v| v.is_finite()) {
@@ -146,7 +157,7 @@ mod tests {
         bytes
     }
     #[test]
-    fn rotated_chunk_and_outer_boundary() {
+    fn startup_grid_ignores_diagnostic_yaw_and_keeps_outer_boundary() {
         let mut data = field();
         let h = Heightfield::decode(&data).unwrap();
         assert_eq!(cell(&h, [-0.51, 0., 0.]), Some([0, 1]));
@@ -155,7 +166,7 @@ mod tests {
         assert_eq!(cell(&h, [63.51, 0., 0.]), None);
         data[36..40].copy_from_slice(&16384i32.to_le_bytes());
         let rotated = Heightfield::decode(&data).unwrap();
-        assert_eq!(cell(&rotated, [10., 0., 30.]), Some([1, 0]));
+        assert_eq!(cell(&rotated, [10., 0., 30.]), Some([1, 1]));
         assert_eq!(cell(&rotated, [0., 0., -65.]), None);
     }
     #[test]

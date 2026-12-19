@@ -26,6 +26,14 @@ pub struct GeometryOptions {
     pub apply_yaw: bool,
     pub show_hidden: bool,
 }
+impl GeometryOptions {
+    /// The editor and placement compiler must partition the same terrain.
+    pub const STARTUP: Self = Self {
+        apply_yaw: false,
+        show_hidden: false,
+    };
+}
+
 impl Default for GeometryOptions {
     fn default() -> Self {
         Self {

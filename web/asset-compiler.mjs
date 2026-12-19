@@ -247,7 +247,7 @@ export function mountCompiler(panel,root){
       controls();
       if(busy)timer=setTimeout(refresh,650);
       else{
-        if(["glb","rebuild","surfaces","batch"].includes(t.kind)&&previous==="running"&&t.state!=="failed")window.dispatchEvent(new Event("l2-glb-update"));
+        if(["glb","rebuild","surfaces","batch","placements"].includes(t.kind)&&previous==="running"&&t.state!=="failed")window.dispatchEvent(new Event("l2-glb-update"));
         await list();
       }
       previous=t.state;

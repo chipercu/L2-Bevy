@@ -20,6 +20,8 @@ mod gpu_terrain;
 mod residency;
 #[cfg(not(feature = "game-client"))]
 mod static_preview;
+#[cfg(not(feature = "game-client"))]
+mod static_world;
 use residency::Residency;
 use std::sync::Arc;
 mod terrain_material;
@@ -180,6 +182,8 @@ fn main() {
                 #[cfg(not(feature = "game-client"))]
                 controls.run_if(benchmark::idle),
                 residency::update,
+                #[cfg(not(feature = "game-client"))]
+                static_world::update,
                 gpu_terrain::sync,
                 seam_visibility,
                 #[cfg(not(feature = "game-client"))]
@@ -299,10 +303,7 @@ fn setup(
         commands.entity(entity).despawn();
     }
     commands.remove_resource::<Pending>();
-    let options = GeometryOptions {
-        apply_yaw: false,
-        show_hidden: false,
-    };
+    let options = GeometryOptions::STARTUP;
     let (parts, seam_data) = geometry(&fields, options, true);
     let patch_materials = PatchMaterials(
         (0..fields.len())

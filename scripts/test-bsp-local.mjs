@@ -46,7 +46,7 @@ test('release preview excludes editor modules, source assets and local APIs', {t
   const {address,status}=await localServer(t,'--local-release');
   assert.equal(await status(''),200);
   assert.match(await (await fetch(address+'release-trust.mjs')).text(),/localMode='release'/);
-  for(const route of ['editor.mjs','workspace.css','workspace.mjs','asset-compiler/sources','asset-compiler/tables','asset-compiler/source-root','asset-compiler/status',
+  for(const route of ['editor.mjs','static-world.mjs','asset-compiler/placements.json','workspace.css','workspace.mjs','asset-compiler/sources','asset-compiler/tables','asset-compiler/source-root','asset-compiler/status',
     'bsp-project','bsp-local/catalog','static-mesh/inventory','assets/world/bsp/visual-preview/visual-solids.bsv1','pkg/l2_bevy.js'])
     assert.equal(await status(route),404,route);
 });
@@ -60,6 +60,8 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   assert.equal((await fetch(address+'bsp-local/draft',{method:'POST',body:'{}'})).status,403);
   assert.equal(await status('static-mesh.mjs'),200);
   assert.equal(await status('static-glb.mjs'),200);
+  assert.equal(await status('static-world.mjs'),200);
+  assert.equal(await status('asset-compiler/placements.json',{Host:'example.org'}),403);
   assert.equal(await status('asset-compiler.mjs'),200);
   assert.equal(await status('asset-compiler/status',{Host:'example.org'}),403);
   assert.equal(await status('asset-compiler/status',{Origin:'null'}),403);

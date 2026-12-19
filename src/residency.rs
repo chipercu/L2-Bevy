@@ -94,6 +94,15 @@ impl Residency {
         this
     }
 
+    #[cfg(not(feature = "game-client"))]
+    pub(super) fn resident_distance(&self, id: &ChunkId, camera: Vec2) -> Option<f32> {
+        self.roots.get(id)?;
+        let tile = self.catalog.get(id)?.1;
+        let min = Vec2::new(tile.min[0], tile.min[2]);
+        let max = Vec2::new(tile.max[0], tile.max[2]);
+        Some(camera.distance(camera.clamp(min, max)))
+    }
+
     pub fn counts(&self) -> (usize, usize) {
         (self.roots.len(), self.catalog.len())
     }

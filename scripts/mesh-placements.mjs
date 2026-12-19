@@ -108,6 +108,29 @@ function compileRegion(root,workspace,region,models){
     chunks:ordered,rejected:rejected.sort((a,b)=>a.ref-b.ref)};
 }
 
+// The editor reads a prepared local snapshot. It must work even if the source
+// client has since been disconnected. Keep paths and source tags server-side.
+export function placementSnapshot(workspace){
+  const file=path.join(workspace,"data/diagnostics/static-mesh/placements.json");
+  const report=JSON.parse(fs.readFileSync(file,"utf8"));
+  const catalog=libraryCatalog(workspace);
+  check(report.schema===2&&report.revision&&report.revision===catalog.current);
+  const ids=new Set(["17_22","17_23"]);
+  const regions=report.regions.map(({id,heightHash,chunks})=>{
+    check(ids.delete(id));
+    check(heightHash===hash(fs.readFileSync(path.join(workspace,"assets/world/regions",id,"terrain/height.bin"))));
+    return {id,chunks:chunks.map(({index,origin,instances})=>({index,origin,
+      instances:instances.map(({instanceId,assetId,position,rotation,scale})=>
+        ({instanceId,assetId,position,rotation,scale}))}))};
+  });
+  check(!ids.size);
+  const models=catalog.models.map(({assetId,vertices,triangles,game})=>{
+    check(/^[a-f0-9]{64}$/.test(game?.digest));
+    return {assetId,vertices,triangles,game};
+  });
+  return {revision:report.revision,regions,models};
+}
+
 export function buildPlacements(root,workspace,client,revision){
   const catalog=libraryCatalog(workspace);
   check(revision&&catalog.current===revision,"Версия изменилась. Обновите библиотеку.");
@@ -126,7 +149,7 @@ export function buildPlacements(root,workspace,client,revision){
     const {version,license}=inventory.packages.find(p=>p.file===file);
     return {file,version,license,count};
   }).sort((a,b)=>b.count-a.count);
-  const report={schema:1,transformsReviewed:false,revision,missingByPackage,regions};
+  const report={schema:2,transformsReviewed:false,revision,missingByPackage,regions};
   const bytes=Buffer.from(JSON.stringify(report)+"\n");
   const folder=path.join(workspace,"data/diagnostics/static-mesh");
   const file=path.join(folder,"placements.json");

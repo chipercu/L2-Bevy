@@ -13,7 +13,8 @@ import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {scanMap} from "./static-mesh.mjs";
 import {glb,compileModels,mergeGraphs} from "./static-glb.mjs";
-import {buildPlacements} from "../../scripts/mesh-placements.mjs";
+import {placementPacket} from "../../web/static-world.mjs";
+import {buildPlacements,placementSnapshot} from "../../scripts/mesh-placements.mjs";
 import {batchFrames} from "../../scripts/asset-batch.mjs";
 import {importBatch,importSurfaces,publishCollection,libraryCatalog,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-library.mjs";
 import {groupPreview,previewPacket,preparedPacket} from "../../web/static-glb.mjs";
@@ -386,6 +387,24 @@ function checkPlacements(dir,catalog){
   assert.equal(first.report.missingByPackage.reduce((n,p)=>n+p.count,0),
     first.report.regions.reduce((n,r)=>n+(r.counts.missingBuild??0),0));
   assert(placementErrors(first.report).checked>0);
+  assert.equal(first.report.schema,2);
+  assert(first.report.regions.every(r=>!r.counts.outside));
+  const snapshot=placementSnapshot(dir);
+  const rows=snapshot.regions.flatMap(r=>r.chunks.flatMap(c=>c.instances));
+  assert.equal(rows.length,first.report.regions.reduce((n,r)=>n+r.counts.assigned,0));
+  assert(!("source" in rows[0])&&!("path" in snapshot.models[0]));
+  const packet=placementPacket(7,snapshot);
+  const view=new DataView(packet.buffer);
+  assert.equal(packet.byteLength,8+76*rows.length);
+  assert.equal(view.getUint32(0,true),7);
+  assert.equal(view.getBigUint64(8,true),BigInt("0x"+rows[0].instanceId));
+  assert.equal(view.getFloat32(44,true),Math.fround(rows[0].position[0]));
+  assert.throws(()=>placementPacket(7,{...snapshot,models:[]}));
+  for(const invalid of [{schema:1},{revision:"old"},{regions:[{id:"17_22",heightHash:"old"}]}]){
+    fs.writeFileSync(output,JSON.stringify({...first.report,...invalid}));
+    assert.throws(()=>placementSnapshot(dir));
+  }
+  fs.writeFileSync(output,JSON.stringify(first.report)+"\n");
   assert(first.report.regions[0].chunks.flatMap(g=>g.instances).some(a=>a.ref===466&&a.review.includes("mirror")));
   const bytes=fs.readFileSync(output);
   assert.equal(first.digest,createHash("sha256").update(bytes).digest("hex"));
