@@ -6,6 +6,7 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
+use l2_bevy::static_mesh::ActorPlacement;
 
 #[derive(SystemParam)]
 pub struct Preview<'w, 's> {
@@ -17,24 +18,28 @@ pub struct Preview<'w, 's> {
 }
 
 impl Preview<'_, '_> {
-    pub fn update(&mut self, action: &str) {
+    pub fn update(&mut self, action: &str) -> Option<Vec4> {
         if let Some(id) = self.current.take() {
             self.commands.entity(id).despawn();
         }
-        if action != "show" {
-            return;
+        if action.is_empty() || action == "hide" {
+            return None;
         }
-        let (position, parts) = match decode(&super::editor::static_packet()) {
+        let result = actor_fields(action)
+            .ok_or("Неверные поля размещения")
+            .and_then(|actor| decode(&super::editor::static_packet(), actor));
+        let Placed {
+            transform,
+            focus,
+            parts,
+        } = match result {
             Ok(v) => v,
             Err(e) => {
                 super::editor::publish("static-preview", e);
-                return;
+                return None;
             }
         };
-        let parent = self
-            .commands
-            .spawn((Transform::from_translation(position), Visibility::Inherited))
-            .id();
+        let parent = self.commands.spawn((transform, Visibility::Inherited)).id();
         *self.current = Some(parent);
         for (mesh, surface) in parts {
             let mut material = StandardMaterial {
@@ -74,6 +79,7 @@ impl Preview<'_, '_> {
             ));
         }
         super::editor::publish("static-preview", "ok");
+        Some(focus)
     }
 }
 
@@ -116,7 +122,55 @@ fn sections(
     Ok(result)
 }
 
-fn decode(bytes: &[u8]) -> Result<(Vec3, Parts), &'static str> {
+fn actor_fields(action: &str) -> Option<ActorPlacement> {
+    fn triple<T: std::str::FromStr>(s: &str) -> Option<[T; 3]> {
+        let mut iter = s.split(',');
+        let v = [
+            iter.next()?.parse().ok()?,
+            iter.next()?.parse().ok()?,
+            iter.next()?.parse().ok()?,
+        ];
+        iter.next().is_none().then_some(v)
+    }
+    let mut fields = action.strip_prefix("show|")?.split('|');
+    let actor = ActorPlacement {
+        rotation: match fields.next()? {
+            "" => None,
+            s => Some(triple(s)?),
+        },
+        draw_scale: match fields.next()? {
+            "" => None,
+            s => Some(s.parse().ok()?),
+        },
+        draw_scale_3d: match fields.next()? {
+            "" => None,
+            s => Some(triple(s)?),
+        },
+        pre_pivot: match fields.next()? {
+            "" => None,
+            s => Some(triple(s)?),
+        },
+    };
+    fields.next().is_none().then_some(actor)
+}
+
+struct Placed {
+    transform: Transform,
+    focus: Vec4,
+    parts: Parts,
+}
+
+fn frame(transform: &Transform, min: Vec3, max: Vec3) -> Result<Vec4, &'static str> {
+    let center = transform.transform_point((min + max) * 0.5);
+    let radius = ((max - min) * transform.scale).length() * 0.5;
+    let focus = center.extend(radius);
+    if !focus.is_finite() || focus.abs().max_element() >= 100_000. {
+        return Err("Модель вне области просмотра");
+    }
+    Ok(focus)
+}
+
+fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
     if bytes.len() < 20 {
         return Err("Missing GLB preview");
     }
@@ -140,6 +194,9 @@ fn decode(bytes: &[u8]) -> Result<(Vec3, Parts), &'static str> {
     if !offset.is_finite() {
         return Err("Invalid preview origin");
     }
+    let transform = actor.preview_transform(offset)?;
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
     let mut pos = Vec::with_capacity(n);
     let mut normals = Vec::with_capacity(n);
     let mut uv = Vec::with_capacity(n);
@@ -151,6 +208,8 @@ fn decode(bytes: &[u8]) -> Result<(Vec3, Parts), &'static str> {
         if !p.iter().chain(&normal).chain(&tex).all(|v| v.is_finite()) {
             return Err("Invalid preview attribute");
         }
+        min = min.min(Vec3::from_array(p));
+        max = max.max(Vec3::from_array(p));
         pos.push(p);
         normals.push(normal);
         uv.push(tex);
@@ -162,6 +221,13 @@ fn decode(bytes: &[u8]) -> Result<(Vec3, Parts), &'static str> {
             return Err("Invalid preview index");
         }
         indices.push(index);
+    }
+    let focus = frame(&transform, min, max)?;
+    // A reflected parent reverses front faces. Correct only the preview copy.
+    if transform.scale.x * transform.scale.y * transform.scale.z < 0. {
+        for triangle in indices.chunks_exact_mut(3) {
+            triangle.swap(1, 2);
+        }
     }
     let mut parts = Vec::new();
     // Compact each section independently. Vertices shared by multiple sections
@@ -191,7 +257,11 @@ fn decode(bytes: &[u8]) -> Result<(Vec3, Parts), &'static str> {
         mesh.insert_indices(Indices::U16(local));
         parts.push((mesh, surface));
     }
-    Ok((offset, parts))
+    Ok(Placed {
+        transform,
+        focus,
+        parts,
+    })
 }
 
 #[test]
@@ -213,17 +283,54 @@ fn sections_keep_opaque_and_masked_ranges() {
 }
 
 #[test]
+fn actor_command_preserves_signed_fields_and_centers_the_scaled_model() {
+    let actor = actor_fields("show|0,16384,0|2|-1,2,3|").unwrap();
+    let transform = actor.preview_transform(Vec3::new(1., 2., 3.)).unwrap();
+    let target = frame(&transform, Vec3::ZERO, Vec3::new(2., 2., 2.)).unwrap();
+    assert!(target.abs_diff_eq(Vec4::new(-3., 8., 1., 56_f32.sqrt()), 1e-5));
+    assert_eq!(actor_fields("show||||").unwrap().rotation, None);
+    for invalid in [
+        "show",
+        "show|||",
+        "show|0,0|||",
+        "show||||0,1,2|",
+        "show|1.5,1,2|||",
+    ] {
+        assert!(actor_fields(invalid).is_none());
+    }
+}
+
+#[test]
 fn preview_checks_size_indices_and_coordinates() {
     let mut bytes = vec![0u8; 124];
     bytes[0] = 3;
     bytes[4] = 3;
+    bytes[32..36].copy_from_slice(&1_f32.to_le_bytes());
+    bytes[48..52].copy_from_slice(&1_f32.to_le_bytes());
     bytes[118] = 1;
     bytes[120] = 2;
-    assert_eq!(decode(&bytes).unwrap().1[0].0.count_vertices(), 3);
-    assert!(decode(&bytes[..123]).is_err());
+    assert_eq!(
+        decode(&bytes, ActorPlacement::default()).unwrap().parts[0]
+            .0
+            .count_vertices(),
+        3
+    );
+    assert!(decode(&bytes[..123], ActorPlacement::default()).is_err());
+    let mirror = ActorPlacement {
+        draw_scale_3d: Some([-1., 1., 1.]),
+        ..Default::default()
+    };
+    let placed = decode(&bytes, mirror).unwrap();
+    let Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) =
+        placed.parts[0].0.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        panic!()
+    };
+    assert_eq!(v, &[[0., 0., 0.], [0., 1., 0.], [1., 0., 0.]]);
+    assert_eq!(bytes[118], 1);
     bytes[120] = 3;
-    assert!(decode(&bytes).is_err());
+    assert!(decode(&bytes, ActorPlacement::default()).is_err());
     bytes[120] = 2;
     bytes[20..24].copy_from_slice(&f32::NAN.to_le_bytes());
-    assert!(decode(&bytes).is_err());
+    assert!(decode(&bytes, ActorPlacement::default()).is_err());
 }

@@ -11,6 +11,7 @@ import os from "node:os";
 import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
+import {scanMap} from "./static-mesh.mjs";
 import {glb,compileModels} from "./static-glb.mjs";
 import {batchFrames} from "../../scripts/asset-batch.mjs";
 import {importBatch,importSurfaces,publishCollection,libraryCatalog,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-library.mjs";
@@ -63,6 +64,7 @@ test("offline catalog reuses files and all shipped render streams round-trip",{s
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"l2-glb-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const catalog=compileModels(".",dir);
+  fenceContacts(dir,catalog);
   assert.deepEqual(compileModels(".",dir),catalog);
   assert.deepEqual(libraryCatalog(dir),catalog);
   assert.deepEqual(catalog.versions,[catalog.revision]);
@@ -290,3 +292,24 @@ test("batch frames preserve split UTF-8, binary data and boundaries, reject over
   await assert.rejects(collect([Buffer.from('{"record":{"bytes":25165825}}\n')]),/Неверный/);
   await assert.rejects(collect([Buffer.alloc(65537)]),/Неверный/);
 });
+
+// Independent source check for the three signed yaw/scale cases in Rust.
+// Compare horizontal extremities against separately placed post origins.
+function fenceContacts(dir,catalog){
+  const {actors,p}=scanMap(fs.readFileSync(clientFile("Maps/17_22.unr")),"17_22.unr");
+  const actor=ref=>actors.find(a=>a.ref===ref);
+  const fence=catalog.models.find(m=>m.path==="GL_V_S.GL_Fence04");
+  const {min,max}=json(fs.readFileSync(path.join(dir,"content/meshes",fence.digest+".glb"))).accessors[0];
+  for(const [id,left,right] of [[5747,5418,7048],[2746,4041,6794],[1485,821,5479]]){
+    const a=actor(id);
+    assert.equal(p.imports[-a.meshRef-1].path,fence.path);
+    const yaw=a.rotation[1]*Math.PI/32768;
+    for(const [x,post] of [[min[0],actor(left)],[max[0],actor(right)]]){
+      assert.equal(p.imports[-post.meshRef-1].path,"GL_V_S.GL_Fence_pir");
+      const length=x*(a.drawScale3D?.[0]??1)*(a.drawScale??1);
+      const dx=(post.location[0]-a.location[0])/100;
+      const dy=(post.location[1]-a.location[1])/100;
+      assert.ok(Math.hypot(dx-length*Math.cos(yaw),dy-length*Math.sin(yaw))<0.1);
+    }
+  }
+}

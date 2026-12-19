@@ -402,6 +402,14 @@ fn seam_visibility(
     }
 }
 #[cfg(not(feature = "game-client"))]
+fn focus_editor(camera: &Camera, transform: &mut Transform, focus: Vec4) {
+    let [x, y, z, r] = focus.to_array();
+    let projection = camera.clip_from_view();
+    let zoom = projection.x_axis.x.abs().max(projection.y_axis.y.abs());
+    let distance = (r * (1. + zoom * 1.4)).max(1.);
+    transform.translation = Vec3::new(x, y, z) - transform.forward() * distance;
+}
+#[cfg(not(feature = "game-client"))]
 fn editor_input(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut previous: Local<Option<KeyCode>>,
@@ -430,11 +438,15 @@ fn editor_input(
         return;
     }
     if let Some(payload) = command.strip_prefix("static-preview:") {
-        preview.update(payload);
+        if let Some(focus) = preview.update(payload)
+            && let Ok((camera, mut transform)) = cameras.single_mut()
+        {
+            focus_editor(camera, &mut transform, focus);
+        }
         return;
     }
     if let Some(payload) = command.strip_prefix("static-points:") {
-        preview.update("");
+        let _ = preview.update("");
         *marker_view = None;
         if !payload.is_empty() {
             if let Some(points) = editor::static_points(payload) {
@@ -484,10 +496,7 @@ fn editor_input(
                     .all(|v| v.is_finite() && v.abs() < 100_000.)
                 && r >= 0.
             {
-                let projection = camera.clip_from_view();
-                let zoom = projection.x_axis.x.abs().max(projection.y_axis.y.abs());
-                let distance = (r * (1. + zoom * 1.4)).max(1.);
-                transform.translation = Vec3::new(x, y, z) - transform.forward() * distance;
+                focus_editor(camera, &mut transform, Vec4::new(x, y, z, r));
             }
             return;
         }

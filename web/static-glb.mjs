@@ -126,6 +126,24 @@ function packet(buffer,model,position,bin,min,max){
   return {bytes,center,radius};
 }
 
+// Empty fields preserve absent tags. The Rust preview applies the defaults.
+export function placementCommand({rotation,drawScale,drawScale3D,prePivot}){
+  return ["static-preview:show",rotation?.join(","),drawScale,drawScale3D?.join(","),prePivot?.join(",")].join("|");
+}
+
+export function placementIssue({drawScale,drawScale3D,prePivot}){
+  if(prePivot?.some(v=>v!==0))return "Ненулевой PrePivot ещё не проверен";
+  if(drawScale===0||drawScale3D?.includes(0))return "В карте записан нулевой масштаб. Доступна только метка.";
+}
+
+function placementNote({rotation,drawScale,drawScale3D}){
+  const [pitch,yaw,roll]=(rotation??[0,0,0]).map(v=>((v<<16>>16)*360/65536).toFixed(2)+"°");
+  const scale=(drawScale3D??[1,1,1]).map(v=>v*(drawScale??1));
+  return "Предпросмотр · Pitch "+pitch+" · Yaw "+yaw+" · Roll "+roll+
+    " · Масштаб UE XYZ "+scale.map(v=>Number(v.toPrecision(5))).join(" / ")+
+    (scale[0]*scale[1]*scale[2]<0?" · отражение":"");
+}
+
 export function mountPreview(panel,queue){
   const button=panel.querySelector("[data-glb]"),note=panel.querySelector("[data-glb-info]");
   let selected,models=[],current,pending;
@@ -137,13 +155,15 @@ export function mountPreview(panel,queue){
     const target=row?.found&&row.mesh.target;
     const model=target&&models.find(m=>m.packageHash===target.packageHash&&m.ref===target.ref);
     if(model)window.dispatchEvent(new CustomEvent("l2-glb-select",{detail:model.digest}));
-    button.hidden=!row?.point||!model;
+    const issue=row?.actor&&placementIssue(row.actor);
+    button.hidden=!row?.point||!model||!!issue;
     button.disabled=false;
     button.textContent=model?.game?"Показать модель 1:1":"Показать GLB 1:1";
-    note.textContent=!row?.point||!target?"":model?
-      model.triangles+" треугольников · "+(model.game?.surfaces?"Секции с текстурами · "+model.game.surfaces.length:"Без материала")+" · исходная позиция без поворота и масштаба":
+    note.textContent=!row?.point||!target?"":issue?issue:model?
+      model.triangles+" треугольников · "+(model.game?.surfaces?"Секции с текстурами · "+model.game.surfaces.length:"Без материала")+" · "+placementNote(row.actor):
       "Для просмотра запустите экспорт на вкладке «Импорт».";
     button.onclick=async()=>{
+      if(issue)return;
       if(current){reset(row);return;}
       const {signal}=pending=new AbortController();
       button.disabled=true;
@@ -156,8 +176,7 @@ export function mountPreview(panel,queue){
         if(globalThis.l2EditorCommands.length>5)throw Error("Очередь занята");
         globalThis.l2StaticPreview=preview.bytes;
         current=model;
-        queue("static-preview:show");
-        queue("static-focus:"+[...preview.center,preview.radius].join(","));
+        queue(placementCommand(row.actor));
         button.textContent="Скрыть модель";
       }catch(err){if(!signal.aborted)note.textContent=err.message;}
       finally{if(!signal.aborted)button.disabled=false;}

@@ -3,7 +3,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {actorTags,inventory,loadInventory,inspectorData,scanMap} from "./static-mesh.mjs";
+import {placementCommand,placementIssue} from "../../web/static-glb.mjs";
 import {pickMarker,rowsFor} from "../../web/static-mesh.mjs";
+
+test("preview keeps missing fields distinct from zero and rejects unsupported placement",()=>{
+  const actor={rotation:[-392,4152,248],drawScale:1.5,drawScale3D:[-1,1,1],prePivot:null};
+  assert.equal(placementCommand(actor),"static-preview:show|-392,4152,248|1.5|-1,1,1|");
+  assert.equal(placementCommand({}),"static-preview:show||||");
+  assert.equal(placementCommand({drawScale:0}),"static-preview:show||0||");
+  assert.equal(placementIssue(actor),undefined);
+  assert.match(placementIssue({drawScale:0}),/нулевой/);
+  assert.match(placementIssue({drawScale3D:[1,0,1]}),/нулевой/);
+  assert.match(placementIssue({prePivot:[0,1,0]}),/PrePivot/);
+});
 
 const names=["None","StaticMesh","Location","Vector","Rotation","Rotator","DrawScale","Unknown"];
 const frame=Buffer.from("8282ffffffffffffffff0000000081","hex");
@@ -83,6 +95,37 @@ test("two original Level arrays match every actor and preserve source properties
   assert.equal(b.actors.filter(x=>x.rotation!==null).length,422);
   assert.equal(a.actors.filter(x=>x.drawScale3D!==null).length,40);
   assert(!/rawHex|frameHex|"tags"/.test(JSON.stringify(inspectorData(report))));
+  for(const [region,moved,zero] of [[a,12,3118],[b,0,550]]){
+    const tag=(actor,name)=>actor.tags.find(t=>t.name===name)?.decoded?.value??null;
+    const mismatch=region.actors.filter(x=>!tag(x,"ColLocation")||
+      x.location.some((n,i)=>n!==tag(x,"ColLocation")[i]));
+    assert.equal(mismatch.length,moved);
+    assert.deepEqual(region.actors.filter(x=>placementIssue(x)).map(x=>x.ref),[zero]);
+    for(const x of region.actors){
+      assert.deepEqual(x.rotation,tag(x,"SwayRotationOrig"));
+      assert.equal(x.prePivot,null);
+      assert.equal(x.drawScale,tag(x,"DrawScale"));
+      assert.deepEqual(x.drawScale3D,tag(x,"DrawScale3D"));
+    }
+  }
+  assert.equal(a.actors.filter(x=>x.drawScale3D?.some(n=>n<0)).length,15);
+  assert.equal(a.actors.filter(x=>x.drawScale3D&&x.drawScale!==null).length,16);
   const raw=fs.readFileSync(clientFile("Maps/17_22.unr"));
   assert.throws(()=>scanMap(raw.subarray(0,100),"17_22.unr"));
+});
+
+test("18_16 retains source pivots and never previews them as origin pivots",{
+  skip:skip||!fs.existsSync(clientFile("Maps/18_16.unr"))
+},()=>{
+  const {actors}=scanMap(fs.readFileSync(clientFile("Maps/18_16.unr")),"18_16.unr");
+  const cases=actors.filter(a=>a.levelIndex!==null&&a.prePivot);
+  assert.equal(cases.length,8);
+  for(const actor of cases){
+    assert.match(placementIssue(actor),/PrePivot/);
+    assert.deepEqual(actor.prePivot,actor.tags.find(t=>t.name==="PrePivot").decoded.value);
+  }
+  const reflected=cases.find(a=>a.ref===80);
+  assert.deepEqual(reflected.prePivot,[0,-400,0]);
+  assert.equal(placementCommand(reflected),"static-preview:show|4,14899,0|0.5|-0.5,1,1|0,-400,0");
+  assert.deepEqual(cases.find(a=>a.ref===752).prePivot,[0,0,50]);
 });
