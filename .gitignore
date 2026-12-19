@@ -5,6 +5,8 @@
 .idea/
 .vscode/
 /data/
+/content/
+/assets/terrain/materials/**/*.png
 
 /start-extractor.bat — ярлык.lnk
 

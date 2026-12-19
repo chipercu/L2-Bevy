@@ -295,13 +295,19 @@ import {promisify} from 'node:util';
 test('publisher retains previous distinct release across A B B C',async()=>{
   const root=await fs.mkdtemp(path.join(tmpdir(),'l2-publish-test-'));
   try {
-    for(const dir of ['scripts','assets/world','web/pkg']) await fs.mkdir(path.join(root,dir),{recursive:true});
+    for(const dir of ['scripts','assets/world/regions/17_22','web/pkg']) await fs.mkdir(path.join(root,dir),{recursive:true});
     await fs.copyFile(new URL('./publish-assets.mjs',import.meta.url),path.join(root,'scripts/publish-assets.mjs'));
     await fs.mkdir(path.join(root,'web/pkg/snippets/example'),{recursive:true});
     await fs.writeFile(path.join(root,'web/pkg/snippets/example/inline0.js'),'export const fixture=1;');
     await fs.writeFile(path.join(root,'web/pkg/l2_bevy.js'),"import './snippets/example/inline0.js';");
     await fs.writeFile(path.join(root,'web/pkg/l2_bevy_bg.wasm'),'fixture wasm');
-    const source=path.join(root,'assets/world/test.bin');
+    const source=path.join(root,'assets/world/regions/17_22/height.bin');
+    for(const extra of ['assets/world/bsp/chunks-backup-a/draft.json','assets/world/bsp/visual-preview/editor.bin',
+      'assets/shaders/bsp_split.wgsl','assets/world/regions/17_22/edits.json','assets/terrain/materials/17_22/mask0.png',
+      'content/world/regions/17_22/height.bin','data/cache/test.glb']){
+      await fs.mkdir(path.dirname(path.join(root,extra)),{recursive:true});
+      await fs.writeFile(path.join(root,extra),'private');
+    }
     const output=path.join(root,'assets/distribution');
     // This fixture exercises the unsigned local publisher. Never inherit a machine's signing key.
     const env={...process.env};
@@ -323,6 +329,7 @@ test('publisher retains previous distinct release across A B B C',async()=>{
     assert.equal(c.previous.releaseVersion,b.releaseVersion);
     assert.equal(c.previous.previous,undefined);
     for(const release of [a,b,c]){
+      assert.deepEqual(release.manifest.assets.map(a=>a.path),['world/regions/17_22/height.bin']);
       const asset=release.manifest.assets[0];
       assert.equal(await sha256(await fs.readFile(path.join(output,'blobs',asset.sha256.slice(0,2),asset.sha256))),asset.sha256);
       for(const file of release.files) assert.equal(await sha256(await fs.readFile(path.join(output,'releases',release.releaseVersion,file.name))),file.sha256);

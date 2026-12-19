@@ -8,7 +8,26 @@ import {materials} from "./bsp-materials.mjs";
 const hash=data=>createHash("sha256").update(data).digest("hex");
 const read=file=>Uint8Array.from(fs.readFileSync(file)).buffer;
 
-export async function openProject(root,dir=path.join(root,"data","bsp-project","17_22")){
+// Edits are durable. Compiled preview cells may be regenerated from the same source.
+export function projectPaths(root,override){
+  if(override)return {dir:override,cache:path.join(override,"cache"),legacy:override};
+  return {
+    dir:path.join(root,"content/world/regions/17_22/bsp"),
+    cache:path.join(root,"data/cache/bsp/17_22"),
+    legacy:path.join(root,"data/bsp-project/17_22")
+  };
+}
+
+function compileFiles(mesh,draft){
+  const {header,cells,textured,shown}=compileScene(mesh,draft,{game:true});
+  const files=new Map([["vertices.bin",header]]);
+  for(const [cell,records] of cells)files.set(cell+".bin",Buffer.concat(records));
+  return {files,textured,shown,chunks:cells.size};
+}
+
+export async function openProject(root,override){
+  const {dir,cache,legacy}=projectPaths(root,override);
+  const activeDir=()=>fs.existsSync(path.join(dir,"current.json"))?dir:legacy;
   const source=path.join(root,"assets/world/bsp/visual-preview");
   const mesh=await loadScene(read(path.join(source,"diagnostic-collision.bci1")),read(path.join(source,"surface-triangles.bscsv")));
   let catalog={},textures=new Map();
@@ -18,10 +37,11 @@ export async function openProject(root,dir=path.join(root,"data","bsp-project","
   }catch(err){console.warn("BSP materials unavailable",err.message);}
   const current=path.join(dir,"current.json");
   function get(){
-    if(!fs.existsSync(current))return {version:null,draft:{base:revision,moves:[]}};
-    const {version}=JSON.parse(fs.readFileSync(current,"utf8"));
+    const folder=activeDir(),pointer=path.join(folder,"current.json");
+    if(!fs.existsSync(pointer))return {version:null,draft:{base:revision,moves:[]}};
+    const {version}=JSON.parse(fs.readFileSync(pointer,"utf8"));
     if(!/^[a-f0-9-]{36}$/.test(version))throw Error("Неверная версия проекта");
-    const data=path.join(dir,version);
+    const data=path.join(folder,version);
     const manifest=JSON.parse(fs.readFileSync(path.join(data,"manifest.json"),"utf8"));
     const json=fs.readFileSync(path.join(data,"edits.json"));
     if(hash(json)!==manifest.edits)throw Error("Файл правок повреждён");
@@ -29,8 +49,9 @@ export async function openProject(root,dir=path.join(root,"data","bsp-project","
   }
   const scratch=path.join(dir,"draft.json");
   function recover(state=get()){
-    if(!fs.existsSync(scratch))return {token:null};
-    const bytes=fs.readFileSync(scratch);
+    const file=fs.existsSync(scratch)?scratch:path.join(activeDir(),"draft.json");
+    if(!fs.existsSync(file))return {token:null};
+    const bytes=fs.readFileSync(file);
     const data=JSON.parse(bytes);
     return data.version===state.version?{token:hash(bytes),draft:data.draft}:{token:null};
   }
@@ -49,19 +70,18 @@ export async function openProject(root,dir=path.join(root,"data","bsp-project","
   function save(draft,previous,token=null){
     if(recover().token!==token)throw Error("Черновик изменён. Загрузите проект.");
     if(previous!==get().version)throw Error("Проект изменился. Загрузите сохранённую версию");
-    const {header,cells,textured,shown}=compileScene(mesh,draft,{game:true});
+    const {files:compiled,textured,shown,chunks}=compileFiles(mesh,draft);
     const json=JSON.stringify({base:revision,moves:draft.moves});
     const version=randomUUID(),data=path.join(dir,version);
     fs.mkdirSync(data,{recursive:true});
     fs.writeFileSync(path.join(data,"edits.json"),json);
-    const files={};
-    function write(name,bytes){
-      fs.writeFileSync(path.join(data,name),bytes);
+    const files={},folder=path.join(cache,version);
+    fs.mkdirSync(folder,{recursive:true});
+    for(const [name,bytes] of compiled){
+      fs.writeFileSync(path.join(folder,name),bytes,{flag:"wx"});
       files[name]=hash(bytes);
     }
-    write("vertices.bin",header);
-    for(const [cell,records] of cells)write(cell+".bin",Buffer.concat(records));
-    const manifest={edits:hash(json),files,shown,textured,chunks:cells.size};
+    const manifest={layout:2,edits:hash(json),files,shown,textured,chunks};
     fs.writeFileSync(path.join(data,"manifest.json"),JSON.stringify(manifest,null,2));
     const temp=path.join(dir,version+".tmp");
     fs.writeFileSync(temp,JSON.stringify({version}));
@@ -72,10 +92,24 @@ export async function openProject(root,dir=path.join(root,"data","bsp-project","
     const state=get();
     if(!version||version!==state.version)throw Error("Сначала сохраните актуальный проект");
     const {files}=state.manifest;
-    if(Object.keys(files)[0]!=="vertices.bin")throw Error("Нет таблицы вершин");
-    const chunks=Object.entries(files).map(([name,digest])=>{
+    const entries=Object.entries(files);
+    if(entries[0]?.[0]!=="vertices.bin")throw Error("Нет таблицы вершин");
+    const split=state.manifest.layout===2;
+    const folder=path.join(split?cache:activeDir(),version);
+    let rebuilt;
+    const chunks=entries.map(([name,digest])=>{
       if(!/^(vertices|-?\d+_-?\d+)\.bin$/.test(name))throw Error("Неверный чанк");
-      const bytes=fs.readFileSync(path.join(dir,version,name));
+      const file=path.join(folder,name);
+      if(split&&!fs.existsSync(file)){
+        if(!rebuilt){
+          rebuilt=compileFiles(mesh,state.draft).files;
+          if(rebuilt.size!==entries.length||entries.some(([key,h])=>!rebuilt.has(key)||hash(rebuilt.get(key))!==h))
+            throw Error("Исходные данные BSP изменились. Проверьте проект и сохраните новую версию.");
+          fs.mkdirSync(folder,{recursive:true});
+        }
+        fs.writeFileSync(file,rebuilt.get(name),{flag:"wx"});
+      }
+      const bytes=fs.readFileSync(file);
       if(hash(bytes)!==digest)throw Error("Повреждён чанк "+name);
       return bytes;
     });

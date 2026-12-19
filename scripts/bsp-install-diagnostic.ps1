@@ -46,7 +46,9 @@ $parent = Split-Path -Parent $dst
 New-Item -ItemType Directory -Path $parent -Force | Out-Null
 $token = [Guid]::NewGuid().ToString('N')
 $stage = Join-Path $parent "chunks-stage-$token"
-$backup = Join-Path $parent "chunks-backup-$token"
+$backupDir = Join-Path $root 'data/backups/bsp'
+New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+$backup = Join-Path $backupDir "chunks-backup-$token"
 New-Item -ItemType Directory -Path $stage | Out-Null
 $moved = $false
 try {

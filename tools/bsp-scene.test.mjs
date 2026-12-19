@@ -6,7 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import {compileScene,loadScene,revision,visible} from "../web/bsp-scene.mjs";
 import {replay,selectGeometry} from "../web/bsp-selection.mjs";
-import {openProject} from "../scripts/bsp-project.mjs";
+import {openProject,projectPaths} from "../scripts/bsp-project.mjs";
+
+test("editor paths separate work, generated cells and previous installations",()=>{
+  const root=path.resolve("project"),paths=projectPaths(root);
+  assert.equal(paths.dir,path.join(root,"content/world/regions/17_22/bsp"));
+  assert.equal(paths.cache,path.join(root,"data/cache/bsp/17_22"));
+  assert.equal(paths.legacy,path.join(root,"data/bsp-project/17_22"));
+});
 
 const base=revision;
 const sample={base,points:[[0,0,0],[2,0,0],[0,2,0]],faces:[{vertices:[0,1,2],kind:"solid"}]};
@@ -78,7 +85,52 @@ test("saved game build reloads exact edits, protects current revision and checks
   const bytes=p.build(version);
   assert.equal(bytes.length,12+5107*24+9806*56);
   assert.equal(new Set(Array.from({length:9806},(_,i)=>bytes.readUInt32LE(12+5107*24+56*i))).size,9806);
-  const file=path.join(root,version,Object.keys(manifest.files)[1]);
+  assert.deepEqual(fs.readdirSync(path.join(root,version)).sort(),["edits.json","manifest.json"]);
+  const cache=path.join(root,"cache",version);
+  const file=path.join(cache,Object.keys(manifest.files)[1]);
+  fs.renameSync(cache,path.join(root,"old-cache"));
+  assert.deepEqual(p.build(version),bytes);
+  assert.equal(fs.readdirSync(cache).length,manifest.chunks+1);
   fs.appendFileSync(file,"bad");
-  assert.throws(()=>p.build(version));
+  assert.throws(()=>p.build(version),/Повреждён чанк/);
+  // Versions created before the split retain their adjacent cell files.
+  const {layout,...legacy}=manifest;
+  assert.equal(layout,2);
+  fs.writeFileSync(path.join(root,version,"manifest.json"),JSON.stringify(legacy));
+  for(const name of Object.keys(legacy.files)){
+    fs.copyFileSync(path.join(root,"old-cache",name),path.join(root,version,name));
+  }
+  assert.deepEqual(p.build(version),bytes);
+});
+
+test("previous BSP project is read in place and next save uses content and cache",{skip},async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"bsp-layout-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const source=path.join(root,dir);
+  fs.mkdirSync(source,{recursive:true});
+  for(const file of [bci,csv])fs.copyFileSync(file,path.join(source,path.basename(file)));
+  const paths=projectPaths(root);
+  const old=await openProject(root,paths.legacy);
+  const draft={base,moves:[[9573,3,0,0.01,0]]};
+  const {version,manifest}=old.save(draft,null);
+  for(const name of Object.keys(manifest.files)){
+    fs.copyFileSync(path.join(paths.legacy,"cache",version,name),path.join(paths.legacy,version,name));
+  }
+  const {layout,...legacy}=manifest;
+  fs.writeFileSync(path.join(paths.legacy,version,"manifest.json"),JSON.stringify(legacy));
+  const pending={base,moves:[]};
+  const {token}=old.autosave({draft:pending,previous:version,token:null});
+  const p=await openProject(root);
+  assert.deepEqual(p.get().draft,draft);
+  assert.deepEqual(p.recover(),{token,draft:pending});
+  assert.deepEqual(p.build(version),old.build(version));
+  const next=p.save(pending,version,token);
+  assert.equal(old.get().version,version);
+  assert.deepEqual(old.recover(),{token,draft:pending});
+  assert.ok(fs.existsSync(path.join(paths.dir,next.version,"edits.json")));
+  assert.ok(fs.existsSync(path.join(paths.cache,next.version,"vertices.bin")));
+  const reopened=await openProject(root);
+  assert.equal(reopened.get().version,next.version);
+  assert.deepEqual(reopened.get().draft,pending);
+  assert.deepEqual(reopened.recover(),{token:null});
 });

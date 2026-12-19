@@ -19,7 +19,7 @@ test('production preflight rejects invalid engine without changing existing dist
   const envelope=JSON.stringify({schema:1,payload,signature:sign(null,Buffer.from(payload),privateKey).toString('hex')});
   await fs.writeFile(path.join(out,'release.signed.json'),envelope);
   await fs.writeFile(path.join(out,'manifest.json'),'previous manifest');
-  await fs.writeFile(path.join(project,'assets','new.json'),'{}');
+  await fs.writeFile(path.join(project,'assets','manifest.json'),'{}');
   const wasm=path.join(pkg,'l2_bevy_bg.wasm'),js=path.join(pkg,'l2_bevy.js');
   const header=Buffer.from([0,97,115,109,1,0,0,0]);
   async function reject(pattern,late=false){
@@ -97,7 +97,7 @@ test('production preflight rejects invalid engine without changing existing dist
   for(const name of ['asset-manifest.mjs','l2pack.mjs','l2pack-index.mjs'])
    await fs.copyFile(path.join(scripts,'../web',name),path.join(project,'web',name));
   await fs.writeFile(path.join(project,'web','l2pack-fetch.mjs'),'fixture');
-  await fs.writeFile(path.join(project,'assets','new.json'),'{"changed":true}');
+  await fs.writeFile(path.join(project,'assets','manifest.json'),'{"changed":true}');
   const packed=publish(3,['--l2pack']);
   assert.equal(packed.status,0,packed.stderr);
   const packEnvelope=JSON.parse(await fs.readFile(path.join(out,'release.signed.json'),'utf8'));

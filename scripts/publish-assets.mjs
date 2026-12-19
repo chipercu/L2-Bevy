@@ -18,6 +18,15 @@ async function atomicWrite(file, bytes) {
     await fs.rename(temp, file);
   } finally { await fs.rm(temp, { force: true }); }
 }
+// Keep the release contract explicit while legacy diagnostics still live under assets/.
+// New resource families must ship with a loader and an inventory test.
+function runtimeAsset(name) {
+  return /^(?:manifest\.json|registry\.bin)$/.test(name) ||
+    /^shaders\/terrain_(?:height|reference)\.wgsl$/.test(name) ||
+    /^terrain\/materials\/(?:diffuse|weights)\.ktx2$/.test(name) ||
+    /^world\/regions\/-?\d+_-?\d+\/height\.bin$/.test(name) ||
+    /^world\/prepared-v1\/(?:manifest\.json|-?\d+_-?\d+\/\d+_\d+(?:_lod[123])?\.l2c)$/.test(name);
+}
 async function* walk(dir) {
   const entries = await fs.readdir(dir, { withFileTypes: true });
   entries.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -25,7 +34,7 @@ async function* walk(dir) {
     const file = path.join(dir, entry.name);
     if (file === path.join(root,'distribution') || entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) yield* walk(file);
-    else if (entry.isFile() && /\.(bin|l2c|ktx2|wgsl|glb|json)$/i.test(entry.name)) yield file;
+    else if (entry.isFile() && runtimeAsset(path.relative(root,file).split(path.sep).join("/"))) yield file;
   }
 }
 const signingKeyPath=preview?null:process.env.L2_RELEASE_SIGNING_KEY;
@@ -123,7 +132,7 @@ const packages = [
   {id:'streaming-content',required:false,paths:[]}
 ];
 for (const asset of assets) {
-  const group = (asset.path.startsWith('world/prepared-v1/') || asset.path.startsWith('world/bsp/chunks/')) ? 2 :
+  const group = asset.path.startsWith('world/prepared-v1/') ? 2 :
     asset.path.startsWith('world/') ? 1 : 0;
   packages[group].paths.push(asset.path);
 }

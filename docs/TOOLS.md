@@ -13,7 +13,7 @@
 | Получить размещения | [Инспектор](../web/static-mesh.mjs) → `/static-mesh/inventory` | [Карты и ссылки USX](../tools/l2-world-extractor/static-mesh.mjs) |
 | Экспортировать GLB | **Импорт → Экспорт USX → GLB** | [Чтение геометрии](../tools/l2-world-extractor/usx-geometry.mjs) → [запись моделей и каталога](../tools/l2-world-extractor/static-glb.mjs) → [просмотр](../web/static-glb.mjs) |
 | Открыть материалы BSP | [Локальный проект](../scripts/bsp-project.mjs) | [Материалы BSP](../scripts/bsp-materials.mjs) используют [чтение текстур](../tools/l2-world-extractor/textures.mjs) и модули пакетов из `legacy/` |
-| Подготовить рельеф | [Подготовка материалов](../scripts/prepare-terrain-materials.mjs) · [чанки](../scripts/prepare-chunks.ps1) | Проверять порядок слоёв, маски, границы регионов и уровни детализации |
+| Подготовить рельеф | [Подготовка материалов](../scripts/prepare-terrain-materials.mjs) · [чанки](../scripts/prepare-chunks.ps1) | Выход материалов — только `diffuse.ktx2` и `weights.ktx2`. [Рабочие и игровые файлы](ARCHITECTURE.md#ресурсы-клиента-и-редактора) |
 | Проверить выпуск | [Политика состава выпуска](../scripts/production-policy.mjs) | Модули `web/` отвечают за браузерную загрузку и OPFS. Изменения импорта не должны открывать локальные API в релизе |
 
 Файлы `web/bsp-edit-index.mjs` и `tools/bsp-edit-index.mjs` связаны. Первый содержит сгенерированные диапазоны выбора, второй их строит. Каталог `tools/l2-world-extractor/legacy/` содержит рабочие зависимости, в том числе `bsp-level.mjs`, `bsp-export.mjs`, `bsp-brush.mjs` и `unreal-package.mjs`. Удаление всего каталога нарушит импорт.
