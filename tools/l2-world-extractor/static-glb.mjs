@@ -3,7 +3,7 @@ import {spawnSync} from "node:child_process";
 import {clientFile,clientRoot} from "../../scripts/client-sources.mjs";
 import path from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
-import {importSurfaces,meshFolder,migrateLibrary,publishMeshes,libraryCatalog,rebuildLibrary} from "../../scripts/asset-library.mjs";
+import {importBatch,importSurfaces,meshFolder,migrateLibrary,publishMeshes,libraryCatalog,rebuildLibrary} from "../../scripts/asset-library.mjs";
 import {createHash} from "node:crypto";
 import {scanPackage} from "./materials/package-tables.mjs";
 import {geometry} from "./usx-geometry.mjs";
@@ -182,7 +182,32 @@ export function compileModels(root,workspace=root,client=clientRoot(root)){
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const root=fileURLToPath(new URL("../../",import.meta.url));
-  if(process.argv[2]==="--surfaces"){
+  if(process.argv[2]==="--batch"){
+    const started=performance.now();
+    try{
+      const report=await importBatch(root,root,process.env.L2_EDITOR_IMPORT_ROOT,process.argv[3],console.log);
+      const reasons={
+        "unsupported graph":"Неподдерживаемая схема материала",
+        "unsupported shader settings":"Неподдерживаемые параметры шейдера",
+        "direct alpha":"Текстура с альфа-каналом без режима прозрачности",
+        "missing AlphaRef":"Не задан порог AlphaRef",
+        "missing slot":"Нет ссылки в секции",
+        "unsupported texture format":"Неподдерживаемый формат текстуры",
+        "unsupported texture dimensions":"Неподдерживаемый размер текстуры"
+      };
+      const lines=report.rejected.map(r=>r.path+" → "+(r.input??r.asset)+" · "+(reasons[r.reason]??r.reason));
+      const summary=[
+        "Готово "+(report.ready+report.added)+" из "+report.total+" · новых "+report.added+
+        " · ранее готовых "+report.ready+" · без материалов "+lines.length,
+        "Разобрано пакетов "+report.packages+" · обработано ресурсов "+report.decoded+" · собрано файлов "+report.built+
+        " · известных пропусков "+report.skipped,
+        "За "+((performance.now()-started)/1000).toFixed(2)+" с · версия "+report.revision.slice(0,12),
+        "Отчёт · data/cache/mesh-batch/report.json"
+      ];
+      console.log([...summary,...lines].join("\n"));
+      if(lines.length)process.exitCode=2;
+    }catch(error){console.error("Импорт материалов прерван · "+error.message);process.exitCode=1;}
+  }else if(process.argv[2]==="--surfaces"){
     try{
       const revision=importSurfaces(root,root,process.env.L2_EDITOR_IMPORT_ROOT,process.argv[3],process.argv[4]);
       console.log("Материалы модели готовы · версия "+revision.slice(0,12));

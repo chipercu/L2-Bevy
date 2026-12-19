@@ -12,7 +12,8 @@ import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {glb,compileModels} from "./static-glb.mjs";
-import {importSurfaces,publishCollection,libraryCatalog,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-library.mjs";
+import {batchFrames} from "../../scripts/asset-batch.mjs";
+import {importBatch,importSurfaces,publishCollection,libraryCatalog,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-library.mjs";
 import {previewPacket,preparedPacket} from "../../web/static-glb.mjs";
 
 const json=b=>JSON.parse(b.toString("utf8",20,20+b.readUInt32LE(12)));
@@ -222,4 +223,70 @@ async function compareTree(dir,prior,tree){
   assert.equal(publishMeshes(".",dir,prior),current);
   assert.deepEqual(libraryCatalog(dir),built);
   assert.equal(libraryCatalog(dir,oldRevision).models.find(m=>m.assetId===tree.assetId).game.surfaces,undefined);
+  const packages=built.registry.assets.filter(a=>a.file?.toLowerCase().endsWith(".utx"));
+  if(packages.every(a=>fs.existsSync(clientFile(a.file,client))))await compareBatch(dir,client,current,prior,built);
 }
+
+async function compareBatch(dir,client,current,prior,built){
+  const progress=[];
+  const first=await importBatch(".",dir,client,current,line=>progress.push(line));
+  assert.equal(first.ready,1);
+  assert.ok(first.added>0&&first.rejected.length>0);
+  assert.equal(first.total,first.ready+first.added+first.rejected.length);
+  const requests=progress.filter(l=>l.startsWith("Пакет ")).map(l=>l.split(" · ")[1]);
+  assert.equal(new Set(requests).size,first.packages);
+  assert.equal(requests.length,first.packages);
+  assert.notEqual(first.revision,current);
+  const after=libraryCatalog(dir);
+  const load=url=>fs.readFileSync(path.join(dir,url));
+  const prepared=after.models.filter(m=>m.game.surfaces);
+  assert.equal(prepared.length,first.ready+first.added);
+  for(const m of prepared){
+    assert.equal(m.game.digest,built.models.find(a=>a.assetId===m.assetId).game.digest);
+    const input=Uint8Array.from(load("assets/meshes/"+m.game.digest+".l2m")).buffer;
+    await preparedPacket(input,m,[0,0,0],async url=>new Response(load(url)));
+  }
+  assert.equal(libraryCatalog(dir,current).models.filter(m=>m.game.surfaces).length,1);
+  await assert.rejects(importBatch(".",dir,client,current),/Версия/);
+  await assert.rejects(importBatch(".",dir,dir,first.revision),/пакет/);
+  const again=await importBatch(".",dir,client,first.revision);
+  assert.equal(again.revision,first.revision);
+  assert.deepEqual(again.rejected,first.rejected);
+  assert.equal(again.skipped,first.rejected.length);
+  assert.deepEqual([again.added,again.decoded,again.built,again.packages],[0,0,0,0]);
+  assert.deepEqual(libraryCatalog(dir),after);
+  const tex="assets/textures/"+prepared[0].game.surfaces[0].digest+".ktx2";
+  const expected=load(tex);
+  fs.unlinkSync(path.join(dir,tex));
+  const repair=await importBatch(".",dir,client,again.revision);
+  assert.deepEqual([repair.revision,repair.decoded,repair.built],[again.revision,0,1]);
+  assert.ok(expected.equals(load(tex)));
+  fs.writeFileSync(path.join(dir,tex),"bad");
+  assert.equal((await importBatch(".",dir,client,again.revision)).built,1);
+  assert.ok(expected.equals(load(tex)));
+  fs.writeFileSync(path.join(dir,"data/cache/mesh-batch/report.json"),"{");
+  const retry=await importBatch(".",dir,client,again.revision);
+  assert.equal(retry.skipped,0);
+  assert.equal(retry.revision,again.revision);
+  assert.deepEqual(retry.rejected,again.rejected);
+  assert.equal(rebuildLibrary(".",dir),again.revision);
+  assert.equal(publishMeshes(".",dir,prior),again.revision);
+}
+
+test("batch frames preserve split UTF-8, binary data and boundaries, reject oversized or truncated data",async()=>{
+  const collect=async chunks=>{
+    const results=[];
+    for await(const frame of batchFrames(chunks))results.push(frame);
+    return results;
+  };
+  const meta={asset:"тест",record:{bytes:4}};
+  const pixels=Buffer.from([0,10,255,13]);
+  const head=Buffer.from(JSON.stringify(meta)+"\n");
+  const data=Buffer.concat([head,pixels,Buffer.from('{"model":"a"}\n')]);
+  const frames=[{meta,pixels},{meta:{model:"a"},pixels:Buffer.alloc(0)}];
+  assert.deepEqual(await collect([data]),frames);
+  assert.deepEqual(await collect(Array.from(data,b=>Buffer.from([b]))),frames);
+  await assert.rejects(collect([head,pixels.subarray(1)]),/Неполный/);
+  await assert.rejects(collect([Buffer.from('{"record":{"bytes":25165825}}\n')]),/Неверный/);
+  await assert.rejects(collect([Buffer.alloc(65537)]),/Неверный/);
+});

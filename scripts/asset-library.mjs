@@ -5,6 +5,7 @@ import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {texture2D} from "./terrain-mips.mjs";
+import {runBatch,verifySources} from "./asset-batch.mjs";
 import {readSurfaces} from "./mesh-surfaces.mjs";
 import {glbProfile} from "../web/static-glb.mjs";
 
@@ -365,4 +366,112 @@ export function migrateLibrary(root,workspace=root){
     store(path.join(meshFolder(workspace),name),bytes,m.digest);
   }
   return publishMeshes(root,workspace,catalog);
+}
+
+// The negative cache belongs to one immutable snapshot and one decoder profile.
+// Missing or unreadable reports trigger a fresh attempt, never a library change.
+const profile="mesh-materials-1";
+function previousFailures(file,revision,missing){
+  try{
+    const data=JSON.parse(fs.readFileSync(file));
+    const ids=new Set(missing);
+    if(data.profile===profile&&data.revision===revision&&data.rejected.length===ids.size&&
+       data.rejected.every(r=>typeof r.reason==="string"&&ids.delete(r.id)))return data.rejected;
+  }catch{}
+}
+
+export async function importBatch(root,workspace,client,revision,progress=()=>{}){
+  const index=history(workspace);
+  check(index&&revision===index.current,"Версия изменилась. Обновите библиотеку.");
+  const state=snapshot(workspace,revision);
+  const byId=validate(state.assets);
+  const models=state.imports.staticMesh?.models;
+  check(models?.length,"Сначала экспортируйте модели.");
+  const generated=JSON.parse(verified(buildFile(workspace,state.build),state.build));
+  const outputs=new Map(),cached=new Map(),pending=new Map();
+  for(const {id,file,sha256,bytes} of generated.assets){
+    if(!file)continue;
+    const a=byId.get(id);
+    check(a&&/^[a-z]+\/[a-f0-9]{64}\.[a-z0-9]+$/.test(file)&&file.split("/")[1].startsWith(sha256));
+    const local=path.join(workspace,"assets",file);
+    if(a.kind==="mesh"){
+      check(verified(local,sha256).length===bytes,"Пересоберите модели");
+    }else if(a.surface){
+      let alpha=false;
+      if(a.kind==="texture"){
+        check(digest.test(a.surface.digest));
+        const raw=verified(path.join(workspace,"content/textures",a.surface.digest+".rgba"),a.surface.digest);
+        alpha=raw.some((v,i)=>i%4===3&&v!==255);
+      }
+      cached.set(id,alpha?2:1);
+      if(!fs.existsSync(local)||hash(fs.readFileSync(local))!==sha256)continue;
+    }
+    outputs.set(id,{file,sha256,bytes});
+  }
+  let ready=0;
+  for(const id of models){
+    const mesh=byId.get(id),m=mesh.working;
+    check(outputs.has(id)&&digest.test(m.digest),"Пересоберите модели");
+    if(mesh.surface){ready++;continue;}
+    pending.set(id,null);
+  }
+  const folder=path.join(workspace,"data/cache/mesh-batch");
+  fs.mkdirSync(folder,{recursive:true});
+  const reportPath=path.join(folder,"report.json");
+  const previous=previousFailures(reportPath,revision,pending.keys());
+  const stage=fs.mkdtempSync(path.join(folder,"stage-"));
+  try{
+    let result={accepted:[],rejected:previous??[],results:new Map(),packages:0,requested:new Set()};
+    if(!previous&&pending.size){
+      for(const id of pending.keys()){
+        const model=byId.get(id).working;
+        const bytes=verified(path.join(meshFolder(workspace),model.digest+".glb"),model.digest);
+        const {mesh}=glbProfile(Uint8Array.from(bytes).buffer,model);
+        pending.set(id,mesh.primitives.map(p=>p.extras.sourceSlot));
+      }
+      result=await runBatch(root,client,byId,pending,cached,(digest,pixels)=>{
+        const file=path.join(stage,digest);
+        if(!fs.existsSync(file))fs.writeFileSync(file,pixels,{flag:"wx"});
+      },progress);
+    }
+    verifySources(client,byId,models,result.requested);
+    const used=new Set();
+    for(const id of result.accepted){
+      const mesh=byId.get(id),slots=pending.get(id);
+      for(const slot of slots){
+        const target=byId.get(mesh.links[slot].targetId);
+        used.add(target.id);
+        for(const input of target.dependencies)used.add(input);
+      }
+      // Keep the same field order as rebuildSnapshot for stable revision hashes.
+      const {working}=mesh;
+      delete mesh.working;
+      mesh.surface={slots};
+      mesh.working=working;
+    }
+    for(const key of used){
+      const a=byId.get(key);
+      if(cached.has(key))continue;
+      const s=result.results.get(key);
+      check(s,"Неполный набор материалов");
+      if(s.type==="texture"){
+        const bytes=verified(path.join(stage,s.digest),s.digest);
+        store(path.join(workspace,"content/textures",s.digest+".rgba"),bytes,s.digest);
+      }
+      a.surface=s;
+    }
+    const missing=state.assets.filter(a=>a.surface&&a.kind!=="mesh"&&!outputs.has(a.id));
+    if(missing.length)progress("Подготовка игровых файлов · "+missing.length);
+    writeSurfaces(workspace,missing,outputs);
+    check(history(workspace).current===revision,"Версия изменилась. Обновите библиотеку.");
+    const current=result.accepted.length?publish(workspace,state.assets,state.imports,outputs):revision;
+    const report={profile,revision:current,total:models.length,ready,added:result.accepted.length,
+      packages:result.packages,decoded:result.results.size,built:missing.length,
+      skipped:previous?.length??0,rejected:result.rejected.map(r=>({...r,
+        path:byId.get(r.id).path,input:byId.get(r.asset)?.path}))};
+    atomic(reportPath,json(report));
+    return report;
+  }finally{
+    fs.rmSync(stage,{recursive:true,force:true});
+  }
 }

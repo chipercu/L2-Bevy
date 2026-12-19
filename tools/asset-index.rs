@@ -196,6 +196,9 @@ fn main() -> io::Result<()> {
         {
             return asset_package::texture::export_surfaces(stem, ids);
         }
+        if args == ["--batch-materials"] {
+            return asset_package::texture::batch::export();
+        }
         if args == ["--compile-meshes"] {
             return mesh_build::export();
         }

@@ -78,6 +78,7 @@ export function mountCompiler(panel,root){
     <div class="compiler-row"><button data-edit-sources>Источники…</button><span data-current-source></span></div>
     <div class="compiler-row">
       <button data-compile="glb">Экспорт USX → GLB</button>
+      <button data-compile="batch" title="Обработать непустые секции текущего каталога. Готовые материалы будут сохранены.">Материалы всех моделей</button>
       <button data-compile="rebuild" title="Собрать текущую версию из локальных GLB без исходного клиента">Пересобрать модели</button>
       <button data-compile="terrain">Собрать чанки рельефа</button>
       <strong role="status">Подключение…</strong>
@@ -85,7 +86,7 @@ export function mountCompiler(panel,root){
     <div class="compiler-row" data-files hidden>
       <label>Готовые модели <select aria-label="Готовые модели"></select></label>
       <label data-history hidden>Версия <select aria-label="Версия библиотеки"></select></label>
-      <button data-compile="surfaces" title="Импорт текстур и материала выбранной модели из активного источника">Импорт материалов</button>
+      <button data-compile="surfaces" title="Импорт текстур и материала выбранной модели из активного источника">Материалы выбранной модели</button>
       <button data-dependencies>Связи</button>
       <a>Скачать GLB</a>
       <span></span>
@@ -119,8 +120,8 @@ export function mountCompiler(panel,root){
   let saving=false,busy=false,loaded=false,activePath="";
   function controls(){
     for(const b of dialog.querySelectorAll("input,button:not([data-close])"))b.disabled=!token||busy||saving;
-    buttons.forEach(b=>b.disabled=!token||busy||saving||["glb","surfaces"].includes(b.dataset.compile)&&(!loaded||!activePath)||
-      b.dataset.compile==="surfaces"&&(!activeRevision||!selectedId));
+    buttons.forEach(b=>b.disabled=!token||busy||saving||["glb","surfaces","batch"].includes(b.dataset.compile)&&(!loaded||!activePath)||
+      b.dataset.compile==="batch"&&!activeRevision||b.dataset.compile==="surfaces"&&(!activeRevision||!selectedId));
   }
   function displayPaths(paths){
     activePath=paths[0]??"";
@@ -196,6 +197,7 @@ export function mountCompiler(panel,root){
     const doc=await catalogSnapshot(revision);
     if(serial!==request)return;
     const {models,registry,errors=[]}=doc;
+    const textured=models.filter(m=>m.game?.surfaces).length;
     activeRevision=doc.revision===doc.current&&models.length?doc.revision:null;
     get("[data-history]").hidden=!doc.versions?.length;
     versions.replaceChildren(...(doc.versions??[]).map(id=>new Option(
@@ -203,8 +205,8 @@ export function mountCompiler(panel,root){
     versions.title=doc.revision??"";
     const assets=new Map((registry?.schema===1?registry.assets:[]).map(a=>[a.id,a]));
     get("[data-graph-note]").textContent=!models.length?"":!assets.size?"Для просмотра связей повторите экспорт GLB":
-      "Моделей · "+models.length+"   /   Ресурсов · "+assets.size+"   /   Проблем со связями · "+registry.issues+
-      (errors.length?"   /   Пропущено моделей · "+errors.length:"")+
+      "Моделей · "+models.length+"   /   С текстурами · "+textured+"   /   Ресурсов · "+assets.size+"   /   Проблем со связями · "+registry.issues+
+      (errors.length?"   /   Без геометрии GLB · "+errors.length:"")+
       (doc.current===doc.revision&&doc.current&&!models[0]?.game?"   /   Для восстановления сборки нажмите «Пересобрать модели».":"")+
       (doc.current!==doc.revision?"   /   Архивная версия для просмотра. Сцена использует текущую.":"");
     get("[data-files]").hidden=!models.length;
@@ -236,11 +238,15 @@ export function mountCompiler(panel,root){
       busy=t.state==="running";
       if((reloadPaths||!loaded)&&!saving)await roots();
       status.textContent=({idle:"Готов к работе",running:"Выполняется…",done:"Готово",partial:"Каталог обновлён частично",failed:"Ошибка сборки"})[t.state];
-      get("pre").textContent=t.log;
+      if(t.kind==="batch"&&t.state==="partial")status.textContent="Готово с пропусками";
+      const summary=t.kind==="batch"&&!busy?t.log.search(/^Готово \d+ из /m):-1;
+      get("pre").textContent=summary<0?t.log:t.log.slice(summary);
+      if(t.kind==="batch"&&busy)get("pre").scrollTop=get("pre").scrollHeight;
+      else if(previous==="running")get("pre").scrollTop=0;
       controls();
       if(busy)timer=setTimeout(refresh,650);
       else{
-        if(["glb","rebuild","surfaces"].includes(t.kind)&&previous==="running"&&t.state!=="failed")window.dispatchEvent(new Event("l2-glb-update"));
+        if(["glb","rebuild","surfaces","batch"].includes(t.kind)&&previous==="running"&&t.state!=="failed")window.dispatchEvent(new Event("l2-glb-update"));
         await list();
       }
       previous=t.state;
@@ -250,7 +256,8 @@ export function mountCompiler(panel,root){
     busy=true;controls();
     try{
       const headers={"X-L2-Token":token};
-      if(["glb","surfaces"].includes(b.dataset.compile))headers["X-L2-Source"]=encodeURIComponent(activePath);
+      if(["glb","surfaces","batch"].includes(b.dataset.compile))headers["X-L2-Source"]=encodeURIComponent(activePath);
+      if(b.dataset.compile==="batch")headers["X-L2-Revision"]=activeRevision;
       if(b.dataset.compile==="surfaces"){
         headers["X-L2-Mesh"]=selectedId;
         headers["X-L2-Revision"]=activeRevision;

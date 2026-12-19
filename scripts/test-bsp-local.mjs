@@ -73,7 +73,7 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   assert.equal(state,'idle');
   const origin=address.slice(0,-1);
   const post=async (route,headers)=> (await fetch(address+'asset-compiler/'+route,{method:'POST',headers})).status;
-  for(const route of ['glb','rebuild','surfaces','terrain','source-root','tables','preview']){
+  for(const route of ['glb','rebuild','surfaces','batch','terrain','source-root','tables','preview']){
     assert.equal(await status('asset-compiler/'+route),404);
     assert.equal(await post(route,{origin}),403);
     assert.equal(await post(route,{'x-l2-token':token}),403);
@@ -154,6 +154,10 @@ test("editor switches client roots without merging packages or changing a reject
     assert.deepEqual(await empty.json(),{version:123,license:37,flags:0,nameCount:0,imports:[],exports:[]});
     const stale=await fetch(url+"glb",{method:"POST",headers:{origin,"X-L2-Token":key,"X-L2-Source":encodeURIComponent(second)}});
     assert.equal(stale.status,409);
+    const batch=source=>fetch(url+"batch",{method:"POST",
+      headers:{origin,"X-L2-Token":key,"X-L2-Source":encodeURIComponent(source)}});
+    assert.equal((await batch(second)).status,409);
+    assert.equal((await batch(first)).status,400);
     assert.deepEqual((await (await post(second,key)).json()).paths,[second,first]);
     assert.equal((await inspect('StaticMeshes/Test.usx',key)).status,409);
     assert.equal((await preview(1)).status,409);

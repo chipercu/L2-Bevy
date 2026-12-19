@@ -327,33 +327,40 @@ fn foliage(props: &Properties) -> Result<(i32, u8)> {
     Ok((diffuse, props.alpha_ref.ok_or("missing AlphaRef")?))
 }
 
-// Each record is a JSON line and exactly 'bytes' raw bytes. Decode every
-// authored level once, with a cumulative budget for the whole package request.
-fn surfaces(bytes: &[u8], stem: &str, ids: &[String], mut out: impl Write) -> Result<()> {
-    if ids.is_empty() || ids.len() > 128 {
-        return Err("surface count limit");
+#[path = "asset_batch.rs"]
+pub mod batch;
+
+struct SurfaceRecord {
+    header: String,
+    input: Option<i32>,
+    pixels: Vec<u8>,
+}
+
+fn extract(bytes: &[u8], p: &Package, stem: &str, id: i32) -> Result<SurfaceRecord> {
+    if id <= 0 {
+        return Err("invalid surface ref");
     }
-    let p = parse(bytes)?;
-    let mut budget = 64usize * 1024 * 1024;
-    for text in ids {
-        let id = text.parse::<i32>().map_err(|_| "invalid surface ref")?;
-        if id <= 0 {
-            return Err("invalid surface ref");
-        }
-        let e = p.exports.get(id as usize - 1).ok_or("unknown surface")?;
-        let class = p.path(stem, e.class)?;
-        let path = quoted(&p.path(stem, id)?);
-        let end = e.offset as usize + e.size as usize;
-        let mut r = Reader {
-            data: &bytes[e.offset as usize..end],
-        };
-        if class == "Engine.Shader" {
-            let props = properties(&mut r, &p, true)?;
+    let e = p.exports.get(id as usize - 1).ok_or("unknown surface")?;
+    let class = p.path(stem, e.class)?;
+    let path = quoted(&p.path(stem, id)?);
+    let end = e.offset as usize + e.size as usize;
+    let mut r = Reader {
+        data: &bytes[e.offset as usize..end],
+    };
+    match class.as_str() {
+        "Engine.Shader" => {
+            let props = properties(&mut r, p, true)?;
             let (texture, alpha) = foliage(&props)?;
-            writeln!(out,r#"{{"ref":{id},"path":{path},"type":"mask","textureRef":{texture},"alphaRef":{alpha},"doubleSided":true,"bytes":0}}"#)
-                .map_err(|_|"surface write failed")?;
-        } else if class == "Engine.Texture" {
-            let props = properties(&mut r, &p, false)?;
+            Ok(SurfaceRecord {
+                header: format!(
+                    r#"{{"ref":{id},"path":{path},"type":"mask","textureRef":{texture},"alphaRef":{alpha},"doubleSided":true,"bytes":0}}"#
+                ),
+                input: Some(texture),
+                pixels: vec![],
+            })
+        }
+        "Engine.Texture" => {
+            let props = properties(&mut r, p, false)?;
             let fmt = texture_format(props.format)?;
             let levels = mips(r, p.version, end, props, fmt)?;
             let top = &levels[0];
@@ -361,16 +368,41 @@ fn surfaces(bytes: &[u8], stem: &str, ids: &[String], mut out: impl Write) -> Re
                 return Err("unsupported texture dimensions");
             }
             let size = levels.iter().map(|m| m.w * m.h * 4).sum::<usize>();
-            budget = budget.checked_sub(size).ok_or("surface memory limit")?;
-            writeln!(out,r#"{{"ref":{id},"path":{path},"type":"texture","format":"{}","width":{},"height":{},"levels":{},"bytes":{size}}}"#,fmt.name(),top.w,top.h,levels.len())
-                .map_err(|_|"surface write failed")?;
+            let mut pixels = Vec::with_capacity(size);
             for mip in &levels {
-                out.write_all(&mip.rgba(fmt)?)
-                    .map_err(|_| "mip write failed")?;
+                pixels.extend_from_slice(&mip.rgba(fmt)?);
             }
-        } else {
-            return Err("unsupported surface class");
+            Ok(SurfaceRecord {
+                header: format!(
+                    r#"{{"ref":{id},"path":{path},"type":"texture","format":"{}","width":{},"height":{},"levels":{},"bytes":{size}}}"#,
+                    fmt.name(),
+                    top.w,
+                    top.h,
+                    levels.len()
+                ),
+                input: None,
+                pixels,
+            })
         }
+        _ => Err("unsupported surface class"),
+    }
+}
+
+fn surfaces(bytes: &[u8], stem: &str, ids: &[String], mut out: impl Write) -> Result<()> {
+    if ids.is_empty() || ids.len() > 128 {
+        return Err("surface count limit");
+    }
+    let p = parse(bytes)?;
+    let mut budget = 64usize * 1024 * 1024;
+    for text in ids {
+        let id = text.parse().map_err(|_| "invalid surface ref")?;
+        let record = extract(bytes, &p, stem, id)?;
+        budget = budget
+            .checked_sub(record.pixels.len())
+            .ok_or("surface memory limit")?;
+        writeln!(out, "{}", record.header).map_err(|_| "surface write failed")?;
+        out.write_all(&record.pixels)
+            .map_err(|_| "mip write failed")?;
     }
     Ok(())
 }
