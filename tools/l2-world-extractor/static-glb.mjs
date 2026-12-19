@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import {spawnSync} from "node:child_process";
+import {clientFile,clientRoot} from "../../scripts/client-sources.mjs";
 import path from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {createHash,randomUUID} from "node:crypto";
@@ -53,7 +55,85 @@ export function glb(g,source){
   return Buffer.concat([header,bin]);
 }
 
-export function compileModels(root,dir=path.join(root,"data","static-mesh"),client=undefined){
+
+// Feed only the packages used by this export. The registry shares the index
+// executable with the source inspector. No machine-specific path enters JSON.
+function assetGraph(root,client,inputs,models){
+  const parts=[];
+  let total=0;
+  function frame(bytes){
+    total+=bytes.length;
+    if(total>256*1024*1024)throw Error("Объём пакетов для связей превышает 256 МиБ");
+    const word=Buffer.alloc(4);
+    word.writeUInt32LE(bytes.length);
+    parts.push(word,bytes);
+  }
+  function add(file,sha,roots,data){
+    frame(Buffer.from([file,sha,roots].join("\t")));
+    frame(data);
+  }
+  const wanted=new Set();
+  for(const {file,sha,rows,data} of inputs){
+    const roots=rows.map(({ref,sections})=>{
+      for(const s of sections)if(s.material.ref<0)wanted.add(s.material.path.split(".")[0].toLowerCase());
+      return ref+":"+sections.map(s=>s.material.ref).join(",");
+    });
+    add("StaticMeshes/"+file,sha,roots.join(";"),data);
+  }
+  const files=[];
+  for(const folder of ["Textures","SysTextures"]){
+    const dir=clientFile(folder,client);
+    if(!dir||!fs.existsSync(dir))continue;
+    for(const name of fs.readdirSync(dir).sort()){
+      if(/\.utx$/i.test(name))files.push({stem:name.slice(0,-4).toLowerCase(),relative:folder+"/"+name});
+    }
+  }
+  const exe=path.resolve(root,"data/editor-tools/asset-index.exe");
+  function build(){
+    const input=Buffer.concat([...parts,Buffer.alloc(4)]);
+    const {status,stdout,stderr,error}=spawnSync(exe,["--asset-graph"],{
+      input,windowsHide:true,maxBuffer:33*1024*1024,timeout:60000
+    });
+    if(error)throw error;
+    if(status!==0)throw Error("Реестр ресурсов · "+stderr.toString("utf8").trim());
+    return JSON.parse(stdout);
+  }
+  let registry;
+  // Follow cross-package inputs discovered by Rust. Every file enters the batch once.
+  for(let depth=0;depth<16;depth++){
+    const next=files.filter(f=>wanted.has(f.stem));
+    if(!next.length&&registry)break;
+    for(const {relative} of next){
+      const file=clientFile(relative,client);
+      const meta=file&&fs.lstatSync(file);
+      if(!meta?.isFile()||meta.size>256*1024*1024-total)throw Error("Недоступен пакет для связей "+relative);
+      const source=fs.readFileSync(file);
+      add(relative,hash(source),"",scanPackage(source,relative,{tableReader:bytes=>bytes}));
+    }
+    registry=build();
+    wanted.clear();
+    for(const asset of registry.assets)for(const link of asset.links){
+      if(link.status==="missing-package")wanted.add(link.path.split(".")[0].toLowerCase());
+    }
+    if(!wanted.size)break;
+  }
+  const meshes=new Map(registry.assets.filter(a=>a.kind==="mesh").map(a=>[a.packageHash+":"+a.ref,a]));
+  for(const m of models){
+    const asset=meshes.get(m.packageHash+":"+m.ref);
+    if(!asset||asset.path!==m.path)throw Error("Не совпадает модель "+m.path);
+    m.assetId=asset.id;
+  }
+  // Cross-check Rust's signed-reference lookup against the GLB section metadata.
+  for(const {sha,rows} of inputs)for(const {ref,sections} of rows){
+    const links=meshes.get(sha+":"+ref).links;
+    if(links.length!==sections.length||links.some((link,i)=>link.slot!==sections[i].slot||
+       (link.ref??null)!==sections[i].material.ref||(link.path??null)!==sections[i].material.path))
+      throw Error("Не совпадают слоты материалов "+ref);
+  }
+  return registry;
+}
+
+export function compileModels(root,dir=path.join(root,"data","static-mesh"),client=clientRoot(root)){
   const sources=new Map();
   const inventory=loadInventory(root,sources,client);
   const targets=new Map();
@@ -62,6 +142,7 @@ export function compileModels(root,dir=path.join(root,"data","static-mesh"),clie
     const t=m.target;
     targets.set(t.packageHash+"-"+t.ref,t);
   }
+  const inputs=[];
   const models=[],errors=[],warnings=[...inventory.warnings];
   fs.mkdirSync(dir,{recursive:true});
   for(const [sha,file] of sources){
@@ -70,11 +151,13 @@ export function compileModels(root,dir=path.join(root,"data","static-mesh"),clie
     let raw;
     const pkg=scanPackage(fs.readFileSync(file),path.basename(file),{textureMetadata:false,onPackage:r=>raw=r});
     if(pkg.sha256!==sha)throw Error("USX changed during export");
+    const rows=[];
     for(const t of selected){
       const e=pkg.exports[t.ref-1];
       let g;
       try{g=geometry(pkg,raw,e);}
       catch(err){errors.push({path:t.path,error:err.message});continue;}
+      rows.push({ref:t.ref,sections:g.sections});
       const bytes=glb(g,t),digest=hash(bytes);
       const dest=path.join(dir,digest+".glb");
       if(!fs.existsSync(dest))fs.writeFileSync(dest,bytes,{flag:"wx"});
@@ -82,10 +165,14 @@ export function compileModels(root,dir=path.join(root,"data","static-mesh"),clie
       models.push({...t,digest,vertices:g.count,triangles:g.indexCount/3,bytes:bytes.length});
       if(g.zeroNormals.length)warnings.push(t.path+" · нулевые нормали на вырожденных гранях "+g.zeroNormals.length);
     }
+    if(rows.length)inputs.push({file:path.basename(file),sha,rows,data:raw.data});
   }
   const unlinked=inventory.regions.reduce((sum,r)=>sum+r.summary.actors-r.summary.resolved,0);
-  const catalog={schema:1,models,errors,warnings,unlinked};
+
   if(!models.length)throw Error("Нет доступных моделей для экспорта. Проверьте USX");
+  const registry=assetGraph(root,client,inputs,models);
+  if(registry.issues)warnings.push("Проверьте связи ресурсов · "+registry.issues);
+  const catalog={schema:1,models,errors,warnings,unlinked,registry};
   const temp=path.join(dir,randomUUID()+".tmp");
   fs.writeFileSync(temp,JSON.stringify(catalog,null,2),{flag:"wx"});
   fs.renameSync(temp,path.join(dir,"catalog.json"));
@@ -97,7 +184,8 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const report=compileModels(root,undefined,process.env.L2_EDITOR_IMPORT_ROOT||undefined);
   console.log("GLB · "+report.models.length+"   Треугольников · "+report.models.reduce((n,m)=>n+m.triangles,0)+
     "   Без привязки · "+report.unlinked+"   Ошибок · "+report.errors.length);
+  console.log("Записей ресурсов · "+report.registry.assets.length+"   Проблем со связями · "+report.registry.issues);
   for(const warning of report.warnings)console.warn(warning);
   for(const e of report.errors)console.warn(e.path,e.error);
-  if(report.errors.length)process.exitCode=1;
+  if(report.errors.length)process.exitCode=2; // A partial catalog was published.
 }

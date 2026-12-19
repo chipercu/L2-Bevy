@@ -1,0 +1,441 @@
+//! Project asset identities and the dependency closure of the selected mesh sections.
+//! A frame carries a relative filename, revision and mesh slots, then the same
+//! in-memory package bytes used by the editor. This command never opens a path.
+use super::*;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+type Key = (usize, i32);
+type GraphResult<T> = std::result::Result<T, String>;
+const FRAME_LIMIT: usize = 4 * 1024 * 1024;
+const NODE_LIMIT: usize = 100_000;
+
+// Stable FNV-1a over a versioned, case-folded package.object path. This is
+// a compact logical key, never a content digest or integrity check.
+fn asset_id(path: &str) -> u64 {
+    b"l2:asset:1\0"
+        .iter()
+        .chain(path.to_lowercase().as_bytes())
+        .fold(0xcbf29ce484222325u64, |a, &b| {
+            (a ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        })
+}
+
+struct Source {
+    file: String,
+    sha: String,
+    stem: String,
+    package: Package,
+    bytes: Vec<u8>,
+    roots: BTreeMap<i32, Vec<Option<i32>>>,
+}
+fn number(s: &str) -> GraphResult<i32> {
+    s.parse().map_err(|_| "invalid signed reference".into())
+}
+impl Source {
+    fn new(header: &str, bytes: Vec<u8>) -> GraphResult<Self> {
+        let mut parts = header.split('\t');
+        let file = parts.next().unwrap();
+        let sha = parts.next().ok_or("missing revision")?;
+        let roots_text = parts.next().ok_or("missing root list")?;
+        let stem = file
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .rsplit_once('.')
+            .ok_or("missing package extension")?
+            .0;
+        if parts.next().is_some()
+            || file.len() > 1024
+            || file.contains(['\\', ':'])
+            || file.split('/').any(|s| matches!(s, "" | "." | ".."))
+            || file.chars().any(char::is_control)
+            || stem.is_empty()
+            || stem.contains('.')
+            || sha.len() != 64
+            || !sha.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("invalid source metadata".into());
+        }
+        let package = parse(&bytes)?;
+        let mut roots = BTreeMap::new();
+        for row in roots_text.split(';').filter(|s| !s.is_empty()) {
+            let (id, list) = row.split_once(':').ok_or("invalid root")?;
+            let id = number(id)?;
+            let slots = list
+                .split(',')
+                .map(|x| {
+                    if x.is_empty() {
+                        Ok(None)
+                    } else {
+                        number(x).map(Some)
+                    }
+                })
+                .collect::<GraphResult<Vec<_>>>()?;
+            if id < 1
+                || id as usize > package.exports.len()
+                || slots.len() > 1024
+                || roots.insert(id, slots).is_some()
+            {
+                return Err("invalid mesh or duplicate mesh".into());
+            }
+        }
+        Ok(Self {
+            file: file.into(),
+            sha: sha.into(),
+            stem: stem.into(),
+            package,
+            bytes,
+            roots,
+        })
+    }
+    fn path(&self, id: i32) -> Result<String> {
+        self.package.path(&self.stem, id)
+    }
+    fn class(&self, id: i32) -> Result<String> {
+        let class = self.package.exports[id as usize - 1].class;
+        if class == 0 {
+            Ok("Core.Class".into())
+        } else {
+            self.path(class)
+        }
+    }
+    fn inputs(&self, id: i32, class: &str) -> GraphResult<(&'static str, Vec<Input>)> {
+        if let Some(slots) = self.roots.get(&id) {
+            if class != "Engine.StaticMesh" {
+                return Err("unexpected mesh class".into());
+            }
+            return Ok((
+                "mesh",
+                slots
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, &reference)| Input {
+                        port: format!("\"slot\":{slot}"),
+                        reference,
+                    })
+                    .collect(),
+            ));
+        }
+        match class {
+            "Engine.Texture" => Ok(("texture", Vec::new())),
+            "Engine.Shader" | "Engine.Combiner" | "Engine.FinalBlend" | "Engine.FadeColor"
+            | "Engine.TexPanner" => {
+                let e = &self.package.exports[id as usize - 1];
+                let start = e.offset as usize;
+                let data = &self.bytes[start..start + e.size as usize];
+                let links = texture::links(data, &self.package)?;
+                Ok((
+                    "material",
+                    links
+                        .into_iter()
+                        .map(|(name, id)| Input {
+                            port: format!("\"property\":{}", quoted(&name)),
+                            reference: Some(id),
+                        })
+                        .collect(),
+                ))
+            }
+            _ => Ok(("unsupported", Vec::new())),
+        }
+    }
+}
+
+struct Input {
+    port: String,
+    reference: Option<i32>,
+}
+struct Registry<'a> {
+    sources: &'a [Source],
+    objects: BTreeMap<String, Option<Key>>,
+    packages: BTreeSet<String>,
+}
+impl<'a> Registry<'a> {
+    fn new(sources: &'a [Source]) -> GraphResult<Self> {
+        let mut objects = BTreeMap::new();
+        let mut packages = BTreeSet::new();
+        let mut path_bytes = 0usize;
+        for (i, s) in sources.iter().enumerate() {
+            if !packages.insert(s.stem.to_lowercase()) {
+                return Err(format!("ambiguous package {}", s.stem));
+            }
+            for n in 1..=s.package.exports.len() as i32 {
+                let path = s.path(n)?.to_lowercase();
+                path_bytes += path.len();
+                if path_bytes > OUTPUT_LIMIT || objects.len() >= 1_000_000 {
+                    return Err("object index limit".into());
+                }
+                objects
+                    .entry(path)
+                    .and_modify(|k| *k = None)
+                    .or_insert(Some((i, n)));
+            }
+        }
+        Ok(Self {
+            sources,
+            objects,
+            packages,
+        })
+    }
+    fn resolve(&self, i: usize, id: i32, path: &str) -> Result<Key> {
+        let lower = path.to_lowercase();
+        let key = self
+            .objects
+            .get(&lower)
+            .ok_or(
+                if self.packages.contains(lower.split('.').next().unwrap()) {
+                    "missing-object"
+                } else {
+                    "missing-package"
+                },
+            )?
+            .ok_or("ambiguous-object")?;
+        if id > 0 {
+            if key != (i, id) {
+                return Err("wrong-owner");
+            }
+        } else {
+            let p = &self.sources[i].package;
+            let imp = &p.imports[id.unsigned_abs() as usize - 1];
+            let expected = format!("{}.{}", p.names[imp.package], p.names[imp.class]);
+            let actual = self.sources[key.0].class(key.1)?;
+            if actual.to_lowercase() != expected.to_lowercase() {
+                return Err("class-mismatch");
+            }
+        }
+        Ok(key)
+    }
+
+    fn build(&self) -> GraphResult<String> {
+        let mut queue = VecDeque::new();
+        let mut seen = BTreeSet::new();
+        for (i, s) in self.sources.iter().enumerate() {
+            for &root in s.roots.keys() {
+                self.resolve(i, root, &s.path(root)?)?;
+                queue.push_back((i, root));
+                seen.insert((i, root));
+            }
+        }
+        let mut records = BTreeMap::new();
+        let mut issues = 0;
+        let mut size = 0;
+        while let Some((i, id)) = queue.pop_front() {
+            if seen.len() > NODE_LIMIT {
+                return Err("asset count limit".into());
+            }
+            let source = &self.sources[i];
+            let path = source.path(id)?;
+            let class = source.class(id)?;
+            let (kind, inputs) = source
+                .inputs(id, &class)
+                .map_err(|e| format!("{path}: {e}"))?;
+            if kind == "unsupported" {
+                issues += 1;
+            }
+            let mut deps = BTreeSet::new();
+            let mut links = Vec::new();
+            for Input { port, reference } in inputs {
+                let mut link = format!("{{{port}");
+                let status = match reference {
+                    None => "absent",
+                    Some(0) => {
+                        link.push_str(",\"ref\":0");
+                        "null"
+                    }
+                    Some(r) => {
+                        let target = source.path(r)?;
+                        write!(link, ",\"ref\":{r},\"path\":{}", quoted(&target)).unwrap();
+                        match self.resolve(i, r, &target) {
+                            Ok(key) => {
+                                let dep = asset_id(&target);
+                                if seen.insert(key) {
+                                    queue.push_back(key);
+                                }
+                                deps.insert(dep);
+                                write!(link, ",\"targetId\":\"{dep:016x}\"").unwrap();
+                                if r > 0 { "local" } else { "external" }
+                            }
+                            Err(reason) => {
+                                issues += 1;
+                                reason
+                            }
+                        }
+                    }
+                };
+                write!(link, ",\"status\":{}}}", quoted(status)).unwrap();
+                size += link.len();
+                if size > OUTPUT_LIMIT {
+                    return Err("asset report limit".into());
+                }
+                links.push(link);
+            }
+            let deps = deps
+                .into_iter()
+                .map(|x| format!("\"{x:016x}\""))
+                .collect::<Vec<_>>()
+                .join(",");
+            let key = asset_id(&path);
+            let record = format!(
+                concat!(
+                    r#"{{"id":"{:016x}","kind":"{}","path":{},"classPath":{},"file":{},"packageHash":"{}","ref":{},"#,
+                    r#""dependencies":[{}],"links":[{}]}}"#
+                ),
+                key,
+                kind,
+                quoted(&path),
+                quoted(&class),
+                quoted(&source.file),
+                source.sha,
+                id,
+                deps,
+                links.join(",")
+            );
+            size += record.len() - links.iter().map(String::len).sum::<usize>();
+            if size > OUTPUT_LIMIT {
+                return Err("asset report limit".into());
+            }
+            if records.insert(key, record).is_some() {
+                return Err(format!("AssetId collision at {path}"));
+            }
+        }
+        Ok(format!(
+            r#"{{"schema":1,"issues":{issues},"assets":[{}]}}"#,
+            records.into_values().collect::<Vec<_>>().join(",")
+        ))
+    }
+}
+
+fn load(mut input: impl Read) -> io::Result<Vec<Source>> {
+    let mut sources = Vec::new();
+    let mut total = 0;
+    loop {
+        let mut word = [0; 4];
+        input.read_exact(&mut word)?;
+        let n = u32::from_le_bytes(word) as usize;
+        if n == 0 {
+            break;
+        }
+        if n > FRAME_LIMIT || sources.len() >= 1024 {
+            return Err(io::Error::other("frame limit"));
+        }
+        let mut header = vec![0; n];
+        input.read_exact(&mut header)?;
+        input.read_exact(&mut word)?;
+        let len = u32::from_le_bytes(word) as usize;
+        total += len + n;
+        if total > LIMIT {
+            return Err(io::Error::other("asset batch size limit"));
+        }
+        let mut bytes = vec![0; len];
+        input.read_exact(&mut bytes)?;
+        let header = std::str::from_utf8(&header).map_err(io::Error::other)?;
+        sources.push(Source::new(header, bytes).map_err(io::Error::other)?);
+    }
+    Ok(sources)
+}
+
+pub fn export() -> io::Result<()> {
+    let sources = load(io::stdin().lock())?;
+    let graph = Registry::new(&sources)
+        .and_then(|r| r.build())
+        .map_err(io::Error::other)?;
+    io::stdout().lock().write_all(graph.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> Source {
+        let package = Package {
+            version: 123,
+            flags: 0,
+            names: [
+                "Engine.StaticMesh",
+                "Engine.Texture",
+                "Tree",
+                "Bark",
+                "Absent.Texture",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            imports: [0, 1, 4]
+                .into_iter()
+                .map(|name| Import {
+                    object: Object { name, outer: 0 },
+                    package: 0,
+                    class: 1,
+                })
+                .collect(),
+            exports: [(2, -1), (3, -2)]
+                .into_iter()
+                .map(|(name, class)| Export {
+                    object: Object { name, outer: 0 },
+                    class,
+                    base: 0,
+                    flags: 0,
+                    size: 0,
+                    offset: 0,
+                })
+                .collect(),
+        };
+        Source {
+            file: "StaticMeshes/Forest.usx".into(),
+            sha: "1".repeat(64),
+            stem: "Forest".into(),
+            package,
+            bytes: vec![],
+            roots: BTreeMap::from([(1, vec![Some(2), Some(2), Some(0), None, Some(-3)])]),
+        }
+    }
+    #[test]
+    fn identity_is_independent_of_case_revision_and_export_index() {
+        assert_eq!(
+            asset_id("gludio_tree_S.General.Gludio_ge_tree05"),
+            0xf04817b727bee340
+        );
+        assert_eq!(asset_id("FOREST.Bark"), asset_id("forest.bark"));
+        assert_ne!(asset_id("forest.bark"), asset_id("OTHER.bark"));
+        let mut source = fixture();
+        let tree = asset_id(&source.path(1).unwrap());
+        let bark = asset_id(&source.path(2).unwrap());
+        source.sha = "2".repeat(64);
+        source.package.exports.swap(0, 1);
+        source.roots = BTreeMap::from([(2, vec![Some(1)])]);
+        let json = Registry::new(&[source]).unwrap().build().unwrap();
+        assert!(json.contains(&format!("\"id\":\"{tree:016x}\"")));
+        assert!(json.contains(&format!("\"targetId\":\"{bark:016x}\"")));
+    }
+    #[test]
+    fn distinct_slots_share_one_dependency_and_keep_non_targets() {
+        let json = Registry::new(&[fixture()]).unwrap().build().unwrap();
+        assert_eq!(json.matches("\"targetId\"").count(), 2);
+        assert_eq!(json.matches("\"kind\":\"texture\"").count(), 1);
+        assert!(json.contains(&format!(
+            "\"dependencies\":[\"{:016x}\"]",
+            asset_id("forest.bark")
+        )));
+        for status in ["absent", "null", "missing-package"] {
+            assert!(json.contains(&format!("\"status\":\"{status}\"")));
+        }
+    }
+    #[test]
+    fn cycles_are_finite_and_incompatible_imports_are_not_bound() {
+        let mut source = fixture();
+        source.roots.insert(1, vec![Some(1), Some(-3)]);
+        source.package.names[4] = "Forest.Bark".into();
+        let json = Registry::new(&[source]).unwrap().build().unwrap();
+        assert_eq!(json.matches("\"kind\":\"mesh\"").count(), 1);
+        assert!(json.contains("class-mismatch"));
+        assert_eq!(json.matches("\"targetId\"").count(), 1);
+    }
+    #[test]
+    fn conflicts_and_truncated_frames_fail_closed() {
+        let mut other = fixture();
+        other.stem = "FOREST".into();
+        assert!(Registry::new(&[fixture(), other]).is_err());
+        let mut duplicate = fixture();
+        duplicate.package.names[3] = "tree".into();
+        assert!(Registry::new(&[duplicate]).unwrap().build().is_err());
+        assert!(load(&[1, 0, 0, 0, 0, 3, 0, 0, 0, 1][..]).is_err());
+    }
+}

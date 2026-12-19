@@ -2,6 +2,8 @@
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 
+#[path = "asset_registry.rs"]
+pub mod registry;
 #[path = "asset_texture.rs"]
 pub mod texture;
 

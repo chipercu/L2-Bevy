@@ -129,7 +129,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
     job.on("error",err=>append(err.message));
     job.on("close",code=>{
       task.exit=code;
-      task.state=code===0?"done":"failed";
+      task.state=code===0?"done":mesh&&code===2?"partial":"failed";
       if(mesh)onExport();
       child=null;
     });

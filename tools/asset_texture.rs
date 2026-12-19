@@ -22,6 +22,7 @@ struct Properties {
     width: Option<u32>,
     height: Option<u32>,
     fields: Vec<String>,
+    links: Vec<(String, i32)>,
 }
 fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Properties> {
     let mut props = Properties::default();
@@ -94,12 +95,17 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
             {
                 return Err("invalid material reference");
             }
+            props.links.push((name.clone(), id));
             props
                 .fields
                 .push(format!(r#"{{"name":{},"ref":{id}}}"#, quoted(name)));
         }
     }
     Err("property count limit")
+}
+
+pub(super) fn links(data: &[u8], p: &Package) -> Result<Vec<(String, i32)>> {
+    Ok(properties(&mut Reader { data }, p, true)?.links)
 }
 
 #[derive(Clone, Copy)]

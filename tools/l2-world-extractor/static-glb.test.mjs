@@ -60,6 +60,26 @@ test("offline catalog reuses files and all shipped render streams round-trip",{s
   const catalog=compileModels(".",dir);
   assert.deepEqual(compileModels(".",dir),catalog);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,"catalog.json"))),catalog);
+  const {assets}=catalog.registry;
+  const byId=new Map(assets.map(a=>[a.id,a]));
+  assert.equal(byId.size,assets.length);
+  for(const a of assets){
+    assert.match(a.id,/^[a-f0-9]{16}$/);
+    assert.deepEqual(a.dependencies,[...new Set(a.links.map(l=>l.targetId).filter(Boolean))].sort());
+    for(const l of a.links)if(l.targetId)assert.equal(byId.get(l.targetId).path.toLowerCase(),l.path.toLowerCase());
+  }
+  const tree=catalog.models.find(m=>m.path==="gludio_tree_S.General.Gludio_ge_tree05");
+  const mesh=byId.get(tree.assetId);
+  assert.equal(mesh.path,tree.path);
+  assert.deepEqual(mesh.links.map(l=>l.slot),[0,1,2]);
+  if(fs.existsSync(clientFile("Textures/Gludio_Tree_T.utx"))){
+    const shader=byId.get(mesh.links[2].targetId);
+    assert.equal(shader.classPath,"Engine.Shader");
+    assert.deepEqual(shader.links.map(l=>l.property),["Diffuse","Opacity"]);
+    assert.equal(shader.links[0].targetId,shader.links[1].targetId);
+    assert.equal(shader.dependencies.length,1);
+    assert.equal(byId.get(shader.dependencies[0]).path,"Gludio_Tree_T.General.gludio_ge_tree05D");
+  }else assert.equal(mesh.links[2].status,"missing-package");
   const known=catalog.models.filter(m=>packages.includes(m.file));
   assert.equal(known.length,62);
   assert.equal(known.reduce((n,m)=>n+m.vertices,0),38315);

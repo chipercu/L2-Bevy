@@ -190,6 +190,9 @@ fn main() -> io::Result<()> {
     let config = Path::new("data/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
     if !args.is_empty() {
+        if args == ["--asset-graph"] {
+            return asset_package::registry::export();
+        }
         if let [flag, stem, id, level] = args.as_slice()
             && flag == "--preview"
         {

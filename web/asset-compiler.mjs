@@ -1,13 +1,76 @@
 export const catalogUrl="/asset-compiler/catalog.json";
 export const modelUrl=m=>"/asset-compiler/"+m.digest+".glb";
 
-export async function readCatalog(){
+async function catalogSnapshot(){
   const res=await fetch(catalogUrl,{cache:"no-store"});
   if(!res.ok)throw Error("Каталог недоступен");
   const doc=await res.json();
   if(doc.schema!==1||!Array.isArray(doc.models)||
     doc.models.some(m=>!/^[a-f0-9]{64}$/.test(m.digest)))throw Error("Неверный каталог GLB");
-  return doc.models;
+  return doc;
+}
+
+export async function readCatalog(){return (await catalogSnapshot()).models;}
+
+function mountDependencies(root){
+  const popup=document.createElement("dialog");
+  popup.className="editor-settings package-viewer dependency-viewer";
+  popup.setAttribute("aria-labelledby","dependency-title");
+  popup.innerHTML='<div class="settings-title"><button data-back>← Назад</button><h2 id="dependency-title"></h2>'+
+    '<button data-close aria-label="Закрыть">×</button></div><small></small><div data-links></div>';
+  root.append(popup);
+  const get=s=>popup.querySelector(s);
+  get("[data-close]").onclick=()=>popup.close();
+  const statuses={"null":"Не назначено",absent:"Свойство отсутствует","missing-package":"Нет пакета",
+    "missing-object":"Нет объекта","ambiguous-object":"Несколько объектов","class-mismatch":"Класс не совпадает"};
+  return (byId,start)=>{
+    const history=[];
+    function draw(id){
+      const a=byId.get(id);
+      get("h2").textContent=a.path;
+      get("small").textContent=a.classPath+" · ID "+a.id+" · "+a.file+" · № "+a.ref;
+      get("[data-back]").hidden=!history.length;
+      const body=get("[data-links]");
+      body.replaceChildren();
+      function heading(text){
+        const h=document.createElement("h3");
+        h.textContent=text;
+        body.append(h);
+      }
+      function row(label,target,fallback){
+        const line=document.createElement("div");
+        line.className="material-field";
+        const port=document.createElement("strong");
+        port.textContent=label;
+        const el=document.createElement(target?"button":"span");
+        if(target){
+          el.dataset.assetId=target.id;
+          el.textContent=target.path;
+          el.title=target.classPath+" · "+target.id;
+          el.onclick=()=>{history.push(id);draw(target.id);};
+        }else el.textContent=fallback;
+        line.append(port,el);
+        body.append(line);
+      }
+      if(a.kind==="unsupported")heading("Связи этого класса пока не читаются");
+      else if(a.links.length){
+        heading((a.kind==="mesh"?"Слоты":"Входы")+" · "+a.links.length+"   /   Уникальных ресурсов · "+a.dependencies.length);
+        for(const l of a.links){
+          const label=l.slot===undefined?l.property:"Слот "+l.slot;
+          row(label,byId.get(l.targetId),[statuses[l.status]??l.status,l.path].filter(Boolean).join(" · "));
+        }
+      }else heading("Нет записанных входов");
+      const users=[...byId.values()].filter(r=>r.dependencies.includes(id));
+      if(users.length){
+        heading("Где используется · "+users.length);
+        for(const r of users)row(r.kind==="mesh"?"Модель":"Материал",r);
+      }
+      popup.scrollTop=0;
+    }
+    get("[data-back]").onclick=()=>{if(history.length)draw(history.pop());};
+    draw(start);
+    popup.showModal();
+  };
 }
 
 export function mountCompiler(panel,root){
@@ -20,11 +83,13 @@ export function mountCompiler(panel,root){
     </div>
     <div class="compiler-row" data-files hidden>
       <label>Готовые модели <select aria-label="Готовые модели"></select></label>
+      <button data-dependencies>Связи</button>
       <a>Скачать GLB</a>
       <span></span>
     </div>
+    <small data-graph-note></small>
     <pre></pre>
-    <small>Экспорт GLB использует Maps и StaticMeshes выбранного клиента для 17_22 и 17_23. Готовые модели хранятся в data/static-mesh. Для просмотра выберите объект в разделе Static Mesh.</small>`;
+    <small>Экспорт GLB использует Maps, StaticMeshes, Textures и SysTextures выбранного клиента для 17_22 и 17_23. Готовые модели хранятся в data/static-mesh. Для просмотра выберите объект в разделе Static Mesh.</small>`;
   const get=s=>panel.querySelector(s);
   const buttons=panel.querySelectorAll("[data-compile]");
 
@@ -105,6 +170,7 @@ export function mountCompiler(panel,root){
   }
   root.querySelector("[data-editor-settings]").onclick=settings;
   get("[data-edit-sources]").onclick=settings;
+  const inspect=mountDependencies(root);
   const select=get("[data-files] select");
   window.addEventListener("l2-glb-select",e=>{
     digest=e.detail;
@@ -115,7 +181,11 @@ export function mountCompiler(panel,root){
   });
   controls();
   async function list(){
-    const models=await readCatalog();
+    const {models,registry,errors=[]}=await catalogSnapshot();
+    const assets=new Map((registry?.schema===1?registry.assets:[]).map(a=>[a.id,a]));
+    get("[data-graph-note]").textContent=!models.length?"":!assets.size?"Для просмотра связей повторите экспорт GLB":
+      "Моделей · "+models.length+"   /   Ресурсов · "+assets.size+"   /   Проблем со связями · "+registry.issues+
+      (errors.length?"   /   Пропущено моделей · "+errors.length:"");
     get("[data-files]").hidden=!models.length;
     select.replaceChildren(...models.map(m=>new Option(m.path,m.digest)));
     if(!models.length)return;
@@ -123,6 +193,9 @@ export function mountCompiler(panel,root){
     select.onchange=()=>{
       const m=models[select.selectedIndex];
       digest=m.digest;
+      const links=get("[data-dependencies]");
+      links.disabled=!assets.has(m.assetId);
+      links.onclick=()=>inspect(assets,m.assetId);
       get("a").href=modelUrl(m);
       get("a").download=m.path+".glb";
       get("[data-files] span").textContent=m.vertices+" вершин · "+m.triangles+" треугольников";
@@ -138,7 +211,7 @@ export function mountCompiler(panel,root){
       token=t.token;
       busy=t.state==="running";
       if((reloadPaths||!loaded)&&!saving)await roots();
-      status.textContent=({idle:"Готов к работе",running:"Выполняется…",done:"Готово",failed:"Ошибка сборки"})[t.state];
+      status.textContent=({idle:"Готов к работе",running:"Выполняется…",done:"Готово",partial:"Каталог обновлён частично",failed:"Ошибка сборки"})[t.state];
       get("pre").textContent=t.log;
       controls();
       if(busy)timer=setTimeout(refresh,650);
