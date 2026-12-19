@@ -25,6 +25,7 @@
 # Сгенерированные ресурсы
 /assets/world/prepared-v1/
 /assets/world/regions/*/terrain/chunks/
+/assets/world/regions/*/bsp/
 /assets/world/bsp/chunks/
 /assets/world/bsp/chunks-backup-*/
 /assets/world/bsp/visual-preview/

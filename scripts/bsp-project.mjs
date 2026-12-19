@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
 import {loadScene,compileScene,revision} from "../web/bsp-scene.mjs";
+import {bspBase} from "./bsp-paths.mjs";
 import {materials} from "./bsp-materials.mjs";
 
 const hash=data=>createHash("sha256").update(data).digest("hex");
@@ -18,6 +19,37 @@ export function projectPaths(root,override){
   };
 }
 
+function u32(n){
+  const b=Buffer.alloc(4);
+  b.writeUInt32LE(n);
+  return b;
+}
+
+// The edited f64 table in cells is the only copy of the positions.
+function pack(topology,cells,zones,textures){
+  if(hash(zones)!=="eb74c1f5fba99dba8cf5228802f7cd82b1c8548e2b0f8786457a11485a34612f")
+    throw Error("Другая версия зон Model400");
+  const ids=new Set(),start=12+24*cells.readUInt32LE(8);
+  for(let at=start;at<cells.length;at+=56){
+    if([4,6].includes(cells.readUInt32LE(at+12)))ids.add(cells.readInt32LE(at+4));
+  }
+  const blob=bytes=>[u32(bytes.length),bytes];
+  const parts=[Buffer.from("L2BSP001"),...blob(topology),...blob(cells),...blob(zones),u32(ids.size)];
+  for(const id of ids){
+    const image=textures.get(id);
+    if(!image)throw Error("Нет текстуры BSP "+id);
+    parts.push(u32(id>>>0),...blob(image.game()));
+  }
+  return Buffer.concat(parts);
+}
+
+function install(file,bytes){
+  fs.mkdirSync(path.dirname(file),{recursive:true});
+  const temp=file+"."+randomUUID()+".tmp";
+  fs.writeFileSync(temp,bytes,{flag:"wx"});
+  fs.renameSync(temp,file);
+}
+
 function compileFiles(mesh,draft){
   const {header,cells,textured,shown}=compileScene(mesh,draft,{game:true});
   const files=new Map([["vertices.bin",header]]);
@@ -28,8 +60,12 @@ function compileFiles(mesh,draft){
 export async function openProject(root,override){
   const {dir,cache,legacy}=projectPaths(root,override);
   const activeDir=()=>fs.existsSync(path.join(dir,"current.json"))?dir:legacy;
-  const source=path.join(root,"assets/world/bsp/visual-preview");
-  const mesh=await loadScene(read(path.join(source,"diagnostic-collision.bci1")),read(path.join(source,"surface-triangles.bscsv")));
+  const source=bspBase(root);
+  const output=override?path.join(override,"runtime/scene.l2b"):path.join(root,"assets/world/regions/17_22/bsp/scene.l2b");
+  const indexed=fs.readFileSync(path.join(source,"diagnostic-collision.bci1"));
+  const zones=path.join(source,"zones.bzp1");
+  const mesh=await loadScene(Uint8Array.from(indexed).buffer,read(path.join(source,"surface-triangles.bscsv")));
+  const topology=Buffer.concat([indexed.subarray(0,16),indexed.subarray(16+24*indexed.readUInt32LE(8))]);
   let catalog={},textures=new Map();
   try {
     ({catalog,textures}=materials(root,mesh));
@@ -67,10 +103,16 @@ export async function openProject(root,override){
     fs.renameSync(temp,scratch);
     return {token:hash(bytes)};
   }
+  function prepare(files){
+    return pack(topology,Buffer.concat([...files.values()]),fs.readFileSync(zones),textures);
+  }
   function save(draft,previous,token=null){
     if(recover().token!==token)throw Error("Черновик изменён. Загрузите проект.");
     if(previous!==get().version)throw Error("Проект изменился. Загрузите сохранённую версию");
     const {files:compiled,textured,shown,chunks}=compileFiles(mesh,draft);
+    const ready=fs.existsSync(zones)&&textures.size>0;
+    if(!ready&&fs.existsSync(output))throw Error("Проверьте зоны и источник материалов BSP перед сборкой.");
+    const game=ready?prepare(compiled):null;
     const json=JSON.stringify({base:revision,moves:draft.moves});
     const version=randomUUID(),data=path.join(dir,version);
     fs.mkdirSync(data,{recursive:true});
@@ -81,10 +123,11 @@ export async function openProject(root,override){
       fs.writeFileSync(path.join(folder,name),bytes,{flag:"wx"});
       files[name]=hash(bytes);
     }
-    const manifest={layout:2,edits:hash(json),files,shown,textured,chunks};
+    const manifest={layout:2,edits:hash(json),files,shown,textured,chunks,game:game&&hash(game)};
     fs.writeFileSync(path.join(data,"manifest.json"),JSON.stringify(manifest,null,2));
     const temp=path.join(dir,version+".tmp");
     fs.writeFileSync(temp,JSON.stringify({version}));
+    if(game)install(output,game);
     fs.renameSync(temp,current);
     return {version,manifest};
   }
@@ -115,7 +158,22 @@ export async function openProject(root,override){
     });
     return Buffer.concat(chunks);
   }
-  return {catalog,textures,get,save,build,autosave,recover};
+  function game(version){
+    const state=get();
+    if(version!==(state.version??"base"))throw Error("Другая версия BSP");
+    const digest=state.manifest?.game;
+    if(digest&&fs.existsSync(output)){
+      const bytes=fs.readFileSync(output);
+      if(hash(bytes)===digest)return bytes;
+    }
+    if(!textures.size)throw Error("Проверьте источник материалов BSP");
+    const bytes=state.version?pack(topology,build(version),fs.readFileSync(zones),textures):
+      prepare(compileFiles(mesh,state.draft).files);
+    if(digest&&hash(bytes)!==digest)throw Error("Изменились материалы BSP. Сохраните новую версию.");
+    if(!fs.existsSync(output)||!fs.readFileSync(output).equals(bytes))install(output,bytes);
+    return bytes;
+  }
+  return {catalog,textures,get,save,build,game,autosave,recover};
 }
 
 export function localBsp(root,port,dir) {
@@ -145,7 +203,7 @@ export function localBsp(root,port,dir) {
       }
       if(route==="/bsp-project")return reply(200,{...p.get(),recovery:p.recover()});
       if(route==="/bsp-local/catalog")return reply(200,p.catalog);
-      if(route==="/bsp-local/game")return reply(200,p.build(url.searchParams.get("version")),"application/octet-stream");
+      if(route==="/bsp-local/game")return reply(200,p.game(url.searchParams.get("version")),"application/octet-stream");
       const match=/^\/assets\/bsp-local\/(-?\d+)\.png$/.exec(route);
       if(match&&p.textures.has(+match[1]))return reply(200,p.textures.get(+match[1]).bytes,"image/png");
       return reply(404,{});

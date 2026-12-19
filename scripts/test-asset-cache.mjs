@@ -344,6 +344,17 @@ test('publisher retains previous distinct release across A B B C',async()=>{
       assert.equal(await sha256(await fs.readFile(path.join(output,'blobs',asset.sha256.slice(0,2),asset.sha256))),asset.sha256);
       for(const file of release.files) assert.equal(await sha256(await fs.readFile(path.join(output,'releases',release.releaseVersion,file.name))),file.sha256);
     }
+    const bsp="world/regions/17_22/bsp/scene.l2b";
+    const shader="shaders/bsp_split.wgsl";
+    const file=path.join(root,"assets",bsp);
+    await fs.mkdir(path.dirname(file),{recursive:true});
+    await fs.writeFile(file,"prepared");
+    await fs.writeFile(file+".tmp","private");
+    await fs.writeFile(path.join(path.dirname(file),"draft.json"),"private");
+    const d=await publish("D");
+    assert.deepEqual(d.manifest.assets.map(a=>a.path),[...core,...starter,...streaming,bsp,shader].sort());
+    assert.ok(d.manifest.packages[0].paths.includes(shader));
+    assert.ok(d.manifest.packages[1].paths.includes(bsp));
   } finally {await fs.rm(root,{recursive:true,force:true});}
 });
 

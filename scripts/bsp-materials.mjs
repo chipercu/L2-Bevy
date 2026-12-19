@@ -1,3 +1,4 @@
+import {texture2D} from "./terrain-mips.mjs";
 import {clientFile,clientRoot} from "./client-sources.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -53,7 +54,10 @@ function diffuse(root,names) {
             const {f,mips,palette}=readTexture(pkg,water?waterPreview(pkg,e):e);
             const m=mips[0];
             if(f===10||!m||m.w*m.h>4096**2)continue;
-            textures.set(ref,{size:[m.w,m.h],bytes:png(m.w,m.h,rgba(m,f,palette))});
+            const pixels=rgba(m,f,palette);
+            let ktx;
+            textures.set(ref,{size:[m.w,m.h],bytes:png(m.w,m.h,pixels),
+              game:()=>ktx??=texture2D([{w:m.w,h:m.h,pixels}])});
           }catch(err){console.warn("BSP texture",ref,err.message);}
         }
       }catch(err){console.warn("BSP package",name,err.message);}

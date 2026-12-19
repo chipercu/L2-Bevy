@@ -25,7 +25,9 @@ try {
     const installed = await launchInstaller(release);
     globalThis.l2AssetManager = installed.manager;
     engine = installed.engine;
-    if (release) {engineUrl=release.engineUrl;releaseFiles=release.files;}
+    if (release) {
+      globalThis.l2HasBsp=release.manifest.assets.some(asset=>asset.path==="world/regions/17_22/bsp/scene.l2b");
+      engineUrl=release.engineUrl;releaseFiles=release.files;}
     installAssetFetch(globalThis.l2AssetManager);
   } else if (policy.cache) {
     try {

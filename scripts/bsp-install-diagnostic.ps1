@@ -41,7 +41,7 @@ foreach ($file in Get-ChildItem -LiteralPath $Package -Force) {
 }
 Write-Host "Validated $($seen.Count) cells (structural checks only)"
 if (!$Install) { return }
-$dst = Join-Path $root 'assets/world/bsp/chunks'
+$dst = Join-Path $root 'data/diagnostics/bsp/17_22/chunks'
 $parent = Split-Path -Parent $dst
 New-Item -ItemType Directory -Path $parent -Force | Out-Null
 $token = [Guid]::NewGuid().ToString('N')

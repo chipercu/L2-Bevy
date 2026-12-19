@@ -19,8 +19,9 @@ try {
     if (!$Release) {
         $url = "http://127.0.0.1:$port/"
         $serverArgs += '--local-bsp'
-        foreach ($file in 'visual-solids.bsv1','visual-surfaces.bsv1','diagnostic-collision.bci1','surface-triangles.bscsv') {
-            $path = "assets/world/bsp/visual-preview/$file"
+        foreach ($file in 'visual-solids.bsv1','visual-surfaces.bsv1','diagnostic-collision.bci1','surface-triangles.bscsv','zones.bzp1') {
+            $base = if (Test-Path -LiteralPath "content/world/regions/17_22/bsp/base") { "content/world/regions/17_22/bsp/base" } else { "assets/world/bsp/visual-preview" }
+            $path = "$base/$file"
             if (!(Test-Path -LiteralPath $path -PathType Leaf)) { Write-Warning "BSP unavailable without $path. See docs/INTELLIJ_IDEA.md" }
         }
     } else {

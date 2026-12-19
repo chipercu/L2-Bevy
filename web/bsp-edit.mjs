@@ -224,10 +224,10 @@ export function mountBspEdit(panel,tools,root) {
       root.dispatchEvent(new CustomEvent("bsp-catalog",{detail:{mesh,catalog}}));
       if(launch){
         launch=false;
-        if(saved?.version){
-          const buffer=await api("/bsp-local/game?version="+encodeURIComponent(saved.version),{},true);
+        if(saved){
+          const buffer=await api("/bsp-local/game?version="+encodeURIComponent(saved.version??"base"),{},true);
           if(signal.aborted)return;
-          submit(saved.draft,[],{...view,game:true},"Чанки проекта · "+saved.manifest.chunks,new Uint8Array(buffer));
+          submit(saved.draft,[],{...view,game:true},"Игровой BSP · 17_22",new Uint8Array(buffer));
         }else submit({base,moves:[]},[],view,"Сначала сохраните проект");
         return;
       }
@@ -289,7 +289,7 @@ export function mountBspEdit(panel,tools,root) {
           body:JSON.stringify({draft,previous:project.version,token})});
         if(signal.aborted)return;
         project={...result,draft};token=null;unsaved=false;
-        note("Проект сохранён · чанков "+result.manifest.chunks);
+        note(result.manifest.game?"Игровой BSP собран · чанков "+result.manifest.chunks:"Правки сохранены · для сборки нужны зоны и материалы");
       }else if(action==="load"){
         const saved=await api("/bsp-project");
         if(signal.aborted)return;
@@ -299,10 +299,10 @@ export function mountBspEdit(panel,tools,root) {
         busy=false;
         submit(saved.version?saved.draft:saved.recovery.draft,[],emptyView(),"Загружен проект");
       }else{
-        const buffer=await api("/bsp-local/game?version="+encodeURIComponent(project.version),{},true);
+        const buffer=await api("/bsp-local/game?version="+encodeURIComponent(project.version??"base"),{},true);
         if(signal.aborted)return;
         busy=false;
-        submit(project.draft,redo,{...view,game:true},"Чанки проекта · "+project.manifest.chunks,new Uint8Array(buffer));
+        submit(project.draft,redo,{...view,game:true},"Игровой BSP · 17_22",new Uint8Array(buffer));
       }
     }catch(e){if(!signal.aborted)note(e.message);}
     finally {if(!signal.aborted){busy=false;refresh();}}
@@ -319,7 +319,7 @@ export function mountBspEdit(panel,tools,root) {
     for(const b of ops)b.disabled=locked||view.game;
     button("game").textContent=view.game?"Вернуться в редактор":"Игровой вид";
     button("save").disabled=button("load").disabled=!project||view.game;
-    button("chunks").disabled=!project?.version||JSON.stringify(project.draft.moves)!==JSON.stringify(moves);
+    button("chunks").disabled=!project||JSON.stringify(project.draft.moves)!==JSON.stringify(moves);
     button("chunks").title=button("chunks").disabled?"Сначала сохраните текущие изменения":"Открыть сохранённый регион на весь экран";
     get(".edit-material").textContent=selected?[
       kinds[selected.face.kind],selected.face.name||"Материал без привязки",
@@ -351,7 +351,7 @@ export function mountBspEdit(panel,tools,root) {
     if (pending || !mesh || !base || running || busy) return false;
     try {
       if (globalThis.l2EditorCommands.length >= 8) throw Error("Очередь занята, повторите");
-      const scene=packet?{points:mesh.points,shown:project.manifest.shown}:compileScene(mesh,draft,next);
+      const scene=packet?{points:mesh.points,shown:project.manifest?.shown??mesh.faces.filter((face,id)=>visible(face,id,next)).length}:compileScene(mesh,draft,next);
       pending = {moves:draft.moves,redo:future,points:scene.points,view:next,message,shown:scene.shown,packet:!!packet};
       globalThis.l2BspPacket=packet||scene.bytes;
       globalThis.l2EditorCommands.push("bsp-edit:scene");
@@ -412,7 +412,7 @@ export function mountBspEdit(panel,tools,root) {
         value.startsWith("VISUAL ONLY")?"Выгрузить BSP":"Загрузить BSP";
       if (!base && value !== "Off") {
         if(/error/i.test(value)){
-          preparing=false;refresh();note("Проверьте файлы BSP в assets/world/bsp/visual-preview");
+          preparing=false;refresh();note("Проверьте файлы BSP в content/world/regions/17_22/bsp/base");
         }else if(preparing)note("Подготовка поверхностей и коллизий…");
         else note(value);
       }

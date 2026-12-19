@@ -1,3 +1,4 @@
+import {bspBase} from "../scripts/bsp-paths.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {existsSync,readFileSync} from "node:fs";
@@ -57,7 +58,7 @@ test("index generation uses exact owner order and rejects missing IDs",()=>{
   assert.throws(()=>ranges(header+"1,4,2",1));
   assert.throws(()=>ranges(header+"0,4,2",2));
 });
-const path="assets/world/bsp/visual-preview/diagnostic-collision.bci1";
+const path=bspBase(".")+"/diagnostic-collision.bci1";
 test("installed V188 owner coverage and wrong revision refusal",{skip:!existsSync(path)},async()=>{
   const buffer=Uint8Array.from(readFileSync(path)).buffer;
   const model=await editorMesh(buffer,base);

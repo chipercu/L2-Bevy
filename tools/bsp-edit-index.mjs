@@ -1,3 +1,4 @@
+import {bspBase} from "../scripts/bsp-paths.mjs";
 // Build editor selection ranges from the compiler's own triangle ownership.
 // Never copy positions, materials, game packages or raw compiler outputs to web/.
 import {readFileSync,writeFileSync} from "node:fs";
@@ -26,7 +27,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const bytes=readFileSync(join(dir,"diagnostic-collision.bci1"));
   const csv=readFileSync(join(dir,"solid-owners.csv"));
   const sha=b=>createHash("sha256").update(b).digest("hex");
-  if(!bytes.equals(readFileSync("assets/world/bsp/visual-preview/diagnostic-collision.bci1")) ||
+  if(!bytes.equals(readFileSync(bspBase(".")+"/diagnostic-collision.bci1")) ||
      sha(bytes)!=="6f06e600e26daf0a9421c40a49c9f914ea5aaeeb1cd123704278e3a2128e1551" ||
      sha(csv)!=="1e800a4e317c1abb9205f9e508d90d157ff6702cef2267c2baed67e1a43c1433")
     throw Error("Expected the verified V188 replay and matching installed BCI1");

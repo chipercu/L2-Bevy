@@ -65,7 +65,17 @@ export function maskChain(channels, side) {
 
 // KTX2 RGBA8 D2 array. Store the smallest level first for streaming readers.
 export function textureArray(side, chains, srgb) {
-  const count = Math.log2(side)+1;
+  return encodeTexture(side,side,chains,srgb,chains.length);
+}
+
+export function texture2D(levels) {
+  const {w,h}=levels[0];
+  return encodeTexture(w,h,[diffuseChain(levels)],true,0);
+}
+
+function encodeTexture(width,height,chains,srgb,layersCount) {
+  if (![width,height].every(n=>Number.isInteger(Math.log2(n)))) throw Error("Invalid texture size");
+  const count = Math.log2(Math.max(width,height))+1;
   if (!Number.isInteger(count) || chains.some(chain => chain.length !== count))
     throw Error('Expected complete power-of-two mip chains');
   const header = Buffer.alloc(80+24*count);
@@ -83,13 +93,13 @@ export function textureArray(side, chains, srgb) {
     dfd[i+3]=c===3 ? (srgb ? 31 : 15) : c;
     dfd.writeUInt32LE(255,i+12);
   }
-  [srgb ? 43 : 37,1,side,side,0,chains.length,1,count,2,header.length,dfd.length]
+  [srgb ? 43 : 37,1,width,height,0,layersCount,1,count,2,header.length,dfd.length]
     .forEach((value,i)=>header.writeUInt32LE(value,12+4*i));
   const parts=[header,dfd];
   let offset=header.length+dfd.length;
   for (let i=count-1; i>=0; i--) {
     const layers=chains.map(chain=>chain[i]);
-    if (layers.some(buffer=>buffer.length !== (side>>i)**2*4)) throw Error('Incorrect layer size');
+    if (layers.some(buffer=>buffer.length !== Math.max(1,width>>i)*Math.max(1,height>>i)*4)) throw Error('Incorrect layer size');
     const raw=Buffer.concat(layers), compressed=zstdCompressSync(raw);
     [offset,compressed.length,raw.length].forEach((v,j)=>header.writeBigUInt64LE(BigInt(v),80+24*i+8*j));
     parts.push(compressed);
@@ -100,19 +110,22 @@ export function textureArray(side, chains, srgb) {
 export function diffuseChain(levels) {
   const buffers = levels.map(m=>m.pixels);
   const last = levels.at(-1);
-  if (last.w !== last.h || !Number.isInteger(Math.log2(last.w))) throw Error('Expected square reference diffuse');
+  if (![last.w,last.h].every(n=>Number.isInteger(Math.log2(n)))) throw Error('Expected power-of-two diffuse');
   const linear = value => value <= 0.04045 ? value/12.92 : ((value+0.055)/1.055)**2.4;
   const srgb = value => value <= 0.0031308 ? value*12.92 : 1.055*value**(1/2.4)-0.055;
-  for (let side=last.w/2; side>=1; side/=2) {
-    const src=buffers.at(-1), dst=Buffer.alloc(side*side*4);
-    for (let y=0; y<side; y++) for (let x=0; x<side; x++) for (let c=0; c<4; c++) {
-      const first=4*(2*y*2*side+2*x)+c;
+  let {w,h}=last;
+  while (w>1||h>1) {
+    const dx=w>1?4:0,dy=h>1?4*w:0,stride=w;
+    w=Math.max(1,w/2); h=Math.max(1,h/2);
+    const src=buffers.at(-1), dst=Buffer.alloc(w*h*4);
+    for (let y=0; y<h; y++) for (let x=0; x<w; x++) for (let c=0; c<4; c++) {
+      const first=4*(2*y*stride+2*x)+c;
       let sum=0;
-      for (const offset of [0,4,8*side,8*side+4]) {
+      for (const offset of [0,dx,dy,dy+dx]) {
         const value=src[first+offset]/255;
         sum += c===3 ? value : linear(value);
       }
-      dst[4*(y*side+x)+c]=Math.round(255*(c===3 ? sum/4 : srgb(sum/4)));
+      dst[4*(y*w+x)+c]=Math.round(255*(c===3 ? sum/4 : srgb(sum/4)));
     }
     buffers.push(dst);
   }

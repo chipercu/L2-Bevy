@@ -10,9 +10,9 @@ use bevy::{
 };
 #[cfg(not(feature = "game-client"))]
 mod benchmark;
+mod bsp_game;
 #[cfg(not(feature = "game-client"))]
 mod bsp_viewport;
-#[cfg(not(feature = "game-client"))]
 mod bsp_zones;
 #[cfg(not(feature = "game-client"))]
 mod editor;
@@ -160,6 +160,8 @@ fn main() {
     ));
     #[cfg(not(feature = "game-client"))]
     app.init_resource::<benchmark::Benchmark>();
+    #[cfg(feature = "game-client")]
+    bsp_game::runtime::register(&mut app);
     app.init_asset::<HeightAsset>()
         .init_asset_loader::<HeightLoader>()
         .init_asset::<terrain_material::LayerAsset>()

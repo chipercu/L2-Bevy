@@ -59,9 +59,9 @@ fn installed_game_scene() {
             }
         }
     }
-    assert_eq!(scene.picker.mesh.len(), 9558);
+    assert_eq!(scene.picker.as_ref().unwrap().mesh.len(), 9558);
     assert_eq!(
-        CollisionMesh::from_surface_csv(&scene.picker.surfaces, |_| true, 266)
+        CollisionMesh::from_surface_csv(&scene.picker.as_ref().unwrap().surfaces, |_| true, 266)
             .unwrap()
             .len(),
         266
@@ -89,4 +89,46 @@ fn installed_game_scene() {
     let offset = 12 + 24 * u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
     bytes.copy_within(offset..offset + 56, offset + 56);
     assert!(decode(&base, &bytes).is_err());
+}
+
+// Move the solid vertices in memory. Never write to the owner's scene.
+#[test]
+fn game_collision_follows_edited_cells_when_installed() {
+    let file = std::path::Path::new("assets/world/regions/17_22/bsp/scene.l2b");
+    if !file.exists() {
+        return;
+    }
+    let bytes = std::fs::read(file).unwrap();
+    assert_eq!(&bytes[..8], b"L2BSP001");
+    let mut rest = &bytes[8..];
+    let mut section = || {
+        let n = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+        let (head, tail) = rest[4..].split_at(n);
+        rest = tail;
+        head
+    };
+    let topology = section();
+    let mut cells = section().to_vec();
+    let solid_count = u32::from_le_bytes(topology[8..12].try_into().unwrap()) as usize;
+    let end = 12 + solid_count * 24;
+    let base = [&topology[..16], &cells[12..end], &topology[16..]].concat();
+    let before = CollisionMesh::from_canonical_bytes(&base, 9540).unwrap();
+    for p in cells[12..end].chunks_exact_mut(24) {
+        let x = f64::from_le_bytes(p[..8].try_into().unwrap());
+        p[..8].copy_from_slice(&(x + 1.).to_le_bytes());
+    }
+    let after = l2_bevy::bsp_render::scene::decode_game(&base, &cells).unwrap();
+    assert_eq!(before.len(), after.solids.len());
+    for i in 0..before.len() {
+        let expected = before
+            .triangle(i)
+            .unwrap()
+            .vertices
+            .map(|[x, y, z]| [x + 1., y, z]);
+        assert_eq!(expected, after.solids.triangle(i).unwrap().vertices);
+    }
+    let n = u32::from_le_bytes(cells[8..12].try_into().unwrap()) as usize;
+    let first = 12 + n * 24;
+    cells.copy_within(first..first + 56, first + 56);
+    assert!(l2_bevy::bsp_render::scene::decode_game(&base, &cells).is_err());
 }

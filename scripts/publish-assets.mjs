@@ -20,8 +20,14 @@ async function atomicWrite(file, bytes) {
 }
 // Keep the release contract explicit while legacy diagnostics still live under assets/.
 // New resource families must ship with a loader and an inventory test.
+const bspPath="world/regions/17_22/bsp/scene.l2b";
+const hasBsp=await fs.lstat(path.join(root,bspPath)).then(s=>s.isFile(),e=>{
+  if(e.code==="ENOENT")return false;
+  throw e;
+});
 function runtimeAsset(name) {
   return /^(?:manifest\.json|registry\.bin)$/.test(name) ||
+    (hasBsp && (name===bspPath || name==="shaders/bsp_split.wgsl")) ||
     /^shaders\/terrain_(?:height|reference)\.wgsl$/.test(name) ||
     name==='textures/terrain/diffuse.ktx2' ||
     /^world\/regions\/-?\d+_-?\d+\/terrain\/(?:height\.bin|layers\.l2t|weights\.ktx2|chunks\/(?:manifest\.json|\d+_\d+(?:_lod[123])?\.l2c))$/.test(name);
@@ -130,6 +136,7 @@ const packages = [
   {id:'starter-world',required:true,paths:[]},
   {id:'streaming-content',required:false,paths:[]}
 ];
+if(hasBsp && !assets.some(a=>a.path==="shaders/bsp_split.wgsl"))throw Error("Missing BSP shader");
 for (const asset of assets) {
   const group = asset.path.includes('/terrain/chunks/') ? 2 :
     asset.path.startsWith('world/') ? 1 : 0;

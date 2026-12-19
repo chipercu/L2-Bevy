@@ -1,3 +1,4 @@
+import {bspBase,bspLocalFile} from "../scripts/bsp-paths.mjs";
 import {clientFile} from "../scripts/client-sources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -13,6 +14,14 @@ test("editor paths separate work, generated cells and previous installations",()
   assert.equal(paths.dir,path.join(root,"content/world/regions/17_22/bsp"));
   assert.equal(paths.cache,path.join(root,"data/cache/bsp/17_22"));
   assert.equal(paths.legacy,path.join(root,"data/bsp-project/17_22"));
+});
+
+test("only BSP source files and diagnostic chunks have local aliases",()=>{
+  const root=path.resolve("fixture");
+  for(const endpoint of ["visual-preview/zones.bzp1","chunks/-1_2.bcol","chunks/index.bsi1"])
+    assert.ok(bspLocalFile(root,"/assets/world/bsp/"+endpoint+"?v=1"));
+  for(const endpoint of ["visual-preview/../draft.json","visual-preview/manifest.json","chunks/other.txt","chunks/../../private"])
+    assert.equal(bspLocalFile(root,"/assets/world/bsp/"+endpoint),null);
 });
 
 const base=revision;
@@ -36,7 +45,7 @@ test("hidden and isolated faces are independent of game service filtering",()=>{
   assert(!visible({kind:"sheet"},1,{disabled:new Set(["sheet"])}));
   assert.equal(compileScene(sample,{base,moves:[]},{hidden:new Set([0])}).shown,0);
 });
-const dir="assets/world/bsp/visual-preview/";
+const dir=bspBase(".")+"/";
 const bci=dir+"diagnostic-collision.bci1",csv=dir+"surface-triangles.bscsv";
 const skip=![bci,csv].every(f=>fs.existsSync(f));
 const read=f=>Uint8Array.from(fs.readFileSync(f)).buffer;
@@ -84,6 +93,36 @@ test("saved game build reloads exact edits, protects current revision and checks
   assert.equal(p.get().version,version);
   const bytes=p.build(version);
   assert.equal(bytes.length,12+5107*24+9806*56);
+  if(manifest.game){
+    const file=path.join(root,"runtime/scene.l2b");
+    const game=p.game(version);
+    assert.equal(game.subarray(0,8).toString(),"L2BSP001");
+    let pos=8;
+    const section=()=>{
+      const length=game.readUInt32LE(pos);
+      pos+=length+4;
+      return game.subarray(pos-length,pos);
+    };
+    const indices=section();
+    assert.equal(indices.readUInt32LE(12),9540);
+    assert.deepEqual(section(),bytes);
+    assert.deepEqual(section(),fs.readFileSync(dir+"zones.bzp1"));
+    const count=game.readUInt32LE(pos);
+    pos+=4;
+    assert.ok(count>0);
+    const ids=new Set();
+    for(let i=0;i<count;i++){
+      ids.add(game.readInt32LE(pos));pos+=4;
+      assert.equal(section().subarray(1,7).toString(),"KTX 20");
+    }
+    assert.ok(ids.has(-316));
+    assert.equal(ids.size,count);
+    assert.equal(pos,game.length);
+    assert.throws(()=>p.game("base"),/Другая версия/);
+    fs.appendFileSync(file,"bad");
+    assert.deepEqual(p.game(version),game);
+    assert.deepEqual(fs.readFileSync(file),game);
+  }
   assert.equal(new Set(Array.from({length:9806},(_,i)=>bytes.readUInt32LE(12+5107*24+56*i))).size,9806);
   assert.deepEqual(fs.readdirSync(path.join(root,version)).sort(),["edits.json","manifest.json"]);
   const cache=path.join(root,"cache",version);

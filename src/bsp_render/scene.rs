@@ -16,7 +16,7 @@ pub struct Picker {
 pub struct Scene {
     pub batches: Vec<(Mesh, LinearRgba, Option<i32>)>,
     pub solids: Arc<CollisionMesh>,
-    pub picker: Picker,
+    pub picker: Option<Picker>,
 }
 #[derive(Default)]
 struct Batch {
@@ -30,6 +30,14 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
 }
 
 pub fn decode(base: &[u8], bytes: &[u8]) -> Result<Scene, &'static str> {
+    decode_inner(base, bytes, true)
+}
+
+pub fn decode_game(base: &[u8], bytes: &[u8]) -> Result<Scene, &'static str> {
+    decode_inner(base, bytes, false)
+}
+
+fn decode_inner(base: &[u8], bytes: &[u8], picking: bool) -> Result<Scene, &'static str> {
     if bytes.len() < 12 || &bytes[..8] != b"BSPED228" {
         return Err("Invalid scene header");
     }
@@ -79,7 +87,7 @@ pub fn decode(base: &[u8], bytes: &[u8]) -> Result<Scene, &'static str> {
             vertices: corners.map(|i| vertices[i]),
             material,
         };
-        if id >= indices.len() {
+        if picking && id >= indices.len() {
             // U consumes only material, flags and positions. No synthetic brush ownership.
             write!(surfaces, ",,{material},{flags:08x}").unwrap();
             for v in tri.vertices.iter().flatten() {
@@ -93,8 +101,10 @@ pub fn decode(base: &[u8], bytes: &[u8]) -> Result<Scene, &'static str> {
         if style > 6 || (style == 6 && material != -316) {
             return Err("Unknown BSP style");
         }
-        visible.push(tri);
-        ids.push(id);
+        if picking {
+            visible.push(tri);
+            ids.push(id);
+        }
         let cell = word(record, 52);
         let key = (
             cell,
@@ -118,10 +128,14 @@ pub fn decode(base: &[u8], bytes: &[u8]) -> Result<Scene, &'static str> {
     }
     let solid_bytes = encode_indexed(&vertices[..original.len()], &indices)?;
     let solids = Arc::new(CollisionMesh::from_canonical_bytes(&solid_bytes, 250_000)?);
-    let picker = Picker {
-        mesh: CollisionMesh::from_open_triangles(visible, count)?,
-        ids,
-        surfaces,
+    let picker = if picking {
+        Some(Picker {
+            mesh: CollisionMesh::from_open_triangles(visible, count)?,
+            ids,
+            surfaces,
+        })
+    } else {
+        None
     };
     let mut result = Vec::new();
     for ((_, style, material), batch) in batches {

@@ -21,6 +21,7 @@ if(preview&&local)throw Error('Choose one client mode');
 const loopback=local||preview;
 const releasePolicy=preview&&await import('./production-policy.mjs');
 const distribution=path.join(project,'target','release-preview','distribution');
+const bspFiles=local && (await import("./bsp-paths.mjs")).bspLocalFile;
 const bsp = local && (await import('./bsp-project.mjs')).localBsp(project,port,process.env.L2_BSP_PROJECT_DIR);
 let staticInventory;
 const compiler=local && (await import('./asset-tools.mjs')).assetCompiler(project,port,()=>{staticInventory=undefined;});
@@ -142,7 +143,7 @@ async function send(req, res) {
     }else if(name&&(name.startsWith(prefix+'blobs/')||name.startsWith(prefix+'releases/'))){
       file={base:distribution,file:path.join(distribution,name.slice(prefix.length))};
     }else{res.writeHead(404);res.end();return;}
-  }else try {file=locateStatic(req.url || '/',root,assets);} catch {res.writeHead(400);res.end();return;}
+  }else try {file=(local && bspFiles(project,req.url)) || locateStatic(req.url || '/',root,assets);} catch {res.writeHead(400);res.end();return;}
   if (!file) {
     res.writeHead(403);
     res.end();

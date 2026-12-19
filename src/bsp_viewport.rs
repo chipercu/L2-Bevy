@@ -1220,6 +1220,7 @@ fn split_update(
     mut parts: Query<(&VisualOnlyBspPart, &mut Visibility)>,
     mut preview: Local<Option<Entity>>,
     server: Option<Res<AssetServer>>,
+    mut images: Option<ResMut<Assets<Image>>>,
 ) {
     let status = |message: &str| {
         info!("BSP split: {message}");
@@ -1242,16 +1243,31 @@ fn split_update(
     if let Some(request) = request {
         if let (Some(entity), Some(asset)) = (*preview, asset) {
             if request == "scene" {
-                let decoded =
-                    l2_bevy::bsp_render::scene::decode(&asset.indexed, &super::editor::packet())
-                        .and_then(|scene| {
-                            let world =
-                                l2_bevy::bsp::collision_world::CollisionWorld::diagnostic_region(
-                                    Cell(0, 0),
-                                    scene.solids.clone(),
-                                )?;
-                            Ok((scene, world))
-                        });
+                let bytes = super::editor::packet();
+                let mut textures = std::collections::BTreeMap::new();
+                let decoded = if bytes.starts_with(b"L2BSP001") {
+                    super::bsp_game::decode(&bytes).and_then(|region| {
+                        let images = images.as_mut().ok_or("No BSP image storage")?;
+                        for (id, image) in region.images {
+                            textures.insert(id, images.add(image));
+                        }
+                        info!(
+                            "BSP 17_22 preview: {} textures, zone {:?}",
+                            textures.len(),
+                            region.zones.location([0.; 3])
+                        );
+                        Ok(region.scene)
+                    })
+                } else {
+                    l2_bevy::bsp_render::scene::decode(&asset.indexed, &bytes)
+                }
+                .and_then(|scene| {
+                    let world = l2_bevy::bsp::collision_world::CollisionWorld::diagnostic_region(
+                        Cell(0, 0),
+                        scene.solids.clone(),
+                    )?;
+                    Ok((scene, world))
+                });
                 let (scene, world) = match decoded {
                     Ok(data) => data,
                     Err(e) => {
@@ -1260,7 +1276,7 @@ fn split_update(
                     }
                 };
                 canonical.world = Some(world);
-                canonical.picker = Some(scene.picker);
+                canonical.picker = scene.picker;
                 canonical.draft = Some(scene.solids);
                 canonical.group = 0;
                 canonical.walker = None;
@@ -1273,6 +1289,9 @@ fn split_update(
                         .with_children(|parent| {
                             for (mesh, color, id) in scene.batches {
                                 let texture = id.and_then(|i| {
+                                    if let Some(handle) = textures.get(&i) {
+                                        return Some(handle.clone());
+                                    }
                                     server
                                         .as_ref()
                                         .map(|s| s.load(format!("bsp-local/{i}.png")))
