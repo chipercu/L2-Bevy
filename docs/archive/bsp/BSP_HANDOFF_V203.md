@@ -1,8 +1,8 @@
 # Переезд на другой компьютер перед V203
 
-> Обновление V232. При работе на основной машине вместо префикса `target/` для сохранённых данных BSP используйте `data/local-archive/bsp-research/`. [Описание переноса](BSP_PROGRESS.md#v232--хранение-результатов-исследований). В тексте ниже оставлены пути на момент V203.
+> Обновление V232. При работе на основной машине вместо префикса `target/` для сохранённых данных BSP используйте `data/local-archive/bsp-research/`. [Описание переноса](../../BSP_PROGRESS.md#v232--хранение-результатов-исследований). В тексте ниже оставлены пути на момент V203.
 
-Ветка `dev`, последняя реализация V202 — `48157b6`. V203 согласован как следующая задача, реализация ещё не начата. Первым делом прочитать AGENTS.md и указанные там документы, затем [BSP_PROGRESS.md](BSP_PROGRESS.md) и отчёты [V199](BSP_V199.md), [V200](BSP_V200.md), [V201](BSP_V201.md), [V202](BSP_V202.md).
+Ветка `dev`, последняя реализация V202 — `48157b6`. V203 согласован как следующая задача, реализация ещё не начата. Первым делом прочитать AGENTS.md и указанные там документы, затем [BSP_PROGRESS.md](../../BSP_PROGRESS.md) и отчёты [V199](BSP_V199.md), [V200](BSP_V200.md), [V201](BSP_V201.md), [V202](BSP_V202.md).
 
 ## Два источника данных
 
@@ -60,7 +60,7 @@ cargo install wasm-bindgen-cli --version 0.2.130 --locked
 .\test-client.bat
 ```
 
-Для запуска в IDEA см. [INTELLIJ_IDEA.md](INTELLIJ_IDEA.md). Сборка заново создаст web/pkg. Штатный запуск требует VITE_SSL_DIR с certificate.key, certificate.crt, certificate_ca.crt и доступного HTTPS-имени VITE_PUBLIC_HOST. Проверить маршрутизацию и порты 8030/8031. Закрытых ключей в архиве нет. Настроить HTTPS отдельно, не публиковать секреты в Git или чате.
+Для запуска в IDEA см. [INTELLIJ_IDEA.md](../../INTELLIJ_IDEA.md). Сборка заново создаст web/pkg. Штатный запуск требует VITE_SSL_DIR с certificate.key, certificate.crt, certificate_ca.crt и доступного HTTPS-имени VITE_PUBLIC_HOST. Проверить маршрутизацию и порты 8030/8031. Закрытых ключей в архиве нет. Настроить HTTPS отдельно, не публиковать секреты в Git или чате.
 
 Для повторного экспорта UCC дополнительно понадобятся копия `E:\L2-dev\soft\L2Editor` и ресурсы из `E:\L2-dev\Salvation\SERVER\Eternity Salvation` (Maps, Textures, StaticMeshes, Sounds, Animations, SysTextures). Настроить пути в копии UT2003.ini по V199. Для работы по готовым T3D эти каталоги не требуются.
 

@@ -303,9 +303,13 @@ test('publisher retains previous distinct release across A B B C',async()=>{
     await fs.writeFile(path.join(root,'web/pkg/l2_bevy_bg.wasm'),'fixture wasm');
     const source=path.join(root,'assets/world/test.bin');
     const output=path.join(root,'assets/distribution');
+    // This fixture exercises the unsigned local publisher. Never inherit a machine's signing key.
+    const env={...process.env};
+    delete env.L2_RELEASE_SIGNING_KEY;
+    delete env.L2_RELEASE_SEQUENCE;
     async function publish(value){
       await fs.writeFile(source,value);
-      await promisify(execFile)(process.execPath,[path.join(root,'scripts/publish-assets.mjs'),'--release']);
+      await promisify(execFile)(process.execPath,[path.join(root,'scripts/publish-assets.mjs'),'--release'],{env});
       const release=JSON.parse(await fs.readFile(path.join(output,'release.json'),'utf8'));
       await openRelease({includePrevious:true,fetcher:async()=>new Response(JSON.stringify(release))});
       assert.equal(await fs.readFile(source,'utf8'),value);

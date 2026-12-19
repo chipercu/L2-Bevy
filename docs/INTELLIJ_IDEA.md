@@ -1,9 +1,9 @@
 # Запуск в IntelliJ IDEA
 
-## Редактор BSP на другом компьютере с Windows
+## Первый запуск на Windows
 
 1. На том ПК, где будет работать браузер, открыть корень проекта с `Cargo.toml`. В существующем клоне с чистой рабочей копией выполнить `git switch dev`, затем `git pull --ff-only origin dev`. Для нового клона использовать `git clone --branch dev https://github.com/chipercu/L2-Bevy.git`.
-2. Проверить каталог `assets/world/bsp/visual-preview/`. Для автоматической загрузки нужны `visual-solids.bsv1`, `visual-surfaces.bsv1` и `diagnostic-collision.bci1`. Если они уже есть с V203, сохранить их. Для U и Z нужны также `surface-triangles.bscsv` и `zones.bzp1`. Эти частные данные отсутствуют в Git. Если каталога нет, перенести с рабочего ПК `data/local-archive/L2-Bevy-BSP-V224.zip` и распаковать в корень проекта рядом с `Cargo.toml`. Не заменять собственные изменённые файлы. Контрольная сумма SHA-256 архива `BF43C86C9F8BC140C1F751FB4ED835D1A14060DB3EE78DF9B874EFDECE0D69E4`.
+2. Проверить каталог `assets/world/bsp/visual-preview/`. Для автоматической загрузки нужны `visual-solids.bsv1`, `visual-surfaces.bsv1`, `diagnostic-collision.bci1` и `surface-triangles.bscsv`. Для проверки зон нужен также `zones.bzp1`. Эти частные данные отсутствуют в Git. Если каталога нет, перенести с рабочего ПК `data/local-archive/L2-Bevy-BSP-V224.zip` и распаковать в корень проекта рядом с `Cargo.toml`. Не заменять собственные изменённые файлы. Контрольная сумма SHA-256 архива `BF43C86C9F8BC140C1F751FB4ED835D1A14060DB3EE78DF9B874EFDECE0D69E4`.
 3. Нужны Node.js, Rust 1.95 с Cargo и rustfmt, цель WASM, wasm-bindgen-cli из Cargo.lock и плагин Shell Script. Для установленного rustup при отсутствии компонентов выполнить из корня проекта следующие команды.
 
 ```powershell
@@ -46,6 +46,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/maintain-build-c
 ```
 
 Для проверки редактора на готовом WASM достаточно `scripts/run-ide.ps1 -Only`. В **Test** команда `cargo check --all-targets` проверяет все примеры, а исполняемые тесты собираются для библиотеки, приложения, интеграционных проверок и `bsp_preview`. Если в другом примере появятся тесты, добавьте его в `scripts/test-client.ps1`.
+
+## Как работает повторная сборка
+
+Профиль `web-dev` использует инкрементальную компиляцию, 16 единиц генерации кода и отключённый LTO. Для зависимостей задано `opt-level = 3`. Cargo проверяет актуальность артефактов. Скрипт [build-web.ps1](../scripts/build-web.ps1) повторно запускает wasm-bindgen, если меняются WASM или параметры подготовки. После изменения файлов обновите страницу. Автоматической перезагрузки нет.
 
 ## Дополнительные команды
 
