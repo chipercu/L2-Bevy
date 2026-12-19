@@ -210,9 +210,8 @@ export function update(state,op,hit) {
   return hit===0?state:-1;
 }
 
-export function analyze(dir,pairs=defaultPairs,onFaces) {
-  const keys = [...new Set(pairs.flat())];
-  const {v,samples,request} = plan(join(dir,'visual-preview'),pairs);
+// Shared validation for both the V208 triples and V221 transverse probes.
+export function readHistory(dir,keys,request,count) {
   const read = file=>readFileSync(join(dir,file));
   if (read('history.txt').toString()!==request) throw Error('Wrong probes');
   const bytes = read('compile.log');
@@ -230,7 +229,7 @@ export function analyze(dir,pairs=defaultPairs,onFaces) {
   if (history.length!==240 || history.length!==steps.length || order.length!==history.length)
     throw Error('Incomplete history');
   const prepared = new Map(), final = new Map(), events = [];
-  let state = Array(samples.length*3).fill(0);
+  let state = Array(count).fill(0);
   const summarize = rows=>rows.map(([r,f,loops])=>[r+'/'+f,loops.length]);
   for (const [i,row] of history.entries()) {
     const {ref,hits,changed} = row, index = order[i], op = candidate.brushes[index];
@@ -254,6 +253,14 @@ export function analyze(dir,pairs=defaultPairs,onFaces) {
         prepared:summarize(row.prepared),changed:summarize(changed)});
   }
 
+  return {log,candidate,editable,prepared,final,events,history,state};
+}
+
+export function analyze(dir,pairs=defaultPairs,onFaces) {
+  const keys = [...new Set(pairs.flat())];
+  const {v,samples,request} = plan(join(dir,'visual-preview'),pairs);
+  const {log,candidate,editable,prepared,final,events,history,state} =
+    readHistory(dir,keys,request,samples.length*3);
   const raw = new Map(), rounded = new Map(), faces = [], placed = new Map();
   for (const k of keys) {
     const [ref,face] = k.split('/').map(Number);
