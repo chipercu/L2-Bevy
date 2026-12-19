@@ -345,7 +345,11 @@ fn seam_visibility(
         }
     }
 }
-fn editor_input(mut keys: ResMut<ButtonInput<KeyCode>>, mut previous: Local<Option<KeyCode>>) {
+fn editor_input(
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut previous: Local<Option<KeyCode>>,
+    mut bsp: ResMut<bsp_viewport::CanonicalLayer>,
+) {
     if let Some(key) = previous.take() {
         keys.release(key);
     }
@@ -363,6 +367,10 @@ fn editor_input(mut keys: ResMut<ButtonInput<KeyCode>>, mut previous: Local<Opti
         "culling" => KeyCode::F10,
         "bsp-visual" => KeyCode::F2,
         "bsp-split" => KeyCode::KeyI,
+        command if command.starts_with("bsp-edit:") => {
+            bsp.request = Some(command["bsp-edit:".len()..].to_owned());
+            return;
+        }
         "bsp-sheets" => KeyCode::KeyH,
         "zone-toggle" => KeyCode::KeyZ,
         "zone-prev" => KeyCode::BracketLeft,

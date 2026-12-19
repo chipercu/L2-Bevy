@@ -1,5 +1,7 @@
 # L2 World Editor
 
+В браузерном редакторе региона 17_22 доступна [правка сетки BSP](BSP_V224.md) через Inspector → BSP. Для загрузки используйте кнопку в панели, так как сама клавиша F2 также переключает вид рабочего пространства.
+
 Owner direction: evolve the temporary floating diagnostics panel into a Unity/Unreal-inspired docked editor, following the previous project's general workspace layout.
 
 ## Workspace

@@ -1792,7 +1792,7 @@ fn projected_mesh_clear(points: &[[f64; 3]], tris: &[[usize; 3]], normal: [f64; 
 }
 
 // Internal diagnostic format: magic, counts, little-endian f64 positions and u32 indices.
-fn encode_indexed(v: &[[f64; 3]], t: &[[usize; 3]]) -> Result<Vec<u8>, &'static str> {
+pub(crate) fn encode_indexed(v: &[[f64; 3]], t: &[[usize; 3]]) -> Result<Vec<u8>, &'static str> {
     let mut b = b"BSPIDX01".to_vec();
     for n in [v.len(), t.len()] {
         b.extend(

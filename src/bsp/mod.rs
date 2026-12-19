@@ -7,6 +7,7 @@ pub mod polygon;
 
 pub mod brush;
 pub mod collision;
+pub mod corrections;
 pub mod csg;
 pub mod edit;
 pub mod import;

@@ -732,7 +732,11 @@ impl AssetLoader for SurfaceCollisionLoader {
     }
 }
 #[derive(Resource, Default)]
-struct CanonicalLayer {
+pub(crate) struct CanonicalLayer {
+    pub(crate) request: Option<String>,
+    editing: bool,
+    selection: Option<usize>,
+    draft: Option<std::sync::Arc<l2_bevy::bsp::collision::CollisionMesh>>,
     surface: Option<Handle<SurfaceCollisionAsset>>,
     group: usize,
     handle: Option<Handle<CanonicalAsset>>,
@@ -808,6 +812,10 @@ fn canonical_update(
         }
         state.reported = true;
     }
+    let collision = state
+        .draft
+        .clone()
+        .unwrap_or_else(|| asset.collision.clone());
     // Explicit diagnostic opt-in: cycle exact flag groups, never infer production policy.
     if keys.just_pressed(KeyCode::KeyU) {
         if state.surface.is_none() {
@@ -826,7 +834,7 @@ fn canonical_update(
                 }
             };
             let next = (state.group + 1) % (groups.len() + 1);
-            let mut layers = vec![(Cell(0, 0), asset.collision.clone())];
+            let mut layers = vec![(Cell(0, 0), collision.clone())];
             let result = (|| {
                 if next != 0 {
                     let mesh = l2_bevy::bsp::collision::CollisionMesh::from_surface_csv(
@@ -893,13 +901,15 @@ fn canonical_update(
         }
     }
     if keys.just_pressed(KeyCode::KeyP) {
-        match asset.collision.raycast(
+        state.selection = None;
+        match collision.raycast(
             o.to_array().map(f64::from),
             d.to_array().map(f64::from),
             2000.,
             100_000,
         ) {
             Ok(Some(hit)) => {
+                state.selection = Some(hit.triangle);
                 let p = Vec3::from_array(hit.position.map(|x| x as f32));
                 state.probe = Some((o, p, true));
                 info!(
@@ -924,6 +934,26 @@ fn canonical_update(
                 warn!("Canonical ray: {e}");
                 super::editor::publish("bsp-ray", &format!("Query error: {e}"));
             }
+        }
+        if state.editing {
+            super::editor::publish(
+                "bsp-selection",
+                &state.selection.map(|i| i.to_string()).unwrap_or_default(),
+            );
+        }
+    }
+    if state.editing
+        && let Some(tri) = state.selection.and_then(|i| collision.triangle(i))
+    {
+        let points = tri.vertices.map(|p| Vec3::from_array(p.map(|x| x as f32)));
+        let colors = [
+            Color::srgb(1., 0.15, 0.15),
+            Color::srgb(0.2, 1., 0.3),
+            Color::srgb(0.2, 0.55, 1.),
+        ];
+        for (i, p) in points.into_iter().enumerate() {
+            gizmos.line(p, points[(i + 1) % 3], Color::srgb(1., 0.85, 0.1));
+            gizmos.cross(p, 0.055, colors[i]);
         }
     }
     // Independent test avatar: camera remains free, no production movement.
@@ -1099,10 +1129,33 @@ fn canonical_update(
     }
 }
 
+fn replace_draft(
+    layer: &mut CanonicalLayer,
+    asset: &CanonicalAsset,
+    request: Option<&str>,
+) -> Result<Option<Mesh>, &'static str> {
+    use l2_bevy::bsp::{collision::CollisionMesh, collision_world::CollisionWorld, corrections};
+    let (mesh, collision) = if let Some(request) = request {
+        let bytes = corrections::apply(&asset.indexed, request)?;
+        let collision = std::sync::Arc::new(CollisionMesh::from_canonical_bytes(&bytes, 250_000)?);
+        (Some(split_mesh(&bytes)?), collision)
+    } else {
+        (None, asset.collision.clone())
+    };
+    let world = CollisionWorld::diagnostic_region(Cell(0, 0), collision.clone())?;
+    layer.world = Some(world);
+    layer.draft = request.map(|_| collision);
+    layer.walker = None;
+    layer.probe = None;
+    layer.group = 0;
+    super::editor::publish("bsp-ray", "Surface collision off");
+    Ok(mesh)
+}
+
 fn split_update(
     keys: Res<ButtonInput<KeyCode>>,
     visual: Res<VisualLayer>,
-    canonical: Res<CanonicalLayer>,
+    mut canonical: ResMut<CanonicalLayer>,
     assets: Res<Assets<CanonicalAsset>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -1114,29 +1167,56 @@ fn split_update(
         info!("BSP split: {message}");
         super::editor::publish("bsp-split", message);
     };
+    let request = canonical.request.take();
     if keys.just_pressed(KeyCode::F2) {
         if let Some(entity) = preview.take() {
             commands.entity(entity).despawn();
         }
+        super::editor::publish("bsp-edit-base", "");
         status("Off");
+        return;
+    }
+    let asset = canonical
+        .handle
+        .as_ref()
+        .and_then(|h| assets.get(h))
+        .filter(|_| visual.active);
+    if let Some(request) = request {
+        if let (Some(entity), Some(asset)) = (*preview, asset) {
+            match replace_draft(&mut canonical, asset, Some(&request)) {
+                Ok(Some(mesh)) => {
+                    commands.entity(entity).insert(Mesh3d(meshes.add(mesh)));
+                    super::editor::publish("bsp-edit-result", "ok");
+                }
+                Err(error) => super::editor::publish("bsp-edit-result", error),
+                Ok(None) => unreachable!(),
+            }
+        } else {
+            super::editor::publish("bsp-edit-result", "Enable F2 and I first");
+        }
         return;
     }
     if !keys.just_pressed(KeyCode::KeyI) {
         return;
     }
-    if let Some(entity) = preview.take() {
+    let Some(asset) = asset else {
+        status("Load visual BSP and diagnostic collision with F2 first");
+        return;
+    };
+    if let Some(entity) = *preview {
+        if canonical.draft.is_some()
+            && let Err(e) = replace_draft(&mut canonical, asset, None)
+        {
+            status(e);
+            return;
+        }
+        canonical.editing = false;
+        canonical.selection = None;
+        *preview = None;
         commands.entity(entity).despawn();
+        super::editor::publish("bsp-edit-base", "");
         status("Off");
     } else {
-        let Some(asset) = canonical
-            .handle
-            .as_ref()
-            .and_then(|h| assets.get(h))
-            .filter(|_| visual.active)
-        else {
-            status("Load visual BSP and diagnostic collision with F2 first");
-            return;
-        };
         let mesh = match split_mesh(&asset.indexed) {
             Ok(mesh) => mesh,
             Err(error) => {
@@ -1149,6 +1229,12 @@ fn split_update(
             mesh.count_vertices(),
             asset.collision.len()
         ));
+        canonical.editing = true;
+        canonical.selection = None;
+        super::editor::publish(
+            "bsp-edit-base",
+            &l2_bevy::bsp::corrections::key(&asset.indexed),
+        );
         *preview = Some(
             commands
                 .spawn((
@@ -1188,6 +1274,7 @@ fn split_toggle_replaces_only_solids_and_resets_with_f2() {
     let collision = l2_bevy::bsp::collision::CollisionMesh::from_canonical_bytes(&indexed, 4)
         .unwrap()
         .into();
+    let revision = l2_bevy::bsp::corrections::key(&indexed);
     let mut assets = Assets::default();
     let handle = assets.add(CanonicalAsset { collision, indexed });
     let mut app = App::new();
@@ -1214,11 +1301,24 @@ fn split_toggle_replaces_only_solids_and_resets_with_f2() {
             ))
             .id()
     });
-    let mut press = |key, count, visible| {
+    let mut press = |key, count, visible, edit: Option<&str>, expected: Option<f64>| {
         let mut keys = ButtonInput::default();
         keys.press(key);
+        app.world_mut().resource_mut::<CanonicalLayer>().request =
+            edit.map(|row| format!("{revision};{row}"));
         app.insert_resource(keys).update();
         let world = app.world_mut();
+        let layer = world.resource::<CanonicalLayer>();
+        assert_eq!(
+            layer
+                .draft
+                .as_ref()
+                .map(|m| m.triangle(0).unwrap().vertices[0][2]),
+            expected
+        );
+        if expected.is_some() {
+            assert!(layer.world.is_some());
+        }
         assert_eq!(world.get::<Visibility>(solid), Some(&visible));
         assert_eq!(
             world.get::<Visibility>(surface),
@@ -1232,11 +1332,26 @@ fn split_toggle_replaces_only_solids_and_resets_with_f2() {
             count
         );
     };
-    press(KeyCode::KeyI, 1, Visibility::Hidden);
-    press(KeyCode::KeyI, 0, Visibility::Inherited);
-    press(KeyCode::KeyI, 1, Visibility::Hidden);
+    press(KeyCode::KeyI, 1, Visibility::Hidden, None, None);
+    press(
+        KeyCode::KeyP,
+        1,
+        Visibility::Hidden,
+        Some("0,3,0,0,100"),
+        Some(0.1),
+    );
+    // A rejected edit must keep the previous collision and visible mesh.
+    press(
+        KeyCode::KeyP,
+        1,
+        Visibility::Hidden,
+        Some("0,3,0,0,1000"),
+        Some(0.1),
+    );
+    press(KeyCode::KeyI, 0, Visibility::Inherited, None, None);
+    press(KeyCode::KeyI, 1, Visibility::Hidden, None, None);
     // visual_update despawns both original parts on F2 in the running client.
-    press(KeyCode::F2, 0, Visibility::Hidden);
+    press(KeyCode::F2, 0, Visibility::Hidden, None, None);
 }
 
 fn stream_walker(

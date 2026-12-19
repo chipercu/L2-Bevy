@@ -1,4 +1,5 @@
 import { assetInspector } from "./asset-inspector.mjs";
+import { mountBspEdit } from "./bsp-edit.mjs";
 import { startupPanel } from "./startup.mjs";
 import { streamingInspector } from "./streaming.mjs";
 import { mountViewport } from "./layout.mjs";
@@ -63,6 +64,11 @@ export function mountEditor() {
   right.className = "inspector";
   right.innerHTML = "<h3>Inspector</h3>";
   right.append(nav, root.querySelector('[data-panel="terrain"]'), root.querySelector('[data-panel="streaming"]'));
+  nav.insertAdjacentHTML("beforeend", '<button data-tab="bsp-edit">BSP</button>');
+  const bspPanel = document.createElement("section");
+  bspPanel.dataset.panel = "bsp-edit";
+  right.append(bspPanel);
+  mountBspEdit(bspPanel);
   const bottom = document.createElement("aside");
   bottom.className = "editor-bottom";
   bottom.innerHTML = '<nav><button data-bottom="assets">Content Browser</button><button data-bottom="performance">Performance</button><button data-bottom="compiler">Asset Compiler</button><button data-bottom="startup">Startup</button><button data-bottom="manager">Asset Manager</button></nav><section id="asset-browser"><strong>Assets / World / Regions</strong><p>17_22 / height.bin</p><p>17_23 / height.bin</p><small>Reference asset paths. Registry and previews pending.</small></section>';
@@ -112,6 +118,12 @@ export function mountEditor() {
     #l2-editor .inspector section .buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
     #l2-editor .inspector section button{min-width:0;overflow-wrap:anywhere}
     #l2-editor .inspector section p{font-variant-numeric:tabular-nums}
+    #l2-editor [data-panel="bsp-edit"] fieldset{min-width:0;margin:12px 0;border:1px solid #52637a;border-radius:6px;background:#151e29}
+    #l2-editor .edit-axes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+    #l2-editor .edit-axes label{min-width:0}
+    #l2-editor .edit-axes input,#l2-editor [data-panel="bsp-edit"] select{width:100%;box-sizing:border-box;color:#fff;background:#202e40;border:1px solid #53637a;padding:6px;border-radius:4px}
+    #l2-editor .edit-note,#l2-editor .edit-hit{color:#98deed;overflow-wrap:anywhere}
+    #l2-editor [data-edit="move"]{background:#205649}
     #l2-editor .zone-box{margin:12px 0;padding:10px;border:1px solid #39495c;border-radius:6px;background:#111923}
     #l2-editor .zone-box h3{margin:0 0 8px}
     #l2-editor #zone-report{white-space:pre-line;margin:6px 0;color:#c5ddf6}
@@ -121,6 +133,8 @@ export function mountEditor() {
     #l2-editor .editor-bottom section{padding:6px 12px}
     #l2-editor #scene{grid-area:2/3;min-width:0;overflow:hidden;border:none;background:#10141c}
     #scene #scene-canvas{display:block;width:100%;height:100%;outline:0}
+    #l2-editor:has([data-panel="bsp-edit"][data-active="true"]:not([hidden])):not(.game) #scene{position:relative}
+    #l2-editor:has([data-panel="bsp-edit"][data-active="true"]:not([hidden])):not(.game) #scene::after{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:9px;height:9px;border:2px solid white;border-radius:50%;box-shadow:0 0 2px black,inset 0 0 2px black;pointer-events:none}
     #l2-editor.game{display:block}
     #l2-editor.game > :not(#scene){display:none}
     #l2-editor.game #scene{width:100%;height:100%}
