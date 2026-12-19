@@ -79,6 +79,7 @@ export function mountCompiler(panel,root){
     <div class="compiler-row">
       <button data-compile="glb">Экспорт USX → GLB</button>
       <button data-compile="batch" title="Обработать непустые секции текущего каталога. Готовые материалы будут сохранены.">Материалы всех моделей</button>
+      <button data-compile="placements" title="Сверить активные карты, геометрию и чанки. Сохранить локальный отчёт.">Проверить размещения</button>
       <button data-compile="rebuild" title="Собрать текущую версию из локальных GLB без исходного клиента">Пересобрать модели</button>
       <button data-compile="terrain">Собрать чанки рельефа</button>
       <strong role="status">Подключение…</strong>
@@ -120,8 +121,8 @@ export function mountCompiler(panel,root){
   let saving=false,busy=false,loaded=false,activePath="";
   function controls(){
     for(const b of dialog.querySelectorAll("input,button:not([data-close])"))b.disabled=!token||busy||saving;
-    buttons.forEach(b=>b.disabled=!token||busy||saving||["glb","surfaces","batch"].includes(b.dataset.compile)&&(!loaded||!activePath)||
-      b.dataset.compile==="batch"&&!activeRevision||b.dataset.compile==="surfaces"&&(!activeRevision||!selectedId));
+    buttons.forEach(b=>b.disabled=!token||busy||saving||["glb","surfaces","batch","placements"].includes(b.dataset.compile)&&(!loaded||!activePath)||
+      ["batch","placements"].includes(b.dataset.compile)&&!activeRevision||b.dataset.compile==="surfaces"&&(!activeRevision||!selectedId));
   }
   function displayPaths(paths){
     activePath=paths[0]??"";
@@ -256,8 +257,8 @@ export function mountCompiler(panel,root){
     busy=true;controls();
     try{
       const headers={"X-L2-Token":token};
-      if(["glb","surfaces","batch"].includes(b.dataset.compile))headers["X-L2-Source"]=encodeURIComponent(activePath);
-      if(b.dataset.compile==="batch")headers["X-L2-Revision"]=activeRevision;
+      if(["glb","surfaces","batch","placements"].includes(b.dataset.compile))headers["X-L2-Source"]=encodeURIComponent(activePath);
+      if(["batch","placements"].includes(b.dataset.compile))headers["X-L2-Revision"]=activeRevision;
       if(b.dataset.compile==="surfaces"){
         headers["X-L2-Mesh"]=selectedId;
         headers["X-L2-Revision"]=activeRevision;

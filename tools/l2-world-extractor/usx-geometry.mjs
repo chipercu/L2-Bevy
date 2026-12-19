@@ -1,4 +1,6 @@
-// Native render streams observed in the 123/19, 123/23 and 123/37 fixtures.
+// Render streams observed on the two reference maps and the 25_14 pitch sample.
+// Each export must still satisfy the bounds, section, UV, normal and index checks.
+const observedLicenses=new Set([12,14,16,19,23,25,28,31,33,35,37]);
 // Reference layout: UEViewer, Unreal/UnrealMesh/UnMesh2.{h,cpp}.
 // The remaining native data is opaque and never interpreted as collision.
 import {cursor,readMaterialProperties} from "./materials/properties.mjs";
@@ -28,7 +30,7 @@ function materialRefs(tags,names,pkg){
 }
 
 export function geometry(pkg,{data,names},e){
-  requireValue(pkg.version===123&&[19,23,37].includes(pkg.license),"version");
+  requireValue(pkg.version===123&&observedLicenses.has(pkg.license),"version");
   requireValue(e?.classPath==="Engine.StaticMesh"&&e.size<=64*1024*1024,"export");
   const {tagBytes,tags}=readMaterialProperties(data,names,e);
   const slots=materialRefs(tags,names,pkg);

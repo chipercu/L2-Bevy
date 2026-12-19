@@ -1,6 +1,7 @@
 //! CPU reference geometry. Axis, yaw and diagonal conventions are provisional.
 use super::format::Heightfield;
 
+pub const CHUNK_CELLS: usize = 64;
 pub const UNITS_PER_METER: f64 = 100.0;
 pub const REFERENCE_ORIGIN: [f64; 3] = [-81920.0, 147456.0, 0.0];
 
@@ -162,13 +163,14 @@ pub fn build_with(
 pub fn height_at(h: &Heightfield, origin: [f64; 3], x: f64, z: f64) -> Option<f64> {
     height_at_with(h, origin, x, z, GeometryOptions::default())
 }
-pub fn height_at_with(
+/// Inverse of vertex_with in the horizontal plane, including the outer vertices.
+pub fn grid_at_with(
     h: &Heightfield,
     origin: [f64; 3],
     x: f64,
     z: f64,
     options: GeometryOptions,
-) -> Option<f64> {
+) -> Option<(f64, f64)> {
     let p = h.header();
     let dx = x * UNITS_PER_METER + origin[0] - f64::from(p.origin[0]);
     let dy = z * UNITS_PER_METER + origin[1] - f64::from(p.origin[1]);
@@ -186,6 +188,17 @@ pub fn height_at_with(
     {
         return None;
     }
+    Some((gx, gy))
+}
+
+pub fn height_at_with(
+    h: &Heightfield,
+    origin: [f64; 3],
+    x: f64,
+    z: f64,
+    options: GeometryOptions,
+) -> Option<f64> {
+    let (gx, gy) = grid_at_with(h, origin, x, z, options)?;
     let ix = (gx.floor() as usize).min(h.width() - 2);
     let iy = (gy.floor() as usize).min(h.height() - 2);
     if !options.show_hidden && !h.quad_visible(ix, iy)? {

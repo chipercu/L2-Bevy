@@ -134,6 +134,27 @@ function assetGraph(root,client,inputs,models){
   return registry;
 }
 
+// Limit retained USX bytes while leaving room for UTX inputs in each
+// 256 MiB graph. Only identical records may be shared between passes.
+export function mergeGraphs(graphs){
+  const records=new Map();
+  for(const graph of graphs){
+    if(graph.schema!==1)throw Error("Неизвестная схема связей");
+    for(const asset of graph.assets){
+      const old=records.get(asset.id);
+      if(old&&JSON.stringify(old)!==JSON.stringify(asset))throw Error("Различаются связи "+asset.path);
+      records.set(asset.id,asset);
+    }
+  }
+  const assets=[...records.values()].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+  let issues=0;
+  for(const asset of assets){
+    if(asset.kind==="unsupported")issues++;
+    for(const link of asset.links)if(!["absent","null","local","external"].includes(link.status))issues++;
+  }
+  return {schema:1,issues,assets};
+}
+
 export function compileModels(root,workspace=root,client=clientRoot(root)){
   migrateLibrary(root,workspace);
   const dir=meshFolder(workspace);
@@ -145,12 +166,21 @@ export function compileModels(root,workspace=root,client=clientRoot(root)){
     const t=m.target;
     targets.set(t.packageHash+"-"+t.ref,t);
   }
-  const inputs=[];
+  const graphs=[],inputs=[];
   const models=[],errors=[],warnings=[...inventory.warnings];
+  let start=0,retained=0;
+  function flush(){
+    if(!inputs.length)return;
+    graphs.push(assetGraph(root,client,inputs,models.slice(start)));
+    inputs.length=0;
+    start=models.length;
+    retained=0;
+  }
   fs.mkdirSync(dir,{recursive:true});
   for(const [sha,file] of sources){
     const selected=[...targets.values()].filter(t=>t.packageHash===sha);
     if(!selected.length)continue;
+    if(retained+fs.statSync(file).size>48*1024*1024)flush();
     let raw;
     const pkg=scanPackage(fs.readFileSync(file),path.basename(file),{textureMetadata:false,onPackage:r=>raw=r});
     if(pkg.sha256!==sha)throw Error("USX changed during export");
@@ -168,12 +198,16 @@ export function compileModels(root,workspace=root,client=clientRoot(root)){
       models.push({...t,digest,vertices:g.count,triangles:g.indexCount/3,bytes:bytes.length});
       if(g.zeroNormals.length)warnings.push(t.path+" · нулевые нормали на вырожденных гранях "+g.zeroNormals.length);
     }
-    if(rows.length)inputs.push({file:path.basename(file),sha,rows,data:raw.data});
+    if(rows.length){
+      inputs.push({file:path.basename(file),sha,rows,data:raw.data});
+      retained+=raw.data.length;
+    }
   }
   const unlinked=inventory.regions.reduce((sum,r)=>sum+r.summary.actors-r.summary.resolved,0);
 
   if(!models.length)throw Error("Нет доступных моделей для экспорта. Проверьте USX");
-  const registry=assetGraph(root,client,inputs,models);
+  flush();
+  const registry=mergeGraphs(graphs);
   if(registry.issues)warnings.push("Проверьте связи ресурсов · "+registry.issues);
   const catalog={schema:1,models,errors,warnings,unlinked,registry};
   publishMeshes(root,workspace,catalog);
@@ -182,7 +216,25 @@ export function compileModels(root,workspace=root,client=clientRoot(root)){
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const root=fileURLToPath(new URL("../../",import.meta.url));
-  if(process.argv[2]==="--batch"){
+  if(process.argv[2]==="--placements"){
+    try{
+      const {buildPlacements}=await import("../../scripts/mesh-placements.mjs");
+      const {report,changed,digest}=buildPlacements(root,root,process.env.L2_EDITOR_IMPORT_ROOT,process.argv[3]);
+      console.log("Размещения · локальная проверка · "+(changed?"отчёт обновлён":"без изменений")+" · "+digest.slice(0,12));
+      for(const region of report.regions){
+        const {total,assigned,review,missingBuild=0,outside=0,scale=0,pivot=0}=region.counts;
+        const other=total-assigned-missingBuild-outside-scale-pivot;
+        console.log(region.id+" · в чанках "+assigned+" из "+total+" · чанков "+region.chunks.length+
+          " · из размещённых требуют сверки "+review);
+        console.log("Без сборки "+missingBuild+" · вне сетки "+outside+" · масштаб "+scale+
+          " · PrePivot "+pivot+" · прочие пропуски "+other);
+      }
+      for(const {file,version,license,count} of report.missingByPackage.slice(0,5)){
+        console.log(file+" ("+version+"/"+license+") · без сборки "+count);
+      }
+      console.log("Черновик · data/diagnostics/static-mesh/placements.json");
+    }catch(error){console.error("Проверка размещений прервана · "+error.message);process.exitCode=1;}
+  }else if(process.argv[2]==="--batch"){
     const started=performance.now();
     try{
       const report=await importBatch(root,root,process.env.L2_EDITOR_IMPORT_ROOT,process.argv[3],console.log);

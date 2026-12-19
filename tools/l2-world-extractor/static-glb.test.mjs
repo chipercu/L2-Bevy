@@ -12,7 +12,8 @@ import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {scanMap} from "./static-mesh.mjs";
-import {glb,compileModels} from "./static-glb.mjs";
+import {glb,compileModels,mergeGraphs} from "./static-glb.mjs";
+import {buildPlacements} from "../../scripts/mesh-placements.mjs";
 import {batchFrames} from "../../scripts/asset-batch.mjs";
 import {importBatch,importSurfaces,publishCollection,libraryCatalog,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-library.mjs";
 import {groupPreview,previewPacket,preparedPacket} from "../../web/static-glb.mjs";
@@ -65,6 +66,7 @@ test("offline catalog reuses files and all shipped render streams round-trip",{s
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const catalog=compileModels(".",dir);
   fenceContacts(dir,catalog);
+  checkPlacements(dir,catalog);
   assert.deepEqual(compileModels(".",dir),catalog);
   assert.deepEqual(libraryCatalog(dir),catalog);
   assert.deepEqual(catalog.versions,[catalog.revision]);
@@ -325,3 +327,137 @@ function fenceContacts(dir,catalog){
     }
   }
 }
+
+function placementErrors(report){
+  const ids=new Set();
+  let position=0,basis=0,checked=0;
+  for(const region of report.regions){
+    const {assigned,total,review}=region.counts;
+    const flat=region.chunks.flatMap(g=>g.instances);
+    assert.equal(assigned,flat.length);
+    assert.equal(assigned+region.rejected.length,total);
+    assert.equal(review,flat.filter(r=>r.review.length).length);
+    for(const row of [...flat,...region.rejected]){
+      assert.match(row.instanceId,/^[0-9a-f]{16}$/);
+      assert(!ids.has(row.instanceId));
+      ids.add(row.instanceId);
+    }
+    for(const chunk of region.chunks){
+      for(const row of chunk.instances){
+        const {source,scale}=row;
+        const [u,v,w]=source.location;
+        const world=[(u+81920)/100,w/100,(v-147456)/100];
+        position=Math.max(position,Math.hypot(...world.map((n,i)=>n-(chunk.origin[i]+row.position[i]))));
+        const uniform=source.drawScale??1;
+        assert.deepEqual(scale.map(Math.fround),[0,2,1].map(j=>Math.fround((source.drawScale3D?.[j]??1)*uniform)));
+        // Source-space axes, independently of quaternion composition, after Y/Z exchange.
+        const [p,t,r]=(source.rotation??[0,0,0]).map(n=>n*Math.PI/32768);
+        const {cos:C,sin:S}=Math;
+        const forward=[C(p)*C(t),S(p),C(p)*S(t)];
+        const up=[-C(r)*S(p)*C(t)-S(r)*S(t),C(r)*C(p),-C(r)*S(p)*S(t)+S(r)*C(t)];
+        const right=[S(r)*S(p)*C(t)-C(r)*S(t),-S(r)*C(p),S(r)*S(p)*S(t)+C(r)*C(t)];
+        const [x,y,z,q]=row.rotation;
+        const axes=[[1-2*(y*y+z*z),2*(x*y+q*z),2*(x*z-q*y)],
+          [2*(x*y-q*z),1-2*(x*x+z*z),2*(y*z+q*x)],
+          [2*(x*z+q*y),2*(y*z-q*x),1-2*(x*x+y*y)]];
+        basis=Math.max(basis,...[forward,up,right].map((col,i)=>Math.hypot(...col.map((v,j)=>v-axes[i][j]))));
+        checked++;
+      }
+    }
+  }
+  assert.equal(ids.size,2406);
+  assert(position<0.00002,"chunk position drift "+position);
+  assert(basis<0.000001,"rotated axis drift "+basis);
+  return {position,basis,checked};
+}
+
+function checkPlacements(dir,catalog){
+  for(const region of ["17_22","17_23"]){
+    const name="assets/world/regions/"+region+"/terrain/height.bin";
+    fs.mkdirSync(path.dirname(path.join(dir,name)),{recursive:true});
+    fs.copyFileSync(name,path.join(dir,name));
+  }
+  const output=path.join(dir,"data/diagnostics/static-mesh/placements.json");
+  const build=()=>buildPlacements(".",dir,clientRoot(),catalog.current);
+  const first=build();
+  assert(first.changed);
+  assert.equal(first.report.transformsReviewed,false);
+  assert.equal(first.report.revision,catalog.current);
+  assert.equal(first.report.missingByPackage.reduce((n,p)=>n+p.count,0),
+    first.report.regions.reduce((n,r)=>n+(r.counts.missingBuild??0),0));
+  assert(placementErrors(first.report).checked>0);
+  assert(first.report.regions[0].chunks.flatMap(g=>g.instances).some(a=>a.ref===466&&a.review.includes("mirror")));
+  const bytes=fs.readFileSync(output);
+  assert.equal(first.digest,createHash("sha256").update(bytes).digest("hex"));
+  const next=build();
+  assert(!next.changed);
+  assert.equal(next.digest,first.digest);
+  assert.throws(()=>buildPlacements(".",dir,clientRoot(),"stale"),/Версия/);
+  const height=path.join(dir,"assets/world/regions/17_23/terrain/height.bin");
+  const previous=fs.readFileSync(height);
+  fs.writeFileSync(height,previous.subarray(0,39));
+  assert.throws(build,/расчёта размещений/);
+  assert(fs.readFileSync(output).equals(bytes));
+  assert.equal(libraryCatalog(dir).current,catalog.current);
+}
+
+test("separate USX passes count shared issues once and reject conflicting identities",()=>{
+  const record={id:"ab",path:"A.B",kind:"material",links:[{status:"missing-package"},{status:"absent"}]};
+  const graph={schema:1,issues:1,assets:[record]};
+  assert.deepEqual(mergeGraphs([graph,structuredClone(graph)]),graph);
+  assert.throws(()=>mergeGraphs([graph,{...graph,assets:[{...record,path:"A.C"}]}]),/Различаются/);
+});
+
+function sourceGeometry(file,suffix){
+  let raw;
+  const pkg=scanPackage(fs.readFileSync(clientFile("StaticMeshes/"+file)),file,
+    {textureMetadata:false,onPackage:p=>raw=p});
+  const e=pkg.exports.find(row=>row.path.endsWith("."+suffix));
+  return {pkg,e,g:geometry(pkg,raw,e)};
+}
+
+const hasFiles=files=>files.every(f=>fs.existsSync(clientFile(f)));
+test("signed pitch agrees with the plane of two thin 25_14 pieces",{
+  skip:!hasFiles(["Maps/25_14.unr","StaticMeshes/Godad_Dragoncave_S.usx"])
+},()=>{
+  const {pkg,g,e}=sourceGeometry("Godad_Dragoncave_S.usx","Godad_DC_Btmobj02");
+  assert.equal(pkg.license,35);
+  const heights=Array.from({length:g.count},(_,i)=>g.position(i)[2]);
+  assert(Math.max(...heights)-Math.min(...heights)<21);
+  const {p,actors}=scanMap(fs.readFileSync(clientFile("Maps/25_14.unr")),"25_14.unr");
+  const [a,b]=[3905,4967].map(id=>actors.find(x=>x.ref===id));
+  for(const actor of [a,b]){
+    assert.equal(p.imports[-actor.meshRef-1].path,e.path);
+    assert.equal(actor.drawScale,2);
+    assert.equal(actor.prePivot,null);
+  }
+  assert.deepEqual(a.rotation,b.rotation);
+  const [pitch,yaw,roll]=a.rotation.map(n=>n*Math.PI/32768);
+  const [x,y,z]=b.location.map((n,i)=>n-a.location[i]);
+  // Dot product with the rotated local up vector. This is a scene consistency
+  // check, not a measurement of the original renderer's matrix.
+  const {sin:S,cos:C}=Math;
+  const residual=angle=>Math.abs(
+    x*(-C(roll)*S(angle)*C(yaw)-S(roll)*S(yaw))+
+    y*(-C(roll)*S(angle)*S(yaw)+S(roll)*C(yaw))+z*C(roll)*C(angle));
+  assert(residual(pitch)<2);
+  assert(residual(0)>30);
+  assert(residual(-pitch)>60);
+});
+
+test("18_16 wagon pivot is parallel to the yaw axis, so transform order remains ambiguous",{
+  skip:!hasFiles(["Maps/18_16.unr","StaticMeshes/Themepark_04_S.usx"])
+},()=>{
+  const {g,pkg}=sourceGeometry("Themepark_04_S.usx","Themepark_wagon");
+  assert.equal(pkg.license,28);
+  assert.equal(g.count,1366);
+  const {actors}=scanMap(fs.readFileSync(clientFile("Maps/18_16.unr")),"18_16.unr");
+  for(const ref of [752,1944]){
+    const a=actors.find(row=>row.ref===ref);
+    assert.deepEqual(a.prePivot,[0,0,50]);
+    assert.equal(a.rotation[0],0);
+    assert.equal(a.rotation[2],0);
+    assert.equal(a.drawScale,null);
+    assert.equal(a.drawScale3D,null);
+  }
+});

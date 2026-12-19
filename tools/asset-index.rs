@@ -1,7 +1,14 @@
 //! Local editor sources. Only the settings commands return OS paths.
 use std::{env, fs, io, path::Path};
 mod asset_package;
+#[allow(dead_code)]
+#[path = "../src/terrain/format.rs"]
+mod format;
 mod mesh_build;
+mod mesh_placements;
+#[allow(dead_code)]
+#[path = "../src/terrain/reference.rs"]
+mod reference;
 
 fn classify(ext: &str) -> Option<&'static str> {
     match ext.to_ascii_lowercase().as_str() {
@@ -198,6 +205,9 @@ fn main() -> io::Result<()> {
         }
         if args == ["--batch-materials"] {
             return asset_package::texture::batch::export();
+        }
+        if args == ["--placements"] {
+            return mesh_placements::export();
         }
         if args == ["--compile-meshes"] {
             return mesh_build::export();

@@ -5,7 +5,7 @@ use super::{
     reference::{self, GeometryOptions, REFERENCE_ORIGIN, ReferenceMesh},
 };
 
-pub const CELLS: usize = 64;
+pub use super::reference::CHUNK_CELLS as CELLS;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Window {
