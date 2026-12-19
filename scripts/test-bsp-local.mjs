@@ -4,6 +4,7 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:net';
 import {get} from 'node:http';
+import {existsSync} from 'node:fs';
 
 test('local BSP server needs no certificates and only accepts its own loopback host', {timeout:15000}, async t => {
   const socket = createServer();
@@ -12,7 +13,7 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   const {port} = socket.address();
   await new Promise(resolve => socket.close(resolve));
   const server = spawn(process.execPath,['scripts/serve.mjs','--local-bsp'],{
-    windowsHide:true, env:{...process.env,VITE_SSL_DIR:'missing-test-directory',VITE_DEV_PORT:String(port)}
+    windowsHide:true, env:{...process.env,L2_STATIC_MESH_DIR:'',VITE_SSL_DIR:'missing-test-directory',VITE_DEV_PORT:String(port)}
   });
   t.after(() => server.kill());
   const address = 'http://127.0.0.1:'+port+'/';
@@ -31,6 +32,14 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   });
   assert.equal(await status(''),200);
   assert.equal(await status('bsp-edit.mjs'),200);
+  assert.equal(await status('static-mesh.mjs'),200);
+  assert.equal(await status('static-mesh/inventory',{Host:'example.org'}),403);
+  assert.equal((await fetch(address+'static-mesh/inventory',{method:'POST'})).status,405);
+  if(existsSync('original_unr/17_22.unr')){
+    const data=await (await fetch(address+'static-mesh/inventory')).json();
+    assert.equal(data.regions[0].actors.length,1933);
+    assert(!JSON.stringify(data).includes('rawHex'));
+  }
   assert.equal(await status('',{Host:'example.org'}),403);
   assert.equal(await status('',{'Sec-Fetch-Site':'cross-site'}),403);
   assert.equal(await status('Cargo.toml'),404);

@@ -1,5 +1,6 @@
 import { assetInspector } from "./asset-inspector.mjs";
 import { mountBspEdit } from "./bsp-edit.mjs";
+import { mountStaticMesh } from "./static-mesh.mjs";
 import { startupPanel } from "./startup.mjs";
 import { streamingInspector } from "./streaming.mjs";
 import { mountViewport } from "./layout.mjs";
@@ -72,6 +73,13 @@ export function mountEditor() {
   const bspTools = document.createElement("div");
   bspTools.className = "bsp-tools";
   left.append(bspTools);
+  const meshTools=document.createElement("div");
+  meshTools.className="mesh-tools";
+  const meshPanel=document.createElement("section");
+  meshPanel.dataset.panel="static-mesh";
+  right.append(meshPanel);
+  left.append(meshTools);
+  nav.insertAdjacentHTML("beforeend",'<button data-tab="static-mesh">Static Mesh</button>');
   left.insertAdjacentHTML("beforeend",'<details class="world-tree"><summary>Мир</summary><p>17_22 · Terrain + BSP</p><p>17_23 · Terrain</p></details>');
   const bottom = document.createElement("aside");
   bottom.className = "editor-bottom";
@@ -144,6 +152,19 @@ export function mountEditor() {
     #l2-editor .bsp-overlay [data-axis] circle[fill="none"]{pointer-events:stroke}
     #l2-editor .bsp-overlay [data-axis]:hover{filter:brightness(1.45)}
     #l2-editor .bsp-overlay:active [data-axis]{cursor:grabbing}
+    #l2-editor .mesh-markers{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+    #l2-editor:not([data-section="static-mesh"]) .mesh-markers,#l2-editor.game .mesh-markers{display:none}
+    #l2-editor .mesh-tools{margin-top:12px;border-top:1px solid #39424e}
+    #l2-editor .mesh-tools label{display:block;color:#aab8cc;font-size:12px;margin-top:10px}
+    #l2-editor .mesh-tools :is(select,input){display:block;width:100%;min-width:0;box-sizing:border-box;color:#fff;background:#17202c;border:1px solid #435267;padding:6px;border-radius:4px;margin-top:4px}
+    #l2-editor .mesh-tools small,#l2-editor [data-panel="static-mesh"] small{display:block;color:#adbed1;line-height:1.45;margin:8px 0}
+    #l2-editor .mesh-list{max-height:260px;overflow:auto;display:grid;gap:2px}
+    #l2-editor .mesh-list button{display:flex;align-items:center;gap:6px;text-align:left;min-width:0;background:#293442;border:1px solid transparent}
+    #l2-editor .mesh-list span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #l2-editor .mesh-list button[aria-pressed="true"]{background:#214567;border-color:#6ba5d7}
+    #l2-editor .mesh-details{overflow-wrap:anywhere;white-space:pre-line;color:#d1deed;font-variant-numeric:tabular-nums;line-height:1.55}
+    #l2-editor .mesh-name{color:#ffcc83;font-weight:600;overflow-wrap:anywhere}
+    #l2-editor .mesh-packages{padding-left:14px;overflow-wrap:anywhere;font-size:12px;color:#efc799}
     #l2-editor.game{display:block}
     #l2-editor.game > :not(#scene){display:none}
     #l2-editor.game #scene{width:100%;height:100%}
@@ -212,10 +233,13 @@ export function mountEditor() {
   const get = id => root.querySelector("#" + id);
   mountViewport(root, header, open);
   mountBspEdit(bspPanel,bspTools,root);
+  const meshSection=mountStaticMesh(meshPanel,meshTools,root);
   const tabs = [...root.querySelectorAll("[data-tab]")];
   const select = name => {
     root.dataset.section=name;
     bspTools.hidden=name!=="bsp-edit";
+    meshTools.hidden=name!=="static-mesh";
+    meshSection(!meshTools.hidden);
     for(const t of tabs) t.setAttribute("aria-selected", String(t.dataset.tab === name));
     for(const p of right.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== name;
   };

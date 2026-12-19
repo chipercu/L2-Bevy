@@ -348,13 +348,35 @@ fn seam_visibility(
 fn editor_input(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut previous: Local<Option<KeyCode>>,
+    mut marker_view: Local<Option<Mat4>>,
     mut bsp: ResMut<bsp_viewport::CanonicalLayer>,
     mut cameras: Query<(&Camera, &mut Transform), With<Camera3d>>,
 ) {
     if let Some(key) = previous.take() {
         keys.release(key);
     }
-    let key = match editor::command().as_str() {
+    let command = editor::command();
+    if let Some(payload) = command.strip_prefix("static-points:") {
+        *marker_view = None;
+        if !payload.is_empty() {
+            if let Some(points) = editor::static_points(payload) {
+                editor::publish("static-points", &format!("{points:?}"));
+                *marker_view = Some(Mat4::ZERO);
+            } else {
+                editor::publish("static-points", "[]");
+            }
+        }
+    }
+    if let Some(last) = marker_view.as_mut()
+        && let Ok((lens, camera)) = cameras.single()
+    {
+        let matrix = lens.clip_from_view() * camera.to_matrix().inverse();
+        if matrix.is_finite() && matrix != *last {
+            *last = matrix;
+            editor::publish("static-view", &format!("{:?}", matrix.to_cols_array()));
+        }
+    }
+    let key = match command.as_str() {
         "overview" => KeyCode::KeyB,
         "seam" => KeyCode::KeyN,
         "cancel" => KeyCode::Escape,
@@ -368,9 +390,12 @@ fn editor_input(
         "culling" => KeyCode::F10,
         "bsp-visual" => KeyCode::F2,
         "bsp-split" => KeyCode::KeyI,
-        command if command.starts_with("bsp-focus:") => {
+        command if command.starts_with("bsp-focus:") || command.starts_with("static-focus:") => {
             if let Ok((camera, mut transform)) = cameras.single_mut()
-                && let Some([x, y, z, r]) = command["bsp-focus:".len()..]
+                && let Some([x, y, z, r]) = command
+                    .split_once(':')
+                    .unwrap()
+                    .1
                     .split(',')
                     .map(str::parse::<f32>)
                     .collect::<Result<Vec<_>, _>>()

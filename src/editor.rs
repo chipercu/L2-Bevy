@@ -29,3 +29,39 @@ pub fn command() -> String {
     #[cfg(not(target_arch = "wasm32"))]
     String::new()
 }
+
+/// A one-time conversion per inventory. Keep source XYZ on the JS side and
+/// use the terrain mapper here, including the common origin for both maps.
+pub fn static_points(payload: &str) -> Option<Vec<[f32; 3]>> {
+    use l2_bevy::{static_mesh::local_position, terrain::reference::REFERENCE_ORIGIN};
+    if payload.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let mut points = Vec::new();
+    for row in payload.split(';') {
+        if points.len() >= 50_000 {
+            return None;
+        }
+        let mut fields = row.split(',');
+        let mut source = [0.; 3];
+        for v in &mut source {
+            *v = fields.next()?.parse().ok()?;
+        }
+        if fields.next().is_some() {
+            return None;
+        }
+        points.push(local_position(source, REFERENCE_ORIGIN)?);
+    }
+    Some(points)
+}
+
+#[test]
+fn static_markers_share_terrain_origin_and_reject_partial_batches() {
+    assert_eq!(
+        static_points("-81920,147456,0;-81820,147656,300"),
+        Some(vec![[0.; 3], [1., 3., 2.]])
+    );
+    for bad in ["", "1,2,3;4,5", "1,2,3,4", "1,NaN,0", "1e80,0,1"] {
+        assert!(static_points(bad).is_none());
+    }
+}

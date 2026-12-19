@@ -17,6 +17,7 @@ const assets = path.join(project, 'assets');
 const port = Number(process.env.VITE_DEV_PORT || process.env.PORT || 8030);
 const local = process.argv.includes('--local-bsp');
 const bsp = local && (await import('./bsp-project.mjs')).localBsp(project,port,process.env.L2_BSP_PROJECT_DIR);
+let staticInventory;
 const bindHost = local ? '127.0.0.1' : '0.0.0.0';
 const publicHost = process.env.VITE_PUBLIC_HOST || 'fuzzy-app.ru';
 const sslDir = process.env.VITE_SSL_DIR || 'C:/Users/chipe/Desktop/SSL-SERT/ssl-fuzzy-app';
@@ -94,6 +95,19 @@ async function send(req, res) {
   if (bsp && (req.url==='/bsp-project' || req.url.startsWith('/bsp-local/') || req.url.startsWith('/assets/bsp-local/')))
     return bsp(req,res);
   if (!['GET','HEAD'].includes(req.method)) {res.writeHead(405,{'Allow':'GET, HEAD'});res.end();return;}
+  if (local && req.url==='/static-mesh/inventory') {
+    try {
+      const {loadInventory,inspectorData}=await import('../tools/l2-world-extractor/static-mesh.mjs');
+      staticInventory??=Buffer.from(JSON.stringify(inspectorData(loadInventory(project))));
+      res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Length':staticInventory.length,'Cache-Control':'no-store'});
+      res.end(req.method==='HEAD'?undefined:staticInventory);
+    } catch(err) {
+      console.warn('[static-mesh]',err.message);
+      res.writeHead(422);
+      res.end();
+    }
+    return;
+  }
   if ((req.url||'').length>8192) {res.writeHead(414);res.end();return;}
   if (req.method === 'GET' && (req.url === '/favicon.ico' || req.url === '/favicon.png')) {
     res.writeHead(204);

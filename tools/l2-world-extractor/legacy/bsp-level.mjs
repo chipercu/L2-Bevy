@@ -1,6 +1,13 @@
 // Observed myLevel prefix in Salvation 123/37. Remaining native data is not decoded.
 export function readLevelOrder(pkg, ref) {
   if (pkg.version !== 123 || pkg.license !== 37) throw new Error("Unsupported Level version");
+  return readLevelActors(pkg,ref);
+}
+
+// The two actor arrays are also present in 17_23 (123/23). This does not
+// establish support for that version in the BSP importer.
+export function readLevelActors(pkg,ref) {
+  if(pkg.version!==123 || ![23,37].includes(pkg.license))throw Error("Unsupported actor array version");
   const exp = pkg.exports[ref - 1];
   if (!Number.isInteger(ref) || ref <= 0 || !exp || pkg.objectName(exp.classRef).split(".").pop() !== "Level") throw new Error("Expected Level export");
   let p = exp.dataOffset;

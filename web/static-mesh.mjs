@@ -1,0 +1,227 @@
+import {projection} from "./bsp-selection.mjs";
+
+const colors=["#ffb35d","#5ce0cb"];
+const labels={
+  external:"Найдена в USX",local:"Внутри карты","missing-package":"Нет пакета",
+  "missing-object":"Нет объекта","ambiguous-package":"Несколько пакетов",
+  "ambiguous-object":"Несколько объектов","class-mismatch":"Другой класс",
+  absent:"Свойство отсутствует",null:"Нулевая ссылка",invalid:"Неверная ссылка",
+  "outside-level":"Вне уровня","invalid-actor":"Ошибка чтения"
+};
+
+export function rowsFor(region){
+  const models=new Map(region.models.map(m=>[m.ref,m]));
+  return region.actors.map(actor=>{
+    const mesh=models.get(actor.meshRef);
+    const path=mesh?.path??"";
+    const pkg=path.split(".")[0];
+    const found=["external","local"].includes(actor.status);
+    return {actor,mesh,path,pkg,found,search:[actor.name,actor.ref,path].join(" ").toLowerCase()};
+  });
+}
+export function pickMarker(markers,x,y){
+  let best=null,distance=81;
+  for(const m of markers){
+    const d=(m.x-x)**2+(m.y-y)**2;
+    if(d<distance||(best&&d===distance&&m.depth<best.depth)){
+      best=m;distance=d;
+    }
+  }
+  return best?.row??null;
+}
+
+export function mountStaticMesh(panel,tools,root){
+  tools.innerHTML=`
+    <h3>Размещения</h3>
+    <label>Карта<select data-region disabled></select></label>
+    <label>Наличие модели<select data-status>
+      <option value="all">Все объекты</option><option value="found">Модель найдена</option>
+      <option value="missing">Нет привязки</option></select></label>
+    <label>Пакет<select data-package></select></label>
+    <label>Поиск<input type="search" placeholder="Модель или №" maxlength="120"></label>
+    <p style="color:${colors[1]}">● Модель найдена</p>
+    <p style="color:${colors[0]}">● Нет привязки</p>
+    <small>ЛКМ · выбрать точку<br>Двойной щелчок · приблизить</small>
+    <small>Метки показывают исходные позиции сквозь рельеф. Геометрия моделей пока не загружена.</small>
+    <button data-clear>Сбросить фильтры</button>`;
+  panel.innerHTML=`
+    <h3>Static Mesh</h3>
+    <p data-summary role="status">Чтение карты…</p>
+    <small data-warning></small>
+    <div class="mesh-name">Выберите объект</div>
+    <div class="mesh-details"></div>
+    <button data-focus disabled>К объекту</button>
+    <small data-results></small>
+    <div class="mesh-list"></div>
+    <div class="buttons"><button data-prev>Назад</button><button data-next>Далее</button></div>
+    <details><summary data-missing></summary><ul class="mesh-packages"></ul></details>`;
+  const get=s=>panel.querySelector(s);
+  const map=tools.querySelector("[data-region]"),status=tools.querySelector("[data-status]");
+  const pkg=tools.querySelector("[data-package]"),search=tools.querySelector("input");
+  const canvas=root.querySelector("#scene-canvas");
+  const layer=document.createElement("canvas");
+  layer.className="mesh-markers";
+  canvas.parentElement.append(layer);
+  const ctx=layer.getContext("2d");
+  let regions,all=[],located=[],rows=[],matches=[],markers=[],selected=null;
+  let active=false,loading=false,matrix,page=0;
+  const size=25;
+  const queue=cmd=>{
+    const q=globalThis.l2EditorCommands;
+    if(q.length>=8){get("[data-warning]").textContent="Очередь занята. Откройте раздел заново.";return;}
+    q.push(cmd);
+  };
+  function draw(){
+    markers=[];
+    if(!active||!matrix||!ctx||root.classList.contains("game"))return;
+    const w=canvas.clientWidth,h=canvas.clientHeight,dpr=Math.min(2,devicePixelRatio);
+    if(!w||!h)return;
+    if(layer.width!==Math.round(w*dpr))layer.width=Math.round(w*dpr);
+    if(layer.height!==Math.round(h*dpr))layer.height=Math.round(h*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,w,h);
+    const project=projection(matrix,w,h);
+    for(const row of matches){
+      if(!row.point)continue;
+      const p=project(row.point);
+      if(!p||p[0]<0||p[0]>w||p[1]<0||p[1]>h)continue;
+      markers.push({row,x:p[0],y:p[1],depth:p[2]});
+    }
+    for(const found of [false,true]){
+      ctx.beginPath();
+      for(const m of markers)if(m.row.found===found){
+        ctx.moveTo(m.x+2.6,m.y);ctx.arc(m.x,m.y,2.6,0,2*Math.PI);
+      }
+      ctx.lineWidth=1.4;ctx.strokeStyle="#10141c";ctx.stroke();
+      ctx.fillStyle=colors[+found];ctx.fill();
+    }
+    const hit=markers.find(m=>m.row===selected);
+    if(hit){
+      ctx.beginPath();ctx.arc(hit.x,hit.y,10,0,2*Math.PI);
+      ctx.lineWidth=5;ctx.strokeStyle="#121d28";ctx.stroke();
+      ctx.lineWidth=2;ctx.strokeStyle="#fff";ctx.stroke();
+    }
+  }
+  function results(){
+    const start=page*size;
+    const list=get(".mesh-list");
+    list.replaceChildren();
+    for(const row of matches.slice(start,start+size)){
+      const b=document.createElement("button"),label=document.createElement("span");
+      b.textContent="●";
+      b.style.color=colors[+row.found];
+      label.textContent="#"+row.actor.ref+" · "+(row.path||row.actor.name);
+      label.style.color="#d7e2ee";
+      b.title=label.textContent;
+      b.setAttribute("aria-pressed",String(row===selected));
+      b.append(label);
+      b.onclick=()=>select(row);
+      list.append(b);
+    }
+    get("[data-results]").textContent=matches.length?
+      (start+1)+"–"+Math.min(start+size,matches.length)+" из "+matches.length:"Нет совпадений";
+    get("[data-prev]").disabled=page===0;
+    get("[data-next]").disabled=start+size>=matches.length;
+  }
+  function select(row){
+    selected=row;
+    const details=get(".mesh-details");
+    get("[data-focus]").disabled=!row?.point;
+    get(".mesh-name").textContent=row?row.actor.name+" · № "+row.actor.ref:"Выберите объект";
+    details.textContent="";
+    if(row){
+      const {actor:a,mesh}=row;
+      const show=v=>Array.isArray(v)?v.join(", "):v??"нет в записи";
+      details.textContent=[
+        row.path,labels[a.status]??a.status,a.error,
+        "Ссылка StaticMesh "+show(a.meshRef),
+        row.found?"Экспорт модели "+mesh.target.ref:"",
+        "Location · UE "+show(a.location),
+        row.point?"XYZ · м "+row.point.map(n=>n.toFixed(3)).join(", "):"",
+        "Rotation "+show(a.rotation),"DrawScale "+show(a.drawScale),
+        "DrawScale3D "+show(a.drawScale3D),"PrePivot "+show(a.prePivot),
+        "StaticMeshInstance "+show(a.instanceRef)
+      ].filter(Boolean).join("\n");
+      page=Math.floor(matches.indexOf(row)/size);
+    }
+    results();draw();
+  }
+  function filter(){
+    const q=search.value.trim().toLowerCase();
+    matches=rows.filter(r=>(!pkg.value||r.pkg===pkg.value)&&r.search.includes(q)&&
+      (status.value==="all"||r.found===(status.value==="found")));
+    page=0;select(null);
+  }
+  function changeRegion(){
+    const i=Number(map.value);
+    if(!regions?.[i])return;
+    rows=all[i];
+    const s=regions[i].summary;
+    get("[data-summary]").textContent="Объектов "+s.actors+" · модель найдена для "+s.resolved;
+    const counts=new Map(),missing=new Map();
+    for(const row of rows)if(row.pkg){
+      counts.set(row.pkg,(counts.get(row.pkg)||0)+1);
+      if(row.actor.status==="missing-package")missing.set(row.pkg,(missing.get(row.pkg)||0)+1);
+    }
+    pkg.replaceChildren(new Option("Все пакеты",""));
+    for(const [name,n] of [...counts].sort())pkg.add(new Option(name+" · "+n,name));
+    get("[data-missing]").textContent="Недостающие USX · "+missing.size;
+    const list=get(".mesh-packages");list.replaceChildren();
+    for(const [name,n] of [...missing].sort((a,b)=>b[1]-a[1])){
+      const item=document.createElement("li");
+      item.textContent=name+".usx · "+n;list.append(item);
+    }
+    status.value="all";search.value="";filter();
+  }
+  function focus(){
+    if(!selected?.point)return;
+    queue("static-focus:"+[...selected.point,4].join(","));
+    canvas.focus();
+  }
+  get("[data-focus]").onclick=focus;
+  get("[data-prev]").onclick=()=>{page--;results();};
+  get("[data-next]").onclick=()=>{page++;results();};
+  map.onchange=changeRegion;
+  tools.querySelector("[data-clear]").onclick=changeRegion;
+  search.oninput=pkg.onchange=status.onchange=filter;
+  canvas.addEventListener("pointerdown",e=>{
+    if(!active||e.button!==0||document.pointerLockElement||root.classList.contains("game"))return;
+    const r=canvas.getBoundingClientRect();
+    select(pickMarker(markers,e.clientX-r.left,e.clientY-r.top));
+  });
+  canvas.addEventListener("dblclick",()=>{if(active&&!root.classList.contains("game"))focus();});
+  window.addEventListener("l2-editor",({detail:{channel,value}})=>{
+    if(!active)return;
+    if(channel==="static-view"){matrix=JSON.parse(value);draw();}
+    if(channel==="static-points"){
+      const points=JSON.parse(value);
+      if(points.length!==located.length){get("[data-warning]").textContent="Ошибка координат";return;}
+      located.forEach((row,i)=>row.point=points[i]);
+      select(selected);
+    }
+  });
+  new ResizeObserver(draw).observe(canvas);
+  return async visible=>{
+    if(active===visible)return;
+    active=visible;
+    if(!active){matrix=null;queue("static-points:");return;}
+    if(loading)return;
+    if(!regions){
+      loading=true;
+      try{
+        const res=await fetch("/static-mesh/inventory");
+        if(!res.ok)throw Error(res.status===422?"Проверьте исходные UNR и журнал сервера":"Запустите L2 - BSP Editor в IDEA");
+        const data=await res.json();
+        regions=data.regions;
+        all=regions.map(rowsFor);
+        located=all.flat().filter(r=>r.actor.location&&r.actor.levelIndex!==null);
+        get("[data-warning]").textContent=data.warnings.join(" · ");
+        regions.forEach((r,i)=>map.add(new Option(r.map.file,String(i))));
+        map.disabled=false;
+        changeRegion();
+      }catch(err){get("[data-summary]").textContent=err.message;return;}
+      finally{loading=false;}
+    }
+    if(active&&located.length)queue("static-points:"+located.map(r=>r.actor.location.join(",")).join(";"));
+  };
+}

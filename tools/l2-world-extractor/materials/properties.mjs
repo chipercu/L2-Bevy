@@ -1,6 +1,6 @@
 // Bounded instance-tag decoder. No defaults, native code, or unverified array layouts.
 const MAX_TAGS=4096, MAX_TAG_BYTES=1024*1024, MAX_TOTAL_BYTES=4*1024*1024;
-function cursor(data,start,end){
+export function cursor(data,start,end){
   if(!Buffer.isBuffer(data)||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<start||end>data.length)throw Error("invalid property extent");
   let p=start;
   const take=n=>{if(!Number.isSafeInteger(n)||n<0||n>end-p)throw Error("truncated property");const b=data.subarray(p,p+n);p+=n;return b;};
