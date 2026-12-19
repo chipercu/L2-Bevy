@@ -9,7 +9,7 @@ const hash = data => createHash("sha256").update(data).digest("hex");
 export const key = value => value.toLowerCase();
 export const packageName = file => file.replace(/^.*[\\/]/, "").replace(/\.[^.]+$/, "");
 
-export function scanPackage(source, file, { onPackage = null, textureMetadata = true } = {}) {
+export function scanPackage(source, file, { onPackage = null, textureMetadata = true, tableReader = null } = {}) {
   if (!Buffer.isBuffer(source) || source.length > MAX_BYTES) throw Error("package size limit");
   let data = source;
   let wrapper = "raw";
@@ -24,6 +24,8 @@ export function scanPackage(source, file, { onPackage = null, textureMetadata = 
     data = Buffer.alloc(source.length - 28);
     for (let i = 0; i < data.length; i++) data[i] = source[i + 28] ^ xor;
   }
+  // Choose one table reader per operation. Existing exporters keep their metadata and diagnostics.
+  if (tableReader) return tableReader(data);
   let pos = 0, end = data.length;
   const requireBytes = n => {
     if (!Number.isSafeInteger(n) || n < 0 || pos < 0 || pos + n > end) throw Error("table bounds at " + pos);

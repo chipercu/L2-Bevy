@@ -1,5 +1,6 @@
 //! Local editor sources. Only the settings commands return OS paths.
 use std::{env, fs, io, path::Path};
+mod asset_package;
 
 fn classify(ext: &str) -> Option<&'static str> {
     match ext.to_ascii_lowercase().as_str() {
@@ -189,6 +190,11 @@ fn main() -> io::Result<()> {
     let config = Path::new("data/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
     if !args.is_empty() {
+        if let [flag, stem, lookup @ ..] = args.as_slice()
+            && flag == "--tables"
+        {
+            return asset_package::inspect(stem, lookup);
+        }
         let roots = match args.as_slice() {
             [flag] if flag == "--roots" => saved_roots(config)?,
             [flag, value] if flag == "--set-root" => update_sources(config, value, false)?,

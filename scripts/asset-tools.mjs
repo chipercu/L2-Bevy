@@ -1,4 +1,5 @@
-import {clientRoot} from "./client-sources.mjs";
+import {scanPackage,packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
+import {clientFile,clientRoot} from "./client-sources.mjs";
 // Mounted only by the loopback editor. No standalone listener or HTML shell.
 import {randomBytes} from "node:crypto";
 import {promisify} from "node:util";
@@ -6,6 +7,17 @@ import {spawn,execFile} from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {resolveStatic} from "./static-security.mjs";
+
+
+// The index receives a package buffer, never a path supplied by the browser.
+export async function nativeTables(project,name,bytes,lookup=[]){
+  const exe=path.join(project,"data","editor-tools","asset-index.exe");
+  const pending=promisify(execFile)(exe,["--tables",packageName(name),...lookup],
+    {cwd:project,windowsHide:true,timeout:20000,maxBuffer:33*1024*1024});
+  pending.child.stdin.on("error",()=>{}); // A rejected input can close stdin early. execFile reports the exit status.
+  pending.child.stdin.end(bytes);
+  return JSON.parse((await pending).stdout);
+}
 
 export function assetCompiler(project,port,onExport=()=>{}){
   const token=randomBytes(32).toString("hex");
@@ -20,27 +32,34 @@ export function assetCompiler(project,port,onExport=()=>{}){
     const {stdout}=await promisify(execFile)(exe,args,{cwd:project,windowsHide:true,timeout:15000,maxBuffer:4*1024*1024});
     return stdout.split(/\r?\n/).filter(Boolean);
   }
-  async function settings(req,reply){
-    if(changing)return reply(409,{error:"Дождитесь окончания переключения"});
-    if(!/^application\/json(?:;|$)/i.test(req.headers["content-type"]??""))return reply(415);
+  async function readInput(req,reply){
+    const reject=status=>{reply(status);return null;};
+    if(!/^application\/json(?:;|$)/i.test(req.headers["content-type"]??""))return reject(415);
     let input;
     try{
       const parts=[];
       let total=0;
       for await(const chunk of req){
-        if((total+=chunk.length)>16384)return reply(413);
+        if((total+=chunk.length)>16384)return reject(413);
         parts.push(chunk);
       }
       input=JSON.parse(Buffer.concat(parts).toString("utf8"));
-      if(!input||Array.isArray(input)||typeof input!=="object")return reply(400);
-    }catch{return reply(400);}
+      if(!input||Array.isArray(input)||typeof input!=="object")return reject(400);
+    }catch{return reject(400);}
+    return input;
+  }
+  async function settings(req,reply){
+    if(changing)return reply(409,{error:"Дождитесь окончания переключения"});
+    const input=await readInput(req,reply);
+    if(!input)return;
     if(!Object.hasOwn(input,"path"))return reply(200,{paths:await index(["--roots"])});
-    if(changing||child)return reply(409,{error:"Дождитесь завершения текущей операции"});
+    if(changing||child||inspecting)return reply(409,{error:"Дождитесь завершения текущей операции"});
     const name=typeof input.path==="string"?input.path.trim():"";
     if(!name||/[\x00-\x1f]/.test(name))return reply(400,{error:"Укажите путь к папке клиента"});
     changing=true;
     try{
       const paths=await index([input.remove===true?"--remove-root":"--set-root",name]);
+      catalogId=randomBytes(16).toString("hex");
       scan=undefined;
       onExport();
       return reply(200,{paths});
@@ -53,6 +72,36 @@ export function assetCompiler(project,port,onExport=()=>{}){
       const [kind,bytes,name]=line.split("\t");
       return {kind,name,bytes:Number(bytes)};
     });
+  }
+
+  let inspecting=false;
+  let catalogId=randomBytes(16).toString("hex");
+  async function inspect(req,reply){
+    if(inspecting||changing)return reply(409,{error:"Дождитесь завершения чтения пакета"});
+    if(req.headers["x-l2-catalog"]!==catalogId)return reply(409,{error:"Источник изменился. Обновите список файлов."});
+    inspecting=true;
+    try{
+      const input=await readInput(req,reply);
+      if(!input)return;
+      const {file,lookup=[]}=input;
+      if(typeof file!=="string"||!/\.(usx|utx|unr|ukx|uax|u)$/i.test(file)||
+         !Array.isArray(lookup)||![0,2].includes(lookup.length)||
+         lookup.some(s=>typeof s!=="string"||!s||s.length>2048||s.includes("\0")))return reply(400);
+      const root=handle.activeRoot();
+      const entry=(await sources()).find(s=>s.name===file);
+      if(!root||!entry)return reply(404,{error:"Пакет отсутствует в выбранном клиенте"});
+      const p=clientFile(file,root);
+      if(!p)return reply(404);
+      const meta=await fs.lstat(p);
+      if(!meta.isFile()||meta.size>256*1024*1024)return reply(413,{error:"Для просмотра нужен обычный файл до 256 МиБ"});
+      const source=await fs.readFile(p);
+      const tables=await scanPackage(source,file,{tableReader:bytes=>nativeTables(project,file,bytes,lookup)});
+      if(handle.activeRoot()!==root)return reply(409,{error:"Обновите список файлов"});
+      return reply(200,tables);
+    }catch(e){
+      if(e.code==="ENOENT")return reply(503,{error:"Пересоберите каталог через L2 - Run Client"});
+      return reply(422,{error:"Не удалось прочитать пакет. Проверьте версию, таблицы и границы объектов."});
+    }finally{inspecting=false;}
   }
   function start(kind,source){
     const mesh=kind==="glb";
@@ -85,6 +134,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
       if(req.url==="/asset-compiler/status")return reply(200,{...task,token});
       if(req.url==="/asset-compiler/sources"){
         try{
+          res.setHeader("X-L2-Catalog",catalogId);
           scan??=sources().finally(()=>{scan=null;});
           return reply(200,await scan);
         }catch{return reply(503,{error:"Запустите L2 - Run Client для сборки каталога Rust"});}
@@ -105,6 +155,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
     }
     if(req.method!=="POST")return reply(405);
     if(req.headers.origin!==origin||req.headers["x-l2-token"]!==token)return reply(403);
+    if(req.url==="/asset-compiler/tables")return inspect(req,reply);
     if(req.url==="/asset-compiler/source-root"){
       try{return await settings(req,reply);}
       catch{return reply(503,{error:"Не удалось прочитать параметры источника. Проверьте сборку каталога Rust."});}

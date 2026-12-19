@@ -95,6 +95,116 @@ function thumb(m){
   image.src=url(m);
   return image;
 }
+
+const canInspect=file=>/\.(u|utx|usx|unr|uax|ukx)$/i.test(file);
+export function packagesFor(sources,objectPath){
+  const stem=objectPath.split(".")[0].toLowerCase();
+  return sources.filter(s=>canInspect(s.name)&&s.name.split("/").at(-1).replace(/\.[^.]+$/,"").toLowerCase()===stem);
+}
+
+function mountPackageViewer(root,sources){
+  const dialog=document.createElement("dialog");
+  dialog.className="editor-settings package-viewer";
+  dialog.setAttribute("aria-labelledby","package-title");
+  dialog.innerHTML='<div class="settings-title"><button data-back hidden>← Назад</button><h2 id="package-title"></h2>'+
+    '<button data-close aria-label="Закрыть">×</button></div><small data-summary></small>'+
+    '<div class="package-tabs"><button data-table="exports">Объекты</button><button data-table="imports">Ссылки</button>'+
+    '<input type="search" aria-label="Поиск в пакете" placeholder="Имя или класс…"></div>'+
+    '<div role="status"></div><div class="package-rows"></div>';
+  root.append(dialog);
+  const get=s=>dialog.querySelector(s);
+  const rows=get(".package-rows"),note=get('[role="status"]'),query=get("input");
+  const back=get("[data-back]"),tabs=[...dialog.querySelectorAll("[data-table]")];
+  let current,mode,request,history=[];
+  const classOf=r=>r.classPath??r.classPackage+"."+r.className;
+  function render(){
+    if(!current)return;
+    const {table}=current;
+    const term=query.value.trim().toLowerCase();
+    const found=table[mode].filter(r=>!term||r.path.toLowerCase().includes(term)||classOf(r).toLowerCase().includes(term));
+    note.textContent="Найдено "+found.length;
+    rows.replaceChildren();
+    for(const tab of tabs){
+      const id=tab.dataset.table;
+      tab.textContent=(id==="exports"?"Объекты · ":"Ссылки · ")+table[id].length;
+      tab.setAttribute("aria-pressed",id===mode);
+    }
+    let start=0;
+    function more(){
+      for(const r of found.slice(start,start+80)){
+        const row=textNode("div","","package-row");
+        row.dataset.ref=r.ref;
+        row.append(textNode("small","№ "+r.ref),textNode("span",r.path),textNode("code",classOf(r)));
+        if(mode==="exports"){
+          row.append(textNode("small",r.size.toLocaleString("ru")+" Б"));
+          row.title="Смещение "+r.offset+" · Владелец "+r.outer+" · Класс "+r.classRef;
+          if(table.lookup===r.ref)row.classList.add("linked");
+        }else{
+          const go=textNode("button","Открыть →");
+          go.onclick=()=>{
+            const candidates=packagesFor(sources(),r.path);
+            if(candidates.length!==1){
+              note.textContent=candidates.length?"Найдено несколько пакетов с этим именем":"Пакет отсутствует в каталоге";
+              return;
+            }
+            history.push({asset:current.asset,mode,term:query.value});
+            open(candidates[0],r.outer===0&&r.className.toLowerCase()==="package"?[]:[r.path,classOf(r)]);
+          };
+          row.append(go);
+        }
+        rows.append(row);
+      }
+      start+=80;
+      if(start<found.length){
+        const next=textNode("button","Ещё…");
+        next.onclick=()=>{next.remove();more();};
+        rows.append(next);
+      }
+    }
+    more();
+    rows.scrollTop=0;
+  }
+  async function open(asset,lookup=[],restore={}){
+    const controller=new AbortController();
+    request?.abort();request=controller;
+    const {signal}=controller;
+    current=null;
+    if(!dialog.open)dialog.showModal();
+    back.hidden=!history.length;
+    get("h2").textContent=asset.name;
+    get("[data-summary]").textContent="";
+    rows.replaceChildren();get(".package-tabs").hidden=true;
+    note.textContent="Читаю таблицы пакета…";
+    try{
+      const {token}=await (await fetch("/asset-compiler/status",{cache:"no-store",signal})).json();
+      const res=await fetch("/asset-compiler/tables",{method:"POST",signal,
+        headers:{"Content-Type":"application/json","X-L2-Token":token,"X-L2-Catalog":asset.catalogId},
+        body:JSON.stringify({file:asset.name,lookup})});
+      const table=await res.json();
+      if(signal.aborted)return;
+      if(!res.ok)throw Error(table.error||"Пакет недоступен");
+      current={asset,table};
+      mode=restore.mode??"exports";
+      query.value=restore.term??(lookup[0]||"");
+      get("[data-summary]").textContent="Версия "+table.version+" / "+table.license+" · Имен "+table.nameCount+" · "+asset.bytes.toLocaleString("ru")+" Б";
+      get(".package-tabs").hidden=false;
+      render();
+      if(table.lookup)note.textContent=({
+        "ambiguous-object":"Совпадают несколько объектов",
+        "missing-object":"Объект не найден",
+        "unverified-class":"Класс не совпадает. Наследование не проверено"
+      })[table.lookup]??"Ссылка подтверждена · объект № "+table.lookup;
+    }catch(e){if(!signal.aborted)note.textContent=e.message;}
+  }
+  for(const tab of tabs)tab.onclick=()=>{mode=tab.dataset.table;query.value="";render();};
+  query.oninput=render;
+  back.onclick=()=>{const prev=history.pop();if(prev)open(prev.asset,[],prev);};
+  get("[data-close]").onclick=()=>dialog.close();
+  dialog.onclose=()=>{request?.abort();current=null;history=[];rows.replaceChildren();};
+  window.addEventListener("l2-source-change",()=>dialog.close());
+  return asset=>open(asset);
+}
+
 export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bottom,select,chooseBottom}){
   const find=s=>root.querySelector(s);
   const log=msg=>{
@@ -199,13 +309,16 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   const browser=find("#asset-browser");
   browser.innerHTML='<div class="asset-groups">'+categories.map(a=>button("group",...a)).join("")+'</div>'+
     '<div class="asset-list"><div><select aria-label="Папка оригинала" hidden></select><input aria-label="Поиск ресурсов" type="search" placeholder="Поиск ресурсов…">'+
-    '<small></small>'+button("reload","all","reset","Обновить",true)+'</div><div class="asset-grid"></div></div>';
+    '<small></small><button type="button" data-inspect hidden>Состав пакета</button>'+button("reload","all","reset","Обновить",true)+'</div><div class="asset-grid"></div></div>';
   const query=browser.querySelector("input");
   const grid=browser.querySelector(".asset-grid");
   const folder=browser.querySelector("select");
   folder.onchange=()=>{grid.scrollTop=0;library();};
   const modelName=path=>path.split(".").at(-1);
   let page="world",group="all",models=[],sources=[],materials=[],selected,brushes=[],scanError="";
+  const inspect=browser.querySelector("[data-inspect]");
+  const viewPackage=mountPackageViewer(root,()=>sources);
+  inspect.onclick=()=>{if(selected?.catalogId)viewPackage(selected);};
   function items(){
     return [...models,...materials,...materials.filter(m=>m.size).map(m=>({...m,group:"texture"})),...sources];
   }
@@ -213,6 +326,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     for(const b of browser.querySelectorAll("[data-group]"))b.setAttribute("aria-selected",b.dataset.group===group);
     folder.hidden=group!=="source"||folder.options.length<2;
     const hits=items().filter(m=>matchesAsset(m,group,query.value,folder.hidden?"":folder.value));
+    inspect.hidden=!selected?.catalogId||!canInspect(selected.name)||!hits.includes(selected);
     const info=browser.querySelector("small");
     info.textContent="Найдено "+hits.length;
     if(group==="source"&&hits.length)info.textContent+=" · "+(hits.reduce((sum,m)=>sum+m.bytes,0)/1024**2).toLocaleString("ru",{maximumFractionDigits:1})+" МиБ";
@@ -230,6 +344,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
         else b.innerHTML=icon(categories.find(c=>c[0]===a.group)[1]);
         b.append(textNode("span",a.bytes!=null&&a.group!=="model"?a.name.split("/").at(-1):modelName(a.name)));
         b.onclick=()=>openAsset(a,group==="source"?"source":a.group);
+        if(a.catalogId&&canInspect(a.name))b.ondblclick=()=>viewPackage(a);
         grid.append(b);
       }
       offset+=64;
@@ -251,7 +366,8 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     const id=++loadId;
     const [glbs,index]=await Promise.allSettled([readCatalog(),fetch("/asset-compiler/sources",{cache:"no-store"}).then(async r=>{
       if(!r.ok)throw Error("Каталог недоступен. Проверьте источник в настройках редактора и запуск L2 - Run Client.");
-      return r.json();
+      const catalogId=r.headers.get("X-L2-Catalog");
+      return (await r.json()).map(a=>({...a,catalogId}));
     })]);
     if(id!==loadId)return;
     models=glbs.status==="fulfilled"?glbs.value.map(m=>({...m,name:m.path,group:"model"})):[];
@@ -341,6 +457,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     if(id==="source"){
       for(const b of grid.querySelectorAll("[aria-selected]"))b.setAttribute("aria-selected",b.title===a.name);
       browser.querySelector("small").textContent=a.name+" · "+a.bytes.toLocaleString("ru")+" байт";
+      inspect.hidden=!a.catalogId||!canInspect(a.name);
       log("Исходник · "+a.name);
       return;
     }

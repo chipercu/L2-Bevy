@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { layout } from "../web/layout.mjs";
 
 import {startupPolicy} from "../web/startup-policy.mjs";
-import {matchesAsset,materialsOf,workspaceHeader,dockHeader} from "../web/workspace.mjs";
+import {packagesFor,matchesAsset,materialsOf,workspaceHeader,dockHeader} from "../web/workspace.mjs";
 
 test("local launch modes override stale browser flags without weakening production",()=>{
   const query="?asset-cache=1&launcher=1&release=1";
@@ -48,4 +48,10 @@ test("original sources include audio and animation and distinguish same-named pa
   assert(matchesAsset(voice,"sound","voice/"));
   assert(matchesAsset({group:"animation",kind:"animation",name:"Animations/A.ukx",bytes:1},"source",""));
   assert(!matchesAsset({group:"model",kind:"mesh",bytes:12,name:"Music/A"},"source",""));
+});
+
+test("package navigation keeps ambiguous names distinct",()=>{
+  const files=["Textures/A.utx","SysTextures/a.utx","Other/A.ogg","Maps/B.unr"].map(name=>({name}));
+  assert.deepEqual(packagesFor(files,"a.Group.Texture"),files.slice(0,2));
+  assert.deepEqual(packagesFor(files,"Missing.Object"),[]);
 });

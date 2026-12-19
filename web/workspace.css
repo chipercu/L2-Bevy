@@ -127,3 +127,14 @@
 #l2-editor [data-client-list] span {flex:1;overflow-wrap:anywhere}
 #l2-editor [data-client-list] strong {color:#65e0c8}
 #l2-editor .editor-settings [data-close] {font-size:20px}
+#l2-editor .package-viewer {width:min(900px,86vw)}
+#l2-editor .package-viewer h2 {font-size:17px;overflow-wrap:anywhere;margin-right:auto}
+#l2-editor .package-tabs:not([hidden]) {display:flex;align-items:center;gap:8px;margin:15px 0}
+#l2-editor .package-tabs input {margin-left:auto;min-width:80px}
+#l2-editor .package-tabs [aria-pressed=true] {background:#245d65;color:#cbfff0}
+#l2-editor .package-viewer [role=status] {color:#eaca92;margin:10px 0}
+#l2-editor .package-rows {max-height:48vh;overflow:auto}
+#l2-editor .package-row {display:grid;grid-template-columns:60px minmax(0,1fr) 26% 110px;align-items:center;gap:8px;border-bottom:1px solid var(--edge);padding:8px;background:#161b22;overflow-wrap:anywhere}
+#l2-editor .package-row code {color:#9ec7fa}
+#l2-editor .package-row>:last-child {justify-self:end}
+#l2-editor .package-row.linked {background:#173f40;box-shadow:inset 3px 0 #65e0c8}

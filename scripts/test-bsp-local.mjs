@@ -5,11 +5,12 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:net';
 import {get} from 'node:http';
-import {existsSync,mkdtempSync,mkdirSync,copyFileSync,writeFileSync,rmSync} from 'node:fs';
+import {existsSync,readFileSync,mkdtempSync,mkdirSync,copyFileSync,writeFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer as createHttpServer} from 'node:http';
-import {assetCompiler} from './asset-tools.mjs';
+import {scanPackage} from '../tools/l2-world-extractor/materials/package-tables.mjs';
+import {nativeTables,assetCompiler} from './asset-tools.mjs';
 
 async function localServer(t,mode){
   const socket = createServer();
@@ -42,7 +43,7 @@ test('release preview excludes editor modules, source assets and local APIs', {t
   const {address,status}=await localServer(t,'--local-release');
   assert.equal(await status(''),200);
   assert.match(await (await fetch(address+'release-trust.mjs')).text(),/localMode='release'/);
-  for(const route of ['editor.mjs','workspace.css','workspace.mjs','asset-compiler/sources','asset-compiler/source-root','asset-compiler/status',
+  for(const route of ['editor.mjs','workspace.css','workspace.mjs','asset-compiler/sources','asset-compiler/tables','asset-compiler/source-root','asset-compiler/status',
     'bsp-project','bsp-local/catalog','static-mesh/inventory','assets/world/bsp/visual-preview/visual-solids.bsv1','pkg/l2_bevy.js'])
     assert.equal(await status(route),404,route);
 });
@@ -67,7 +68,7 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   assert.equal(state,'idle');
   const origin=address.slice(0,-1);
   const post=async (route,headers)=> (await fetch(address+'asset-compiler/'+route,{method:'POST',headers})).status;
-  for(const route of ['glb','terrain','source-root']){
+  for(const route of ['glb','terrain','source-root','tables']){
     assert.equal(await status('asset-compiler/'+route),404);
     assert.equal(await post(route,{origin}),403);
     assert.equal(await post(route,{'x-l2-token':token}),403);
@@ -125,17 +126,59 @@ test("editor switches client roots without merging packages or changing a reject
     assert.equal((await post(project,key)).status,422);
     assert.equal((await post(first+"\n"+second,key)).status,400);
     assert.equal(handler.activeRoot(),first);
+    const catalog=(await fetch(url+"sources")).headers.get("x-l2-catalog");
+    const inspect=(file,token)=>fetch(url+"tables",{method:"POST",headers:{
+      origin,"X-L2-Token":token,"X-L2-Catalog":catalog,"Content-Type":"application/json"
+    },body:JSON.stringify({file})});
+    assert.equal((await inspect("StaticMeshes/Test.usx","bad")).status,403);
+    assert.equal((await inspect("../Test.usx",key)).status,404);
+    assert.equal((await inspect("StaticMeshes/Test.usx",key)).status,422);
+    const header=Buffer.alloc(36);
+    header.writeUInt32LE(0x9e2a83c1);
+    header.writeUInt32LE((37<<16)|123,4);
+    writeFileSync(join(first,"StaticMeshes/Empty.usx"),header);
+    const empty=await inspect("StaticMeshes/Empty.usx",key);
+    assert.equal(empty.status,200);
+    assert.deepEqual(await empty.json(),{version:123,license:37,flags:0,nameCount:0,imports:[],exports:[]});
     const stale=await fetch(url+"glb",{method:"POST",headers:{origin,"X-L2-Token":key,"X-L2-Source":encodeURIComponent(second)}});
     assert.equal(stale.status,409);
     assert.deepEqual((await (await post(second,key)).json()).paths,[second,first]);
+    assert.equal((await inspect('StaticMeshes/Test.usx',key)).status,409);
     restart();
     assert.deepEqual((await (await post(undefined,await token())).json()).paths,[second,first]);
     assert.deepEqual(await (await fetch(url+"sources")).json(),[{kind:"mesh",name:"StaticMeshes/Test.usx",bytes:2}]);
     assert.equal((await post(first,await token())).status,200);
-    assert.equal((await (await fetch(url+"sources")).json())[0].bytes,1);
+    assert.equal((await (await fetch(url+"sources")).json()).find(f=>f.name.endsWith("/Test.usx")).bytes,1);
     const next=await token();
     assert.deepEqual((await (await post(first,next,true)).json()).paths,[second]);
     assert.deepEqual((await (await post(second,next,true)).json()).paths,[]);
     assert.equal(handler.activeRoot(),null);
     assert(existsSync(join(first,"StaticMeshes/Test.usx")));
   });
+
+const referenceFiles=["StaticMeshes/GL_sl_st.usx","Textures/GL_sl_tx.utx",
+  "StaticMeshes/GL_V_S.usx","Textures/GL_CV_LOD_T.utx","Maps/17_22.unr","Maps/17_23.unr"];
+test("Rust package metadata matches reference tables and resolves a mesh texture",{
+  skip:!existsSync("data/editor-tools/asset-index.exe")||!referenceFiles.every(f=>existsSync(clientFile(f))),
+  timeout:30000
+},async()=>{
+  let textureRef;
+  for(const file of referenceFiles){
+    const source=readFileSync(clientFile(file));
+    const expected=scanPackage(source,file,{textureMetadata:false});
+    const inspect=lookup=>scanPackage(source,file,{tableReader:bytes=>nativeTables(process.cwd(),file,bytes,lookup)});
+    const actual=await inspect();
+    for(const field of ["version","license","flags","nameCount","imports","exports"]){
+      assert.deepEqual(actual[field],expected[field],file+" "+field);
+    }
+    if(file===referenceFiles[0]){
+      textureRef=actual.imports.find(r=>r.path.toLowerCase()==="gl_sl_tx.stone004");
+      assert.ok(textureRef);
+    }
+    if(file===referenceFiles[1]){
+      const target=await inspect([textureRef.path,textureRef.classPackage+"."+textureRef.className]);
+      assert.equal(target.exports[target.lookup-1].path.toLowerCase(),"gl_sl_tx.stone004");
+      assert.equal(target.exports[target.lookup-1].classPath,"Engine.Texture");
+    }
+  }
+});
