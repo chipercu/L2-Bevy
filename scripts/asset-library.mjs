@@ -6,7 +6,7 @@ import {createHash,randomUUID} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {texture2D} from "./terrain-mips.mjs";
 import {runBatch,verifySources} from "./asset-batch.mjs";
-import {readSurfaces} from "./mesh-surfaces.mjs";
+import {readSurfaces,shaderSurface} from "./mesh-surfaces.mjs";
 import {glbProfile} from "../web/static-glb.mjs";
 
 const hash=b=>createHash("sha256").update(b).digest("hex");
@@ -237,8 +237,9 @@ function writeSurfaces(root,assets,outputs){
       bytes=texture2D(levels);
       folder="textures";ext="ktx2";
     }else{
-      check(s.type==="mask"&&s.doubleSided===true&&Number.isInteger(s.alphaRef)&&s.alphaRef>=0&&s.alphaRef<=255&&
-        a.dependencies.length===1&&a.dependencies[0]===s.texture,"Неверное описание листвы");
+      const textureRef=a.links.find(l=>l.property==="Diffuse")?.ref;
+      const normalized=shaderSurface(a,{...s,textureRef});
+      check(JSON.stringify(normalized)===JSON.stringify(s),"Неверное описание материала");
       bytes=json({schema:1,...s});
       folder="materials";ext="json";
     }
@@ -253,12 +254,13 @@ function bindings(mesh,byId,files){
   return mesh.surface.slots.map(slot=>{
     const id=mesh.links[slot].targetId;
     const resource=byId.get(id);
-    const masked=resource.kind==="material";
-    const texture=masked?resource.surface.texture:id;
+    const shader=resource.kind==="material";
+    const texture=shader?resource.surface.texture:id;
     const file=files.get(texture);
     check(file?.kind==="texture"&&digest.test(file.sha256),"Нет сборки текстуры");
     const entry={slot,id,texture,digest:file.sha256};
-    if(masked){
+    if(shader){
+      if(resource.surface.type!=="mask")entry.preview=resource.surface.type;
       const material=files.get(id);
       check(digest.test(material?.sha256));
       entry.material=material.sha256;
@@ -370,7 +372,7 @@ export function migrateLibrary(root,workspace=root){
 
 // The negative cache belongs to one immutable snapshot and one decoder profile.
 // Missing or unreadable reports trigger a fresh attempt, never a library change.
-const profile="mesh-materials-1";
+const profile="mesh-materials-2";
 function previousFailures(file,revision,missing){
   try{
     const data=JSON.parse(fs.readFileSync(file));

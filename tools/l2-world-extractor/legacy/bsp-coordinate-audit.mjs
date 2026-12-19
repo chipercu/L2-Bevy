@@ -7,39 +7,9 @@ import {readLevelOrder} from './bsp-level.mjs';
 import {openPackage} from './unreal-package.mjs';
 import {candidateReview} from './bsp-candidate.mjs';
 import {prepare} from './bsp-prepare.mjs';
-import {inspectModel} from './bsp-model400.mjs';
+import {inspectModel, coordinateTables} from './bsp-model400.mjs';
 
 const source = 'c6fb3504f369d07035e456f132d0e4c3923017824d771011d98cdc3bfbbad4b5';
-
-// Observed layout of Model400 in this specific package only. The two positive
-// compact counts delimit consecutive arrays of f32 triples. No node decoding.
-function observedPositions(pkg) {
-  const model = pkg.exports[1133 - 1];
-  if (pkg.objectName(1133) !== 'Model400' || model.size !== 2663180 ||
-      pkg.objectName(model.classRef).split('.').pop() !== 'Model') {
-    throw Error('Unexpected Model400');
-  }
-  const data = pkg.data.subarray(model.dataOffset, model.dataOffset + model.size);
-  let offset = 42;
-  function count() {
-    const first = data[offset++];
-    const second = data[offset++];
-    if ((first & 192) !== 64 || second >= 128) throw Error('Unexpected compact count');
-    return (first & 63) + second * 64;
-  }
-  const vectors = count();
-  offset += 12 * vectors;
-  const points = count();
-  if (vectors !== 285 || points !== 4398 || offset + points * 12 !== 56242) {
-    throw Error('Unexpected coordinate block');
-  }
-  return Array.from({length: points}, () => {
-    const point = [0, 4, 8].map(i => data.readFloatLE(offset + i));
-    if (!point.every(Number.isFinite)) throw Error('Invalid model position');
-    offset += 12;
-    return point;
-  });
-}
 
 export const coordinateMethods = Object.freeze({
   candidate: (v, location, pivot) => Math.fround(v + (location - pivot)),
@@ -101,7 +71,7 @@ export function audit(input, bundle, onSurface, onTree) {
       editable.brushes.some((b, i) => b.orderIndex !== i || brushRefs[i] !== b.ref)) {
     throw Error('Level array mismatch');
   }
-  const positions = observedPositions(pkg);
+  const {positions} = coordinateTables(pkg);
   const model = pkg.exports[1132];
   const connectivity = inspectModel(pkg.data.subarray(model.dataOffset, model.dataOffset + model.size),
     positions, fresh.report.brushes, onSurface, onTree);

@@ -150,6 +150,7 @@ fn sections(
         let mode = match word(8) {
             0 => AlphaMode::Opaque,
             n @ 1..=256 => AlphaMode::Mask((n - 1) as f32 / 255.0),
+            257 => AlphaMode::Blend,
             _ => return Err("Invalid alpha reference"),
         };
         end += length;
@@ -426,6 +427,14 @@ fn sections_keep_opaque_and_masked_ranges() {
     assert!(matches!(parts[1].1,Some((_,AlphaMode::Mask(x))) if x==10.0/255.0));
     assert!(sections(&records, 9).is_err());
     assert!(sections(&records[0..90], 6).is_err());
+    records[56..60].copy_from_slice(&257u32.to_le_bytes());
+    assert!(matches!(
+        sections(&records, 6).unwrap()[1].1,
+        Some((_, AlphaMode::Blend))
+    ));
+    records[56..60].copy_from_slice(&258u32.to_le_bytes());
+    assert!(sections(&records, 6).is_err());
+    records[56..60].copy_from_slice(&0u32.to_le_bytes());
     records[48] = 2;
     assert!(sections(&records, 6).is_err());
 }

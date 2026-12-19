@@ -10,6 +10,29 @@ function expect(ok,message){
   if(!ok)throw Error(message);
 }
 
+// Rust validates serialized settings. Check the full resolved input graph again
+// when importing or rebuilding a saved descriptor.
+export function shaderSurface(asset,record){
+  const {type,textureRef,alphaRef,doubleSided,outputBlending,twoSided}=record;
+  const texture=asset.links.find(l=>l.property==="Diffuse")?.targetId;
+  const inputs={
+    mask:"Diffuse,Opacity",
+    diffusePreview:"Diffuse",
+    opacityPreview:"Diffuse,Opacity",
+    litDiffusePreview:"Diffuse,SelfIllumination,SelfIlluminationMask"
+  };
+  expect(asset.kind==="material"&&asset.classPath==="Engine.Shader"&&texture&&
+    asset.dependencies.length===1&&asset.dependencies[0]===texture&&
+    asset.links.map(l=>l.property).sort().join(",")===inputs[type]&&
+    asset.links.every(l=>l.ref===textureRef&&l.targetId===texture),"Не совпадают входы "+asset.path);
+  if(type==="mask"){
+    expect(doubleSided===true&&Number.isInteger(alphaRef)&&alphaRef>=0&&alphaRef<=255);
+    return {type,texture,alphaRef,doubleSided};
+  }
+  expect((outputBlending===null||outputBlending===1)&&(twoSided===null||typeof twoSided==="boolean"));
+  return {type,texture,outputBlending,twoSided};
+}
+
 export function readSurfaces(root,client,byId,mesh,slots){
   const groups=new Map(),selected=new Set();
   function add(id){
@@ -54,11 +77,8 @@ export function readSurfaces(root,client,byId,mesh,slots){
         const {format,width,height,levels}=entry;
         surfaces.set(asset.id,{type:"texture",format,width,height,levels,pixels});
       }else{
-        const diffuse=asset.links.find(l=>l.property==="Diffuse");
-        expect(entry.type==="mask"&&asset.kind==="material"&&entry.bytes===0&&diffuse?.targetId&&
-          asset.links.length===2&&asset.links.every(l=>l.ref===entry.textureRef&&l.targetId===diffuse.targetId)&&
-          entry.doubleSided===true,"Не совпадают входы "+asset.path);
-        surfaces.set(asset.id,{type:"mask",texture:diffuse.targetId,alphaRef:entry.alphaRef,doubleSided:true});
+        expect(entry.bytes===0);
+        surfaces.set(asset.id,shaderSurface(asset,entry));
       }
     }
     expect(!data.length,"Лишние данные материалов");
@@ -67,7 +87,7 @@ export function readSurfaces(root,client,byId,mesh,slots){
     const surface=surfaces.get(mesh.links[slot].targetId);
     if(surface.type==="texture"){
       expect(surface.pixels.every((v,i)=>i%4!==3||v===255),"Текстура с альфа-каналом требует явного режима прозрачности");
-    }else expect(surfaces.get(surface.texture)?.type==="texture","Нет текстуры листвы");
+    }else expect(surfaces.get(surface.texture)?.type==="texture","Нет текстуры материала");
   }
   return surfaces;
 }

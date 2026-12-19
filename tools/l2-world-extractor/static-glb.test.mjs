@@ -15,6 +15,7 @@ import {scanMap} from "./static-mesh.mjs";
 import {glb,compileModels,mergeGraphs} from "./static-glb.mjs";
 import {placementPacket} from "../../web/static-world.mjs";
 import {buildPlacements,placementSnapshot} from "../../scripts/mesh-placements.mjs";
+import {shaderSurface} from "../../scripts/mesh-surfaces.mjs";
 import {batchFrames} from "../../scripts/asset-batch.mjs";
 import {importBatch,importSurfaces,publishCollection,libraryCatalog,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-library.mjs";
 import {groupPreview,previewPacket,preparedPacket} from "../../web/static-glb.mjs";
@@ -244,6 +245,19 @@ async function compareTree(dir,prior,tree){
   if(packages.every(a=>fs.existsSync(clientFile(a.file,client))))await compareBatch(dir,client,current,prior,built);
 }
 
+test("shared shader slots preserve authoring flags and reject divergent links",()=>{
+  const link=property=>({property,targetId:"tex",ref:5});
+  const asset={kind:"material",classPath:"Engine.Shader",dependencies:["tex"],links:[link("Diffuse")]};
+  const r={type:"diffusePreview",textureRef:5,outputBlending:1,twoSided:true};
+  assert.deepEqual(shaderSurface(asset,r),{type:r.type,texture:"tex",outputBlending:1,twoSided:true});
+  assert.throws(()=>shaderSurface(asset,{...r,outputBlending:3}));
+  asset.links.push(link("Opacity"));
+  assert.throws(()=>shaderSurface(asset,r));
+  assert.equal(shaderSurface(asset,{...r,type:"opacityPreview"}).texture,"tex");
+  asset.links[1].ref=6;
+  assert.throws(()=>shaderSurface(asset,{...r,type:"opacityPreview"}));
+});
+
 async function compareBatch(dir,client,current,prior,built){
   const progress=[];
   const first=await importBatch(".",dir,client,current,line=>progress.push(line));
@@ -258,6 +272,7 @@ async function compareBatch(dir,client,current,prior,built){
   const load=url=>fs.readFileSync(path.join(dir,url));
   const prepared=after.models.filter(m=>m.game.surfaces);
   assert.equal(prepared.length,first.ready+first.added);
+  assert(prepared.some(m=>m.game.surfaces.some(s=>s.preview==="diffusePreview")));
   for(const m of prepared){
     assert.equal(m.game.digest,built.models.find(a=>a.assetId===m.assetId).game.digest);
     const input=Uint8Array.from(load("assets/meshes/"+m.game.digest+".l2m")).buffer;

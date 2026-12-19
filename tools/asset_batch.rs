@@ -11,7 +11,7 @@ const MAX_RECORDS: usize = 100_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Texture,
-    Mask(Id, i32),
+    Shader(Id, i32),
     Unsupported,
 }
 struct Entry<'a> {
@@ -80,12 +80,12 @@ impl<'a> Plan<'a> {
                 }
                 let kind = match code {
                     "T" => Kind::Texture,
-                    "S" => Kind::Mask(
-                        id(fields.next().ok_or("missing mask input")?)?,
+                    "S" => Kind::Shader(
+                        id(fields.next().ok_or("missing shader input")?)?,
                         fields
                             .next()
                             .and_then(|v| v.parse().ok())
-                            .ok_or("invalid mask reference")?,
+                            .ok_or("invalid shader reference")?,
                     ),
                     "X" => Kind::Unsupported,
                     _ => return Err("invalid batch record"),
@@ -121,7 +121,7 @@ impl<'a> Plan<'a> {
         for &key in slots {
             match self.assets.get(&key).map(|a| a.kind) {
                 Some(Kind::Texture) => {}
-                Some(Kind::Mask(texture, _))
+                Some(Kind::Shader(texture, _))
                     if matches!(
                         self.assets.get(&texture).map(|a| a.kind),
                         Some(Kind::Texture)
@@ -204,7 +204,7 @@ fn run(mut input: impl Read, mut out: impl Write) -> io::Result<()> {
                         transparent.insert(key);
                     }
                 }
-                (Kind::Mask(_, expected), Some(actual)) if expected == actual => {}
+                (Kind::Shader(_, expected), Some(actual)) if expected == actual => {}
                 _ => return Err(io::Error::other("changed shader input")),
             }
             writeln!(

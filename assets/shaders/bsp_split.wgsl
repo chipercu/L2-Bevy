@@ -37,6 +37,6 @@ fn fragment(input: VertexOut) -> @location(0) vec4f {
     // Flat diagnostic shading without splitting vertices at face boundaries.
     let n = cross(dpdx(input.relative), dpdy(input.relative));
     let light = abs(dot(n, normalize(vec3f(0.35, 1.0, 0.6)))) / max(length(n), 1e-20);
-    let texel = textureSample(diffuse, tex_sampler, fract(input.uv));
+    let texel = textureSample(diffuse, tex_sampler, input.uv);
     return vec4f(texel.rgb * color.rgb * (0.25 + 0.75 * light), color.a);
 }

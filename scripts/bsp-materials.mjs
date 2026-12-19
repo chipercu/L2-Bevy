@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {createHash} from "node:crypto";
 import {openPackage,readProperties} from "../tools/l2-world-extractor/legacy/unreal-package.mjs";
+import {coordinateTables,readModelTables} from "../tools/l2-world-extractor/legacy/bsp-model400.mjs";
 import {buildEditableBsp} from "../tools/l2-world-extractor/legacy/bsp-export.mjs";
 import {readTexture,rgba,png} from "../tools/l2-world-extractor/textures.mjs";
 
@@ -55,8 +56,8 @@ function diffuse(root,names) {
             const m=mips[0];
             if(f===10||!m||m.w*m.h>4096**2)continue;
             const pixels=rgba(m,f,palette);
-            let ktx;
-            textures.set(ref,{size:[m.w,m.h],bytes:png(m.w,m.h,pixels),
+            let ktx,thumbnail;
+            textures.set(ref,{size:[m.w,m.h],get bytes(){return thumbnail??=png(m.w,m.h,pixels);},
               game:()=>ktx??=texture2D([{w:m.w,h:m.h,pixels}])});
           }catch(err){console.warn("BSP texture",ref,err.message);}
         }
@@ -64,6 +65,30 @@ function diffuse(root,names) {
     }
   }
   return textures;
+}
+
+// The compiled model stores the final world-space base and two texture
+// axes. Some vectors were shared during compilation, so prefer this frame
+// whenever the pinned map has an exact brush/polygon/material match.
+function compiledFrames(pkg,brushes){
+  const {data,positions,vectors}=coordinateTables(pkg);
+  const matches=(ref,face,id)=>brushes.get(ref)?.polygons[face]?.materialRef===id;
+  const {surfaces}=readModelTables(data,positions,"Model400",matches);
+  const frames=new Map();
+  for(const {ref,face,base,vectors:[,u,v]} of surfaces){
+    const key=ref+"/"+face;
+    if(frames.has(key))throw Error("Неоднозначная поверхность "+key);
+    frames.set(key,{origin:positions[base],axes:[vectors[u],vectors[v]]});
+  }
+  return frames;
+}
+
+// The pinned 17_22 brush replay uses translations only. Uncompiled polygons
+// still need a world-space frame, including faces exposed by local edits.
+export function brushFrame({Location,PrePivot},{base,textureU,textureV}){
+  const origin=["x","y","z"].map((k,i)=>base[i]+(Location?.[k]-PrePivot?.[k]));
+  if(!origin.every(Number.isFinite))throw Error("Нет преобразования кисти BSP");
+  return {origin,axes:[textureU,textureV]};
 }
 
 export function materials(root,mesh) {
@@ -75,6 +100,7 @@ export function materials(root,mesh) {
     throw Error("Другая версия 17_22.unr");
   const pkg=openPackage(file);
   const brushes=new Map(buildEditableBsp(pkg,hash).brushes.map(b=>[b.ref,b]));
+  const compiled=compiledFrames(pkg,brushes);
   const catalog={},names=new Map();
   for(const [key,ids] of mesh.polygons){
     const face=mesh.faces[ids[0]];
@@ -85,13 +111,11 @@ export function materials(root,mesh) {
       polygon={materialRef:cap[2],flags:cap[3],base:cap.slice(4,7),textureU:cap.slice(7,10),textureV:cap.slice(10)};
     }
     if(!polygon)throw Error("Нет исходной грани "+key);
-    const {materialRef:material,flags,base,textureU,textureV}=polygon;
+    const {materialRef:material,flags}=polygon;
     if(face.material!==undefined&&material!==face.material)throw Error("Другая поверхность "+key);
     const name=pkg.objectName(material);
-    const {location,prePivot}=b.sourceProperties;
-    // Translation matches every affine in the verified V188 replay of this map.
-    const origin=base.map((v,k)=>v+((location?.[k]??0)-(prePivot?.[k]??0)));
-    catalog[key]={material,name,flags,origin,axes:[textureU,textureV]};
+    const frame=compiled.get(key)??brushFrame(b.sourceProperties,polygon);
+    catalog[key]={material,name,flags,...frame};
     names.set(name.toLowerCase(),material);
   }
   const textures=diffuse(client,names);

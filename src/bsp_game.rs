@@ -2,7 +2,9 @@
 use crate::bsp_zones::{self, Tree};
 use bevy::{
     asset::RenderAssetUsages,
-    image::{CompressedImageFormats, ImageSampler, ImageType},
+    image::{
+        CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType,
+    },
     prelude::*,
 };
 use l2_bevy::bsp_render::scene::{self, Scene};
@@ -12,6 +14,16 @@ pub struct Region {
     pub scene: Scene,
     pub zones: Tree,
     pub images: BTreeMap<i32, Image>,
+}
+
+// Keep UVs continuous for mip selection. Repeat at the sampler so bilinear
+// filtering also reads the opposite edge at tile boundaries.
+pub(super) fn surface_sampler() -> ImageSampler {
+    ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    })
 }
 
 fn number(rest: &mut &[u8]) -> Result<u32, &'static str> {
@@ -89,7 +101,7 @@ pub fn decode(mut bytes: &[u8]) -> Result<Region, &'static str> {
             ImageType::Extension("ktx2"),
             CompressedImageFormats::NONE,
             true,
-            ImageSampler::default(),
+            surface_sampler(),
             RenderAssetUsages::RENDER_WORLD,
         )
         .map_err(|_| "Invalid BSP KTX2")?;

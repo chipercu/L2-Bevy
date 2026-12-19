@@ -204,8 +204,11 @@ export function localBsp(root,port,dir) {
       if(route==="/bsp-project")return reply(200,{...p.get(),recovery:p.recover()});
       if(route==="/bsp-local/catalog")return reply(200,p.catalog);
       if(route==="/bsp-local/game")return reply(200,p.game(url.searchParams.get("version")),"application/octet-stream");
-      const match=/^\/assets\/bsp-local\/(-?\d+)\.png$/.exec(route);
-      if(match&&p.textures.has(+match[1]))return reply(200,p.textures.get(+match[1]).bytes,"image/png");
+      const match=/^\/assets\/bsp-local\/(-?\d+)\.(png|ktx2)$/.exec(route);
+      if(match&&p.textures.has(+match[1])){
+        const image=p.textures.get(+match[1]);
+        return match[2]==="ktx2"?reply(200,image.game(),"image/ktx2"):reply(200,image.bytes,"image/png");
+      }
       return reply(404,{});
     }catch(err){
       console.warn("BSP project",err.message);

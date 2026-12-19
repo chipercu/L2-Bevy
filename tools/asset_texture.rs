@@ -19,6 +19,8 @@ impl Reader<'_> {
 #[derive(Default)]
 struct Properties {
     alpha_ref: Option<u8>,
+    output_blending: Option<u8>,
+    shader_two_sided: Option<bool>,
     alpha_test: Option<bool>,
     two_sided: Option<bool>,
     profile_ok: bool,
@@ -61,6 +63,7 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
                 props.profile_ok &= match name.as_str() {
                     "AlphaTest" => props.alpha_test.replace(flag).is_none(),
                     "TreatAsTwoSided" => props.two_sided.replace(flag).is_none(),
+                    "TwoSided" => props.shader_two_sided.replace(flag).is_none(),
                     _ => false,
                 };
                 props
@@ -83,11 +86,14 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
         }
         let data = r.take(size)?;
         if material && ty != 5 {
-            props.profile_ok &= name == "AlphaRef"
-                && ty == 1
+            props.profile_ok &= ty == 1
                 && !flag
                 && size == 1
-                && props.alpha_ref.replace(data[0]).is_none();
+                && match name.as_str() {
+                    "AlphaRef" => props.alpha_ref.replace(data[0]).is_none(),
+                    "OutputBlending" => props.output_blending.replace(data[0]).is_none(),
+                    _ => false,
+                };
         } else if material && flag {
             props.profile_ok = false;
         }
@@ -307,6 +313,8 @@ fn texture_format(format: Option<u8>) -> Result<Format> {
 // Inspector and registry can still read other materials without compiling them.
 fn foliage(props: &Properties) -> Result<(i32, u8)> {
     if !props.profile_ok
+        || props.shader_two_sided.is_some()
+        || props.output_blending.is_some()
         || props.alpha_test != Some(true)
         || props.two_sided != Some(true)
         || props.links.len() != 2
@@ -327,6 +335,82 @@ fn foliage(props: &Properties) -> Result<(i32, u8)> {
     Ok((diffuse, props.alpha_ref.ok_or("missing AlphaRef")?))
 }
 
+// Explicit editor approximations. Preserve the authored tags without assuming
+// the numeric OutputBlending enum or an implicit alpha-test threshold.
+fn shader_descriptor(props: &Properties) -> Result<(i32, String)> {
+    if props.alpha_test.is_some() || props.alpha_ref.is_some() || props.two_sided.is_some() {
+        let (input, cutoff) = foliage(props)?;
+        return Ok((
+            input,
+            format!(r#""type":"mask","alphaRef":{cutoff},"doubleSided":true"#),
+        ));
+    }
+    let input = props
+        .links
+        .iter()
+        .find(|(name, _)| name == "Diffuse")
+        .ok_or("missing Diffuse")?
+        .1;
+    if !props.profile_ok
+        || input == 0
+        || props.links.iter().any(|(_, id)| *id != input)
+        || !matches!(props.output_blending, None | Some(1))
+    {
+        return Err("unsupported shader settings");
+    }
+    let mut fields: Vec<_> = props.links.iter().map(|(n, _)| n.as_str()).collect();
+    fields.sort_unstable();
+    let kind = match fields.as_slice() {
+        ["Diffuse"] => "diffusePreview",
+        ["Diffuse", "Opacity"] => "opacityPreview",
+        ["Diffuse", "SelfIllumination", "SelfIlluminationMask"] => "litDiffusePreview",
+        _ => return Err("unsupported shader inputs"),
+    };
+    let blend = if props.output_blending.is_some() {
+        "1"
+    } else {
+        "null"
+    };
+    let two = match props.shader_two_sided {
+        Some(true) => "true",
+        Some(false) => "false",
+        None => "null",
+    };
+    Ok((
+        input,
+        format!(r#""type":"{kind}","outputBlending":{blend},"twoSided":{two}"#),
+    ))
+}
+
+#[test]
+fn preview_profiles_require_one_shared_texture_and_known_tags() {
+    let mut p = Properties {
+        profile_ok: true,
+        links: vec![("Diffuse".into(), 5)],
+        output_blending: Some(1),
+        shader_two_sided: Some(true),
+        ..Default::default()
+    };
+    assert!(shader_descriptor(&p).unwrap().1.contains("diffusePreview"));
+    p.links.push(("Opacity".into(), 5));
+    assert!(shader_descriptor(&p).unwrap().1.contains("opacityPreview"));
+    p.links[1].1 = 7;
+    assert!(shader_descriptor(&p).is_err());
+    p.links[1] = ("SelfIllumination".into(), 5);
+    assert!(shader_descriptor(&p).is_err());
+    p.links.push(("SelfIlluminationMask".into(), 5));
+    assert!(
+        shader_descriptor(&p)
+            .unwrap()
+            .1
+            .contains("litDiffusePreview")
+    );
+    p.output_blending = Some(3);
+    assert!(shader_descriptor(&p).is_err());
+    p.output_blending = None;
+    p.alpha_test = Some(true);
+    assert!(shader_descriptor(&p).is_err());
+}
 #[path = "asset_batch.rs"]
 pub mod batch;
 
@@ -350,10 +434,10 @@ fn extract(bytes: &[u8], p: &Package, stem: &str, id: i32) -> Result<SurfaceReco
     match class.as_str() {
         "Engine.Shader" => {
             let props = properties(&mut r, p, true)?;
-            let (texture, alpha) = foliage(&props)?;
+            let (texture, descriptor) = shader_descriptor(&props)?;
             Ok(SurfaceRecord {
                 header: format!(
-                    r#"{{"ref":{id},"path":{path},"type":"mask","textureRef":{texture},"alphaRef":{alpha},"doubleSided":true,"bytes":0}}"#
+                    r#"{{"ref":{id},"path":{path},{descriptor},"textureRef":{texture},"bytes":0}}"#
                 ),
                 input: Some(texture),
                 pixels: vec![],

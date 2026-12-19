@@ -87,6 +87,39 @@ export function nodeEvidence(nodes, surfaces, sheets) {
 }
 
 // Callers verify the package identity before using these offsets.
+// Observed layout of Model400 in this specific package only. The two positive
+// compact counts delimit consecutive arrays of f32 triples. No node decoding.
+export function coordinateTables(pkg) {
+  const model = pkg.exports[1133 - 1];
+  if (pkg.objectName(1133) !== 'Model400' || model.size !== 2663180 ||
+      pkg.objectName(model.classRef).split('.').pop() !== 'Model') {
+    throw Error('Unexpected Model400');
+  }
+  const data = pkg.data.subarray(model.dataOffset, model.dataOffset + model.size);
+  let offset = 42;
+  function count() {
+    const first = data[offset++];
+    const second = data[offset++];
+    if ((first & 192) !== 64 || second >= 128) throw Error('Unexpected compact count');
+    return (first & 63) + second * 64;
+  }
+  const vectors = count();
+  const vectorStart = offset;
+  offset += 12 * vectors;
+  const points = count();
+  if (vectors !== 285 || points !== 4398 || offset + points * 12 !== 56242) {
+    throw Error('Unexpected coordinate block');
+  }
+  function triples(length, start) {
+    return Array.from({length}, (_, n) => {
+      const triple = [0, 4, 8].map(i => data.readFloatLE(start + 12*n + i));
+      if (!triple.every(Number.isFinite)) throw Error('Invalid model coordinate');
+      return triple;
+    });
+  }
+  return {data, positions: triples(points, offset), vectors: triples(vectors, vectorStart)};
+}
+
 export function readModelTables(data, positions, model, matchesSurface, onSurface) {
   const layout = {
     Model400: {nodes:[56242,2666], surfaces:[299313,1067], pool:[339847,58490], end:527067, vectors:285},

@@ -1,3 +1,4 @@
+import {brushFrame} from "../scripts/bsp-materials.mjs";
 import {bspBase,bspLocalFile} from "../scripts/bsp-paths.mjs";
 import {clientFile} from "../scripts/client-sources.mjs";
 import test from "node:test";
@@ -8,6 +9,13 @@ import path from "node:path";
 import {compileScene,loadScene,revision,visible} from "../web/bsp-scene.mjs";
 import {replay,selectGeometry} from "../web/bsp-selection.mjs";
 import {openProject,projectPaths} from "../scripts/bsp-project.mjs";
+
+test("uncompiled BSP texture bases follow Location minus PrePivot exactly once",()=>{
+  const polygon={base:[7,8,9],textureU:[2,0,0],textureV:[0,2,0]};
+  const frame=brushFrame({Location:{x:-50,y:30,z:4},PrePivot:{x:1,y:-2,z:4}},polygon);
+  assert.deepEqual(frame,{origin:[-44,40,9],axes:[polygon.textureU,polygon.textureV]});
+  assert.throws(()=>brushFrame({location:[0,0,0]},polygon));
+});
 
 test("editor paths separate work, generated cells and previous installations",()=>{
   const root=path.resolve("project"),paths=projectPaths(root);
@@ -26,6 +34,17 @@ test("only BSP source files and diagnostic chunks have local aliases",()=>{
 
 const base=revision;
 const sample={base,points:[[0,0,0],[2,0,0],[0,2,0]],faces:[{vertices:[0,1,2],kind:"solid"}]};
+test("BSP editor and game retain unwrapped UVs at the original corners after a move",()=>{
+  const face={...sample.faces[0],size:[128,256],origin:[-81984,147456,-128],axes:[[2,0,0],[0,0,-2]]};
+  const mesh={...sample,faces:[face]};
+  for(const game of [false,true]){
+    const {bytes}=compileScene(mesh,{base,moves:[[0,3,2,0,1]]},{game});
+    const view=new DataView(bytes.buffer);
+    const coords=Array.from({length:6},(_,i)=>view.getFloat32(12+3*24+28+4*i,true));
+    assert.deepEqual(coords,[1,-1,4.125,-1,1,-2.5625]);
+  }
+});
+
 test("pivot rotation, scale, old translation, undo and invalid edits",()=>{
   const turn=[0,[0,1,2],0,0,90,"rotate"];
   const scale=[0,[0,1,2],2,1,1,"scale"];
@@ -86,6 +105,15 @@ test("saved game build reloads exact edits, protects current revision and checks
   if(fs.existsSync(clientFile("Maps/17_22.unr"))&&fs.existsSync(clientFile("Textures/GL_V_T.utx"))){
     assert(p.textures.size>0);
     assert(manifest.textured>0);
+    for(const [key,origin,axes] of [
+      ["352/4",[-83179,157028.90625,4772],[[0,2,0],[-2,0,0]]],
+      ["323/4",[-80011,153153.90625,1315],[[0,2,0],[-2,0,0]]],
+      ["142/4",[-91470.0078125,151544.09375,-3654],[[2,0,0],[0,2,0]]],
+      ["320/2",[178.90625,-634.53125,43],[[0,0,-0.5],[-0.5,0,0]]]
+    ]){
+      assert.deepEqual(p.catalog[key].origin,origin);
+      assert.deepEqual(p.catalog[key].axes,axes);
+    }
   }
   assert.deepEqual(p.get().draft,draft);
   assert.throws(()=>p.save(draft,null));

@@ -1294,7 +1294,10 @@ fn split_update(
                                     }
                                     server
                                         .as_ref()
-                                        .map(|s| s.load(format!("bsp-local/{i}.png")))
+                                        .map(|s| s.load_builder().with_settings(|settings:&mut bevy::image::ImageLoaderSettings|{
+                                            settings.sampler=super::bsp_game::surface_sampler();
+                                            settings.is_srgb=true;
+                                        }).load(format!("bsp-local/{i}.ktx2")))
                                 });
                                 parent.spawn((
                                     Mesh3d(meshes.add(mesh)),

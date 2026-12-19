@@ -1,5 +1,6 @@
 // Local bridge to the Rust batch worker. It requests one verified source at a
 // time and sends one surface at a time. No package or pixel list is accumulated.
+import {shaderSurface} from "./mesh-surfaces.mjs";
 import {spawn} from "node:child_process";
 import {createHash} from "node:crypto";
 import fs from "node:fs";
@@ -38,8 +39,8 @@ function row(a,cached){
   const base=[a.id,a.path,a.packageHash,a.ref,cached];
   if(a.classPath==="Engine.Texture")return ["T",...base];
   const input=a.links.find(l=>l.property==="Diffuse");
-  if(a.classPath==="Engine.Shader"&&a.links.length===2&&input?.targetId&&
-     a.links.some(l=>l.property==="Opacity"&&l.targetId===input.targetId&&l.ref===input.ref))
+  if(a.classPath==="Engine.Shader"&&input?.targetId&&a.dependencies.length===1&&
+     a.links.every(l=>l.targetId===input.targetId&&l.ref===input.ref))
     return ["S",...base,input.targetId,input.ref];
   return ["X",...base];
 }
@@ -134,8 +135,8 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
           stage(digest,pixels);
           results.set(a.id,{type,format,width,height,levels,digest});
         }else{
-          check(r.type==="mask"&&a.kind==="material"&&a.links.every(l=>l.ref===r.textureRef));
-          results.set(a.id,{type:"mask",texture:a.dependencies[0],alphaRef:r.alphaRef,doubleSided:r.doubleSided});
+          check(r.bytes===0);
+          results.set(a.id,shaderSurface(a,r));
         }
       }
     }

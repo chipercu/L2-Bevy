@@ -100,9 +100,15 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check){
         descriptors.set(surface.material,JSON.parse(new TextDecoder().decode(buffer)));
       }
       const d=descriptors.get(surface.material);
-      check(d.schema===1&&d.type==="mask"&&d.doubleSided===true&&d.texture===surface.texture&&
-        Number.isInteger(d.alphaRef)&&d.alphaRef>=0&&d.alphaRef<=255);
-      mode=d.alphaRef+1;
+      check(d.schema===1&&d.texture===surface.texture);
+      if(d.type==="mask"){
+        check(!surface.preview&&d.doubleSided===true&&Number.isInteger(d.alphaRef)&&d.alphaRef>=0&&d.alphaRef<=255);
+        mode=d.alphaRef+1;
+      }else{
+        check(surface.preview===d.type&&["diffusePreview","litDiffusePreview","opacityPreview"].includes(d.type)&&
+          (d.outputBlending===null||d.outputBlending===1)&&(d.twoSided===null||typeof d.twoSided==="boolean"));
+        mode=d.type==="opacityPreview"?257:0;
+      }
     }else check(surface.id===surface.texture);
     out.setUint32(offset,view.getUint32(at+4,true),true);
     out.setUint32(offset+4,length,true);
@@ -231,7 +237,8 @@ export function mountPreview(panel,queue,regionRows){
     button.hidden=!row?.point||!model||!!issue;
     const singleText=model?.game?"Показать модель 1:1":"Показать GLB 1:1";
     const noteText=!row?.point?"":issue?issue:!target?"":model?
-      model.triangles+" треугольников · "+(model.game?.surfaces?"Секции с текстурами · "+model.game.surfaces.length:"Без материала")+" · "+placementNote(row.actor):
+      model.triangles+" треугольников · "+(model.game?.surfaces?"Секции с текстурами · "+model.game.surfaces.length+
+        (model.game.surfaces.some(s=>s.preview)?" · Упрощённый шейдер, без самосвечения":""):"Без материала")+" · "+placementNote(row.actor):
       "Для просмотра запустите экспорт на вкладке «Импорт».";
     const plan=row?.point?nearbyModels(row,regionRows(),models,Number(radius.value)):null;
     get("[data-nearby-tools]").hidden=!plan;
