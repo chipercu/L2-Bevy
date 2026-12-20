@@ -207,6 +207,11 @@ fn main() -> io::Result<()> {
         if args == ["--material-map"] {
             return material_map::export();
         }
+        if let [flag, stem] = args.as_slice()
+            && flag == "--plan-package"
+        {
+            return asset_package::texture::plan::inspect(stem);
+        }
         if args == ["--batch-materials"] {
             return asset_package::texture::batch::export();
         }

@@ -35,6 +35,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
   const origin="http://127.0.0.1:"+port;
   let task={state:"idle",log:"",exit:null};
   let child=null;
+  let plannedSource;
   let scan;
   let changing=false;
   async function index(args=[]){
@@ -71,6 +72,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
       const paths=await index([input.remove===true?"--remove-root":"--set-root",name]);
       catalogId=randomBytes(16).toString("hex");
       scan=undefined;
+      if(task.kind==="plan")task={state:"idle",log:"",exit:null};
       onExport();
       return reply(200,{paths});
     }catch{
@@ -131,10 +133,11 @@ export function assetCompiler(project,port,onExport=()=>{}){
   function start(kind,source,selection){
     const mesh=kind!=="terrain";
     const options=kind==="rebuild"?["--rebuild"]:selection??[];
-    const args=mesh?["tools/l2-world-extractor/static-glb.mjs",...options]:
+    const args=kind==="plan"?["scripts/plan-import.mjs"]:mesh?["tools/l2-world-extractor/static-glb.mjs",...options]:
       ["-NoProfile","-ExecutionPolicy","Bypass","-File","scripts/prepare-chunks.ps1"];
     const command=mesh?process.execPath:"powershell.exe";
     const job=spawn(command,args,{cwd:project,windowsHide:true,shell:false,env:{...process.env,L2_EDITOR_IMPORT_ROOT:source??""}});
+    plannedSource=kind==="plan"?source:undefined;
     task={kind,state:"running",log:"",exit:null};
     child=job;
     const append=data=>{task.log=(task.log+data).slice(-65536);};
@@ -143,7 +146,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
     job.on("close",code=>{
       task.exit=code;
       task.state=code===0?"done":mesh&&code===2?"partial":"failed";
-      if(mesh)onExport();
+      if(mesh&&kind!=="plan")onExport();
       child=null;
     });
   }
@@ -167,6 +170,17 @@ export function assetCompiler(project,port,onExport=()=>{}){
       if(req.url==="/asset-compiler/placements.json"){
         try{return reply(200,withBindings(project,placementSnapshot(project)));}
         catch{return reply(409,{error:"Обновите размещения в редакторе"});}
+      }
+      if(req.url==="/asset-compiler/plan-report"){
+        if(task.kind!=="plan"||task.state!=="done"||changing)return reply(404);
+        const current=task;
+        try{
+          const file=await resolveStatic({base:project,file:path.join(project,"data/cache/import-plan/report.json")});
+          if(!file)return reply(404);
+          const report=JSON.parse(await fs.readFile(file,"utf8"));
+          if(current!==task||changing||plannedSource!==handle.activeRoot())return reply(409);
+          return reply(200,report);
+        }catch{return reply(404);}
       }
       if(req.url==="/asset-compiler/status")return reply(200,{...task,token});
       if(req.url==="/asset-compiler/sources"){
@@ -203,11 +217,11 @@ export function assetCompiler(project,port,onExport=()=>{}){
       try{return await settings(req,reply);}
       catch{return reply(503,{error:"Не удалось прочитать параметры источника. Проверьте сборку каталога Rust."});}
     }
-    const kind=/^\/asset-compiler\/(terrain|glb|rebuild|surfaces|batch|placements)$/.exec(req.url)?.[1];
+    const kind=/^\/asset-compiler\/(terrain|glb|rebuild|surfaces|batch|placements|plan)$/.exec(req.url)?.[1];
     if(!kind)return reply(404);
     if(child||changing)return reply(409);
     let source;
-    if(["glb","surfaces","batch","placements"].includes(kind)){
+    if(["glb","surfaces","batch","placements","plan"].includes(kind)){
       try{source=handle.activeRoot();}catch{return reply(503);}
       if(!source)return reply(422,{error:"Выберите источник в настройках редактора"});
       if(req.headers["x-l2-source"]!==encodeURIComponent(source))

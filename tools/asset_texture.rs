@@ -615,6 +615,20 @@ struct SurfaceRecord {
     pixels: Vec<u8>,
 }
 
+#[path = "asset_plan.rs"]
+pub mod plan;
+
+fn source_levels<'a>(mut r: Reader<'a>, p: &Package, end: usize) -> Result<(Format, Vec<Mip<'a>>)> {
+    let props = properties(&mut r, p, false)?;
+    let fmt = texture_format(props.format)?;
+    let levels = mips(r, p.version, end, props, fmt)?;
+    let top = &levels[0];
+    if top.w.max(top.h) > 2048 || !top.w.is_power_of_two() || !top.h.is_power_of_two() {
+        return Err("unsupported texture dimensions");
+    }
+    Ok((fmt, levels))
+}
+
 fn extract(bytes: &[u8], p: &Package, stem: &str, id: i32) -> Result<SurfaceRecord> {
     if id <= 0 {
         return Err("invalid surface ref");
@@ -643,13 +657,8 @@ fn extract(bytes: &[u8], p: &Package, stem: &str, id: i32) -> Result<SurfaceReco
             })
         }
         "Engine.Texture" => {
-            let props = properties(&mut r, p, false)?;
-            let fmt = texture_format(props.format)?;
-            let levels = mips(r, p.version, end, props, fmt)?;
+            let (fmt, levels) = source_levels(r, p, end)?;
             let top = &levels[0];
-            if top.w.max(top.h) > 2048 || !top.w.is_power_of_two() || !top.h.is_power_of_two() {
-                return Err("unsupported texture dimensions");
-            }
             let size = levels.iter().map(|m| m.w * m.h * 4).sum::<usize>();
             let mut pixels = Vec::with_capacity(size);
             for mip in &levels {

@@ -113,6 +113,13 @@
 
 #l2-editor [data-current-source] {overflow-wrap:anywhere;color:#a8bed6}
 #l2-editor .editor-settings {width:min(660px,86vw);max-height:78vh;overflow:auto;background:#1b2028;color:#e5eaf2;border:1px solid #465263;border-radius:10px;padding:22px;box-shadow:0 20px 60px #0009;font:13px/1.5 system-ui}
+#l2-editor .editor-settings.import-plan {width:min(940px,90vw);max-height:86vh}
+#l2-editor .import-plan [data-progress],#l2-editor .plan-list details>div {white-space:pre-wrap;overflow-wrap:anywhere}
+#l2-editor .plan-list {margin:10px 0;max-height:36vh;overflow:auto;border:1px solid #364251}
+#l2-editor .plan-list summary {cursor:pointer;padding:6px 10px;overflow-wrap:anywhere}
+#l2-editor .plan-list details:nth-child(odd) {background:#222c36}
+#l2-editor .plan-list summary:hover,#l2-editor .plan-list details[open] summary {color:#8ae1d2;background:#263e46}
+#l2-editor .plan-list details>div {padding:8px 24px;color:#c6d5e0}
 #l2-editor .editor-settings::backdrop {background:#070b12a8}
 #l2-editor .editor-settings :is(h2,h3) {margin:0}
 #l2-editor .editor-settings h3 {margin-top:18px;color:#8ae1d2}

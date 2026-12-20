@@ -1,0 +1,83 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {analyze,summary} from "./import-plan.mjs";
+import {metadata} from "./plan-inventory.mjs";
+
+const library={revision:null,entries:new Map()};
+const texture={kind:"texture",classPath:"Engine.Texture",ref:1,path:"A.Wood",working:16,runtime:20};
+const pack=(name,obj,imports=[])=>({file:name,bytes:500,hash:"a",objects:[obj],other:0,imports});
+const a=pack("Textures/A.utx",texture);
+const b=pack("StaticMeshes/B.usx",{kind:"mesh",path:"B.Log",ref:1,classPath:"Engine.StaticMesh"},
+  [["a.WOOD","Engine.Texture"]]);
+
+test("inventory counts each export once and propagates unresolved typed dependencies through cycles",()=>{
+  const bad={...a,imports:[["B.Log","Engine.StaticMesh"],["C.Bad","Engine.Texture"]]};
+  const result=analyze([bad,b],library,10);
+  assert.equal(result.total.working,16);
+  assert.equal(result.total.runtime,20);
+  assert.equal(result.issues,1);
+  assert.equal(result.review,2);
+  assert.deepEqual(result.packages[1].dependencies,[a.file]);
+  assert.match(summary(result),/превышают свободное место/);
+  const wrong=analyze([a,{...b,imports:[["A.Wood","Engine.Shader"]]}],library,1000);
+  assert.equal(wrong.packages[1].issues[0].reason,"class");
+});
+
+test("inventory keeps duplicate package identities and unreadable inputs out of direct matches",()=>{
+  const result=analyze([a,{...a,file:"SysTextures/a.utx"},b,{file:"Z.utx",error:"bad",bytes:10}],library,200);
+  assert.equal(result.total.conflict,2);
+  assert.equal(result.packages[2].issues[0].reason,"ambiguous");
+  assert.equal(result.unreadable,1);
+  assert.equal(result.review,4);
+});
+
+test("only a verified output with matching package identity avoids the working estimate",()=>{
+  const prev={file:a.file,ref:1,hash:a.hash,classPath:texture.classPath,state:"verified"};
+  const run=()=>analyze([a,b],{entries:new Map([["a.wood",prev]])},100);
+  assert.equal(run().total.working,0);
+  prev.hash="different";
+  assert.equal(run().total.working,16);
+  assert.equal(run().recheck,2);
+  prev.hash=a.hash;
+  prev.state="repair";
+  assert.equal(run().total.repair,1);
+  assert.equal(run().total.working,16);
+  const report=analyze([{...a,bytes:64*1024*1024+1,objects:[{...texture,problem:"unknown format"}]}],library,10);
+  assert.equal(report.total.working,0);
+  assert.equal(report.total.unsupported,1);
+  assert.equal(report.large,1);
+});
+
+test("USX estimate includes transitive dependencies once, even with cycles and other same-name classes",()=>{
+  const mat={kind:"material",path:"C.Pine",classPath:"Engine.Shader",ref:1};
+  const c=pack("Textures/C.utx",mat,[["a.wood","Engine.Texture"]]);
+  const mesh={...b,imports:[["C.Pine","Engine.Shader"]]};
+  const maps={...a,objects:[texture,{...mat,path:texture.path,ref:2}],imports:[["B.Log","Engine.StaticMesh"]]};
+  const other=pack("Textures/D.utx",{...texture,path:"D.Wood"});
+  const report=analyze([mesh,maps,c,other],library,1024);
+  assert.equal(report.meshes.count,3);
+  assert.equal(report.meshes.working,16);
+  assert.equal(report.total.working,32);
+  assert.equal(report.meshes.review,3);
+  assert.equal(report.packages[1].issues[0].count,2);
+  assert.equal(report.packages[2].issues.length,0);
+  assert.equal(report.packages[2].meshScope,true);
+  assert.equal(report.packages[3].meshScope,undefined);
+});
+
+test("inventory cache keys include package name and digest and detect corrupt metadata",t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"l2-plan-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  let reads=0;
+  const read=()=>({count:++reads});
+  assert.equal(metadata(dir,"P","a",read).cached,false);
+  assert.equal(metadata(dir,"P","a",read).cached,true);
+  fs.writeFileSync(path.join(dir,fs.readdirSync(dir)[0]),"{}");
+  assert.equal(metadata(dir,"P","a",read).cached,false);
+  assert.equal(metadata(dir,"P","b",read).cached,false);
+  assert.equal(metadata(dir,"Q","b",read).cached,false);
+  assert.equal(reads,4);
+});

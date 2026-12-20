@@ -130,6 +130,38 @@ export function publishCollection(root,name,records,report,outputs=new Map()){
   return publish(root,assets,imports,files);
 }
 
+// Validate both the source revision and the working/runtime files before
+// reporting a direct match. Dependency checks belong to the import planner.
+export function planLibrary(root){
+  const revision=history(root)?.current;
+  const entries=new Map();
+  if(!revision)return {revision:null,entries};
+  const {assets,build}=snapshot(root,revision);
+  const file=buildFile(root,build);
+  const outputs=new Map((fs.existsSync(file)?JSON.parse(verified(file,build)).assets:[]).map(a=>[a.id,a]));
+  const checked=new Map();
+  function intact(base,relative,id){
+    if(!digest.test(id)||typeof relative!=="string"||!relative.includes("/"+id+"."))return false;
+    const file=path.join(root,base,relative);
+    if(!checked.has(file)){
+      try{verified(file,id);checked.set(file,true);}
+      catch{checked.set(file,false);}
+    }
+    return checked.get(file);
+  }
+  for(const a of assets){
+    if(!["mesh","material","texture"].includes(a.kind))continue;
+    const out=outputs.get(a.id);
+    const id=a.kind==="mesh"?a.working?.digest:a.surface?.digest;
+    const working=a.kind==="material"?!!a.surface:a.kind==="mesh"?
+      intact("content","meshes/"+id+".glb",id):intact("content","textures/"+id+".rgba",id);
+    const built=!!out?.file&&/^[a-z]+\/[a-f0-9]{64}\.[a-z0-9]+$/.test(out.file)&&intact("assets",out.file,out.sha256);
+    entries.set(a.path.toLowerCase(),{file:a.file,ref:a.ref,classPath:a.classPath,hash:a.packageHash,
+      state:working&&built?"verified":a.surface||a.working?"repair":"registered"});
+  }
+  return {revision,entries};
+}
+
 // Compatibility projection for the GLB downloader and the dependency inspector.
 export function libraryCatalog(root,revision,{textures=false}={}){
   const index=history(root);

@@ -178,12 +178,14 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   assert.equal(state,'idle');
   const origin=address.slice(0,-1);
   const post=async (route,headers)=> (await fetch(address+'asset-compiler/'+route,{method:'POST',headers})).status;
-  for(const route of ['glb','rebuild','surfaces','batch','placements','terrain','source-root','tables','preview']){
+  for(const route of ['glb','rebuild','surfaces','batch','placements','plan','terrain','source-root','tables','preview']){
     assert.equal(await status('asset-compiler/'+route),404);
     assert.equal(await post(route,{origin}),403);
     assert.equal(await post(route,{'x-l2-token':token}),403);
     assert.equal(await post(route,{origin:'https://example.org','x-l2-token':token}),403);
   }
+  assert.equal(await status("asset-compiler/plan-report"),404);
+  assert.ok([409,422].includes(await post("plan",{origin,"x-l2-token":token,"x-l2-source":"stale"})));
   assert.equal(await post('glb?path=test',{origin,'x-l2-token':token}),404);
   assert.equal(await status('static-mesh/inventory',{Host:'example.org'}),403);
   assert.equal((await fetch(address+'static-mesh/inventory',{method:'POST'})).status,405);

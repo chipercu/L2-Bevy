@@ -77,10 +77,88 @@ function mountDependencies(root){
   };
 }
 
+function planViewer(root){
+  const dialog=document.createElement("dialog");
+  dialog.className="editor-settings import-plan";
+  dialog.setAttribute("aria-labelledby","plan-title");
+  dialog.innerHTML=`
+    <div class="settings-title"><h2 id="plan-title">План импорта</h2>
+      <button data-close aria-label="Закрыть">×</button></div>
+    <p data-progress role="status"></p>
+    <section hidden>
+      <div class="settings-title"><input type="search" placeholder="Пакет или зависимость" aria-label="Фильтр пакетов">
+        <select aria-label="Статус пакета">
+          <option value="all">Все пакеты</option><option value="meshScope">USX со связями</option><option value="review">Требуют проверки</option>
+          <option value="recheck">Изменения и зависимости</option><option value="large">Свыше 64 МиБ</option>
+          <option value="issues">Проблемы со ссылками или чтением</option>
+          <option value="unsupported">Текстуры без оценки</option>
+        </select><span data-count></span></div>
+      <div class="plan-list"></div>
+      <small>Размеры в строках указаны для рабочих текстур. Нажмите на пакет, чтобы посмотреть связи и замечания.</small>
+    </section>`;
+  root.append(dialog);
+  const get=s=>dialog.querySelector(s),input=get("input"),filter=get("select"),list=get(".plan-list");
+  const reasons={missing:"Нет в USX/UTX",ambiguous:"Несколько объектов",class:"Другой класс",
+    "duplicate-package":"Совпадают имена пакетов","duplicate-object":"Повтор объекта",unreadable:"Ошибка чтения",
+    changed:"Изменён источник",repair:"Проверить локальный файл"};
+  let rows=null,serial=0;
+  function render(){
+    const q=input.value.toLowerCase().trim(),fragment=document.createDocumentFragment();
+    let count=0;
+    for(const row of rows??[]){
+      if(filter.value==="issues"?!row.issues.length:filter.value!=="all"&&!row[filter.value])continue;
+      if(q&&![row.file,...row.dependencies,...row.issues.map(x=>x.path??"")].some(v=>v.toLowerCase().includes(q)))continue;
+      const item=document.createElement("details"),title=document.createElement("summary");
+      title.textContent=(row.review?"⚠ ":"")+row.file+" · "+row.texture+" текст. · "+row.material+" мат. · "+row.mesh+" моделей · "+(row.working/1048576).toFixed(1)+" МиБ";
+      item.append(title);
+      item.ontoggle=()=>{
+        if(!item.open||item.children.length>1)return;
+        const data=document.createElement("div");
+        const lines=["Новые "+row.new+" · файлы проверены "+row.verified+" · только в реестре "+row.registered+" · изменены "+row.changed+" · восстановить "+row.repair,
+          "Зависимости · "+(row.dependencies.join(", ")||"нет в таблице")];
+        if(row.large)lines.push("Пакет превышает лимит импортёра материалов 64 МиБ");
+        if(row.review&&!row.large&&!row.issues.length&&!row.unsupported)lines.push("Проверьте связанные пакеты");
+        if(row.recheck&&!row.revisit.length)lines.push("Изменились зависимости");
+        const notes=[...row.issues,...row.revisit];
+        if(notes.length>100)lines.push("Первые 100 замечаний из "+notes.length+". Полный список в отчёте.");
+        for(const x of notes.slice(0,100))lines.push([reasons[x.reason??x.state],x.path,x.count?"× "+x.count:null,x.expected,x.detail].filter(Boolean).join(" · "));
+        for(const x of row.formats)lines.push(x.count+" × "+x.reason);
+        data.textContent=lines.join("\n");item.append(data);
+      };
+      fragment.append(item);count++;
+    }
+    list.replaceChildren(fragment);
+    get("[data-count]").textContent=count+" из "+rows.length;
+  }
+  input.oninput=filter.onchange=render;
+  get("[data-close]").onclick=()=>dialog.close();
+  function show(){if(!dialog.open)dialog.showModal();}
+  return {show,update(t){
+    const current=++serial;
+    rows=null;
+    get("section").hidden=true;
+    const note=get("[data-progress]"),log=t.log.trim();
+    if(t.state!=="done"){
+      note.textContent=t.state==="failed"?log.split("\n").at(-1):log.split("\n").at(-1)||"Сверяю файлы. Библиотека не изменится.";
+      return;
+    }
+    note.textContent=log.slice(Math.max(0,log.lastIndexOf("План импорта ·")));
+    fetch("/asset-compiler/plan-report",{cache:"no-store"}).then(async res=>{
+      if(!res.ok)throw Error();
+      const report=await res.json();
+      if(current!==serial)return;
+      rows=report.packages;input.value="";filter.value="all";render();get("section").hidden=false;
+    }).catch(()=>{if(current===serial)note.textContent+="\nТаблица недоступна. Повторите расчёт.";});
+  }};
+}
+
 export function mountCompiler(panel,root){
+  const plan=planViewer(root);
   panel.innerHTML=`
     <div class="compiler-row"><button data-edit-sources>Источники…</button><span data-current-source></span></div>
     <div class="compiler-row">
+      <button data-compile="plan" title="Проверить пакеты, связи и объём текстур без импорта">Рассчитать импорт</button>
+      <button data-show-plan hidden>Открыть план</button>
       <button data-compile="glb">Экспорт USX → GLB</button>
       <button data-compile="batch" title="Обработать непустые секции текущего каталога. Готовые материалы будут сохранены.">Материалы всех моделей</button>
       <button data-compile="placements" title="Сверить активные карты, геометрию и чанки. Сохранить локальный отчёт.">Проверить размещения</button>
@@ -101,6 +179,8 @@ export function mountCompiler(panel,root){
     <small>Экспорт GLB использует Maps, StaticMeshes, Textures и SysTextures выбранного клиента для 17_22 и 17_23. Рабочие GLB хранятся в content/meshes. Сборки из assets/meshes можно восстановить без исходного клиента. Для просмотра выберите объект в разделе Static Mesh.</small>`;
   const get=s=>panel.querySelector(s);
   const buttons=panel.querySelectorAll("[data-compile]");
+  const showPlan=get("[data-show-plan]");
+  showPlan.onclick=plan.show;
 
   const status=get("strong");
   let token,timer,previous,digest,selectedId,activeRevision;
@@ -125,7 +205,7 @@ export function mountCompiler(panel,root){
   let saving=false,busy=false,loaded=false,activePath="";
   function controls(){
     for(const b of dialog.querySelectorAll("input,button:not([data-close])"))b.disabled=!token||busy||saving;
-    buttons.forEach(b=>b.disabled=!token||busy||saving||["glb","surfaces","batch","placements"].includes(b.dataset.compile)&&(!loaded||!activePath)||
+    buttons.forEach(b=>b.disabled=!token||busy||saving||["glb","surfaces","batch","placements","plan"].includes(b.dataset.compile)&&(!loaded||!activePath)||
       ["batch","placements"].includes(b.dataset.compile)&&!activeRevision||b.dataset.compile==="surfaces"&&(!activeRevision||!selectedId));
   }
   function displayPaths(paths){
@@ -159,6 +239,7 @@ export function mountCompiler(panel,root){
       const data=await res.json();
       if(!res.ok)throw Error(data.error||"Источник недоступен");
       const changed=loaded&&activePath!==(data.paths[0]??"");
+      if(changed||value!==undefined){showPlan.hidden=true;get("pre").textContent="";}
       displayPaths(data.paths);
       loaded=true;
       note.textContent=value===undefined?"":remove?"Путь убран из списка":"Источник выбран";
@@ -244,9 +325,11 @@ export function mountCompiler(panel,root){
       if((reloadPaths||!loaded)&&!saving)await roots();
       status.textContent=({idle:"Готов к работе",running:"Выполняется…",done:"Готово",partial:"Каталог обновлён частично",failed:"Ошибка сборки"})[t.state];
       if(t.kind==="batch"&&t.state==="partial")status.textContent="Готово с пропусками";
-      const summary=t.kind==="batch"&&!busy?t.log.search(/^Готово \d+ из /m):-1;
+      showPlan.hidden=t.kind!=="plan";
+      if(!showPlan.hidden)plan.update(t);
+      const summary=t.kind==="plan"&&!busy?t.log.lastIndexOf("План импорта ·"):t.kind==="batch"&&!busy?t.log.search(/^Готово \d+ из /m):-1;
       get("pre").textContent=summary<0?t.log:t.log.slice(summary);
-      if(t.kind==="batch"&&busy)get("pre").scrollTop=get("pre").scrollHeight;
+      if(["batch","plan"].includes(t.kind)&&busy)get("pre").scrollTop=get("pre").scrollHeight;
       else if(previous==="running")get("pre").scrollTop=0;
       controls();
       if(busy)timer=setTimeout(refresh,650);
@@ -261,13 +344,14 @@ export function mountCompiler(panel,root){
     busy=true;controls();
     try{
       const headers={"X-L2-Token":token};
-      if(["glb","surfaces","batch","placements"].includes(b.dataset.compile))headers["X-L2-Source"]=encodeURIComponent(activePath);
+      if(["glb","surfaces","batch","placements","plan"].includes(b.dataset.compile))headers["X-L2-Source"]=encodeURIComponent(activePath);
       if(["batch","placements"].includes(b.dataset.compile))headers["X-L2-Revision"]=activeRevision;
       if(b.dataset.compile==="surfaces"){
         headers["X-L2-Mesh"]=selectedId;
         headers["X-L2-Revision"]=activeRevision;
       }
       const res=await fetch("/asset-compiler/"+b.dataset.compile,{method:"POST",headers});
+      if(res.ok&&b.dataset.compile==="plan")plan.show();
       if(res.ok)previous="running";
       if(!res.ok){
         const problem=await res.json();
