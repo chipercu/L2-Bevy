@@ -1,4 +1,5 @@
 import {mediaBrowser,packageTable} from "./media-browser.mjs";
+import {modelStudio} from "./model-studio.mjs";
 import {showSequence} from "./texture-sequence.mjs";
 import {mountContent} from "./content-browser.mjs";
 import {catalogSnapshot} from "./asset-compiler.mjs";
@@ -50,7 +51,7 @@ const button=(type,id,key,label,compact=false)=>
   icon(key)+(compact?'':'<span>'+label+'</span>')+'</button>';
 const pages=[
   ["world","world","Мир"],["animation","anim","Анимации"],["material","material","Материалы и текстуры"],
-  ["sound","sound","Звук"],["light","sun","Свет"]
+  ["sound","sound","Звук"],["light","sun","Свет"],["model","box","Static Mesh"]
 ];
 const docks=[
   ["assets","folder","Ресурсы"],["compiler","import","Импорт"],["console","terminal","Консоль"],
@@ -421,12 +422,18 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   find("#scene").append(view);
   const browser=find("#asset-browser");
   let page="world",models=[],sources=[],materials=[],selected,brushes=[],scanError="";
+  let modelNote="Загрузка каталога моделей…";
+  const modelView=modelStudio({view,inspector,registry:()=>registryNodes,
+    open:id=>{
+      const item=items().find(a=>[a.node?.id,a.imageAsset,a.entry?.id].includes(id));
+      if(item)openAsset(item,item.group,true);
+    }});
   const viewPackage=mountPackageViewer(root,()=>sources);
   let materialNodes=[],registryNodes=new Map();
   const studio=materialStudio({root,view,inspector,models:()=>models,registry:()=>registryNodes,catalog:()=>sources[0]?.catalogId,
     activate:edit=>{if(!edit)selected=undefined;page="material";section("asset");chooseBottom("assets");if(!edit)category("material");},
     refresh:()=>{library();content.update();},category:id=>category(id,true)});
-  const content=mountContent(browser,{categories,items,registry:()=>registryNodes,chooseBottom,choose:(a,id)=>{
+  const content=mountContent(browser,{categories,items,modelNote:()=>modelNote,registry:()=>registryNodes,chooseBottom,choose:(a,id)=>{
       if(!studio.close())return false;
       openAsset(a,id,true);
     },
@@ -466,16 +473,18 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     const mode=page==="texture"?"material":page;
     const changed=root.dataset.workspace!==mode;
     if(!changed)return;
+    if(root.dataset.workspace==="model")modelView.close();
     media.stop();
     root.dataset.workspace=mode;
     const label=pages.find(([key])=>key===mode)[2];
     const world=mode==="world";
     title.textContent=world?"Иерархия мира":mode==="light"?"Источники света":label;
-    caption.textContent=({animation:"Пакеты анимаций · UKX",sound:"Звук, речь и музыка",material:"Библиотека Content",light:"Освещение сцены"})[mode]??label;
+    caption.textContent=({animation:"Пакеты анимаций · UKX",sound:"Звук, речь и музыка",model:"Модели из Content",material:"Библиотека Content",light:"Освещение сцены"})[mode]??label;
     caption.hidden=world;tree.hidden=!world;resourceSide.hidden=world;
-    sectionDock.hidden=world||mode==="material";
+    sectionDock.hidden=world||mode==="material"||mode==="model";
     content.scope(mode,resourceSide,selected);
     if(!world)chooseBottom("assets");
+    if(mode==="model"&&!selected)modelView.show(null,modelNote);
     if(mode==="light")lights();
     if(["animation","sound"].includes(mode))media.show(mode,selected?.group===mode?selected:null);
   }
@@ -494,6 +503,8 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     })]);
     if(id!==loadId)return;
     models=glbs.status==="fulfilled"?glbs.value.models.map(m=>({...m,name:m.path,group:"model"})):[];
+    modelNote=glbs.status==="rejected"?glbs.reason.message:
+      models.length?"":"В Content пока нет моделей. Откройте «Импорт» для подготовки Static Mesh.";
     if(glbs.status==="rejected")log(glbs.reason.message);
     registryNodes=new Map((glbs.value?.registry?.assets??[]).map(a=>[a.id,a]));
     materialNodes=[...registryNodes.values()].filter(a=>["material","unsupported"].includes(a.kind))
@@ -503,6 +514,10 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     content.update();
     log(scanError||"Каталог · "+sources.length+" исходников, "+models.length+" GLB");
     library();
+    if(page==="model"){
+      if(selected)selected=models.find(m=>m.assetId===selected.assetId);
+      modelView.show(selected,modelNote);
+    }
     if(["animation","sound"].includes(page))media.show(page);
   }
   window.addEventListener("l2-glb-update",e=>{if(!e.detail?.draft&&!studio.active())studio.ready();reload();});
@@ -580,8 +595,8 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     if(!studio.close())return;
     selected=a;
     if(id==="model"){
-      await section("static-mesh");
-      root.dispatchEvent(new CustomEvent("mesh-search",{detail:a.path}));
+      page="model";section("asset");chooseBottom("assets");
+      modelView.show(a);
       return;
     }
     if(id==="source"){
@@ -743,7 +758,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   }
   for(const b of header.querySelectorAll("[data-page]"))b.onclick=()=>show(b.dataset.page);
   window.addEventListener("keydown",e=>{
-    if(e.altKey&&!e.repeat&&/^Digit[1-5]$/.test(e.code)&&!root.classList.contains("game")){
+    if(e.altKey&&!e.repeat&&/^Digit[1-6]$/.test(e.code)&&!root.classList.contains("game")){
       e.preventDefault();show(pages[Number(e.code.at(-1))-1][0]);
     }
   });

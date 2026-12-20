@@ -79,8 +79,11 @@ export function resolveAnimations(assets,rows){
       const a=cursor.next;
       cursor=a&&(nodes.get(a.id)??{a,r:{}});
     }
-    const loop=!!cursor;
-    const loopStart=loop?at.get(cursor.a.id):0;
+    // The persistent torch flame has an open AnimNext chain. Loop its
+    // playback only, keeping all original links and any later edit intact.
+    const torch=!cursor&&n.a.path.toLowerCase()==="fx_e_t.flameset.de_fire_0000";
+    const loop=!!cursor||torch;
+    const loopStart=cursor?at.get(cursor.a.id):0;
     if(chain.length<2){issues.push({path:n.a.path,reason:"self"});return;}
     const frames=chain.map(x=>x.a.id);
     const source=chain.map(({a,r})=>({id:a.id,file:a.file,packageHash:a.packageHash,ref:a.ref,
@@ -88,6 +91,7 @@ export function resolveAnimations(assets,rows){
     const rates=chain.filter(x=>rated(x.r));
     const r=rates[0]?.r??{};
     const flags=[];
+    if(torch)flags.push("loop-playback");
     if(!rates.length)flags.push("no-rate");
     if(r.min!==r.max)flags.push("range");
     if(r.min>r.max)flags.push("inverted");

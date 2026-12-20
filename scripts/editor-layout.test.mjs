@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {mediaFolders,packageObjects} from "../web/media-browser.mjs";
+import {modelSlots} from "../web/model-studio.mjs";
 import {sectionItems} from "../web/content-browser.mjs";
 import {cardLayout} from "../web/material-studio.mjs";
 import { layout } from "../web/layout.mjs";
@@ -42,7 +43,7 @@ test("local launch modes override stale browser flags without weakening producti
   assert.equal(startupPolicy("",{},true,"editor").editor,false);
 });
 test("workspace tabs and asset filters keep signed material identities",()=>{
-  assert.deepEqual([...workspaceHeader().matchAll(/data-page="([^"]+)"/g)].map(m=>m[1]),["world","animation","material","sound","light"]);
+  assert.deepEqual([...workspaceHeader().matchAll(/data-page="([^"]+)"/g)].map(m=>m[1]),["world","animation","material","sound","light","model"]);
   assert.match(workspaceHeader(),/Материалы и текстуры/);
   assert.match(workspaceHeader(),/data-editor-settings="open"/);
   assert.equal(dockHeader().match(/data-bottom=/g).length,5);
@@ -82,8 +83,16 @@ test("original sources include audio and animation and distinguish same-named pa
 
 test("resource sections separate project materials from world models and external files",()=>{
   const entries=["model","texture","material","animation","sound","source"].map(group=>({a:{group},source:!["model","texture","material"].includes(group)}));
-  assert.deepEqual(sectionItems(entries,true).map(r=>r.a.group),["texture","material"]);
-  assert.equal(sectionItems(entries,false).length,6);
+  assert.deepEqual(sectionItems(entries,"material").map(r=>r.a.group),["texture","material"]);
+  assert.equal(sectionItems(entries,"world").length,6);
+  assert.deepEqual(sectionItems([...entries,{a:{group:"model"},source:true}],"model"),[entries[0]]);
+});
+
+test("model inspector shows effective slots including unplaced meshes and overrides",()=>{
+  const animation={count:16,fps:30,loopStart:0};
+  const registry=new Map([["m",{links:[{slot:0,targetId:"a"},{slot:1,targetId:"b"}]}]]);
+  const model={assetId:"m",game:{surfaces:[{slot:0,id:"a",animation}]},overrides:{1:{id:"custom"}}};
+  assert.deepEqual(modelSlots(model,registry),[[0,{id:"a",animation}],[1,{id:"custom",animation:undefined}]]);
 });
 
 test("media folders use the complete path and expose actual package classes",()=>{

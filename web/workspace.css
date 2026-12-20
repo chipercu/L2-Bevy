@@ -113,6 +113,12 @@
 #l2-editor:not([data-workspace=world]) :is(.outliner,.grip.left) {grid-row:3/6}
 #l2-editor:not([data-workspace=world]) :is(.editor-bottom,.grip.bottom) {grid-column:3/4}
 #l2-editor:not([data-workspace=world]) .editor-tools > :is(nav,i,#pick-mode,#scene-hint,[data-action]:not([data-action=import])) {display:none}
+#l2-editor .model-properties {display:grid;gap:9px;overflow-wrap:anywhere}
+#l2-editor .model-properties small {color:var(--dim)}
+#l2-editor .model-properties h3 {margin:10px 0 0}
+#l2-editor .model-properties button {text-align:left;padding:8px}
+#l2-editor .model-properties [data-model-focus] {text-align:center;color:var(--accent)}
+#l2-editor .model-row {display:flex;justify-content:space-between;border-bottom:1px solid var(--edge);padding:5px 0}
 #l2-editor .section-caption {color:#b2c2d4;font-weight:500}
 #l2-editor:not([data-workspace=world]) #asset-browser {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 #l2-editor:not([data-workspace=world]) .outliner {display:flex;flex-direction:column;overflow:hidden;padding:0 9px 8px}

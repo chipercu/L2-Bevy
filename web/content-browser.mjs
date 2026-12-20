@@ -25,8 +25,9 @@ export function contentItems(list,registry,layout){
   }).sort((a,b)=>format.compare(a.dir,b.dir)||format.compare(a.name,b.name));
 }
 
-export function sectionItems(items,material){
-  return material?items.filter(r=>!r.source&&["material","texture"].includes(r.a.group)):items;
+export function sectionItems(items,section){
+  if(section==="model")return items.filter(r=>!r.source&&r.a.group==="model");
+  return section==="material"?items.filter(r=>!r.source&&["material","texture"].includes(r.a.group)):items;
 }
 
 export function findContent(items,{group="all",dir="",query="",kind="",ids=null}){
@@ -136,7 +137,7 @@ function previews(grid,registry){
   }};
 }
 
-export function mountContent(browser,{categories,items,registry,choose,inspect,canInspect,icon,thumb,studio,reload,log,chooseBottom}){
+export function mountContent(browser,{categories,items,modelNote,registry,choose,inspect,canInspect,icon,thumb,studio,reload,log,chooseBottom}){
   browser.innerHTML='<div class="asset-groups"><input type="search" placeholder="Найти пакет…" aria-label="Найти пакет"><div></div></div>'+
     '<div class="asset-list"><div><select aria-label="Категория"></select><select aria-label="Класс"></select>'+
     '<input type="search" aria-label="Поиск ресурсов" placeholder="Имя, пакет или класс…"><small></small></div>'+
@@ -146,7 +147,7 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
   const [group,kind]=bar.querySelectorAll("select"),crumbs=get(".asset-crumbs");
   const preview=previews(grid,registry);
   const groups=get(".asset-groups"),list=get(".asset-list");
-  let material=false,allRows=[],pick=false;
+  let section="",allRows=[],pick=false;
   const modes=new Map();
   let layout={rows:[]},rows=[],dirs=new Map(),dir="",selected=null,related=null,serial=0;
   const expanded=new Set([""]);
@@ -165,21 +166,22 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
   function options(){
     group.replaceChildren();
     for(const [id,,name] of categories){
-      if(!material||["all","material","texture"].includes(id))group.add(new Option(name,id));
+      if(!section||id==="all"||section==="material"&&["material","texture"].includes(id))group.add(new Option(name,id));
     }
   }
   options();
   function scope(page,side,asset){
-    const next=page==="material";
+    const next=["model","material"].includes(page)?page:"";
+    create.hidden=group.hidden=kind.hidden=next==="model";
     list.hidden=page!=="world"&&!next;
     groups.hidden=list.hidden;
     if(!next)pick=false;
-    if(next===material)return;
-    modes.set(material,{dir,group:group.value,kind:kind.value,query:query.value,search:packages.value});
-    material=next;pick=false;
-    if(material)side.replaceChildren(groups);else browser.prepend(groups);
+    if(next===section)return;
+    modes.set(section,{dir,group:group.value,kind:kind.value,query:query.value,search:packages.value});
+    section=next;pick=false;
+    if(section)side.replaceChildren(groups);else browser.prepend(groups);
     options();
-    const state=modes.get(material);
+    const state=modes.get(section);
     related=null;selected=null;
     group.value=state?.group??"all";query.value=state?.query??"";
     selectDir(state?.dir??"");packages.value=state?.search??"";
@@ -198,7 +200,7 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
     for(let n=1;n<path.length;n++)expanded.add(path.slice(0,n).join("/"));
   }
   function navigate(v,keep=false){
-    if(material)chooseBottom("assets");
+    if(section)chooseBottom("assets");
     pick=false;
     const source=inside(v,"Исходники");
     if(!keep||source!==(group.value==="source"))group.value=source?"source":"all";
@@ -234,7 +236,7 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
 
   function library(){
     allRows=contentItems(items(),registry(),layout);
-    rows=sectionItems(allRows,material);
+    rows=sectionItems(allRows,section);
     const folders=new Map([["",{n:0}]]),types=new Set();
     for(const r of rows){
       if(!r.source)folders.get("").n++;
@@ -306,8 +308,8 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
     if(!r.id)return;
     crumbs.append(el("strong",r.name));
     if(r.dir!==dir)crumbs.append(action("К папке",()=>navigate(r.dir),r.dir));
-    if(r.deps.length)crumbs.append(action("Зависимости · "+r.deps.length,()=>relation(r.deps,"Зависимости · "+r.name)));
-    if(r.used.length)crumbs.append(action("Где используется · "+r.used.length,()=>relation(r.used,"Используют · "+r.name)));
+    if(section!=="model"&&r.deps.length)crumbs.append(action("Зависимости · "+r.deps.length,()=>relation(r.deps,"Зависимости · "+r.name)));
+    if(section!=="model"&&r.used.length)crumbs.append(action("Где используется · "+r.used.length,()=>relation(r.used,"Используют · "+r.name)));
     if(r.local)crumbs.append(action("Имя и папка",()=>move(r)),action("Проводник",async()=>{
       try{await api({action:"show",id:r.id,generation:layout.generation});}
       catch(e){info.textContent=e.message;log(e.message);}
@@ -315,10 +317,11 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
   }
   function render(){
     const hits=findContent(related?allRows:rows,{group:group.value,dir,kind:kind.value,query:query.value,ids:related?.ids});
-    info.textContent=hits.length.toLocaleString("ru")+" шт.";
+    const note=section==="model"&&modelNote();
+    info.textContent=note?"":hits.length.toLocaleString("ru")+" шт.";
     all.disabled=!dir&&!related;
     breadcrumbs();preview.clear();grid.replaceChildren();
-    if(!hits.length)grid.append(el("small","Нет совпадений. Измените фильтр или выберите другую папку."));
+    if(!hits.length)grid.append(el("small",note||"Нет совпадений. Измените фильтр или выберите другую папку."));
     let offset=0;
     function more(){
       const part=document.createDocumentFragment();

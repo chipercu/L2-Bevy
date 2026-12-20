@@ -13,7 +13,12 @@ pub(super) enum SectionMaterial {
     Custom(Handle<MeshFx>),
 }
 impl SectionMaterial {
-    pub(super) fn attach(&self, commands: &mut Commands, parent: Entity, mesh: Handle<Mesh>) {
+    pub(super) fn attach(
+        &self,
+        commands: &mut Commands,
+        parent: Entity,
+        mesh: Handle<Mesh>,
+    ) -> Entity {
         let mut e = commands.spawn((ChildOf(parent), Mesh3d(mesh)));
         match self {
             Self::Standard(m) => {
@@ -23,6 +28,7 @@ impl SectionMaterial {
                 e.insert(MeshMaterial3d(m.clone()));
             }
         }
+        e.id()
     }
 }
 
@@ -95,6 +101,8 @@ impl Preview<'_, '_> {
             self.clear();
             return None;
         }
+        let studio = action == "model";
+        let action = if studio { "show||||" } else { action };
         // Validate the entire selection before creating any entity or asset.
         let scene = match prepare(action, &super::editor::static_packet()) {
             Ok(scene) => scene,
@@ -116,7 +124,20 @@ impl Preview<'_, '_> {
                     .commands
                     .spawn((ChildOf(root), transform, Visibility::Inherited))
                     .id();
-                parts.attach(&mut self.commands, parent, Vec3::ZERO);
+                if studio {
+                    if parts.billboard {
+                        self.commands
+                            .entity(parent)
+                            .insert(Billboard { origin: Vec3::ZERO });
+                    }
+                    // RenderLayers is per drawable, it does not propagate down the hierarchy.
+                    for (mesh, material) in &parts.sections {
+                        let entity = material.attach(&mut self.commands, parent, mesh.clone());
+                        self.commands.entity(entity).insert(super::model_layer());
+                    }
+                } else {
+                    parts.attach(&mut self.commands, parent, Vec3::ZERO);
+                }
             }
         }
         super::editor::publish("static-preview", "ok");

@@ -133,6 +133,24 @@ import {animationArray} from "./terrain-mips.mjs";
 import {fresh,make,lower,frameAt} from "../web/material-model.mjs";
 import {zstdDecompressSync} from "node:zlib";
 
+test("persistent torch repeats past the last frame without closing other open chains",()=>{
+  function openChain(pkg){
+    const assets=Array.from({length:16},(_,i)=>({id:"f"+i,file:pkg+".utx",kind:"texture",ref:i+1,
+      path:pkg+".Flameset.de_fire_"+String(i).padStart(4,"0"),surface:{width:64,height:128}}));
+    const rows=assets.slice(0,-1).map((a,i)=>({...a,next:i+2,target:assets[i+1].path,max:30}));
+    return resolveAnimations(assets,rows).clips[0];
+  }
+  const clip=openChain("FX_E_T");
+  assert.equal(clip.loop,true);
+  assert.equal(clip.frames.length,16);
+  assert.equal(clip.source.at(-1).next,undefined);
+  const playback={fps:clip.fps,count:16,loopStart:clip.loopStart};
+  assert.deepEqual([15,16,17,160,161].map(t=>frameAt(playback,t/30)),[15,0,1,0,1]);
+  assert.equal(openChain("Other").loop,false);
+  const edited={...clip,edited:true,loop:false};
+  assert.equal(mergeAnimations([edited],[clip])[0].loop,false);
+});
+
 test("AnimNext follows signed links, preserves entry timing and deduplicates rotations",()=>{
   const assets=["A.P3","A.P1","B.P2"].map((p,i)=>({
     id:"key"+i,file:p[0]+".utx",path:p,ref:i+1,kind:"texture",surface:{width:2,height:2}

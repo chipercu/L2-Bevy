@@ -10,6 +10,8 @@ use bevy::{
 };
 #[cfg(not(feature = "game-client"))]
 mod benchmark;
+#[cfg(not(feature = "game-client"))]
+use bevy::{camera::visibility::RenderLayers, camera_controller::free_camera::FreeCameraState};
 mod bsp_game;
 #[cfg(not(feature = "game-client"))]
 mod bsp_viewport;
@@ -170,6 +172,15 @@ fn main() {
         PostUpdate,
         static_preview::orient_billboards.before(TransformSystems::Propagate),
     );
+    let world = (
+        residency::update,
+        static_world::update,
+        gpu_terrain::sync,
+        seam_visibility,
+    )
+        .chain();
+    #[cfg(not(feature = "game-client"))]
+    let world = world.run_if(world_camera);
     app.init_asset::<HeightAsset>()
         .init_asset_loader::<HeightLoader>()
         .init_asset::<terrain_material::LayerAsset>()
@@ -186,11 +197,8 @@ fn main() {
                 #[cfg(not(feature = "game-client"))]
                 benchmark::update,
                 #[cfg(not(feature = "game-client"))]
-                controls.run_if(benchmark::idle),
-                residency::update,
-                static_world::update,
-                gpu_terrain::sync,
-                seam_visibility,
+                controls.run_if(benchmark::idle).run_if(world_camera),
+                world,
                 #[cfg(not(feature = "game-client"))]
                 hud,
                 #[cfg(not(feature = "game-client"))]
@@ -343,6 +351,8 @@ fn setup(
     ] {
         commands.spawn((
             #[cfg(not(feature = "game-client"))]
+            RenderLayers::from_layers(&[0, MODEL_LAYER]),
+            #[cfg(not(feature = "game-client"))]
             EditorLight(if pos.x > 0.0 { "key" } else { "fill" }),
             DirectionalLight {
                 illuminance: lux,
@@ -352,7 +362,13 @@ fn setup(
             Transform::from_translation(pos).looking_at(Vec3::ZERO, Vec3::Y),
         ));
     }
-    commands.spawn((Camera3d::default(), camera_start(), FreeCamera::default()));
+    commands.spawn((
+        Camera3d::default(),
+        camera_start(),
+        FreeCamera::default(),
+        #[cfg(not(feature = "game-client"))]
+        RenderLayers::default(),
+    ));
     #[cfg(not(feature = "game-client"))]
     commands.spawn((
         Hud,
@@ -416,11 +432,82 @@ fn focus_editor(camera: &Camera, transform: &mut Transform, focus: Vec4) {
     transform.translation = Vec3::new(x, y, z) - transform.forward() * distance;
 }
 #[cfg(not(feature = "game-client"))]
+const MODEL_LAYER: usize = 1;
+#[cfg(not(feature = "game-client"))]
+fn model_layer() -> RenderLayers {
+    RenderLayers::layer(MODEL_LAYER)
+}
+#[cfg(not(feature = "game-client"))]
+fn world_camera(camera: Query<&RenderLayers, With<Camera3d>>) -> bool {
+    camera
+        .single()
+        .is_ok_and(|layers| layers.intersects(&RenderLayers::default()))
+}
+
+#[cfg(not(feature = "game-client"))]
+#[derive(Default)]
+struct ModelView {
+    saved: Option<(Transform, FreeCameraState)>,
+    focus: Option<Vec4>,
+}
+#[cfg(not(feature = "game-client"))]
+impl ModelView {
+    fn enter(
+        &mut self,
+        pose: &mut Transform,
+        state: &mut FreeCameraState,
+        layers: &mut RenderLayers,
+    ) {
+        if self.saved.is_none() {
+            self.saved = Some((*pose, std::mem::take(state)));
+            *layers = model_layer();
+            *pose = Transform::from_xyz(0.65, 0.35, -1.).looking_at(Vec3::ZERO, Vec3::Y);
+            (state.yaw, state.pitch, _) = pose.rotation.to_euler(EulerRot::YXZ);
+        }
+        self.focus = None;
+    }
+    fn leave(
+        &mut self,
+        pose: &mut Transform,
+        state: &mut FreeCameraState,
+        layers: &mut RenderLayers,
+    ) {
+        if let Some((previous, controller)) = self.saved.take() {
+            *pose = previous;
+            *state = controller;
+            *layers = RenderLayers::default();
+        }
+        self.focus = None;
+    }
+}
+#[cfg(all(test, not(feature = "game-client")))]
+#[test]
+fn model_view_restores_camera_after_multiple_selections() {
+    let mut view = ModelView::default();
+    let mut pose = camera_start();
+    let mut state = FreeCameraState::default();
+    state.speed_multiplier = 3.;
+    let mut layers = RenderLayers::default();
+    view.enter(&mut pose, &mut state, &mut layers);
+    assert!(!layers.intersects(&RenderLayers::default()));
+    assert!(layers.intersects(&model_layer()));
+    pose.translation = Vec3::Y;
+    state.speed_multiplier = 0.1;
+    view.enter(&mut pose, &mut state, &mut layers);
+    view.leave(&mut pose, &mut state, &mut layers);
+    assert_eq!(pose, camera_start());
+    assert_eq!(state.speed_multiplier, 3.);
+    assert!(!layers.intersects(&model_layer()));
+}
+
+#[cfg(not(feature = "game-client"))]
 fn editor_input(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut previous: Local<Option<KeyCode>>,
     mut marker_view: Local<Option<Mat4>>,
     mut preview: static_preview::Preview,
+    mut model: Local<ModelView>,
+    mut controller: Query<(&mut FreeCameraState, &mut RenderLayers), With<Camera3d>>,
     mut lights: Query<(&EditorLight, &mut DirectionalLight)>,
     mut bsp: ResMut<bsp_viewport::CanonicalLayer>,
     mut cameras: Query<(&Camera, &mut Transform), With<Camera3d>>,
@@ -440,6 +527,36 @@ fn editor_input(
                     editor::publish("light", change);
                 }
             }
+        }
+        return;
+    }
+    if let Some(action) = command.strip_prefix("model:") {
+        let (Ok((camera, mut pose)), Ok((mut state, mut layers))) =
+            (cameras.single_mut(), controller.single_mut())
+        else {
+            return;
+        };
+        match action {
+            "enter" => {
+                preview.update("hide");
+                model.enter(&mut pose, &mut state, &mut layers);
+            }
+            "exit" => {
+                preview.update("hide");
+                model.leave(&mut pose, &mut state, &mut layers);
+            }
+            "show" if model.saved.is_some() => {
+                model.focus = preview.update("model");
+                if let Some(focus) = model.focus {
+                    state.speed_multiplier = (focus.w * 0.35).clamp(0.02, 20.);
+                }
+            }
+            "focus" => (),
+            _ => return,
+        }
+        if let Some(focus) = model.focus {
+            state.velocity = Vec3::ZERO;
+            focus_editor(camera, &mut pose, focus);
         }
         return;
     }

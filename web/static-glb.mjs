@@ -216,8 +216,8 @@ function packet(buffer,model,position,bin,min,max){
   // Optional BB01 precedes vertex colors and section records in preview and release.
   if(billboard)bytes.set([66,66,48,49],bytes.length-4);
   const center=position.map((v,i)=>v+(min[i]+max[i])/2);
-  const radius=Math.hypot(...max.map((v,i)=>v-min[i]))/2;
-  return {bytes,center,radius};
+  const dimensions=max.map((v,i)=>v-min[i]);
+  return {bytes,center,dimensions,radius:Math.hypot(...dimensions)/2};
 }
 
 // Empty fields preserve absent tags. The Rust preview applies the defaults.
