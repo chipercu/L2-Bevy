@@ -24,6 +24,7 @@ const loopback=local||preview;
 const releasePolicy=preview&&await import('./production-policy.mjs');
 const distribution=path.join(project,'target','release-preview','distribution');
 const bspFiles=local && (await import("./bsp-paths.mjs")).bspLocalFile;
+const lights=local && (await import('./light-store.mjs')).lightStore(project,process.env.L2_BSP_PROJECT_DIR);
 const bsp = local && (await import('./bsp-project.mjs')).localBsp(project,port,process.env.L2_BSP_PROJECT_DIR);
 let staticInventory;
 const custom=local && (await import("./material-store.mjs"));
@@ -102,6 +103,8 @@ async function send(req, res) {
     return;
   }
   for(const [name,value] of Object.entries(isolationHeaders)) res.setHeader(name,value);
+  if(local&&(req.url==="/bsp-local/lights"||req.url==="/assets/world/environment/lights.l2e"))
+    return lights.serve(req,res,port);
   if(local&&req.method==="GET"&&req.url==="/bsp-local/environment"){
     const ready=["sky.ktx2","lights.l2e"].every(f=>fs.existsSync(path.join(assets,"world/environment",f)));
     res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"});

@@ -356,7 +356,22 @@ test('publisher retains previous distinct release across A B B C',async()=>{
     await fs.writeFile(file,"prepared");
     await fs.writeFile(file+".tmp","private");
     await fs.writeFile(path.join(path.dirname(file),"draft.json"),"private");
+    const lampPath="world/environment/lights.l2e";
+    for(const module of ["scripts/light-store.mjs","web/light-model.mjs"])
+      await fs.copyFile(new URL("../"+module,import.meta.url),path.join(root,module));
+    const {lightStore}=await import("./light-store.mjs");
+    const original=Buffer.alloc(36);
+    original.write("L2E1");original.writeUInt32LE(1,4);
+    original.writeFloatLE(12,20);
+    await fs.writeFile(path.join(root,"assets",lampPath),original);
+    const lights=lightStore(root);
+    lights.save({revision:lights.load().revision,changes:{0:{x:-3.5,radius:24}}});
     const d=await publish("D");
+    const entry=d.manifest.assets.find(a=>a.path===lampPath);
+    const blob=await fs.readFile(path.join(output,"blobs",entry.sha256.slice(0,2),entry.sha256));
+    assert.equal(blob.readFloatLE(8),-3.5);
+    assert.equal(blob.readFloatLE(20),24);
+    assert.deepEqual(await fs.readFile(path.join(root,"assets",lampPath)),original);
     assert.deepEqual(d.manifest.assets.map(a=>a.path),[...core,...starter,...streaming,bsp,shader].sort());
     assert.ok(d.manifest.packages[0].paths.includes(shader));
     assert.ok(d.manifest.packages[1].paths.includes(bsp));

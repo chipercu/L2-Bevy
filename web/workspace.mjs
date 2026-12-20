@@ -1,3 +1,4 @@
+import {mountLights} from "./light-editor.mjs";
 import {mediaBrowser,packageTable} from "./media-browser.mjs";
 import {modelStudio} from "./model-studio.mjs";
 import {showSequence} from "./texture-sequence.mjs";
@@ -358,10 +359,17 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   mode.onchange=()=>bspTools.querySelector('[data-mode="'+mode.value+'"]').click();
   const sync=()=>{
     const active=root.dataset.section==="bsp-edit";
-    for(const [id] of actions){
+    const lamps=root.dataset.section==="world-light";
+    for(const [id,,title] of actions){
       const b=find('[data-action="'+id+'"]');
       const op=bspTools.querySelector('[data-op="'+id+'"]');
       const src=op||bspPanel.querySelector('[data-edit="'+id+'"]');
+      b.title=b.ariaLabel=lamps?({save:"Сохранить свет · Ctrl+S",scale:"Радиус · R"})[id]??title:title;
+      if(lamps){
+        b.disabled=!worldLights.enabled(id);
+        if(op)b.setAttribute("aria-pressed",worldLights.pressed(id));
+        continue;
+      }
       b.disabled=!active||src.matches(":disabled");
       if(op)b.setAttribute("aria-pressed",op.getAttribute("aria-pressed"));
     }
@@ -379,6 +387,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   toolbar.onclick=e=>{
     const id=e.target.closest("[data-action]")?.dataset.action;
     if(id==="import")return chooseBottom("compiler");
+    if(id&&root.dataset.section==="world-light")return worldLights.action(id);
     if(id){
       (bspTools.querySelector('[data-op="'+id+'"]')||bspPanel.querySelector('[data-edit="'+id+'"]')).click();
       sync();
@@ -393,11 +402,12 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     button("branch","bsp-edit","bsp","BSP · Поверхности")+
     '<details class="brushes"><summary>Кисти BSP</summary><input type="search" placeholder="Номер кисти"><div></div></details>'+
     button("branch","static-mesh","box","Статические модели")+
-    button("branch","light","sun","Окружение")+
+    button("branch","world-light","light","Освещение")+
     button("branch","streaming","layers","Диагностика")+
     '<details><summary>17_23</summary>'+button("branch","terrain","terrain","Рельеф")+
     button("branch","region23","box","Статические модели")+'</details>';
   left.querySelector("h3").after(tree);
+  const worldLights=mountLights(root,right,sync);
   const light=document.createElement("section");
   light.dataset.panel="light";
   light.innerHTML='<h3>Окружение</h3><small>Предпросмотр в мире · настройки до перезапуска</small>';
@@ -629,6 +639,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     view.hidden=name!=="asset";
     if(page==="world")lastWorld=name;
     const result=select(name);
+    worldLights.activate(name==="world-light");
     panels();
     for(const b of header.querySelectorAll("[data-page]"))b.setAttribute("aria-selected",root.dataset.workspace===b.dataset.page);
     for(const b of tree.querySelectorAll("[data-branch]"))b.setAttribute("aria-selected",b.dataset.branch===name);

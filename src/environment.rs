@@ -393,7 +393,19 @@ struct Pool {
     last: Option<(Vec3, f32)>,
     candidates: Vec<(f32, usize)>,
 }
+#[cfg(not(feature = "game-client"))]
+impl Pool {
+    // A colour or position change can leave both the slot and strength unchanged.
+    // Keep the old slot count so surplus entities are still hidden this frame.
+    fn invalidate(&mut self) {
+        self.last = None;
+        for slot in &mut self.active {
+            slot.0 = usize::MAX;
+        }
+    }
+}
 fn nearby(
+    #[cfg(not(feature = "game-client"))] mut draft: Local<Option<Lamps>>,
     mut commands: Commands,
     settings: Res<Settings>,
     rig: Res<Rig>,
@@ -406,6 +418,20 @@ fn nearby(
     };
     let Ok((pose, layers)) = camera.single() else {
         return;
+    };
+    #[cfg(not(feature = "game-client"))]
+    let map = {
+        if let Some(bytes) = super::editor::lamp_packet() {
+            match decode(&bytes) {
+                Ok(lamps) => {
+                    *draft = Some(lamps);
+                    pool.invalidate();
+                    super::editor::publish("lamp-preview", "ok");
+                }
+                Err(_) => super::editor::publish("lamp-preview", "invalid"),
+            }
+        }
+        draft.as_ref().unwrap_or(map)
     };
     let eye = pose.translation;
     let scale = if world(layers) { settings.lamps } else { 0. };
@@ -491,6 +517,18 @@ mod tests {
         for bad in ["25", "-1", "NaN", "inf"] {
             assert!(Settings::parse(&format!("{bad},10000,300,1,0.75,1,650,1,0")).is_none());
         }
+    }
+    #[cfg(not(feature = "game-client"))]
+    #[test]
+    fn preview_reuses_slots_but_rewrites_unchanged_strengths() {
+        let mut pool = Pool {
+            active: vec![(0, 500.), (1, 120.)],
+            last: Some((Vec3::ZERO, 1.)),
+            ..default()
+        };
+        pool.invalidate();
+        assert!(pool.last.is_none());
+        assert_eq!(pool.active, [(usize::MAX, 500.), (usize::MAX, 120.)]);
     }
     #[test]
     fn lamp_file_is_bounded_and_skips_disabled_lights() {

@@ -144,6 +144,12 @@ async function* inventory(){
       overrides.set(bspPath,(await openProject(project)).release());
     }
   }
+  if(process.argv.includes("--release")&&await fs.stat(path.join(project,"content/Maps/17_22/Lighting/lights.json"))
+    .then(s=>s.isFile(),e=>{if(e.code==="ENOENT")return false;throw e})){
+    const {lightStore}=await import("./light-store.mjs");
+    overrides??=new Map();
+    overrides.set("world/environment/lights.l2e",lightStore(project).load().data);
+  }
   for await(const file of walk(root)){
     const name=path.relative(root,file).split(path.sep).join("/");
     yield [name,overrides?.get(name)??await fs.readFile(file)];

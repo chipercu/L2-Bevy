@@ -894,7 +894,8 @@ fn canonical_update(
     };
     let o = camera.translation();
     let d = *camera.forward();
-    if state.editing {
+    // Other world tools also need the camera when BSP editing is off.
+    {
         let matrix = lens.clip_from_view() * camera.to_matrix().inverse();
         if matrix.is_finite() && state.last_view != Some(matrix) {
             state.last_view = Some(matrix);
