@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
-import {plan} from "../web/material-model.mjs";
+import {lower} from "../web/material-model.mjs";
 import {texture2D} from "./terrain-mips.mjs";
 import {libraryCatalog} from "./asset-library.mjs";
 
@@ -35,9 +35,38 @@ export function assignments(state){
   for(const [target,id] of Object.entries(state.bindings)){
     const m=byId.get(id);
     check(key.test(target)&&m&&digest.test(m.digest));
-    result[target]={id,digest:m.digest,ref:m.ref,size:m.graph.size,alpha:m.alpha};
+    result[target]={id,digest:m.digest,ref:m.ref,size:m.graph.size,alpha:m.alpha,...(m.profile?{profile:m.profile,normal:m.normal}:{})};
   }
   return result;
+}
+export function withBindings(project,snapshot){
+  const models=new Map(snapshot.models.map(m=>[m.assetId,m]));
+  for(const [target,binding] of Object.entries(assignments(library(project)))){
+    const [kind,id,slot]=target.split(":");
+    const model=models.get(id);
+    if(kind==="m"&&model)(model.overrides??={})[slot]=binding;
+  }
+  return snapshot;
+}
+// Small, transient 128px scene samples. Never used by pack() or the publisher.
+const drafts=new Map();
+export function sceneImage(root,id){
+  for(const draft of drafts.values())if(draft.root===root){
+    if(id===draft.ref||id===draft.digest)return draft.color;
+    if(draft.detail&&(id===draft.ref+0x10000000||id===draft.normal))return draft.detail;
+  }
+}
+function cacheSample(root,w,pixels,map,profile){
+  const alpha=pixels.some((v,i)=>i%4===3&&v!==255);
+  if(profile?.[26]===-1)profile[26]=alpha?2:0;
+  const bake=pixels=>texture2D([{w,h:w,pixels}]);
+  const color=bake(pixels),detail=map?bake(map):null;
+  const digest=sha(color),normal=detail?sha(detail):null;
+  const ref=0x10000000+parseInt(sha(JSON.stringify(["sample",digest,normal,profile])).slice(0,7),16);
+  const entry={digest,normal,profile,ref,size:w,alpha};
+  drafts.delete(ref);drafts.set(ref,{root,...entry,color,detail});
+  if(drafts.size>32)drafts.delete(drafts.keys().next().value);
+  return entry;
 }
 export function overrideImage(root,id){
   const p=file(root,id,".ktx2");
@@ -47,13 +76,15 @@ export function overrideImage(root,id){
   return b;
 }
 export function overrideBsp(root,table,ref){
-  const m=Object.values(table).find(v=>v.ref===ref);
-  if(m)return overrideImage(root,m.digest);
+  const normal=ref>=0x20000000;
+  const m=Object.values(table).find(v=>v.ref+(normal?0x10000000:0)===ref);
+  const key=normal?m?.normal:m?.digest;
+  if(key)return overrideImage(root,key);
 }
 
-const codes=["color","texture","checker","multiply","add","mix","channel","output"];
-function encode(root,graph,size){
-  const order=plan(graph),indices=new Map();
+const codes=["color","texture","checker","multiply","add","mix","channel","output","subtract"];
+function encode(root,order,size){
+  const indices=new Map();
   const header=Buffer.alloc(12);
   header.write("MAT1");
   header.writeUInt32LE(size,4);
@@ -62,7 +93,7 @@ function encode(root,graph,size){
   let bytes=12;
   for(const [i,n] of order.entries()){
     const row=Buffer.alloc(32);
-    row[0]=codes.indexOf(n.type);
+    check(codes.includes(n.type));row[0]=codes.indexOf(n.type);
     row.fill(255,1,4);
     n.inputs.forEach((id,k)=>{if(id!==null)row[k+1]=indices.get(id);});
     indices.set(n.id,i);
@@ -124,10 +155,10 @@ export function materialApi(root,run){
         check(w&&h&&w<=2048&&h<=2048&&bytes.length===8+w*h*4);
         return reply(200,{image:blob(root,bytes,".rgba")});
       }
-      if(!["/preview","/save","/assign"].includes(route))return reply(404);
+      if(!["/draft","/preview","/save","/assign"].includes(route))return reply(404);
       const {revision,id,graph,target}=JSON.parse(await input(req,65536));
       const state=library(root);
-      if(route!=="/preview"){
+      if(route!=="/preview"&&route!=="/draft"){
         if(writing||revision!==state.revision)return reply(409,{error:"Библиотека изменилась. Обновите список перед сохранением."});
         writing=locked=true;
       }
@@ -141,19 +172,31 @@ export function materialApi(root,run){
       }else{
         check(rendering<3,"Дождитесь завершения расчёта");
         rendering++;render=true;
-        const w=route==="/preview"?128:graph.size;
-        const pixels=await run(root,["--material-map"],encode(root,graph,w));
-        check(pixels.length===4*w*w);
-        if(route==="/preview")return reply(200,pixels);
+        const w=route==="/save"?graph.size:128;
+        const {color,normal,profile}=lower(graph);
+        async function bake(nodes){
+          const result=await run(root,["--material-map"],encode(root,nodes,w));
+          check(result.length===4*w*w);
+          return result;
+        }
+        const pixels=await bake(color);
+        const map=normal?await bake(normal):null;
+        if(route==="/draft")return reply(200,cacheSample(root,w,pixels,map,profile));
+        if(route==="/preview")return reply(200,map?Buffer.concat([pixels,map]):pixels);
         const old=state.materials.find(m=>m.id===id);
         check(old||id===null,"Материал не найден");
         check(old||state.materials.length<512,"Лимит библиотеки");
         graph.name=graph.name.trim();
         check(!state.materials.some(m=>m!==old&&m.graph.name.toLowerCase()===graph.name.toLowerCase()),"Такое имя уже занято");
         const hash=blob(root,texture2D([{w,h:w,pixels}]),".ktx2");
-        const ref=parseInt(hash.slice(0,7),16)+0x10000000;
-        check(!state.materials.some(m=>m.ref===ref&&m.digest!==hash),"Конфликт идентификаторов текстур");
-        const entry={id:id??randomUUID(),graph,digest:hash,ref,alpha:pixels.some((v,i)=>i%4===3&&v!==255)};
+        const alpha=pixels.some((v,i)=>i%4===3&&v!==255);
+        const detail=map?blob(root,texture2D([{w,h:w,pixels:map}]),".ktx2"):null;
+        if(profile?.[26]===-1)profile[26]=alpha?2:0;
+        const signature=(digest,fx,n)=>fx?sha(JSON.stringify([digest,fx,n])):digest;
+        const key=signature(hash,profile,detail);
+        const ref=parseInt(key.slice(0,7),16)+0x10000000;
+        check(!state.materials.some(m=>m.ref===ref&&signature(m.digest,m.profile,m.normal)!==key),"Конфликт идентификаторов текстур");
+        const entry={id:id??randomUUID(),graph,digest:hash,ref,alpha,...(profile?{profile,normal:detail}:{})};
         if(old)state.materials[state.materials.indexOf(old)]=entry;
         else state.materials.unshift(entry);
         state.selected=entry.id;

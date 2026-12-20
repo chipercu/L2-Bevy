@@ -45,7 +45,7 @@ fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
         }
         let required = match code {
             0..=2 => 0,
-            3..=5 => 2,
+            3..=5 | 8 => 2,
             6 | 7 => 1,
             _ => return Err("invalid operation"),
         };
@@ -113,12 +113,14 @@ fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
                             op.b
                         }
                     }
-                    3 | 4 => std::array::from_fn(|c| {
+                    3 | 4 | 8 => std::array::from_fn(|c| {
                         let (l, r) = (values[a][c], values[b][c]);
                         if c == 3 {
                             l * r
                         } else if op.code == 3 {
                             l * r * k
+                        } else if op.code == 8 {
+                            (l - r) * k
                         } else {
                             (l + r) * k
                         }

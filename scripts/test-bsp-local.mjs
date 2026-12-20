@@ -44,7 +44,44 @@ async function localServer(t,mode){
   return {address,status,port};
 }
 
-import {fresh,make,connect,plan} from "../web/material-model.mjs";
+import {importGraph} from "../web/material-import.mjs";
+import {fresh,make,connect,plan,lower,stages} from "../web/material-model.mjs";
+
+test("dynamic stages are bounded, ordered and never flattened in one input",async()=>{
+  const doc=fresh();
+  for(const [i,type] of stages.entries()){
+    const input=doc.nodes[1].inputs[0];
+    const n=make(type,i+3,12,160,[input,1]);
+    doc.nodes.push(n);
+    doc.nodes[1].inputs[0]=n.id;
+  }
+  const {color,normal,profile}=lower(doc);
+  assert.equal(profile.length,28);
+  assert.deepEqual(color.map(n=>n.type),["color","output"]);
+  assert.equal(normal[0].id,1);
+  doc.nodes.at(-1).values[0]=0.5;
+  assert.throws(()=>lower(doc));
+  doc.nodes.at(-1).values[0]=1;
+  doc.nodes[1].inputs[1]=3;
+  assert.throws(()=>lower(doc),/после смешивания/);
+  const root={id:"M",path:"Test.Material",ir:{op:"blend",tags:[{name:"FrameBufferBlending",value:2}]},
+    links:[{property:"Material",targetId:"T"}]};
+  const nodes=new Map([["T",{id:"T",kind:"texture",path:"Test.Base",links:[]}]]);
+  const copy=await importGraph(root,nodes,async()=>({image:"f".repeat(64)}));
+  assert.equal(lower(copy).profile[26],2);
+  assert.equal(copy.origin,root.path);
+  const leaf={...root,ir:{op:"shader",tags:[{name:"AlphaTest",value:true}]},
+    links:["Diffuse","Opacity"].map(property=>({property,targetId:"T"}))};
+  const leafCopy=await importGraph(leaf,nodes,async()=>({image:"a".repeat(64)}));
+  assert.deepEqual(lower(leafCopy).profile.slice(-2),[1,0.5]);
+  assert.match(leafCopy.notes[0],/AlphaRef/);
+  leaf.ir.tags.push({name:"AlphaRef",value:19});
+  const explicit=await importGraph(leaf,nodes,async()=>({image:"a".repeat(64)}));
+  assert.deepEqual(lower(explicit).profile.slice(-2),[1,19/255]);
+  assert.deepEqual(explicit.notes,[]);
+  root.links[0].targetId="missing";
+  await assert.rejects(importGraph(root,nodes),/вход/);
+});
 
 test("material editor blocks cycles, invalid inputs and out-of-range parameters",()=>{
   const doc=fresh();
@@ -89,13 +126,29 @@ test("local graph saves, previews, reloads, assigns and clears a material", {tim
   assert.equal(Buffer.from(bytes).subarray(1,7).toString(),"KTX 20");
   const cleared=await (await post("/assign",{revision:2,id:null,target})).json();
   assert.deepEqual(cleared.targets,{});
+  doc.nodes.push(make("color",3,0,0),make("normal",4,0,0,[1,3]),make("emissive",5,0,0,[4]));
+  doc.nodes[1].inputs[0]=5;
+  const draft=await (await post("/draft",{graph:doc})).json();
+  assert.equal(draft.size,128);
+  assert.equal((await (await fetch(url)).json()).revision,3);
+  assert.equal((await fetch(address+"assets/textures/"+draft.normal+".ktx2")).status,200);
+  assert.equal((await fetch(address+"assets/bsp-local/"+draft.ref+".ktx2")).status,200);
+  const pixels=await post("/preview",{graph:doc});
+  assert.equal((await pixels.arrayBuffer()).byteLength,131072);
+  const changed=await (await post("/save",{revision:3,id:material.id,graph:doc})).json();
+  const fx=changed.materials[0];
+  assert.equal(fx.digest,material.digest);
+  assert.notEqual(fx.ref,material.ref);
+  assert.equal(fx.profile[26],2);
+  assert.equal(fx.profile[22],1);
+  assert.equal(fx.normal.length,64);
 });
 
 test('release preview excludes editor modules, source assets and local APIs', {timeout:15000}, async t=>{
   const {address,status}=await localServer(t,'--local-release');
   assert.equal(await status(''),200);
   assert.match(await (await fetch(address+'release-trust.mjs')).text(),/localMode='release'/);
-  for(const route of ['editor.mjs','static-world.mjs','material-graph.mjs','material-studio.mjs','material-model.mjs','material-preview.mjs','asset-compiler/materials','bsp-local/graphs','asset-compiler/placements.json','workspace.css','workspace.mjs','asset-compiler/sources','asset-compiler/tables','asset-compiler/source-root','asset-compiler/status',
+  for(const route of ['editor.mjs','static-world.mjs','material-graph.mjs','material-studio.mjs','material-model.mjs','material-preview.mjs','material-import.mjs','asset-compiler/materials','bsp-local/graphs','asset-compiler/placements.json','workspace.css','workspace.mjs','asset-compiler/sources','asset-compiler/tables','asset-compiler/source-root','asset-compiler/status',
     'bsp-project','bsp-local/catalog','static-mesh/inventory','assets/world/bsp/visual-preview/visual-solids.bsv1','pkg/l2_bevy.js'])
     assert.equal(await status(route),404,route);
 });

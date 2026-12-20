@@ -26,6 +26,7 @@ try {
     globalThis.l2AssetManager = installed.manager;
     engine = installed.engine;
     if (release) {
+      globalThis.l2HasStatic=release.manifest.assets.some(asset=>asset.path==="world/static.l2s");
       globalThis.l2HasBsp=release.manifest.assets.some(asset=>asset.path==="world/regions/17_22/bsp/scene.l2b");
       engineUrl=release.engineUrl;releaseFiles=release.files;}
     installAssetFetch(globalThis.l2AssetManager);

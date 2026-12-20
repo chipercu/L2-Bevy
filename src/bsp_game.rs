@@ -58,6 +58,11 @@ pub fn decode(mut bytes: &[u8]) -> Result<Region, &'static str> {
     let scene = scene::decode_game(&base, cells)?;
     let mut needed: std::collections::BTreeSet<_> =
         scene.batches.iter().filter_map(|b| b.2).collect();
+    for (id, effect) in &scene.effects {
+        if effect.profile[5].w > 0. && needed.contains(id) {
+            needed.insert(*id + 0x10000000);
+        }
+    }
     let mut images = BTreeMap::new();
     if number(&mut bytes)? as usize != needed.len() || needed.len() > 256 {
         return Err("Invalid BSP material count");
@@ -237,11 +242,15 @@ pub mod runtime {
             let texture = id.map(|key| handles[&key].clone());
             commands.spawn((
                 Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(materials.add(SplitMaterial::surface(
-                    color,
-                    texture,
-                    id.and_then(|i| scene.effects.get(&i)),
-                ))),
+                MeshMaterial3d(
+                    materials.add(SplitMaterial::surface(
+                        color,
+                        texture,
+                        id.and_then(|i| scene.effects.get(&i)),
+                        id.and_then(|i| i.checked_add(0x10000000))
+                            .and_then(|i| handles.get(&i).cloned()),
+                    )),
+                ),
             ));
         }
         commands.insert_resource(Environment {

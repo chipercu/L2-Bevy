@@ -57,6 +57,15 @@ function effectTable(mesh){
   const table=new Map();
   for(const {material,program,size} of mesh.faces){
     if(!program)continue;
+    if(program.profile){
+      const p=program.profile;
+      if(p.length!==28||!p.every(Number.isFinite)||material<0x10000000||material>=0x20000000)throw Error("Профиль материала");
+      const record=[5,...Array(10).fill(0),...p];
+      if(table.has(material)&&table.get(material).some((v,i)=>v!==record[i]))throw Error("Конфликт профилей BSP");
+      table.set(material,record);
+      if(table.size>256)throw Error("Слишком много профилей BSP");
+      continue;
+    }
     const {kind,tint,motion}=program;
     const mode=profiles.indexOf(kind)+1;
     if(!size||!Number.isInteger(material)||material!==(material|0)||!mode||
@@ -77,9 +86,9 @@ export function recordOffset(cells){
   const end=12+view.getUint32(8,true)*24;
   const magic=new TextDecoder().decode(cells.subarray(0,8));
   if(magic==="BSPED228")return end;
-  if(magic!=="BSPED252")throw Error("Неизвестная версия BSP");
+  if(magic!=="BSPED252"&&magic!=="BSPED254")throw Error("Неизвестная версия BSP");
   const count=view.getUint32(end,true);
-  const offset=end+4+48*count;
+  const offset=end+4+(magic==="BSPED254"?160:48)*count;
   if(!count||count>256||offset>cells.length||(cells.length-offset)%56)throw Error("Размер таблицы BSP");
   return offset;
 }
@@ -96,13 +105,14 @@ export function compileScene(mesh,draft,view={}) {
     const {ref,alpha,size}=binding;
     if(!Number.isInteger(ref)||ref<0x10000000||ref>=0x20000000)throw Error("Неверная привязка BSP");
     return {...face,material:ref,source:face.material,custom:true,size:face.size??[size,size],
-      program:alpha?{kind:"tintAlpha",tint:[1,1,1,1],motion:[0,0,0,0,0,0]}:undefined};
+      program:binding.profile?{profile:binding.profile}:alpha?{kind:"tintAlpha",tint:[1,1,1,1],motion:[0,0,0,0,0,0]}:undefined};
   }):mesh.faces;
   const effects=effectTable({faces}),end=12+points.length*24;
-  const offset=end+(effects.size?4+48*effects.size:0);
+  const stride=[...effects.values()].some(row=>row[0]===5)?160:48;
+  const offset=end+(effects.size?4+stride*effects.size:0);
   const bytes=new Uint8Array(offset+mesh.faces.length*56);
   const out=new DataView(bytes.buffer);
-  bytes.set(new TextEncoder().encode(effects.size?"BSPED252":"BSPED228"));
+  bytes.set(new TextEncoder().encode(stride===160?"BSPED254":effects.size?"BSPED252":"BSPED228"));
   if(effects.size){
     out.setUint32(end,effects.size,true);
     let cursor=end+4;
@@ -110,7 +120,7 @@ export function compileScene(mesh,draft,view={}) {
       out.setInt32(cursor,id,true);
       out.setUint32(cursor+4,mode,true);
       params.forEach((v,i)=>out.setFloat32(cursor+8+4*i,v,true));
-      cursor+=48;
+      cursor+=stride;
     }
   }
   out.setUint32(8,points.length,true);

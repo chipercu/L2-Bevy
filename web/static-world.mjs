@@ -45,7 +45,7 @@ export function mountWorld(panel){
   const pending=new Map();
   const packets=globalThis.l2WorldPackets=[];
   let epoch=0,models=new Map(),manifest;
-  async function refresh(){
+  async function refresh(event){
     const session=++epoch;
     manifest?.abort();
     for(const job of pending.values())job.abort();
@@ -61,6 +61,12 @@ export function mountWorld(panel){
       if(!res.ok)throw Error("manifest");
       const snapshot=await res.json();
       if(session!==epoch)return;
+      const draft=event?.detail?.draft;
+      if(draft){
+        const [,id,slot]=draft.target.split(":");
+        const model=snapshot.models.find(m=>m.assetId===id);
+        if(model)(model.overrides??={})[slot]=draft.binding;
+      }
       const data=placementPacket(epoch,snapshot);
       models=new Map(snapshot.models.map(m=>[m.assetId,m]));
       packets.push(data);

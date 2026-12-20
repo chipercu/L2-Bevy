@@ -1,4 +1,4 @@
-//! Temporary editor previews. No collisions or saved placements.
+//! Shared mesh decoding and upload, with isolated previews in the editor.
 use bevy::{
     asset::RenderAssetUsages,
     ecs::system::SystemParam,
@@ -6,22 +6,43 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
+use l2_bevy::bsp_render::precision::{MeshFx, Profile, read_profile};
 use l2_bevy::static_mesh::ActorPlacement;
+pub(super) enum SectionMaterial {
+    Standard(Handle<StandardMaterial>),
+    Custom(Handle<MeshFx>),
+}
+impl SectionMaterial {
+    pub(super) fn attach(&self, commands: &mut Commands, parent: Entity, mesh: Handle<Mesh>) {
+        let mut e = commands.spawn((ChildOf(parent), Mesh3d(mesh)));
+        match self {
+            Self::Standard(m) => {
+                e.insert(MeshMaterial3d(m.clone()));
+            }
+            Self::Custom(m) => {
+                e.insert(MeshMaterial3d(m.clone()));
+            }
+        }
+    }
+}
 
 #[derive(Component)]
 pub(super) struct Isolated;
-pub(super) type SharedParts = Vec<(Handle<Mesh>, Handle<StandardMaterial>)>;
+pub(super) type SharedParts = Vec<(Handle<Mesh>, SectionMaterial)>;
 
 #[derive(SystemParam)]
 pub struct Preview<'w, 's> {
     server: Res<'w, AssetServer>,
     commands: Commands<'w, 's>,
+    #[cfg(not(feature = "game-client"))]
     current: Local<'s, Option<Entity>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
+    custom: ResMut<'w, Assets<MeshFx>>,
 }
 
 impl Preview<'_, '_> {
+    #[cfg(not(feature = "game-client"))]
     pub fn update(&mut self, action: &str) -> Option<Vec4> {
         if action.is_empty() || action == "hide" {
             self.clear();
@@ -49,11 +70,7 @@ impl Preview<'_, '_> {
                     .spawn((ChildOf(root), transform, Visibility::Inherited))
                     .id();
                 for (mesh, material) in &parts {
-                    self.commands.spawn((
-                        ChildOf(parent),
-                        Mesh3d(mesh.clone()),
-                        MeshMaterial3d(material.clone()),
-                    ));
+                    material.attach(&mut self.commands, parent, mesh.clone());
                 }
             }
         }
@@ -81,33 +98,48 @@ impl Preview<'_, '_> {
         Ok(self.upload(decode(bytes, actor)?.parts))
     }
 
+    #[cfg(not(feature = "game-client"))]
     fn clear(&mut self) {
         if let Some(id) = self.current.take() {
             self.commands.entity(id).despawn();
         }
     }
 
-    fn preview_material(&mut self, surface: Surface) -> Handle<StandardMaterial> {
+    fn preview_material(&mut self, surface: Surface) -> SectionMaterial {
         let mut material = StandardMaterial {
             perceptual_roughness: 0.8,
             cull_mode: None,
             double_sided: true,
             ..default()
         };
-        if let Some((digest, alpha_mode)) = surface {
-            let hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-            let texture = self
-                .server
-                .load_builder()
-                .with_settings(|s: &mut ImageLoaderSettings| {
-                    s.is_srgb = true;
-                    s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                        address_mode_u: ImageAddressMode::Repeat,
-                        address_mode_v: ImageAddressMode::Repeat,
-                        ..ImageSamplerDescriptor::linear()
-                    });
-                })
-                .load(format!("textures/{hash}.ktx2"));
+        if let Some((digest, alpha_mode, fx)) = surface {
+            let load = |digest: [u8; 32]| {
+                let hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+                self.server
+                    .load_builder()
+                    .with_settings(|s: &mut ImageLoaderSettings| {
+                        s.is_srgb = true;
+                        s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                            address_mode_u: ImageAddressMode::Repeat,
+                            address_mode_v: ImageAddressMode::Repeat,
+                            ..ImageSamplerDescriptor::linear()
+                        });
+                    })
+                    .load(format!("textures/{hash}.ktx2"))
+            };
+            let texture = load(digest);
+            if let Some((profile, normal)) = fx {
+                let normals = if profile[5].w > 0. {
+                    Some(load(normal))
+                } else {
+                    None
+                };
+                return SectionMaterial::Custom(self.custom.add(MeshFx {
+                    texture,
+                    profile,
+                    normals,
+                }));
+            }
             material.base_color_texture = Some(texture);
             // Preview lighting for thin, two-sided cutouts. This is a Bevy
             // rendering choice, independent of the imported alpha threshold.
@@ -118,11 +150,11 @@ impl Preview<'_, '_> {
         } else {
             material.base_color = Color::srgb(0.77, 0.79, 0.82);
         }
-        self.materials.add(material)
+        SectionMaterial::Standard(self.materials.add(material))
     }
 }
 
-type Surface = Option<([u8; 32], AlphaMode)>;
+type Surface = Option<([u8; 32], AlphaMode, Option<(Profile, [u8; 32])>)>;
 type Parts = Vec<(Mesh, Surface)>;
 
 // The browser appends one record per nonempty section after checking the
@@ -134,13 +166,20 @@ fn sections(
     if bytes.is_empty() {
         return Ok(vec![(0..count, None)]);
     }
-    let bytes = bytes.strip_prefix(b"SUR1").ok_or("Invalid surface table")?;
-    if bytes.len() > 44 * 1024 || bytes.len() % 44 != 0 {
+    let (bytes, stride) = if let Some(b) = bytes.strip_prefix(b"SUR2") {
+        (b, 188)
+    } else {
+        (
+            bytes.strip_prefix(b"SUR1").ok_or("Invalid surface table")?,
+            44,
+        )
+    };
+    if bytes.len() > stride * 1024 || bytes.len() % stride != 0 {
         return Err("Invalid surface count");
     }
     let mut end = 0;
     let mut result = Vec::new();
-    for record in bytes.chunks_exact(44) {
+    for record in bytes.chunks_exact(stride) {
         let word = |i: usize| u32::from_le_bytes(record[i..i + 4].try_into().unwrap()) as usize;
         let first = word(0);
         let length = word(4);
@@ -161,7 +200,20 @@ fn sections(
             _ => return Err("Invalid alpha reference"),
         };
         end += length;
-        result.push((first..end, Some((record[12..].try_into().unwrap(), mode))));
+        let fx = if record[44..].iter().any(|v| *v != 0) {
+            let profile = read_profile(&record[44..156])?;
+            let normal: [u8; 32] = record[156..].try_into().unwrap();
+            if (normal != [0; 32]) != (profile[5].w > 0.) {
+                return Err("Invalid normal map");
+            }
+            Some((profile, normal))
+        } else {
+            None
+        };
+        result.push((
+            first..end,
+            Some((record[12..44].try_into().unwrap(), mode, fx)),
+        ));
     }
     if end != count {
         return Err("Incomplete surface table");
@@ -169,6 +221,7 @@ fn sections(
     Ok(result)
 }
 
+#[cfg(any(test, not(feature = "game-client")))]
 fn triple<T: std::str::FromStr>(s: &str) -> Option<[T; 3]> {
     let mut iter = s.split(',');
     let v = [
@@ -178,6 +231,7 @@ fn triple<T: std::str::FromStr>(s: &str) -> Option<[T; 3]> {
     ];
     iter.next().is_none().then_some(v)
 }
+#[cfg(any(test, not(feature = "game-client")))]
 fn actor_fields(action: &str) -> Option<ActorPlacement> {
     let mut fields = action.strip_prefix("show|")?.split('|');
     let actor = ActorPlacement {
@@ -201,6 +255,7 @@ fn actor_fields(action: &str) -> Option<ActorPlacement> {
     fields.next().is_none().then_some(actor)
 }
 
+#[cfg_attr(feature = "game-client", allow(dead_code))]
 struct Placed {
     transform: Transform,
     min: Vec3,
@@ -208,12 +263,15 @@ struct Placed {
     parts: Parts,
 }
 
+#[cfg(any(test, not(feature = "game-client")))]
 const BAD_GROUP: &str = "Неверный набор размещений";
 
+#[cfg(any(test, not(feature = "game-client")))]
 struct Scene {
     focus: Vec4,
     batches: Vec<Batch>,
 }
+#[cfg(any(test, not(feature = "game-client")))]
 struct Batch {
     model: Placed,
     transforms: Vec<Transform>,
@@ -221,6 +279,7 @@ struct Batch {
 
 // The first line for a model consumes its geometry, subsequent zero sizes
 // reuse that packet. Opposite handedness requires a separate index order.
+#[cfg(any(test, not(feature = "game-client")))]
 fn prepare(action: &str, bytes: &[u8]) -> Result<Scene, &'static str> {
     let Some(lines) = action.strip_prefix("group\n") else {
         let actor = actor_fields(action).ok_or("Неверные поля размещения")?;
@@ -315,6 +374,7 @@ fn reflected(t: &Transform) -> bool {
     t.scale.x * t.scale.y * t.scale.z < 0.
 }
 
+#[cfg(any(test, not(feature = "game-client")))]
 fn frame(transform: &Transform, min: Vec3, max: Vec3) -> Result<Vec4, &'static str> {
     let center = transform.transform_point((min + max) * 0.5);
     let radius = ((max - min) * transform.scale).length() * 0.5;
@@ -421,6 +481,20 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
 }
 
 #[test]
+fn profile_is_per_section() {
+    let mut data = vec![0u8; 192];
+    data[..4].copy_from_slice(b"SUR2");
+    data[8..12].copy_from_slice(&3u32.to_le_bytes());
+    data[48..52].copy_from_slice(&0.5f32.to_le_bytes());
+    assert_eq!(
+        sections(&data, 3).unwrap()[0].1.unwrap().2.unwrap().0[0].x,
+        0.5
+    );
+    data[48..52].copy_from_slice(&f32::INFINITY.to_le_bytes());
+    assert!(sections(&data, 3).is_err());
+    assert!(sections(&data[..191], 3).is_err());
+}
+#[test]
 fn sections_keep_opaque_and_masked_ranges() {
     let mut records = b"SUR1".to_vec();
     for (start, alpha) in [(0u32, 0u32), (3, 11)] {
@@ -430,19 +504,19 @@ fn sections_keep_opaque_and_masked_ranges() {
         records.extend([42u8; 32]);
     }
     let parts = sections(&records, 6).unwrap();
-    assert!(matches!(parts[0].1, Some((_, AlphaMode::Opaque))));
-    assert!(matches!(parts[1].1,Some((_,AlphaMode::Mask(x))) if x==10.0/255.0));
+    assert!(matches!(parts[0].1, Some((_, AlphaMode::Opaque, None))));
+    assert!(matches!(parts[1].1,Some((_,AlphaMode::Mask(x),None)) if x==10.0/255.0));
     assert!(sections(&records, 9).is_err());
     assert!(sections(&records[0..90], 6).is_err());
     records[56..60].copy_from_slice(&257u32.to_le_bytes());
     assert!(matches!(
         sections(&records, 6).unwrap()[1].1,
-        Some((_, AlphaMode::Blend))
+        Some((_, AlphaMode::Blend, None))
     ));
     records[56..60].copy_from_slice(&258u32.to_le_bytes());
     assert!(matches!(
         sections(&records, 6).unwrap()[1].1,
-        Some((_, AlphaMode::Add))
+        Some((_, AlphaMode::Add, None))
     ));
     records[56..60].copy_from_slice(&65535u32.to_le_bytes());
     records[60..92].fill(0);

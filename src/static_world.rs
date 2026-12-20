@@ -1,9 +1,14 @@
-//! Local editor layer. Terrain owns the resident set, this layer owns only its
+//! Static world. Terrain owns the resident set, this layer owns only its
 //! chunk children and shares mesh sections while at least one chunk uses them.
+#[cfg(not(feature = "game-client"))]
+use super::editor;
 use super::{
-    Residency, START_REGIONS, TerrainState, editor,
+    Residency, START_REGIONS, TerrainState,
     static_preview::{Isolated, Preview, SharedParts},
 };
+#[cfg(feature = "game-client")]
+#[path = "static_runtime.rs"]
+pub(crate) mod runtime;
 use bevy::prelude::*;
 use l2_bevy::streaming::ChunkId;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -90,6 +95,7 @@ fn parse(data: &[u8]) -> Option<BTreeMap<ChunkId, Chunk>> {
 
 #[derive(Default)]
 pub(super) struct Stream {
+    #[cfg(not(feature = "game-client"))]
     epoch: u32,
     ticket: u32,
     chunks: BTreeMap<ChunkId, Chunk>,
@@ -106,6 +112,7 @@ fn wanted(distance: Option<f32>, active: bool) -> bool {
 }
 
 impl Stream {
+    #[cfg(not(feature = "game-client"))]
     fn packet(&mut self, data: &[u8], commands: &mut Commands, preview: &mut Preview) {
         if data.len() < 8 {
             return;
@@ -161,11 +168,12 @@ impl Stream {
         }
         self.ready.retain(|k, _| needed.contains(k));
         self.failed.retain(|k| needed.contains(k));
-        self.pending.retain(|ticket, k| {
+        self.pending.retain(|_ticket, k| {
             if needed.contains(k) {
                 return true;
             }
-            editor::publish("world-cancel", &format!("{}:{ticket}", self.epoch));
+            #[cfg(not(feature = "game-client"))]
+            editor::publish("world-cancel", &format!("{}:{_ticket}", self.epoch));
             false
         });
     }
@@ -176,6 +184,7 @@ impl Stream {
         {
             self.ticket += 1;
             self.pending.insert(self.ticket, key);
+            #[cfg(not(feature = "game-client"))]
             editor::publish(
                 "world-request",
                 &format!("{}:{}:{:016x}", self.epoch, self.ticket, key.0),
@@ -211,11 +220,7 @@ impl Stream {
                     ))
                     .id();
                 for (mesh, material) in parts {
-                    commands.spawn((
-                        ChildOf(actor),
-                        Mesh3d(mesh.clone()),
-                        MeshMaterial3d(material.clone()),
-                    ));
+                    material.attach(commands, actor, mesh.clone());
                 }
             }
             waiting += chunk.waiting.len() + chunk.errors;
@@ -235,6 +240,7 @@ impl Stream {
             )
         };
         if status != self.status {
+            #[cfg(not(feature = "game-client"))]
             editor::publish("world-status", &status);
             self.status = status;
         }
@@ -249,7 +255,15 @@ pub(super) fn update(
     residency: Res<Residency>,
     cameras: Query<&Transform, With<Camera3d>>,
     isolated: Query<(), With<Isolated>>,
+    #[cfg(feature = "game-client")] requests: Option<ResMut<runtime::Requests>>,
+    #[cfg(feature = "game-client")] server: Res<AssetServer>,
+    #[cfg(feature = "game-client")] packets: Res<Assets<runtime::Packet>>,
 ) {
+    #[cfg(feature = "game-client")]
+    if let Some(mut pending) = requests {
+        runtime::poll(&mut stream, &mut pending, &server, &packets, &mut preview);
+    }
+    #[cfg(not(feature = "game-client"))]
     stream.packet(&editor::world_packet(), &mut commands, &mut preview);
     if stream.chunks.is_empty() {
         return;

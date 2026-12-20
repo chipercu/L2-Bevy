@@ -17,6 +17,7 @@ pub struct Picker {
 pub struct Effect {
     pub tint: LinearRgba,
     pub motion: [Vec4; 2],
+    pub profile: super::precision::Profile,
 }
 
 // The table precedes cell records so reordering chunks cannot change animation.
@@ -34,12 +35,34 @@ fn effects(
         .filter(|d| d.len() >= 4)
         .ok_or("Missing BSP effects")?;
     let n = word(data, 0) as usize;
-    if !(1..=256).contains(&n) || data.len() < 4 + 48 * n {
+    let stride = if bytes.starts_with(b"BSPED254") {
+        160
+    } else {
+        48
+    };
+    if !(1..=256).contains(&n) || data.len() < 4 + stride * n {
         return Err("Invalid BSP effects");
     }
-    for record in data[4..4 + 48 * n].chunks_exact(48) {
+    for record in data[4..4 + stride * n].chunks_exact(stride) {
         let id = word(record, 0) as i32;
         let mode = word(record, 4);
+        if mode == 5 && stride == 160 && (0x10000000..0x20000000).contains(&id) {
+            let profile = super::precision::read_profile(&record[48..])?;
+            if table
+                .insert(
+                    id,
+                    Effect {
+                        tint: LinearRgba::WHITE,
+                        motion: [Vec4::ZERO, Vec4::new(0., 0., 5., 0.)],
+                        profile,
+                    },
+                )
+                .is_some()
+            {
+                return Err("Duplicate BSP effect");
+            }
+            continue;
+        }
         let f = |i: usize| f32::from_bits(word(record, 8 + 4 * i));
         let rgba: [f32; 4] = std::array::from_fn(f);
         let uv: [f32; 6] = std::array::from_fn(|i| f(i + 4));
@@ -62,11 +85,21 @@ fn effects(
             Vec4::new(uv[0], uv[1], uv[2], uv[3]),
             Vec4::new(uv[4], uv[5], mode as f32, 0.),
         ];
-        if table.insert(id, Effect { tint, motion }).is_some() {
+        if table
+            .insert(
+                id,
+                Effect {
+                    tint,
+                    motion,
+                    profile: [Vec4::ZERO; 7],
+                },
+            )
+            .is_some()
+        {
             return Err("Duplicate BSP effect");
         }
     }
-    Ok((start + 4 + 48 * n, table))
+    Ok((start + 4 + stride * n, table))
 }
 
 #[test]
@@ -115,7 +148,7 @@ pub fn decode_game(base: &[u8], bytes: &[u8]) -> Result<Scene, &'static str> {
 }
 
 fn decode_inner(base: &[u8], bytes: &[u8], picking: bool) -> Result<Scene, &'static str> {
-    let modern = bytes.starts_with(b"BSPED252");
+    let modern = bytes.starts_with(b"BSPED252") || bytes.starts_with(b"BSPED254");
     if bytes.len() < 12 || (!modern && !bytes.starts_with(b"BSPED228")) {
         return Err("Invalid scene header");
     }

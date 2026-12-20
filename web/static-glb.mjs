@@ -84,9 +84,10 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
   const bindings=new Map(surfaces.map(s=>[s.slot,s]));
   check(bindings.size===surfaces.length&&bindings.size>0&&bindings.size<=slots);
   const base=preview.bytes.length;
-  const data=new Uint8Array(base+4+44*bindings.size);
+  const stride=surfaces.some(s=>s.local?.profile)?188:44;
+  const data=new Uint8Array(base+4+stride*bindings.size);
   data.set(preview.bytes);
-  data.set([83,85,82,49],base);
+  data.set([83,85,82,stride===44?49:50],base);
   const out=new DataView(data.buffer);
   const descriptors=new Map();
   let offset=base+4;
@@ -99,7 +100,16 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
       out.setUint32(offset+4,length,true);
       out.setUint32(offset+8,surface.empty?65535:surface.local.alpha?257:0,true);
       if(surface.local)data.set(surface.local.digest.match(/../g).map(v=>parseInt(v,16)),offset+12);
-      offset+=44;
+      const fx=surface.local?.profile;
+      if(fx){
+        check(fx.length===28&&fx.every(Number.isFinite));
+        fx.forEach((v,i)=>out.setFloat32(offset+44+i*4,v,true));
+        if(fx[23]>0){
+          check(/^[a-f0-9]{64}$/.test(surface.local.normal));
+          data.set(surface.local.normal.match(/../g).map(v=>parseInt(v,16)),offset+156);
+        }
+      }
+      offset+=stride;
       continue;
     }
     check(surface&&view.getUint32(at+12,true)===1&&
@@ -138,7 +148,7 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
     out.setUint32(offset+4,length,true);
     out.setUint32(offset+8,mode,true);
     data.set(surface.digest.match(/../g).map(v=>parseInt(v,16)),offset+12);
-    offset+=44;
+    offset+=stride;
   }
   check(offset===data.length);
   return {...preview,bytes:data};

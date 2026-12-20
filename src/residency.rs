@@ -94,7 +94,6 @@ impl Residency {
         this
     }
 
-    #[cfg(not(feature = "game-client"))]
     pub(super) fn resident_distance(&self, id: &ChunkId, camera: Vec2) -> Option<f32> {
         self.roots.get(id)?;
         let tile = self.catalog.get(id)?.1;

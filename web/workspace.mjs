@@ -434,7 +434,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   const viewPackage=mountPackageViewer(root,()=>sources);
   inspect.onclick=()=>{if(selected?.catalogId)viewPackage(selected);};
   let materialNodes=[],registryNodes=new Map();
-  const studio=materialStudio({root,view,inspector,models:()=>models,registry:()=>registryNodes,
+  const studio=materialStudio({root,view,inspector,models:()=>models,registry:()=>registryNodes,catalog:()=>sources[0]?.catalogId,
     activate:()=>{selected=undefined;page="material";section("asset");chooseBottom("assets");category("material");},
     refresh:library,category});
   const create=textNode("button","+ Материал");
@@ -622,7 +622,18 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       showGraph(view,inspector,texture,registryNodes,sources[0]?.catalogId);
       return;
     }
+    function editableGraph(node,nodes,source){
+      const b=textNode("button","Редактировать копию графа");
+      b.dataset.matImport="";
+      b.onclick=async()=>{b.disabled=true;
+        try{await studio.importSource(node,nodes,source);}
+        catch(e){inspector.append(textNode("p",e.message));}
+        finally{b.disabled=false;}
+      };
+      inspector.append(b);
+    }
     if(a.node){
+      editableGraph(a.node,registryNodes);
       const diffuse=registryNodes.get(a.node.links.find(l=>l.property==="Diffuse"||l.property==="Material")?.targetId);
       if(diffuse?.kind==="texture"&&diffuse.surface)editableTexture({asset:diffuse.id,name:diffuse.path,source:a.node.path});
       inspector.append(textNode("p","Static Mesh · "+a.node.classPath));
@@ -645,6 +656,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
           const nodes=new Map(data.nodes.map(n=>[n.id,n]));
           const node=nodes.get(data.roots[a.material]);
           if(node?.ir){
+            editableGraph(node,nodes,a);
             showGraph(view,inspector,node,nodes,sources[0]?.catalogId);
             if(a.size){
               const texture=textNode("button","Текстура BSP");

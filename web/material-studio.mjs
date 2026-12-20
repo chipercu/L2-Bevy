@@ -1,4 +1,5 @@
-import {types,fresh,make,plan,connect,limit} from "./material-model.mjs";
+import {importGraph} from "./material-import.mjs";
+import {types,fresh,make,lower,connect,limit,stages} from "./material-model.mjs";
 import {projection} from "./material-preview.mjs";
 const endpoint="/asset-compiler/materials";
 const dragType="application/x-l2-texture";
@@ -33,16 +34,16 @@ async function api(path="",data,signal){
   if(!res.ok)throw Error((await res.json().catch(()=>null))?.error||"Библиотека недоступна");
   if(path==="/preview"){
     const bytes=new Uint8Array(await res.arrayBuffer());
-    if(bytes.length!==128*128*4)throw Error("Повреждён образец");
+    if(![65536,131072].includes(bytes.length))throw Error("Повреждён образец");
     return bytes;
   }
   return res.json();
 }
 
-export function materialStudio({root,view,inspector,activate,refresh,category,models,registry}){
+export function materialStudio({root,view,inspector,activate,refresh,category,models,registry,catalog}){
   let state={materials:[],bindings:{},targets:{}},doc,id,nodeId,undo=[],redo=[],baseline;
   let size,board,layer,detail,status,title,save,undoBtn,redoBtn,popup,preview,renderId=0,request,timer;
-  let active=false,pending=false,meshId,face,scale=1,pan=[0,0],gesture,session=0;
+  let usage,usageRefresh,active=false,pending=false,meshId,face,scale=1,pan=[0,0],gesture,session=0;
   const current=()=>doc?.nodes.find(n=>n.id===nodeId);
   const dirty=()=>doc&&JSON.stringify(doc)!==baseline;
   const notify=(text,error=false)=>{
@@ -55,10 +56,33 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
   root.addEventListener("material-face",e=>{face=e.detail;});
   window.addEventListener("material-mesh",e=>{meshId=e.detail;});
   function confirmLeave(){return !pending&&(!dirty()||confirm("Закрыть материал без сохранения изменений?"));}
+  let liveTarget,liveButton,draftSerial=0,draftTimer;
+  function restoreScene(){
+    clearTimeout(draftTimer);draftSerial++;
+    if(!liveTarget)return;
+    const old=liveTarget;liveTarget=null;
+    liveButton.textContent="Примерить в сцене";view.hidden=false;
+    if(old.startsWith("b:"))root.dispatchEvent(new CustomEvent("material-bindings",{detail:state.targets}));
+    else window.dispatchEvent(new Event("l2-glb-update"));
+  }
+  function updateScene(){
+    const serial=++draftSerial;
+    clearTimeout(draftTimer);
+    if(!liveTarget)return;
+    draftTimer=setTimeout(async()=>{
+      try{
+        const binding=await api("/draft",{graph:doc});
+        if(serial!==draftSerial)return;
+        const target=liveTarget;
+        if(target.startsWith("b:"))root.dispatchEvent(new CustomEvent("material-bindings",{detail:{...state.targets,[target]:binding}}));
+        else window.dispatchEvent(new CustomEvent("l2-glb-update",{detail:{draft:{target,binding}}}));
+      }catch(e){if(serial===draftSerial){restoreScene();notify(e.message,true);}}
+    },350);
+  }
   function close(){
     if(!active)return true;
     if(!confirmLeave())return false;
-    active=false;doc=null;session++;request?.abort();clearTimeout(timer);return true;
+    restoreScene();active=false;doc=null;session++;request?.abort();clearTimeout(timer);return true;
   }
   function snapshot(){return JSON.stringify(doc);}
   function remember(before){
@@ -84,15 +108,16 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     draw();properties();schedule();
   }
   function schedule(){
-    sync();clearTimeout(timer);request?.abort();
+    sync();clearTimeout(timer);request?.abort();clearTimeout(draftTimer);draftSerial++;
     const seq=++renderId;
-    try{plan(doc);}catch(e){notify(e.message,true);return;}
+    let compiled;
+    try{compiled=lower(doc);}catch(e){notify(e.message,true);return;}
     timer=setTimeout(async()=>{
       request=new AbortController();
       try{
         const rgba=await api("/preview",{graph:doc},request.signal);
         if(active&&seq===renderId){
-          preview.update(rgba);
+          preview.update(rgba,compiled.profile);updateScene();
           notify(dirty()?"Есть изменения":id?"Сохранено":"Новый материал");
         }
       }catch(e){if(seq===renderId&&e.name!=="AbortError")notify(e.message,true);}
@@ -105,14 +130,28 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     change(()=>{
       const n=make(type,nextId(),x,y);
       while(doc.nodes.some(a=>Math.abs(a.x-n.x)<16&&Math.abs(a.y-n.y)<16)){n.x+=24;n.y+=32;}
+      if(stages.includes(type)){
+        let next=doc.nodes.find(a=>a.type==="output");
+        while(next.inputs[0]){
+          const parent=doc.nodes.find(a=>a.id===next.inputs[0]);
+          if(stages.indexOf(parent.type)<stages.indexOf(type))break;
+          if(parent.type===type)throw Error("Узел уже есть на выходе");
+          next=parent;
+        }
+        n.inputs[0]=next.inputs[0];next.inputs[0]=n.id;
+        n.x=next.x;n.y=next.y;
+        for(const a of doc.nodes)if(a.x>=n.x)a.x+=230;
+      }
       Object.assign(n,extra);doc.nodes.push(n);nodeId=n.id;
     });
+    if(stages.includes(type))fit();
   }
   function remove(){
     if(!current()||current().type==="output")return;
     change(()=>{
+      const replacement=stages.includes(current().type)?current().inputs[0]:null;
       doc.nodes=doc.nodes.filter(n=>n.id!==nodeId);
-      for(const n of doc.nodes)n.inputs=n.inputs.map(i=>i===nodeId?null:i);
+      for(const n of doc.nodes)n.inputs=n.inputs.map(i=>i===nodeId?replacement:i);
       nodeId=doc.nodes.at(-1).id;
     });
   }
@@ -271,18 +310,18 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     }
     popup.hidden=false;
     popup.style.left=(at?Math.max(0,Math.min(board.clientWidth-190,pan[0]+at[0]*scale)):12)+"px";
-    popup.style.top=(at?Math.max(46,Math.min(board.clientHeight-235,pan[1]+at[1]*scale+46)):46)+"px";
+    popup.style.top=(at?Math.max(46,Math.min(board.clientHeight*0.25-50,pan[1]+at[1]*scale+46)):46)+"px";
   }
   function properties(){
     const n=current();
     detail.replaceChildren();
     if(!n)return;
     detail.append(el("h3",types[n.type].label));
-    types[n.type].params.forEach(([label,d,min,max],index)=>{
+    types[n.type].params.forEach(([label,d,min,max,choices],index)=>{
       const row=el("label",label),f=el("input");
       if(typeof d==="string")f.type="color";
-      else if(n.type==="channel"){
-        const select=options(["R","G","B","A"].map((k,i)=>[i,k]),n.values[index]);
+      else if(choices||n.type==="channel"){
+        const select=options((choices??["R","G","B","A"]).map((k,i)=>[i,k]),n.values[index]);
         select.onchange=()=>change(()=>{n.values[index]=Number(select.value);},false);
         row.append(select);detail.append(row);return;
       }else{f.type="number";f.min=min;f.max=max;f.step=n.type==="checker"?"1":"any";}
@@ -308,7 +347,15 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     const rows=el("div",null,"mat-rows"),note=el("small"),actions=el("div",null,"mat-actions");
     const bind=button("Назначить",()=>apply(false)),reset=button("Снять",()=>apply(true));
     let target;
+    liveButton=button("Примерить в сцене",()=>{
+      if(liveTarget){restoreScene();return;}
+      if(!target||pending)return;
+      liveTarget=target;view.hidden=true;liveButton.textContent="Вернуться к графу";updateScene();
+    });
+    liveButton.dataset.matLive="";
     function update(key){
+      if(liveTarget&&liveTarget!==key)restoreScene();
+      liveButton.disabled=!key;
       target=key;
       const mat=state.materials.find(m=>m.id===state.bindings[key]);
       note.textContent=key?"Сейчас · "+(mat?.graph.name??"Исходный материал"):"Выберите поверхность в сцене";
@@ -357,19 +404,30 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       select.onchange();
     }
     kind.onchange=choose;
+    usage=el("div",null,"mat-rows");
+    usageRefresh=()=>{
+      const list=Object.keys(state.bindings).filter(k=>state.bindings[k]===id);
+      usage.replaceChildren(el("h3","Используется · "+list.length));
+      for(const key of list){
+        const [kind,asset,slot]=key.split(":");
+        const label=kind==="b"?"BSP · "+asset:(models().find(m=>m.assetId===asset)?.path??asset)+" · слот "+slot;
+        usage.append(button("Снять · "+label,()=>write("/assign",{target:key,id:null}),"Вернуть исходный материал · "+label));
+      }
+      update(target);
+    };
     actions.append(bind,reset);
-    container.append(el("h3","Назначение"),kind,rows,note,actions);choose();
+    container.append(el("h3","Назначение"),kind,rows,note,liveButton,actions,usage);choose();usageRefresh();
   }
   async function write(path,payload){
     if(pending)return;
-    pending=true;sync();request?.abort();clearTimeout(timer);
+    restoreScene();pending=true;sync();request?.abort();clearTimeout(timer);
     const before=state.targets;
     try{
       const saved=snapshot();
       state=await api(path,{revision:state.revision,...payload});
       if(path==="/save"){id=state.selected;baseline=saved;}
-      refresh();
-      const changed=prefix=>Object.keys({...before,...state.targets}).some(key=>key.startsWith(prefix)&&before[key]?.digest!==state.targets[key]?.digest);
+      refresh();usageRefresh();
+      const changed=prefix=>Object.keys({...before,...state.targets}).some(key=>key.startsWith(prefix)&&before[key]?.ref!==state.targets[key]?.ref);
       if(changed("b:"))root.dispatchEvent(new CustomEvent("material-bindings",{detail:state.targets}));
       if(changed("m:"))window.dispatchEvent(new Event("l2-glb-update"));
       notify(path==="/save"?"Сохранено на диске":payload.id?"Материал назначен":"Восстановлен исходный материал");
@@ -395,7 +453,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     addBtn.dataset.matAdd="";
     const copy=button("Копия",()=>{
       if(pending)return;
-      id=null;doc.name=title.value=doc.name.slice(0,70)+" · копия";baseline="";sync();notify("Сохраните под новым именем");
+      id=null;doc.name=title.value=doc.name.slice(0,70)+" · копия";baseline="";sync();usageRefresh();notify("Сохраните под новым именем");
     },"Сохранить под другим именем");
     top.append(title,addBtn,undoBtn,redoBtn,button("Вписать",fit),copy,save);
     board=el("div",null,"mat-board");board.tabIndex=0;
@@ -417,6 +475,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     detail=el("div",null,"mat-rows");
     side.append(canvas,row,detail,button("Текстуры библиотеки",()=>category("texture")));
     if(doc.origin)side.append(el("small","Исходный слой · "+doc.origin));
+    for(const note of doc.notes??[])side.append(el("small","⚠ "+note));
     targets(side);
     draw();properties();events();fit();schedule();board.focus();
   }
@@ -454,6 +513,28 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       start({graph});
     }catch(e){alert(e.message);}
   }
-  return {ready,close,start,drag,image,copySource,active:()=>active,
+  async function importSource(node,nodes,source){
+    const current=session;
+    const graph=await importGraph(node,nodes,async n=>{
+      if(n===source)return ingest(source);
+      if(n.surface?.digest)return ingest({asset:n.id});
+      if(!catalog()||!n.packageHash)throw Error("Обновите каталог источника");
+      const {token}=await (await fetch("/asset-compiler/status",{cache:"no-store"})).json();
+      const r=await fetch("/asset-compiler/preview",{method:"POST",
+        headers:{"Content-Type":"application/json","X-L2-Token":token,"X-L2-Catalog":catalog()},
+        body:JSON.stringify({file:n.file,ref:n.ref,digest:n.packageHash,level:0})});
+      if(!r.ok)throw Error("Проверьте версию исходной текстуры "+n.path);
+      const data=new Uint8Array(await r.arrayBuffer()),end=data.indexOf(10);
+      const info=JSON.parse(new TextDecoder().decode(data.subarray(0,end)));
+      const {width,height}=info;
+      if(end<1||info.path!==n.path||data.length!==end+1+width*height*4||width>2048||height>2048)
+        throw Error("Не удалось проверить текстуру "+n.path);
+      const bytes=new Uint8Array(8+width*height*4),view=new DataView(bytes.buffer);
+      view.setUint32(0,width,true);view.setUint32(4,height,true);bytes.set(data.subarray(end+1),8);
+      return api("/image",bytes);
+    },source);
+    if(current===session)start({graph});
+  }
+  return {ready,close,start,drag,image,copySource,importSource,active:()=>active,
     items:()=>state.materials.map(entry=>({name:entry.graph.name,entry,group:"material"}))};
 }

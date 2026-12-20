@@ -4,7 +4,7 @@ import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
 import {loadScene,compileScene,revision,recordOffset} from "../web/bsp-scene.mjs";
 import {bspBase} from "./bsp-paths.mjs";
-import {assignments,library,overrideBsp} from "./material-store.mjs";
+import {assignments,library,overrideBsp,sceneImage} from "./material-store.mjs";
 import {materials} from "./bsp-materials.mjs";
 
 const hash=data=>createHash("sha256").update(data).digest("hex");
@@ -36,6 +36,10 @@ function pack(topology,cells,zones,textures,root,bindings){
     if(draw>=0x10000000&&draw<0x20000000)ids.add(draw);
     else if([4,6].includes(draw))ids.add(cells.readInt32LE(at+4));
   }
+  for(const b of Object.values(bindings)){
+    if(b.profile?.[23]>0&&ids.has(b.ref))ids.add(b.ref+0x10000000);
+  }
+  if(ids.size>256)throw Error("Превышен лимит 256 карт BSP");
   const blob=bytes=>[u32(bytes.length),bytes];
   const parts=[Buffer.from("L2BSP001"),...blob(topology),...blob(cells),...blob(zones),u32(ids.size)];
   for(const id of ids){
@@ -221,7 +225,7 @@ export function localBsp(root,port,dir) {
       if(route==="/bsp-local/game")return reply(200,p.game(url.searchParams.get("version")),"application/octet-stream");
       const match=/^\/assets\/bsp-local\/(-?\d+)\.(png|ktx2)$/.exec(route);
       if(match&&match[2]==="ktx2"&&+match[1]>=0x10000000){
-        const bytes=overrideBsp(root,assignments(library(root)),+match[1]);
+        const bytes=overrideBsp(root,assignments(library(root)),+match[1])??sceneImage(root,+match[1]);
         return bytes?reply(200,bytes,"image/ktx2"):reply(404,{});
       }
       if(match&&p.textures.has(+match[1])){

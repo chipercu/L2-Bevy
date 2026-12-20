@@ -24,7 +24,7 @@ const distribution=path.join(project,'target','release-preview','distribution');
 const bspFiles=local && (await import("./bsp-paths.mjs")).bspLocalFile;
 const bsp = local && (await import('./bsp-project.mjs')).localBsp(project,port,process.env.L2_BSP_PROJECT_DIR);
 let staticInventory;
-const custom=local && (await import("./material-store.mjs")).overrideImage;
+const custom=local && (await import("./material-store.mjs"));
 const compiler=local && (await import('./asset-tools.mjs')).assetCompiler(project,port,()=>{staticInventory=undefined;});
 const bindHost = loopback ? '127.0.0.1' : '0.0.0.0';
 const publicHost = process.env.VITE_PUBLIC_HOST || 'fuzzy-app.ru';
@@ -103,7 +103,7 @@ async function send(req, res) {
   const material=local&&/^\/assets\/textures\/([0-9a-f]{64})\.ktx2$/.exec(req.url);
   if(material){
     try{
-      const bytes=custom(project,material[1]);
+      const bytes=custom.overrideImage(project,material[1])??custom.sceneImage(project,material[1]);
       if(bytes){res.writeHead(200,{"Content-Type":"image/ktx2","Cache-Control":"no-store"});res.end(bytes);return;}
     }catch{res.writeHead(500);res.end();return;}
   }

@@ -11,6 +11,89 @@ use bevy::{
     shader::ShaderRef,
 };
 
+pub type Profile = [Vec4; 7];
+
+pub fn read_profile(bytes: &[u8]) -> Result<Profile, &'static str> {
+    if bytes.len() != 112 {
+        return Err("Invalid profile size");
+    }
+    let p: [f32; 28] =
+        std::array::from_fn(|i| f32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()));
+    if !p.iter().all(|x| x.is_finite() && x.abs() <= 64.)
+        || ![3, 12, 13, 14, 16, 17, 18, 20, 21, 27]
+            .into_iter()
+            .all(|i| (0.0..=1.).contains(&p[i]))
+        || p[15] < 0.
+        || !(0.0..=16.).contains(&p[22])
+        || !(0.0..=4.).contains(&p[23])
+        || !(0.0..=3.).contains(&p[26])
+        || p[26].fract() != 0.
+    {
+        return Err("Invalid surface profile");
+    }
+    Ok(std::array::from_fn(|i| {
+        Vec4::from_slice(&p[4 * i..4 * i + 4])
+    }))
+}
+
+pub fn blend(p: &Profile) -> AlphaMode {
+    match p[6].z as i32 {
+        1 => AlphaMode::Mask(p[6].w),
+        2 => AlphaMode::Blend,
+        3 => AlphaMode::Add,
+        _ => AlphaMode::Opaque,
+    }
+}
+
+#[test]
+fn bounded_profile() {
+    let mut p = [0u8; 112];
+    p[104..108].copy_from_slice(&3f32.to_le_bytes());
+    assert!(matches!(blend(&read_profile(&p).unwrap()), AlphaMode::Add));
+    assert!(read_profile(&p[..111]).is_err());
+    for invalid in [0.5, 4., f32::NAN] {
+        p[104..108].copy_from_slice(&invalid.to_le_bytes());
+        assert!(read_profile(&p).is_err());
+    }
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct MeshFx {
+    #[texture(1)]
+    #[sampler(2)]
+    pub texture: Handle<Image>,
+    #[uniform(4)]
+    pub profile: Profile,
+    #[texture(5)]
+    pub normals: Option<Handle<Image>>,
+}
+impl Material for MeshFx {
+    fn alpha_mode(&self) -> AlphaMode {
+        blend(&self.profile)
+    }
+    fn fragment_shader() -> ShaderRef {
+        "shaders/bsp_split.wgsl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn specialize(
+        _: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        _: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(f) = &mut descriptor.fragment {
+            f.shader_defs.push("STATIC_SURFACE".into());
+        }
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
 const POSITION_LOW: MeshVertexAttribute =
     MeshVertexAttribute::new("BspPositionLow", 0x42535001, VertexFormat::Float32x3);
 
@@ -23,6 +106,10 @@ pub struct SplitMaterial {
     pub texture: Option<Handle<Image>>,
     #[uniform(3)]
     pub motion: [Vec4; 2],
+    #[uniform(4)]
+    pub profile: Profile,
+    #[texture(5)]
+    pub normals: Option<Handle<Image>>,
 }
 
 impl SplitMaterial {
@@ -30,10 +117,13 @@ impl SplitMaterial {
         color: LinearRgba,
         texture: Option<Handle<Image>>,
         effect: Option<&super::scene::Effect>,
+        normals: Option<Handle<Image>>,
     ) -> Self {
         Self {
             color: effect.map_or(color, |p| p.tint),
             texture,
+            profile: effect.map_or(default(), |p| p.profile),
+            normals,
             motion: effect.map_or([Vec4::ZERO; 2], |p| p.motion),
         }
     }
@@ -41,6 +131,9 @@ impl SplitMaterial {
 
 impl Material for SplitMaterial {
     fn alpha_mode(&self) -> AlphaMode {
+        if self.motion[1].z == 5. {
+            return blend(&self.profile);
+        }
         if self.color.alpha < 1. || self.motion[1].z >= 2. {
             AlphaMode::Blend
         } else {

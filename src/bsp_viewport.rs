@@ -1288,7 +1288,7 @@ fn split_update(
                         .spawn((Transform::default(), Visibility::Inherited))
                         .with_children(|parent| {
                             for (mesh, color, id) in scene.batches {
-                                let texture = id.and_then(|i| {
+                                let image = |i:i32| {
                                     if let Some(handle) = textures.get(&i) {
                                         return Some(handle.clone());
                                     }
@@ -1298,10 +1298,12 @@ fn split_update(
                                             settings.sampler=super::bsp_game::surface_sampler();
                                             settings.is_srgb=true;
                                         }).load(format!("bsp-local/{i}.ktx2")))
-                                });
+                                };
+                                let effect=id.and_then(|i|scene.effects.get(&i));
+                                let normal=id.filter(|_|effect.is_some_and(|e|e.profile[5].w>0.)).and_then(|i|image(i+0x10000000));
                                 parent.spawn((
                                     Mesh3d(meshes.add(mesh)),
-                                    MeshMaterial3d(materials.add(SplitMaterial::surface(color,texture,id.and_then(|i|scene.effects.get(&i))))),
+                                    MeshMaterial3d(materials.add(SplitMaterial::surface(color,id.and_then(image),effect,normal))),
                                 ));
                             }
                         })

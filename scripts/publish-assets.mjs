@@ -25,7 +25,12 @@ const hasBsp=await fs.lstat(path.join(root,bspPath)).then(s=>s.isFile(),e=>{
   if(e.code==="ENOENT")return false;
   throw e;
 });
+const hasStatic=preview&&await fs.lstat(path.join(root,"../data/diagnostics/static-mesh/placements.json")).then(s=>s.isFile(),e=>{
+  if(e.code==="ENOENT")return false;
+  throw e;
+});
 function runtimeAsset(name) {
+  if(hasStatic&&name==="shaders/bsp_split.wgsl")return true;
   return /^(?:manifest\.json|registry\.bin)$/.test(name) ||
     (hasBsp && (name===bspPath || name==="shaders/bsp_split.wgsl")) ||
     /^shaders\/terrain_(?:height|reference)\.wgsl$/.test(name) ||
@@ -120,15 +125,21 @@ if(process.argv.includes('--release')) {
   }
 }
 const assets = [];
-for await (const file of walk(root)) {
-  const bytes = await fs.readFile(file);
+async function* inventory(){
+  for await(const file of walk(root))yield [path.relative(root,file).split(path.sep).join('/'),await fs.readFile(file)];
+  if(hasStatic){
+    const {staticAssets}=await import("./publish-static.mjs");
+    yield* staticAssets(path.dirname(root));
+  }
+}
+for await (const [name,bytes] of inventory()) {
   const sha256 = hash(bytes);
   const blob = path.join(output, 'blobs', sha256.slice(0,2), sha256);
   let existing;
   try { existing = await fs.readFile(blob); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (!existing || hash(existing) !== sha256) await atomicWrite(blob, bytes);
-  assets.push({ path: path.relative(root,file).split(path.sep).join('/'), bytes: bytes.length, sha256 });
+  assets.push({ path:name, bytes:bytes.length, sha256 });
 }
 // Provisional classification for the current two-region viewer.
 const packages = [
@@ -136,9 +147,11 @@ const packages = [
   {id:'starter-world',required:true,paths:[]},
   {id:'streaming-content',required:false,paths:[]}
 ];
-if(hasBsp && !assets.some(a=>a.path==="shaders/bsp_split.wgsl"))throw Error("Missing BSP shader");
+if(hasStatic)assets.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+if((hasBsp||hasStatic) && !assets.some(a=>a.path==="shaders/bsp_split.wgsl"))throw Error("Missing BSP shader");
 for (const asset of assets) {
-  const group = asset.path.includes('/terrain/chunks/') ? 2 :
+  const group = asset.path.includes('/terrain/chunks/') || asset.path.startsWith("world/meshes/") ||
+    /^textures\/[a-f0-9]{64}\.ktx2$/.test(asset.path) ? 2 :
     asset.path.startsWith('world/') ? 1 : 0;
   packages[group].paths.push(asset.path);
 }

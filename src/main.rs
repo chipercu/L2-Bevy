@@ -18,9 +18,7 @@ mod bsp_zones;
 mod editor;
 mod gpu_terrain;
 mod residency;
-#[cfg(not(feature = "game-client"))]
 mod static_preview;
-#[cfg(not(feature = "game-client"))]
 mod static_world;
 use residency::Residency;
 use std::sync::Arc;
@@ -164,6 +162,9 @@ fn main() {
     app.init_resource::<benchmark::Benchmark>();
     #[cfg(feature = "game-client")]
     bsp_game::runtime::register(&mut app);
+    #[cfg(feature = "game-client")]
+    static_world::runtime::register(&mut app);
+    app.add_plugins(MaterialPlugin::<l2_bevy::bsp_render::precision::MeshFx>::default());
     app.init_asset::<HeightAsset>()
         .init_asset_loader::<HeightLoader>()
         .init_asset::<terrain_material::LayerAsset>()
@@ -182,7 +183,6 @@ fn main() {
                 #[cfg(not(feature = "game-client"))]
                 controls.run_if(benchmark::idle),
                 residency::update,
-                #[cfg(not(feature = "game-client"))]
                 static_world::update,
                 gpu_terrain::sync,
                 seam_visibility,

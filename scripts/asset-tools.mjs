@@ -1,4 +1,4 @@
-import {materialApi,library,assignments} from "./material-store.mjs";
+import {materialApi,withBindings} from "./material-store.mjs";
 import {placementSnapshot} from "./mesh-placements.mjs";
 import {scanPackage,packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
 import {clientFile,clientRoot} from "./client-sources.mjs";
@@ -108,11 +108,11 @@ export function assetCompiler(project,port,onExport=()=>{}){
       const meta=await fs.lstat(p);
       if(!meta.isFile()||meta.size>256*1024*1024)return reply(413,{error:"Для просмотра нужен обычный файл до 256 МиБ"});
       const source=await fs.readFile(p);
+      if(preview&&input.digest!==undefined&&createHash("sha256").update(source).digest("hex")!==input.digest)
+        return reply(409,{error:"Пакет изменился. Повторите импорт."});
       if(preview&&input.graph===true){
         if(!Number.isInteger(input.time)||input.time<0||input.time>60000||
           !/^[a-f0-9]{64}$/.test(input.digest??""))return reply(400);
-        if(createHash("sha256").update(source).digest("hex")!==input.digest)
-          return reply(409,{error:"Пакет изменился. Повторите импорт."});
         const sample=await scanPackage(source,file,{tableReader:bytes=>runIndex(project,
           ["--graph-preview",packageName(file),String(ref),String(input.time)],bytes)});
         if(handle.activeRoot()!==root)return reply(409,{error:"Обновите список файлов"});
@@ -148,15 +148,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
     });
   }
   const materials=materialApi(project,runIndex);
-  function withBindings(snapshot){
-    const models=new Map(snapshot.models.map(m=>[m.assetId,m]));
-    for(const [target,binding] of Object.entries(assignments(library(project)))){
-      const [kind,id,slot]=target.split(":");
-      const model=models.get(id);
-      if(kind==="m"&&model)(model.overrides??={})[slot]=binding;
-    }
-    return snapshot;
-  }
+
   const handle=async (req,res)=>{
     const reply=(status,body={})=>{
       if(Buffer.isBuffer(body)){
@@ -173,7 +165,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
     if(req.method==="GET"){
       if(req.url==="/asset-compiler/materials")return materials(req,reply);
       if(req.url==="/asset-compiler/placements.json"){
-        try{return reply(200,withBindings(placementSnapshot(project)));}
+        try{return reply(200,withBindings(project,placementSnapshot(project)));}
         catch{return reply(409,{error:"Обновите размещения в редакторе"});}
       }
       if(req.url==="/asset-compiler/status")return reply(200,{...task,token});
@@ -186,7 +178,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
       }
       const catalog=/^\/asset-compiler\/catalog\.json(?:\?revision=([a-f0-9]{64}))?$/.exec(req.url);
       if(catalog){
-        try{return reply(200,catalog[1]?libraryCatalog(project,catalog[1]):withBindings(libraryCatalog(project,undefined,{textures:true})));}
+        try{return reply(200,catalog[1]?libraryCatalog(project,catalog[1]):withBindings(project,libraryCatalog(project,undefined,{textures:true})));}
         catch{return reply(catalog[1]?404:503,{error:"Проверьте реестр или пересоберите модели"});}
       }
       const base=glbFolder(project);

@@ -206,10 +206,11 @@ export function mountBspEdit(panel,tools,root) {
     if(!res.ok)throw Error((await res.json().catch(()=>({}))).error||"Недоступно · "+url);
     return binary?res.arrayBuffer():res.json();
   }
-  let bindings={};
+  let bindings={},refreshBindings=false;
   root.addEventListener("material-bindings",e=>{
     bindings=e.detail;
-    if(mesh&&!pending&&!running&&!busy)submit({base,moves},redo,view,"Материалы обновлены");
+    if(mesh&&pending)refreshBindings=true;
+    else if(mesh&&!running&&!busy)submit({base,moves},redo,view,"Материалы обновлены");
   });
   async function loadMesh() {
     loading?.abort();
@@ -445,6 +446,7 @@ export function mountBspEdit(panel,tools,root) {
         note("Правка отклонена · "+(message[value]||value));
       }
       pending = null;
+      if(refreshBindings){refreshBindings=false;submit({base,moves},redo,view,"Материалы обновлены");}
     } else if (channel === "status") {
       const next=value.includes("BENCHMARK RUNNING");
       if(next===running)return;

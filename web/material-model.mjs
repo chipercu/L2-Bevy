@@ -8,6 +8,17 @@ export const types={
   add:{label:"Сложение",ports:["A","B"],params:[["Усиление",1,0,4]]},
   mix:{label:"Смешивание",ports:["A","B","Маска"],params:[["Доля B",0.5,0,1]]},
   channel:{label:"Канал",ports:["Цвет"],params:[["Канал RGBA",3,0,3]]},
+  combiner:{label:"Combiner",ports:["A","B","Маска"],params:[["Операция",0,0,3,["Умножить","Сложить","Смешать","Вычесть"]],["Усиление / доля",1,0,4]]},
+  scale:{label:"TexScaler",ports:["Цвет"],params:[["Масштаб U",1,-64,64],["Масштаб V",1,-64,64],["Сдвиг U",0,-64,64],["Сдвиг V",0,-64,64]]},
+  pan:{label:"TexPanner",ports:["Цвет"],params:[["U / с",0.1,-64,64],["V / с",0,-64,64]]},
+  rotate:{label:"TexRotator",ports:["Цвет"],params:[["Оборотов / с",0.1,-16,16]]},
+  oscillate:{label:"TexOscillator",ports:["Цвет"],params:[["Частота U",0.1,-64,64],["Частота V",0.1,-64,64],["Амплитуда U",0.05,-64,64],["Амплитуда V",0.05,-64,64],["Фаза U",0,-64,64],["Фаза V",0,-64,64]]},
+  environment:{label:"TexEnvMap · 2D",ports:["Цвет"],params:[["Отражение",1,0,1]]},
+  fade:{label:"FadeColor",ports:["Цвет"],params:[["Цвет A","#ffffff"],["Цвет B","#ffa455"],["Период, с",2,0.02,360],["Фаза",0,-64,64]]},
+  shader:{label:"Shader",ports:["Цвет"],params:[["Roughness",0.8,0,1],["Metallic",0,0,1]]},
+  normal:{label:"Normal Map",ports:["Цвет","Нормали RGB"],params:[["Сила",1,0,4]]},
+  emissive:{label:"Emissive",ports:["Цвет"],params:[["Свечение",1,0,16]]},
+  blend:{label:"FinalBlend",ports:["Цвет"],params:[["Режим",2,0,3,["Непрозрачный","Вырез","Прозрачность","Сложение"]],["Порог",0.5,0,1]]},
   output:{label:"Выход",ports:["Цвет","Альфа"],params:[]}
 };
 export const limit=48;
@@ -28,8 +39,9 @@ export function plan(doc){
     check([n.x,n.y].every(v=>Number.isFinite(v)&&Math.abs(v)<=32000));
     const {params,ports}=types[n.type];
     check(Array.isArray(n.values)&&params.length===n.values.length&&Array.isArray(n.inputs)&&ports.length===n.inputs.length);
-    params.forEach(([,d,min,max],i)=>{
+    params.forEach(([,d,min,max,choices],i)=>{
       const v=n.values[i];
+      if(choices)check(Number.isInteger(v));
       check(typeof d==="string"?typeof v==="string"&&/^#[a-f0-9]{6}$/i.test(v):Number.isFinite(v)&&v>=min&&v<=max,"Проверьте значения узла");
     });
     if(["channel","checker"].includes(n.type))check(Number.isInteger(n.values.at(-1)));
@@ -44,7 +56,7 @@ export function plan(doc){
     active.add(n.id);
     n.inputs.forEach((id,i)=>{
       if(id===null){
-        check(!used||(n.type==="mix"&&i===2)||(n.type==="output"&&i===1),
+        check(!used||(["mix","combiner"].includes(n.type)&&i===2)||(n.type==="output"&&i===1),
           types[n.type].label+" · подключите вход «"+types[n.type].ports[i]+"»");
       }else{
         const child=nodes.get(id);
@@ -73,4 +85,44 @@ export function connect(doc,source,target,index){
   }
   upstream(source);
   node.inputs[index]=source;
+}
+
+// Dynamic nodes describe one surface, after the static colour and alpha DAG.
+// UV order is explicit, so moving a node never silently changes its meaning.
+export const stages=["scale","rotate","oscillate","pan","environment","fade","normal","shader","emissive","blend"];
+export function lower(doc){
+  const order=plan(doc),out=order.at(-1),by=new Map(order.map(n=>[n.id,n]));
+  let id=out.inputs[0],normal=null,stage=stages.length;
+  const p=[0,0,0,0, 1,1,0,0, 0,0,0,0, 1,1,1,0, 1,1,1,0, 0.8,0,0,0, 0,0,-1,0.5];
+  const rgb=s=>s.slice(1).match(/../g).map(x=>parseInt(x,16)/255);
+  while(stages.includes(by.get(id).type)){
+    const n=by.get(id),v=n.values,i=stages.indexOf(n.type);
+    if(i>=stage)throw Error("Порядок к выходу · "+stages.map(t=>types[t].label).join(" → "));
+    stage=i;
+    switch(n.type){
+      case "scale":p.splice(4,4,...v);break;
+      case "pan":p.splice(0,2,...v);break;
+      case "rotate":p[2]=v[0];break;
+      case "oscillate":p.splice(8,4,...v.slice(0,4));p.splice(24,2,...v.slice(4));break;
+      case "environment":p[3]=v[0];break;
+      case "fade":p.splice(12,8,...rgb(v[0]),1/v[2],...rgb(v[1]),v[3]);break;
+      case "normal":normal=n.inputs[1];p[23]=v[0];break;
+      case "shader":p.splice(20,2,...v);break;
+      case "emissive":p[22]=v[0];break;
+      case "blend":p.splice(26,2,...v);break;
+    }
+    id=n.inputs[0];
+  }
+  function bake(color,alpha){
+    const nodes=plan({...doc,nodes:doc.nodes.map(n=>n===out?{...out,inputs:[color,alpha]}:n)});
+    return nodes.map(n=>{
+      if(stages.includes(n.type))throw Error(types[n.type].label+" · подключите после смешивания, перед выходом");
+      if(n.type!=="combiner")return n;
+      const [op,k]=n.values;
+      if(op!==2&&n.inputs[2]!=null)throw Error("Маска доступна в режиме смешивания");
+      if(op===2&&k>1)throw Error("Доля смешивания от 0 до 1");
+      return {...n,type:["multiply","add","mix","subtract"][op],values:[k]};
+    });
+  }
+  return {color:bake(id,out.inputs[1]),normal:normal===null?null:bake(normal,null),profile:stage===stages.length?null:p};
 }

@@ -1,10 +1,69 @@
 #import bevy_pbr::mesh_view_bindings::{view, globals}
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> color: vec4f;
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var diffuse: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var tex_sampler: sampler;
 
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var<uniform> fx: array<vec4f,7>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var normals: texture_2d<f32>;
+
+fn fx_linear(rgb:vec3f) -> vec3f {
+    return select(pow((rgb + 0.055) / 1.055, vec3f(2.4)), rgb / 12.92, rgb <= vec3f(0.04045));
+}
+
+fn surface(relative:vec3f, original:vec2f, normal:vec3f) -> vec4f {
+    let t = globals.time;
+    let tau = 6.28318530718;
+    let a = tau * fx[0].z * t;
+    let scaled = (original - 0.5) * fx[1].xy + fx[1].zw;
+    let spin = mat2x2f(vec2f(cos(a),sin(a)),vec2f(-sin(a),cos(a)));
+    let wave = fx[2].zw * sin(tau * (t * fx[2].xy + fx[6].xy));
+    let animated = spin * scaled + 0.5 + t * fx[0].xy + wave;
+    let eye = normalize(-relative);
+    let r = reflect(-eye, normal);
+    let sphere = vec2f(atan2(r.x,r.z) / tau, -asin(clamp(r.y,-1.,1.)) / 3.14159265) + 0.5;
+    let uv = mix(animated,sphere,fx[0].w);
+    let tex = textureSample(diffuse,tex_sampler,uv);
+    var n = normal;
+    let dx = dpdx(relative);
+    let dy = dpdy(relative);
+    let u = dpdx(uv);
+    let v = dpdy(uv);
+    if fx[5].w > 0.0 {
+        // The KTX2 profile is sRGB. Recover the original encoded RGB normal.
+        let raw = textureSampleGrad(normals,tex_sampler,uv,u,v).rgb;
+        let rgb = select(1.055 * pow(raw,vec3f(1.0/2.4)) - 0.055, raw * 12.92, raw <= vec3f(0.0031308));
+        let m = rgb * 2.0 - 1.0;
+        let det = u.x*v.y - u.y*v.x;
+        if abs(det)>1e-12 {
+            let tangent = normalize(dx*v.y-dy*u.y)*sign(det);
+            let bitangent = normalize(dy*u.x-dx*v.x)*sign(det);
+            n = normalize(normal*max(m.z,0.01) + fx[5].w*(tangent*m.x+bitangent*m.y));
+        }
+    }
+    let f = 0.5 - 0.5*cos(tau*(t*fx[3].w+fx[4].w));
+    let base = tex.rgb * fx_linear(mix(fx[3].rgb,fx[4].rgb,f));
+    let light = normalize(vec3f(0.35,1.0,0.6));
+    let nl = max(dot(n,light),0.);
+    let nh = max(dot(n,normalize(light+eye)),0.);
+    let rough = fx[5].x;
+    let metal = fx[5].y;
+    let spec = mix(vec3f(0.04),base,metal)*pow(nh,mix(128.,3.,rough))*(1.-rough*0.8);
+    let rgb = base*(0.25 + 0.75*nl*(1.-metal) + fx[5].z) + spec*nl;
+    let mode = fx[6].z;
+    if mode==1.0 && tex.a<fx[6].w {discard;}
+    return vec4f(rgb,select(1.0,tex.a,mode>=2.0));
+}
+
+#ifdef STATIC_SURFACE
+#import bevy_pbr::forward_io::VertexOutput
+@fragment
+fn fragment(input:VertexOutput,@builtin(front_facing) front:bool) -> @location(0) vec4f {
+    return surface(input.world_position.xyz-view.world_position,input.uv,
+        normalize(select(-input.world_normal,input.world_normal,front)));
+}
+#else
+@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> color: vec4f;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var<uniform> motion: array<vec4f, 2>;
 
 // The offset is constant over a draw. Keep unwrapped UVs and screen derivatives.
@@ -51,6 +110,9 @@ fn vertex(@location(0) high: vec3f, @location(1) low: vec3f, @location(2) uv: ve
 fn fragment(input: VertexOut) -> @location(0) vec4f {
     // Flat diagnostic shading without splitting vertices at face boundaries.
     let n = cross(dpdx(input.relative), dpdy(input.relative));
+    if motion[1].z == 5.0 {
+        return surface(input.relative,input.uv,normalize(n)*select(-1.,1.,dot(n,input.relative)<0.));
+    }
     let light = abs(dot(n, normalize(vec3f(0.35, 1.0, 0.6)))) / max(length(n), 1e-20);
     let texel = textureSample(diffuse, tex_sampler, input.uv);
     if motion[1].z >= 2.0 {
@@ -58,3 +120,4 @@ fn fragment(input: VertexOut) -> @location(0) vec4f {
     }
     return vec4f(texel.rgb * color.rgb * (0.25 + 0.75 * light), color.a);
 }
+#endif
