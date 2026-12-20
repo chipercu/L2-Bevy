@@ -10,6 +10,7 @@ const MAX_RECORDS: usize = 100_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Texture,
+    Image,
     Shader(Id, i32),
     Unsupported,
 }
@@ -87,6 +88,7 @@ impl<'a> Plan<'a> {
                     };
                 let kind = match code {
                     "T" => Kind::Texture,
+                    "I" if !cached => Kind::Image,
                     "S" => Kind::Shader(
                         id(fields.next().ok_or("missing shader input")?)?,
                         fields
@@ -146,6 +148,14 @@ impl<'a> Plan<'a> {
     }
     fn groups(&self) -> BTreeMap<&str, BTreeSet<Id>> {
         let mut groups = BTreeMap::new();
+        for (&key, asset) in &self.assets {
+            if asset.kind == Kind::Image {
+                groups
+                    .entry(asset.hash)
+                    .or_insert_with(BTreeSet::new)
+                    .insert(key);
+            }
+        }
         for slots in self.models.values() {
             if let Ok(ids) = self.requirements(slots) {
                 for key in ids {
@@ -173,6 +183,54 @@ fn frame(input: &mut impl Read, limit: usize) -> io::Result<Vec<u8>> {
     let mut data = vec![0; n];
     input.read_exact(&mut data)?;
     Ok(data)
+}
+
+pub(super) fn palette_path(p: &Package, stem: &str, id: i32) -> Result<String> {
+    if id >= 0 {
+        return Err("invalid palette import");
+    }
+    let link = p
+        .imports
+        .get(id.unsigned_abs() as usize - 1)
+        .ok_or("unknown palette import")?;
+    if p.names[link.package] != "Engine" || p.names[link.class] != "Palette" {
+        return Err("incorrect palette import class");
+    }
+    p.path(stem, id)
+}
+
+// The outer package is opened by the bridge from the verified source catalog.
+fn linked_palette(
+    input: &mut impl Read,
+    out: &mut impl Write,
+    p: &Package,
+    stem: &str,
+    id: i32,
+) -> Result<Option<[u8; 1024]>> {
+    let path = palette_path(p, stem, id)?;
+    let (outer, _) = path.split_once('.').ok_or("missing palette package")?;
+    writeln!(out, r#"{{"palette":{}}}"#, quoted(&path)).map_err(|_| "palette request")?;
+    out.flush().map_err(|_| "palette flush")?;
+    let mut size = [0; 4];
+    input.read_exact(&mut size).map_err(|_| "palette source")?;
+    let target = streamed(input, out, u32::from_le_bytes(size) as usize)?;
+    let mut found = None;
+    for (i, e) in target.exports.iter().enumerate() {
+        let reference = i as i32 + 1;
+        if e.class != 0
+            && target.path(outer, e.class)? == "Engine.Palette"
+            && target.path(outer, reference)? == path
+            && found.replace(reference).is_some()
+        {
+            return Err("ambiguous external palette");
+        }
+    }
+    let fmt = Format::Indexed(found.ok_or("missing external palette")?);
+    let table = palette(fmt, &target, outer, |offset, n| {
+        request(input, out, offset, n).map(Cow::Owned)
+    })?;
+    writeln!(out, r#"{{"resume":true}}"#).map_err(|_| "palette resume")?;
+    Ok(table)
 }
 
 fn run(mut input: impl Read, mut out: impl Write) -> io::Result<()> {
@@ -207,17 +265,31 @@ fn run(mut input: impl Read, mut out: impl Write) -> io::Result<()> {
                 .ok_or_else(|| io::Error::other("invalid export"))?;
             let object = request(&mut input, &mut out, e.offset as usize, e.size as usize)
                 .map_err(io::Error::other)?;
-            let record =
-                match extract_object(&object, &package, stem, entry.reference, |offset, n| {
-                    request(&mut input, &mut out, offset, n).map(Cow::Owned)
-                }) {
-                    Ok(record) => record,
-                    Err(message) => {
-                        errors.insert(key, message);
-                        continue;
+            let record = match extract_object(&object, &package, stem, entry.reference, |fmt| {
+                if entry.kind == Kind::Image {
+                    if let Format::Indexed(id) = fmt {
+                        if id < 0 {
+                            return linked_palette(&mut input, &mut out, &package, stem, id);
+                        }
                     }
-                };
+                } else if matches!(fmt, Format::G16) {
+                    return Err("data texture in colour slot");
+                }
+                palette(fmt, &package, stem, |offset, n| {
+                    request(&mut input, &mut out, offset, n).map(Cow::Owned)
+                })
+            }) {
+                Ok(record) => record,
+                Err(message) if entry.kind == Kind::Image => {
+                    return Err(io::Error::other(format!("{path}: {message}")));
+                }
+                Err(message) => {
+                    errors.insert(key, message);
+                    continue;
+                }
+            };
             match (entry.kind, record.input) {
+                (Kind::Image, None) => {}
                 (Kind::Texture, None) => {
                     if record.pixels.chunks_exact(4).any(|p| p[3] != 255) {
                         transparent.insert(key);

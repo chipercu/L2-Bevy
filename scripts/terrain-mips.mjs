@@ -76,33 +76,40 @@ export function texture2D(levels) {
 export function textureSource(width,height,pixels) {
   return encodeTexture(width,height,[[pixels]],true,0,true);
 }
-function encodeTexture(width,height,chains,srgb,layersCount,single=false) {
+// Keep unsigned 16-bit samples and only the authored levels of data maps.
+export function textureG16(levels) {
+  const {w,h}=levels[0];
+  return encodeTexture(w,h,[levels.map(m=>m.pixels)],false,0,false,true);
+}
+function encodeTexture(width,height,chains,srgb,layersCount,single=false,g16=false) {
   if (!single && ![width,height].every(n=>Number.isInteger(Math.log2(n)))) throw Error("Invalid texture size");
-  const count = single ? 1 : Math.log2(Math.max(width,height))+1;
+  const maxLevels=Math.log2(Math.max(width,height))+1;
+  const count = single ? 1 : g16 ? chains[0].length : maxLevels;
+  if(count<1||count>maxLevels)throw Error("Invalid mip count");
   if (!Number.isInteger(count) || chains.some(chain => chain.length !== count))
     throw Error('Expected complete power-of-two mip chains');
   const header = Buffer.alloc(80+24*count);
   Buffer.from('ab4b5458203230bb0d0a1a0a','hex').copy(header);
-  const dfd = Buffer.alloc(92);
+  const dfd = Buffer.alloc(g16?44:92);
   dfd.writeUInt32LE(dfd.length);
   dfd.writeUInt16LE(2,8);
-  dfd.writeUInt16LE(88,10);
+  dfd.writeUInt16LE(dfd.length-4,10);
   dfd.set([1,1,srgb ? 2 : 1,0],12);
-  dfd[20] = 4;
-  for (let c=0; c<4; c++) {
+  dfd[20] = g16?2:4;
+  for (let c=0; c<(g16?1:4); c++) {
     const i=28+16*c;
     dfd.writeUInt16LE(c*8,i);
-    dfd[i+2]=7;
+    dfd[i+2]=g16?15:7;
     dfd[i+3]=c===3 ? (srgb ? 31 : 15) : c;
-    dfd.writeUInt32LE(255,i+12);
+    dfd.writeUInt32LE(g16?65535:255,i+12);
   }
-  [srgb ? 43 : 37,1,width,height,0,layersCount,1,count,2,header.length,dfd.length]
+  [g16 ? 70 : srgb ? 43 : 37,g16?2:1,width,height,0,layersCount,1,count,2,header.length,dfd.length]
     .forEach((value,i)=>header.writeUInt32LE(value,12+4*i));
   const parts=[header,dfd];
   let offset=header.length+dfd.length;
   for (let i=count-1; i>=0; i--) {
     const layers=chains.map(chain=>chain[i]);
-    if (layers.some(buffer=>buffer.length !== Math.max(1,width>>i)*Math.max(1,height>>i)*4)) throw Error('Incorrect layer size');
+    if (layers.some(buffer=>buffer.length !== Math.max(1,width>>i)*Math.max(1,height>>i)*dfd[20])) throw Error('Incorrect layer size');
     const raw=Buffer.concat(layers), compressed=zstdCompressSync(raw);
     [offset,compressed.length,raw.length].forEach((v,j)=>header.writeBigUInt64LE(BigInt(v),80+24*i+8*j));
     parts.push(compressed);

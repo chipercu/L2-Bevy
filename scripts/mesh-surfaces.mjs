@@ -137,6 +137,7 @@ export function readSurfaces(root,client,byId,mesh,slots){
         data=data.subarray(entry.bytes);
         budget-=entry.bytes;
         const {format,width,height,levels}=entry;
+        expect(format!=="G16","Карта данных G16 не подходит для цветового входа");
         const record={type:"texture",format,width,height,levels,pixels};
         if(pixels.some((v,i)=>i%4===3&&v!==255))record.hasAlpha=true;
         surfaces.set(asset.id,record);

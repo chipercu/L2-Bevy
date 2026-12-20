@@ -614,8 +614,9 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       inspector.append(copy);
     }
     if(a.imageAsset){
-      editableTexture({asset:a.imageAsset,name:a.name});
       const texture=registryNodes.get(a.imageAsset);
+      if(texture?.surface?.format==="G16")inspector.append(textNode("p","Карта данных · 16 бит. Яркость показывает старший байт отсчёта."));
+      else editableTexture({asset:a.imageAsset,name:a.name});
       showGraph(view,inspector,texture,registryNodes,sources[0]?.catalogId);
       return;
     }

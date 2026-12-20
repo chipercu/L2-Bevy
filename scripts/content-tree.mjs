@@ -4,7 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import {createHash,randomUUID} from "node:crypto";
 import {spawn} from "node:child_process";
-import {firstLevel,levelFile,readLevels} from "./texture-levels.mjs";
+import {firstLevel,levelFile,readLevels,validSize} from "./texture-levels.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const hash=/^[0-9a-f]{64}$/;
@@ -162,7 +162,8 @@ export function syncTree(root,change=null,pending=null){
     row.sha=data?sha(data):d.id===before?.digest&&before.ext===row.ext?before.sha:null;
     if(d.source)row.digest=d.id;
     if(d.source&&a.kind==="texture"){row.width=a.surface.width;row.height=a.surface.height;row.levels=a.surface.levels??1;}
-    if(row.ext===".ktx2"&&(before?.width!==row.width||before?.height!==row.height||before?.levels!==row.levels))row.sha=null;
+    if(a.surface?.format==="G16")row.format="G16";
+    if(row.ext===".ktx2"&&(before?.format!==row.format||before?.width!==row.width||before?.height!==row.height||before?.levels!==row.levels))row.sha=null;
     const same=before&&logical(row)===logical(before);
     if(same&&row.sha===before.sha&&row.name===before.name&&row.dir===before.dir&&stat(file)?.isFile()){
       rows.push(row);continue;
@@ -246,7 +247,7 @@ export function textureReader(root,tree){
 export function texturePixels(root,row){
   check([".ktx2",".rgba",".rgba.zst"].includes(row?.ext)&&hash.test(row.digest));
   const {width:w,height:h}=row;
-  check([w,h].every(n=>Number.isInteger(n)&&n>0&&n<=2048));
+  check(validSize(w,h));
   const dir=directory(path.join(root,"content"),[".registry","textures"]);
   const pixels=firstLevel(dir,row);
   check(pixels.length>=w*h*4);

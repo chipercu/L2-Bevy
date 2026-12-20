@@ -177,7 +177,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     const img=await createImageBitmap(blob);
     try{
       const {width:w,height:h}=img;
-      if(w>2048||h>2048)throw Error("Размер текстуры до 2048 × 2048");
+      if(w>4096||h>4096||w*h>2048*2048)throw Error("Максимум 4096 по стороне и 4 194 304 пикселя");
       const canvas=el("canvas");canvas.width=w;canvas.height=h;
       const ctx=canvas.getContext("2d");ctx.drawImage(img,0,0);
       const bytes=new Uint8Array(8+4*w*h),header=new DataView(bytes.buffer);
@@ -647,7 +647,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       const data=new Uint8Array(await r.arrayBuffer()),end=data.indexOf(10);
       const info=JSON.parse(new TextDecoder().decode(data.subarray(0,end)));
       const {width,height}=info;
-      if(end<1||info.path!==n.path||data.length!==end+1+width*height*4||width>2048||height>2048)
+      if(end<1||info.path!==n.path||data.length!==end+1+width*height*4||width>4096||height>4096||width*height>2048*2048)
         throw Error("Не удалось проверить текстуру "+n.path);
       const bytes=new Uint8Array(8+width*height*4),view=new DataView(bytes.buffer);
       view.setUint32(0,width,true);view.setUint32(4,height,true);bytes.set(data.subarray(end+1),8);

@@ -1,5 +1,5 @@
 // Local editor only. The browser supplies IDs, never paths or shader text.
-import {firstLevel,textureDir,readInputImage,storeInputImage} from "./texture-levels.mjs";
+import {validSize,firstLevel,textureDir,readInputImage,storeInputImage} from "./texture-levels.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
@@ -171,14 +171,15 @@ export function materialApi(root,run){
           check(bytes.length<=256);
           const {asset}=JSON.parse(bytes);
           const s=libraryCatalog(root,undefined,{textures:true}).registry.assets.find(a=>a.id===asset&&a.kind==="texture")?.surface;
-          check(s&&digest.test(s.digest)&&s.width<=2048&&s.height<=2048,"Сначала подготовьте эту текстуру");
+          check(s?.format!=="G16","Карта G16 не подходит для цветового входа");
+          check(s&&digest.test(s.digest)&&validSize(s.width,s.height),"Сначала подготовьте эту текстуру");
           const raw=firstLevel(textureDir(root),s);
           bytes=Buffer.alloc(8+4*s.width*s.height);
           bytes.writeUInt32LE(s.width);bytes.writeUInt32LE(s.height,4);
           check(raw.copy(bytes,8)===bytes.length-8);
         }
         const w=bytes.readUInt32LE(),h=bytes.readUInt32LE(4);
-        check(w&&h&&w<=2048&&h<=2048&&bytes.length===8+w*h*4);
+        check(validSize(w,h)&&bytes.length===8+w*h*4);
         return reply(200,{image:storeInputImage(folder(root),bytes)});
       }
       if(!["/draft","/preview","/save","/assign","/revert"].includes(route))return reply(404);

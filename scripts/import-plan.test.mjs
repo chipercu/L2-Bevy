@@ -17,6 +17,18 @@ import {createHash} from "node:crypto";
 import {openRanges} from "./package-ranges.mjs";
 import {readLevels,storeLevels,promoteLevels,levelFile} from "./texture-levels.mjs";
 
+test("external palette participates in source invalidation",()=>{
+  const path="C.Palettes.P1",file="Textures/C.utx";
+  const image={...a,objects:[{...texture,palette:path}]},source={file,hash:"v1",objects:[],bytes:100};
+  const old={...texture,file:a.file,hash:a.hash,state:"verified",palette:{file,path,packageHash:"v1"}};
+  const state={revision:null,entries:new Map([["a.wood",old]])};
+  const read=packages=>analyze([image,...packages],state,1000).packages[0];
+  assert.equal(read([source]).verified,1);
+  assert.deepEqual(read([source]).dependencies,[file]);
+  assert.equal(read([{...source,hash:"v2"}]).changed,1);
+  assert.equal(read([]).issues[0].reason,"missing");
+});
+
 const sha=data=>createHash("sha256").update(data).digest("hex");
 function temporary(t){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"l2-stream-"));

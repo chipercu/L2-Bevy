@@ -89,8 +89,21 @@ fn describe<'a>(
             let object = read(e.offset as usize, e.size as usize)?;
             let r = Reader { data: &object };
             match source_levels(r, &p, end).and_then(|(fmt, m)| {
-                palette(fmt, &p, stem, &mut read)?;
-                payloads(&m)
+                if let Format::Indexed(id) = fmt
+                    && id < 0
+                {
+                    let path = batch::palette_path(&p, stem, id)?;
+                    write!(out, r#","palette":{}"#, quoted(&path)).unwrap();
+                } else {
+                    palette(fmt, &p, stem, &mut read)?;
+                }
+                if matches!(fmt, Format::G16) {
+                    // Data maps have no generated colour mip tail.
+                    let bytes = m.iter().map(|level| level.data.len()).sum();
+                    Ok((bytes, bytes))
+                } else {
+                    payloads(&m)
+                }
             }) {
                 Ok((working, runtime)) => {
                     write!(out, r#","working":{working},"runtime":{runtime}"#).unwrap()

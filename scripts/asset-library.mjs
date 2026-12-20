@@ -7,6 +7,7 @@ import {spawnSync} from "node:child_process";
 import {runBatch,verifySources} from "./asset-batch.mjs";
 import {readSurfaces,shaderSurface,unassigned,directMode,maskThreshold} from "./mesh-surfaces.mjs";
 import {decodeLevels,workingKtx,readLevels,storeLevels,promoteLevels,textureDir} from "./texture-levels.mjs";
+import {syncTree} from "./content-tree.mjs";
 import {glbProfile} from "../web/static-glb.mjs";
 
 const hash=b=>createHash("sha256").update(b).digest("hex");
@@ -164,6 +165,7 @@ export function planLibrary(root){
     const built=!!out?.file&&/^[a-z]+\/[a-f0-9]{64}\.[a-z0-9]+$/.test(out.file)&&
       (a.kind==="texture"?image===out.sha256:intact("assets",out.file,out.sha256));
     entries.set(a.qualified?'@'+a.id:a.path.toLowerCase(),{file:a.file,ref:a.ref,classPath:a.classPath,hash:a.packageHash,
+      palette:a.surface?.palette,
       state:working&&built?"verified":a.surface||a.working?"repair":"registered"});
   }
   return {revision,entries};
@@ -280,6 +282,48 @@ function writeSurfaces(root,assets,outputs,byId=new Map(assets.map(a=>[a.id,a]))
   }
 }
 
+// Fill only catalogued images without a payload. Decode and validate the whole
+// set before publishing. Existing models, edits and runtime outputs are reused.
+export async function fillTextures(root,client,revision,progress=()=>{},verify=()=>{}){
+  const index=history(root);
+  check(revision&&revision===index?.current,"Изменилась версия библиотеки");
+  const state=snapshot(root,revision),byId=new Map(state.assets.map(a=>[a.id,a]));
+  const missing=state.assets.filter(a=>a.kind==="texture"&&!a.surface);
+  if(!missing.length)return {current:revision,added:0};
+  const generated=JSON.parse(verified(buildFile(root,state.build),state.build));
+  const outputs=new Map(generated.assets.filter(a=>a.file).map(a=>[a.id,a]));
+  check(missing.every(a=>!outputs.has(a.id)));
+  const dir=textureDir(root);
+  const {results,packages}=await runBatch(root,client,byId,new Map(),new Map(),
+    (_,pixels,s)=>storeLevels(dir,s,pixels),progress,missing.map(a=>a.id));
+  for(const a of missing){
+    a.surface=results.get(a.id);
+    check(a.surface?.type==="texture");
+    verify(a,workingKtx(dir,a.surface));
+  }
+  writeSurfaces(root,missing,outputs,byId);
+  const report=path.join(root,"data/diagnostics/static-mesh/placements.json");
+  const saved=fs.existsSync(report)?fs.readFileSync(report):null;
+  const placements=saved&&JSON.parse(saved);
+  check(history(root).current===revision,"Изменилась версия библиотеки");
+  const current=publish(root,state.assets,state.imports,outputs);
+  let updated=false;
+  try{
+    if(placements?.revision===revision){
+      atomic(report,json({...placements,revision:current}));
+      updated=true;
+    }
+    syncTree(root);
+  }catch(error){
+    if(history(root).current===current){
+      atomic(pointer(root),json(index));
+      if(updated)atomic(report,saved);
+    }
+    throw error;
+  }
+  return {current,added:missing.length,packages};
+}
+
 function bindings(mesh,byId,files){
   if(!mesh.surface)return;
   return mesh.surface.slots.map(slot=>{
@@ -363,7 +407,7 @@ function carrySurfaces(root,assets){
     });
     if(ok)for(const id of keep){
       const next=current.get(id),entry=matching.get(id);
-      if(!next.surface&&entry.type==="texture"&&next.ir&&!entry.hasAlpha){
+      if(!next.surface&&entry.type==="texture"&&entry.format!=="G16"&&next.ir&&!entry.hasAlpha){
         const pixels=readLevels(textureDir(root),entry);
         if(pixels.some((v,i)=>i%4===3&&v!==255))entry.hasAlpha=true;
       }
@@ -462,13 +506,13 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
         check(digest.test(a.surface.digest));
         const image=workingKtx(textureDir(workspace),a.surface);
         check(hash(image)===sha256,"Изменился KTX2");
-        alpha=decodeLevels(image,a.surface).slice(0,a.surface.levels).some(({pixels})=>{
+        alpha=a.surface.format!=="G16"&&decodeLevels(image,a.surface).slice(0,a.surface.levels).some(({pixels})=>{
           for(let i=3;i<pixels.length;i+=4)if(pixels[i]!==255)return true;
           return false;
         });
         if(alpha)a.surface.hasAlpha=true;
       }
-      cached.set(id,alpha?2:1);
+      if(a.surface.format!=="G16")cached.set(id,alpha?2:1);
       if(a.kind!=="texture"&&(!fs.existsSync(local)||hash(fs.readFileSync(local))!==sha256))continue;
     }
     outputs.set(id,{file,sha256,bytes});

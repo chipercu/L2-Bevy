@@ -134,8 +134,9 @@ export function showGraph(view,inspector,root,graph,catalogId){
             canvas.width=image.width;canvas.height=image.height;
             canvas.getContext("2d").putImageData(image,0,0);
             canvas.hidden=false;
-            if(local)channels(toolbar,canvas,image);
-            note.textContent=local?image.width+" × "+image.height+" · RGBA · Content":
+            const dataMap=node.surface?.format==="G16";
+            if(local&&!dataMap)channels(toolbar,canvas,image);
+            note.textContent=local?image.width+" × "+image.height+(dataMap?" · G16 · Content":" · RGBA · Content"):
               "Образец из исходного пакета · без освещения сцены";
           }catch(e){if(current()&&seq===request)note.textContent=e.message;}
         }

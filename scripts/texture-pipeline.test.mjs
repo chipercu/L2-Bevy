@@ -10,8 +10,8 @@ import {findEncoder,gpuVariants} from "./release-textures.mjs";
 import {texturePath} from "../web/asset-manager.mjs";
 import {stageTextures,activateTextures} from "./migrate-textures.mjs";
 import {texture2D} from "./terrain-mips.mjs";
-import {publishCollection} from "./asset-library.mjs";
-import {syncTree,textureReader} from "./content-tree.mjs";
+import {fillTextures,publishCollection} from "./asset-library.mjs";
+import {syncTree,textureReader,texturePixels} from "./content-tree.mjs";
 const sha=b=>createHash("sha256").update(b).digest("hex");
 function temp(t){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"ktx-test-"));
@@ -81,6 +81,37 @@ test("GPU profiles prefer enabled formats and always retain a verified fallback"
   assert.equal(texturePath(index,file,0),file);
   assert.equal(texturePath(new Set([file]),file,7),file);
   assert.equal(texturePath(index,"world/static.l2s",7),"world/static.l2s");
+});
+
+test("G16 data maps retain low bits and supplied levels, preview is isolated",async t=>{
+  const root=temp(t),dir=path.join(root,"content/.registry/textures");
+  const raw=Buffer.from([1,0,255,0,2,128,255,255,7,9]);
+  const surface={format:"G16",type:"texture",width:2,height:2,levels:2,digest:sha(raw)};
+  storeLevels(dir,surface,raw);
+  const file=levelFile(dir,surface),bytes=fs.readFileSync(file);
+  assert.equal(bytes.readUInt32LE(12),70);
+  assert.equal(bytes.readUInt32LE(40),2);
+  assert.deepEqual(readLevels(dir,surface),raw);
+  assert.throws(()=>decodeLevels(bytes,{...surface,format:"BGRA8"}));
+  for(const offset of [16,40,128+20,128+30,128+40]){
+    const bad=Buffer.from(bytes);bad[offset]^=1;
+    assert.throws(()=>decodeLevels(bad,surface));
+  }
+  const a={id:"a".repeat(16),kind:"texture",path:"A.Height",file:"Textures/A.utx",dependencies:[],links:[],surface};
+  const revision=publishCollection(root,"staticMesh",[a],{});
+  const [row]=syncTree(root).rows;
+  assert.equal(row.format,"G16");
+  assert.deepEqual([...texturePixels(root,row)],[0,0,0,255,0,0,0,255,128,128,128,255,255,255,255,255]);
+  assert.deepEqual(await fillTextures(root,null,revision),{current:revision,added:0});
+  await assert.rejects(fillTextures(root,null,"b".repeat(64)));
+});
+
+test("wide images stay within the same pixel budget",t=>{
+  const dir=temp(t),pixels=Buffer.alloc(4096*4,91);
+  const s={width:4096,height:1,levels:1,digest:sha(pixels)};
+  storeLevels(dir,s,pixels);
+  assert.deepEqual(readLevels(dir,s),pixels);
+  assert.throws(()=>levelFile(dir,{...s,height:2048}));
 });
 
 const encoder=findEncoder(process.cwd());

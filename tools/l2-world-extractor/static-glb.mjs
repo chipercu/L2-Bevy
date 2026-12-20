@@ -3,7 +3,7 @@ import {spawnSync} from "node:child_process";
 import {clientFile,clientRoot} from "../../scripts/client-sources.mjs";
 import path from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
-import {importBatch,importSurfaces,meshFolder,migrateLibrary,publishMeshes,libraryCatalog,rebuildLibrary} from "../../scripts/asset-library.mjs";
+import {fillTextures,importBatch,importSurfaces,meshFolder,migrateLibrary,publishMeshes,libraryCatalog,rebuildLibrary} from "../../scripts/asset-library.mjs";
 import {createHash} from "node:crypto";
 import {scanPackage} from "./materials/package-tables.mjs";
 import {openRanges,streamGraph} from "../../scripts/package-ranges.mjs";
@@ -276,6 +276,13 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
       }
       console.log("Черновик · data/diagnostics/static-mesh/placements.json");
     }catch(error){console.error("Проверка размещений прервана · "+error.message);process.exitCode=1;}
+  }else if(process.argv[2]==="--textures"){
+    try{
+      const client=clientRoot(root);
+      if(!client||client!==process.env.L2_EDITOR_IMPORT_ROOT)throw Error("Проверьте активный источник");
+      const result=await fillTextures(root,client,process.argv[3],console.log);
+      console.log("Добавлено текстур · "+result.added+" · версия "+result.current.slice(0,12));
+    }catch(error){console.error(error.message);process.exitCode=1;}
   }else if(process.argv[2]==="--batch"){
     const started=performance.now();
     try{

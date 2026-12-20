@@ -347,7 +347,8 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
         }
         const label=r.local?.ext===".texture.json"?"Texture · описание":r.type;
         b.append(el("span",r.name),el("small",label),el("small",r.dir,"card-dir"));
-        const texture=a.group==="texture"&&(a.size||a.imageAsset)?studio.drag(b,a):null;
+        const texture=a.group==="texture"&&(a.size||a.imageAsset)&&
+          registry().get(a.imageAsset)?.surface?.format!=="G16"?studio.drag(b,a):null;
         if(r.source&&canInspect(a.name))b.ondblclick=()=>inspect(a);
         part.append(b);
       }

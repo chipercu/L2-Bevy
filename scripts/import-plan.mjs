@@ -39,8 +39,16 @@ export function analyze(packages,library,free){
       const lookup=repeat?"@"+id:key;
       present.add(lookup);
       const prev=library.entries.get(lookup);
+      const outer=o.palette&&stems.get(lower(o.palette.split(".")[0]))?.filter(t=>t.file.toLowerCase().endsWith(".utx"));
+      const partner=outer?.length===1?outer[0]:null;
+      if(o.palette){
+        if(!partner)row.issues.push({reason:outer?.length?"ambiguous":"missing",path:o.palette,expected:"Engine.Palette"});
+        else deps.add(partner.file);
+      }
+      const stale=prev?.palette&&(!partner||partner.hash!==prev.palette.packageHash||
+        partner.file!==prev.palette.file||o.palette!==prev.palette.path);
       const state=conflict?"conflict":!prev?"new":
-        prev.hash!==p.hash||prev.ref!==o.ref||prev.classPath!==o.classPath||
+        stale||prev.hash!==p.hash||prev.ref!==o.ref||prev.classPath!==o.classPath||
         lower(prev.file)!==lower(p.file)?"changed":prev.state;
       row[state]++;
       if(repeat&&!conflict)row.qualified++;

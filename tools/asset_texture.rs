@@ -174,6 +174,7 @@ pub(super) fn node(
 #[derive(Clone, Copy)]
 enum Format {
     Indexed(i32),
+    G16,
     Bgra8,
     Dxt1,
     Dxt3,
@@ -183,6 +184,7 @@ impl Format {
     fn name(self) -> &'static str {
         match self {
             Self::Indexed(_) => "P8",
+            Self::G16 => "G16",
             Self::Bgra8 => "BGRA8",
             Self::Dxt1 => "DXT1",
             Self::Dxt3 => "DXT3",
@@ -192,6 +194,7 @@ impl Format {
     fn size(self, w: usize, h: usize) -> usize {
         match self {
             Self::Indexed(_) => w * h,
+            Self::G16 => w * h * 2,
             Self::Bgra8 => w * h * 4,
             Self::Dxt1 => w.div_ceil(4) * h.div_ceil(4) * 8,
             _ => w.div_ceil(4) * h.div_ceil(4) * 16,
@@ -218,8 +221,36 @@ fn mips<'a>(
             .get(4..1088)
             .is_some_and(|padding| padding.iter().all(|b| *b == 0))
         && r.data.get(1088).is_some_and(|v| (1..=16).contains(v));
+    // Named 123/33, /35 and /36 resources have a NUL-
+    // terminated name, followed by a counted string and a service word.
+    let named = match version >> 16 {
+        33 | 35 => Some(1067),
+        36 => Some(1058),
+        _ => None,
+    };
     if embedded {
         r.take(1088)?;
+    } else if let Some(start) = named.filter(|&start| {
+        version & 65535 == 123
+            && matches!(fmt, Format::G16 | Format::Indexed(_))
+            && r.data
+                .get(9..start)
+                .is_some_and(|s| s.iter().all(|&x| x == 0))
+    }) {
+        r.take(start)?;
+        let n = r.compact()?;
+        if !(2..=256).contains(&n) {
+            return Err("invalid service name");
+        }
+        let name = r.take(n as usize)?;
+        if name.last() != Some(&0)
+            || name[..name.len() - 1].contains(&0)
+            || r.take(15)?.iter().any(|&x| x != 0)
+        {
+            return Err("invalid texture name slot");
+        }
+        r.skip_string()?;
+        r.word()?;
     } else if matches!(version, 0x0013_007b | 0x0017_007b) {
         // 123/19 and 123/23 carry one opaque word. 123/12 has no prefix.
         r.word()?;
@@ -290,6 +321,39 @@ fn mips<'a>(
         return Err("unexpected texture tail");
     }
     Ok(levels)
+}
+
+#[test]
+fn named_data_maps_require_the_exact_extent_and_slot() {
+    for (license, prefix) in [(33, 1067), (35, 1067), (36, 1058)] {
+        let mut body = vec![0; prefix];
+        body.extend([2, b'H', 0]);
+        body.extend([0; 15]);
+        body.extend([0; 5]);
+        body.push(1);
+        let stop = body.len() + 7;
+        body.extend((stop as u32).to_le_bytes());
+        body.extend([2, 49, 129]);
+        body.extend(1u32.to_le_bytes());
+        body.extend(1u32.to_le_bytes());
+        body.extend([0, 0]);
+        let parse = |data: &[u8]| {
+            let chain = mips(
+                Reader { data },
+                (license << 16) | 123,
+                data.len(),
+                Properties::default(),
+                Format::G16,
+            )?;
+            Ok::<_, &'static str>(chain[0].data.to_vec())
+        };
+        assert_eq!(parse(&body).unwrap(), [49, 129]);
+        body[prefix + 3] = 1;
+        assert!(parse(&body).is_err());
+        body[prefix + 3] = 0;
+        body[stop - 7] ^= 1;
+        assert!(parse(&body).is_err());
+    }
 }
 
 #[test]
@@ -461,6 +525,13 @@ impl Mip<'_> {
             }
             return Ok(out);
         }
+        if matches!(fmt, Format::G16) {
+            // Inspector only. The import stream keeps both bytes.
+            return Ok(data
+                .chunks_exact(2)
+                .flat_map(|v| [v[1], v[1], v[1], 255])
+                .collect());
+        }
         if matches!(fmt, Format::Bgra8) {
             let mut pixels = data.to_vec();
             for p in pixels.chunks_exact_mut(4) {
@@ -485,7 +556,7 @@ impl Mip<'_> {
 }
 
 // The reference importer treats an absent Format as indexed only with a
-// local Engine.Palette. Do not infer a format from dimensions or byte length.
+// validated Engine.Palette. Do not infer a format from dimensions or byte length.
 fn palette<'a>(
     fmt: Format,
     p: &Package,
@@ -495,6 +566,9 @@ fn palette<'a>(
     let Format::Indexed(id) = fmt else {
         return Ok(None);
     };
+    if id <= 0 {
+        return Err("external palette requires batch source");
+    }
     let e = p.exports.get(id as usize - 1).ok_or("unknown palette")?;
     if p.path(stem, e.class)? != "Engine.Palette" || e.size != 1027 {
         return Err("unsupported palette");
@@ -508,13 +582,14 @@ fn palette<'a>(
 }
 fn texture_format(props: &Properties) -> Result<Format> {
     Ok(match props.format {
-        None | Some(0) if props.palette.is_some_and(|id| id > 0) => {
+        None | Some(0) if props.palette.is_some_and(|id| id != 0) => {
             Format::Indexed(props.palette.unwrap())
         }
         Some(3) => Format::Dxt1,
         Some(5) => Format::Bgra8,
         Some(7) => Format::Dxt3,
         Some(8) => Format::Dxt5,
+        Some(10) if props.palette.is_none() => Format::G16,
         _ => return Err("unsupported texture format"),
     })
 }
@@ -755,7 +830,11 @@ fn source_levels<'a>(mut r: Reader<'a>, p: &Package, end: usize) -> Result<(Form
     let fmt = texture_format(&props)?;
     let levels = mips(r, p.version, end, props, fmt)?;
     let top = &levels[0];
-    if top.w.max(top.h) > 2048 || !top.w.is_power_of_two() || !top.h.is_power_of_two() {
+    if top.w.max(top.h) > 4096
+        || top.w * top.h > 2048 * 2048
+        || !top.w.is_power_of_two()
+        || !top.h.is_power_of_two()
+    {
         return Err("unsupported texture dimensions");
     }
     Ok((fmt, levels))
@@ -771,15 +850,19 @@ fn extract(bytes: &[u8], p: &Package, stem: &str, id: i32) -> Result<SurfaceReco
         p,
         stem,
         id,
-        |start, n| Ok(Cow::Borrowed(&bytes[start..start + n])),
+        |fmt| {
+            palette(fmt, p, stem, |start, n| {
+                Ok(Cow::Borrowed(&bytes[start..start + n]))
+            })
+        },
     )
 }
-fn extract_object<'a>(
+fn extract_object(
     bytes: &[u8],
     p: &Package,
     stem: &str,
     id: i32,
-    read: impl FnMut(usize, usize) -> Result<Cow<'a, [u8]>>,
+    table_for: impl FnOnce(Format) -> Result<Option<[u8; 1024]>>,
 ) -> Result<SurfaceRecord> {
     if id <= 0 {
         return Err("invalid surface ref");
@@ -810,12 +893,17 @@ fn extract_object<'a>(
         }
         "Engine.Texture" => {
             let (fmt, levels) = source_levels(r, p, end)?;
-            let table = palette(fmt, p, stem, read)?;
+            let table = table_for(fmt)?;
             let top = &levels[0];
-            let size = levels.iter().map(|m| m.w * m.h * 4).sum::<usize>();
+            let stride = if matches!(fmt, Format::G16) { 2 } else { 4 };
+            let size = levels.iter().map(|m| m.w * m.h * stride).sum::<usize>();
             let mut pixels = Vec::with_capacity(size);
             for mip in &levels {
-                pixels.extend_from_slice(&mip.rgba(fmt, table.as_ref())?);
+                if matches!(fmt, Format::G16) {
+                    pixels.extend_from_slice(mip.data);
+                } else {
+                    pixels.extend_from_slice(&mip.rgba(fmt, table.as_ref())?);
+                }
             }
             Ok(SurfaceRecord {
                 header: format!(

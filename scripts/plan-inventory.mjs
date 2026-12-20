@@ -35,7 +35,7 @@ function native(project,args,input){
 }
 
 export async function metadata(folder,stem,hash,read){
-  const key=sha(JSON.stringify([2,stem,hash]));
+  const key=sha(JSON.stringify([3,stem,hash]));
   const cache=path.join(folder,key+".json");
   if(fs.lstatSync(cache,{throwIfNoEntry:false})?.isFile()){
     try{

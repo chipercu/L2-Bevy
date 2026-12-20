@@ -74,10 +74,18 @@ async function send(stream,data){
   await new Promise((resolve,reject)=>stream.write(data,e=>e?reject(e):resolve()));
 }
 
-export async function runBatch(root,client,byId,models,cache,stage,progress){
+export async function runBatch(root,client,byId,models,cache,stage,progress,images=[]){
   const packages=new Map(),rows=[],results=new Map(),rejected=[],accepted=[];
   const pending=new Set(models.keys());
-  const entries=new Set();
+  const entries=new Set(images);
+  check(!images.length||models.size===0);
+  const sources=new Map();
+  if(images.length)for(const a of byId.values()){
+    if(!a.file?.toLowerCase().endsWith(".utx"))continue;
+    const stem=path.posix.basename(a.file).slice(0,-4).toLowerCase();
+    if(!sources.has(stem))sources.set(stem,a);
+    else if(sources.get(stem)?.file!==a.file)sources.set(stem,null);
+  }
   for(const [id,slots] of models){
     const mesh=byId.get(id);
     const keys=slots.filter(i=>!unassigned(mesh.links[i])).map(i=>mesh.links[i]?.targetId??"0000000000000000");
@@ -88,6 +96,10 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
     const a=byId.get(key);
     if(!a)continue;
     const record=row(a,cache.get(key)??0,byId);
+    if(images.length){
+      check(record[0]==="T");
+      record[0]="I";record.pop();
+    }
     rows.push(record);
     if(record[0]==="S")entries.add(record[6]);
     if(record[0]!=="X")packages.set(a.packageHash,a);
@@ -95,8 +107,8 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
   const plan=Buffer.from(rows.map(r=>r.join("\t")).join("\n"));
   check(plan.length>0&&plan.length<=16*MiB,"Превышен размер списка моделей");
   const child=spawn(path.resolve(root,"data/editor-tools/asset-index.exe"),["--batch-materials"],
-    {windowsHide:true,timeout:300000});
-  let failure="",active,source;
+    {windowsHide:true,timeout:images.length?Math.max(300000,images.length*1000):300000});
+  let failure="",active,source,external,dependency;
   child.stderr.on("data",b=>failure=(failure+b).slice(-1000));
   child.stdin.on("error",()=>{}); // The worker reports frame errors on stderr.
   const done=new Promise(resolve=>{
@@ -108,6 +120,7 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
     await send(child.stdin,plan);
     for await(const {meta,pixels} of batchFrames(child.stdout)){
       if(meta.package){
+        check(!external&&!dependency);
         active=packages.get(meta.package);
         check(active&&!requested.has(meta.package));
         requested.add(meta.package);
@@ -118,8 +131,20 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
         const word=Buffer.alloc(4);
         word.writeUInt32LE(source.size);
         child.stdin.write(word);
+      }else if(meta.palette){
+        check(images.length&&source&&!external&&!dependency);
+        const a=sources.get(meta.palette.split(".")[0].toLowerCase());
+        check(a,"Не найден однозначный пакет палитры "+meta.palette);
+        external=openSource(client,a);
+        dependency={file:a.file,packageHash:a.packageHash,path:meta.palette};
+        const word=Buffer.alloc(4);
+        word.writeUInt32LE(external.size);
+        child.stdin.write(word);
+      }else if(meta.resume){
+        check(external&&dependency);
+        external.close();external=null;
       }else if(meta.range){
-        await supply(child.stdin,source,meta.range);
+        await supply(child.stdin,external??source,meta.range);
       }else if(meta.model){
         check(pending.delete(meta.model));
         if(meta.error)rejected.push({id:meta.model,asset:meta.asset,reason:meta.error});
@@ -133,7 +158,12 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
           const {type,format,width,height,levels}=r,digest=sha(pixels);
           const record={type,format,width,height,levels,digest};
           stage(digest,pixels,record);
-          if(pixels.some((v,i)=>i%4===3&&v!==255))record.hasAlpha=true;
+          if(dependency){
+            check(!external&&format==="P8");
+            record.palette=dependency;
+            dependency=null;
+          }
+          if(format!=="G16"&&pixels.some((v,i)=>i%4===3&&v!==255))record.hasAlpha=true;
           results.set(a.id,record);
         }else{
           check(r.bytes===0);
@@ -142,9 +172,10 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
       }
     }
     check(await done===0,"Импорт прерван · "+failure.trim());
-    check(!pending.size);
+    check(!pending.size&&!external&&!dependency&&(!images.length||results.size===images.length));
     return {accepted,rejected,results,packages:requested.size,requested};
   }finally{
+    external?.close();
     source?.close();
     child.stdin.end();
     if(child.exitCode===null)child.kill();

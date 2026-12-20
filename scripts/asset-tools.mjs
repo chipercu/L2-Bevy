@@ -157,7 +157,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
       task.exit=code;
       task.state=code===0?"done":mesh&&code===2?"partial":"failed";
       if(mesh&&!["plan","trial"].includes(kind)){
-        updateTree();
+        updateTree(kind==="textures"&&code===0);
         if(problem){append("\nContent · "+problem);task.state="partial";}
         onExport();
       }
@@ -271,11 +271,11 @@ export function assetCompiler(project,port,onExport=()=>{}){
       try{return await settings(req,reply);}
       catch{return reply(503,{error:"Не удалось прочитать параметры источника. Проверьте сборку каталога Rust."});}
     }
-    const kind=/^\/asset-compiler\/(terrain|glb|rebuild|surfaces|batch|placements|plan|trial)$/.exec(req.url)?.[1];
+    const kind=/^\/asset-compiler\/(terrain|glb|rebuild|surfaces|batch|textures|placements|plan|trial)$/.exec(req.url)?.[1];
     if(!kind)return reply(404);
     if(child||changing)return reply(409);
     let source;
-    if(["glb","surfaces","batch","placements","plan","trial"].includes(kind)){
+    if(["glb","surfaces","batch","textures","placements","plan","trial"].includes(kind)){
       try{source=handle.activeRoot();}catch{return reply(503);}
       if(!source)return reply(422,{error:"Выберите источник в настройках редактора"});
       if(req.headers["x-l2-source"]!==encodeURIComponent(source))
@@ -290,7 +290,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
       if(selection.length!==new Set(selection).size)return reply(400,{error:"Повтор пакета"});
       if(plannedSource!==source||!["done","partial"].includes(task.state))
         return reply(409,{error:"Повторите расчёт для активного источника"});
-    }else if(kind==="batch"||kind==="placements"){
+    }else if(kind==="batch"||kind==="textures"||kind==="placements"){
       const revision=req.headers["x-l2-revision"];
       if(!/^[a-f0-9]{64}$/.test(revision))return reply(400,{error:"Выберите текущую версию библиотеки"});
       selection=["--"+kind,revision];
