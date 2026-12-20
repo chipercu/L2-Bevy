@@ -1,6 +1,7 @@
 import {colors} from "./material-attributes.mjs";
 import {initialTree,textureReader,syncTree,treeInfo,reveal,swatch,texturePixels} from "./content-tree.mjs";
-import {materialApi,withBindings} from "./material-store.mjs";
+import {materialApi} from "./material-store.mjs";
+import {withMeshMaterials} from "./mesh-materials.mjs";
 import {placementSnapshot} from "./mesh-placements.mjs";
 import {scanPackage,packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
 import {clientFile,clientRoot} from "./client-sources.mjs";
@@ -198,7 +199,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
       }
       if(req.url==="/asset-compiler/materials")return materials(req,reply);
       if(req.url==="/asset-compiler/placements.json"){
-        try{return reply(200,withBindings(project,placementSnapshot(project)));}
+        try{return reply(200,await withMeshMaterials(project,placementSnapshot(project)));}
         catch{return reply(409,{error:"Обновите размещения в редакторе"});}
       }
       if(req.url==="/asset-compiler/plan-report"){
@@ -227,7 +228,10 @@ export function assetCompiler(project,port,onExport=()=>{}){
       }
       const catalog=/^\/asset-compiler\/catalog\.json(?:\?revision=([a-f0-9]{64}))?$/.exec(req.url);
       if(catalog){
-        try{return reply(200,catalog[1]?libraryCatalog(project,catalog[1]):withBindings(project,libraryCatalog(project,undefined,{textures:true})));}
+        try{
+          const doc=libraryCatalog(project,catalog[1],{textures:!catalog[1]});
+          return reply(200,doc.current===doc.revision?await withMeshMaterials(project,doc):doc);
+        }
         catch{return reply(catalog[1]?404:503,{error:"Проверьте реестр или пересоберите модели"});}
       }
       const base=glbFolder(project);

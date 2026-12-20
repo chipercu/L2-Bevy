@@ -245,7 +245,6 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   assert.equal(await status('asset-compiler.mjs'),200);
   assert.equal(await status('asset-compiler/status',{Host:'example.org'}),403);
   assert.equal(await status('asset-compiler/status',{Origin:'null'}),403);
-  assert.equal(await status('asset-compiler/catalog.json'),200);
   assert.equal(await status('asset-compiler/content.json'),200);
   assert.equal(await status('asset-compiler/example.glb'),404);
   assert.equal(await status('asset-compiler/catalog.json?revision=../draft'),404);
@@ -308,6 +307,11 @@ test("editor switches client roots without merging packages or changing a reject
     const post=async(path,key,remove=false)=>fetch(url+"source-root",{method:"POST",
       headers:{origin,"X-L2-Token":key,"Content-Type":"application/json"},body:JSON.stringify({path,remove})});
     const key=await token();
+    // A catalog request can compile every material in the owner's Content.
+    // Exercise it here against the isolated project, even on a cold cache.
+    const catalogResponse=await fetch(url+"catalog.json");
+    assert.equal(catalogResponse.status,200);
+    assert.deepEqual((await catalogResponse.json()).models,[]);
     assert.equal(handler.activeRoot(),null);
     assert.deepEqual(await (await fetch(url+"sources")).json(),[]);
     assert.equal((await post(first,"bad")).status,403);

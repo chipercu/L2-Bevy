@@ -223,3 +223,66 @@ test("sequence edits are atomic, enforce compatible frames and survive reload",a
   assert.equal((await post("animation",{revision:2,id,clip:{...clip,fps:15}})).status,422);
   assert.equal(library(root).revision,2);
 });
+
+import {withMeshMaterials,meshSlots} from "./mesh-materials.mjs";
+import {preparedPacket} from "../web/static-glb.mjs";
+import {mappedSlots} from "../web/asset-compiler.mjs";
+
+test("mesh materials recover independent slots, reuse KTX2 and keep edits above automatic defaults",async t=>{
+  const root=temp(t),tex="1".repeat(16),mat="2".repeat(16),id="3".repeat(16);
+  const image=texture2D([{w:1,h:1,pixels:Buffer.from([23,45,67,255])}]),map=sha(image);
+  const a={id:tex,kind:"texture",path:"T.Floor",dependencies:[],links:[],
+    surface:{type:"texture",width:1,height:1,levels:1,digest:sha(Buffer.from([23,45,67,255]))}};
+  const b={id:mat,kind:"material",path:"T.Scroll",classPath:"Engine.TexPanner",ref:11,packageHash:"c".repeat(64),
+    ir:{op:"pan",status:"linked",tags:[{name:"PanDirection",value:[0,0,0]},{name:"PanRate",value:0.5}]},
+    dependencies:[tex],links:[{property:"Material",targetId:tex,path:a.path}]};
+  const mesh={id,kind:"mesh",path:"Town.Floor",dependencies:[tex,mat],
+    links:[{slot:0,targetId:mat,path:b.path},{slot:1,status:"missing-package"},
+      {slot:2,targetId:tex,path:a.path},{slot:3,targetId:tex,path:a.path}]};
+  const bytes=Buffer.alloc(48+4*24+32*3+20);
+  bytes.write("L2M1");bytes.writeBigUInt64LE(BigInt("0x"+id),4);
+  bytes.writeUInt32LE(3,12);bytes.writeUInt32LE(9,16);bytes.writeUInt32LE(4,20);
+  for(const {slot,targetId} of mesh.links){
+    const at=48+24*slot;
+    bytes.writeUInt32LE(slot,at);bytes.writeUInt32LE(3*slot,at+4);
+    bytes.writeUInt32LE(slot===3?0:3,at+8);
+    if(targetId){bytes.writeUInt32LE(1,at+12);bytes.writeBigUInt64LE(BigInt("0x"+targetId),at+16);}
+  }
+  assert.deepEqual(meshSlots(bytes,mesh),[0,1,2]);
+  const invalid=Buffer.from(bytes);invalid[64]^=1;
+  assert.throws(()=>meshSlots(invalid,mesh));
+  const digest=sha(bytes),file="meshes/"+digest+".l2m";
+  fs.mkdirSync(path.join(root,"assets/meshes"),{recursive:true});
+  fs.writeFileSync(path.join(root,"assets",file),bytes);
+  const revision=publishCollection(root,"staticMesh",[a,b,mesh],{models:[id]},new Map([
+    [id,{file,sha256:digest,bytes:bytes.length}],[tex,{file:"textures/"+map+".ktx2",sha256:map,bytes:image.length}]
+  ]));
+  const load=async()=>withMeshMaterials(root,{revision,models:[{assetId:id,vertices:3,triangles:3,game:{digest,bytes:bytes.length}}],registry:{assets:[a,b,mesh]}});
+  const [first,other]=await Promise.all([load(),load()]);
+  const model=first.models[0];
+  assert.equal(mappedSlots(model),2);
+  assert.deepEqual(model.game.missing,[1]);
+  assert.equal(first.autoMaterials.recovered,2);
+  assert.equal(model.overrides[0].digest,map);
+  assert.equal(model.overrides[0].profile[0],0.5);
+  assert.deepEqual(first,other);
+  const packet=await preparedPacket(Uint8Array.from(bytes).buffer,model,[0,0,0]);
+  const tail=Buffer.from(packet.bytes).subarray(20+32*3+20);
+  assert.equal(tail.toString("ascii",0,4),"SUR2");
+  assert.equal(tail.readUInt32LE(4+188+8),65535);
+  assert.equal(tail.subarray(4+2*188+12,4+2*188+44).toString("hex"),map);
+  const dir=path.join(root,"content/.registry/material-editor");
+  fs.mkdirSync(dir,{recursive:true});
+  const target="m:"+id+":0",state={schema:1,revision:1,bindings:{},materials:[
+    {id:mat,graph:{size:512},digest:"a".repeat(64),source:{id:mat,hash:b.packageHash,ref:b.ref}},
+    {id:"user",graph:{size:256},digest:"b".repeat(64)}]};
+  const current=async()=>{
+    fs.writeFileSync(path.join(dir,"library.json"),JSON.stringify(state));
+    return (await load()).models[0].overrides[0].digest;
+  };
+  assert.equal(await current(),"a".repeat(64));
+  state.bindings[target]="user";
+  assert.equal(await current(),"b".repeat(64));
+  state.bindings={};state.materials=[];
+  assert.equal(await current(),map);
+});

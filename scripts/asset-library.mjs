@@ -327,33 +327,41 @@ export async function fillTextures(root,client,revision,progress=()=>{},verify=(
   return {current,added:missing.length,packages};
 }
 
+export function meshInputs(root,revision){
+  const {assets,build}=snapshot(root,revision);
+  const files=new Map(JSON.parse(verified(buildFile(root,build),build)).assets.map(a=>[a.id,a]));
+  applyAttributes(root,revision,assets);
+  return {byId:new Map(assets.map(a=>[a.id,a])),files};
+}
+
 function bindings(mesh,byId,files){
-  if(!mesh.surface)return;
-  return mesh.surface.slots.map(slot=>{
-    if(unassigned(mesh.links[slot]))return {slot,empty:true,preview:"unassigned"};
-    const id=mesh.links[slot].targetId;
-    const resource=byId.get(id);
-    const shader=resource.kind==="material";
-    const texture=shader?resource.surface.texture:id;
-    const file=files.get(texture);
-    check(file?.kind==="texture"&&digest.test(file.sha256),"Нет сборки текстуры");
-    const entry={slot,id,texture,digest:file.sha256};
-    if(!shader&&resource.surface.hasAlpha){
-      const mode=directMode(resource);
-      check(["blend","rgb","cutout"].includes(mode),"Нет режима прямой текстуры");
-      if(mode==="cutout")entry.alphaRef=maskThreshold(resource);
-      entry.preview={blend:"textureAlpha",rgb:"textureRgb",cutout:"textureCutout"}[mode];
-    }
-    if(shader){
-      if(resource.surface.type!=="mask")entry.preview=resource.surface.type;
-      if(entry.preview==="layerPreview")entry.mode=resource.surface.mode;
-      else if(resource.surface.outputBlending===1)entry.mode="cutout";
-      const material=files.get(id);
-      check(digest.test(material?.sha256));
-      entry.material=material.sha256;
-    }
-    return entry;
-  });
+  return mesh.surface?.slots.map(slot=>slotSurface(mesh,slot,byId,files));
+}
+
+export function slotSurface(mesh,slot,byId,files){
+  if(unassigned(mesh.links[slot]))return {slot,empty:true,preview:"unassigned"};
+  const id=mesh.links[slot].targetId;
+  const resource=byId.get(id);
+  const shader=resource.kind==="material";
+  const texture=shader?resource.surface.texture:id;
+  const file=files.get(texture);
+  check(file?.kind==="texture"&&digest.test(file.sha256),"Нет сборки текстуры");
+  const entry={slot,id,texture,digest:file.sha256};
+  if(!shader&&resource.surface.hasAlpha){
+    const mode=directMode(resource);
+    check(["blend","rgb","cutout"].includes(mode),"Нет режима прямой текстуры");
+    if(mode==="cutout")entry.alphaRef=maskThreshold(resource);
+    entry.preview={blend:"textureAlpha",rgb:"textureRgb",cutout:"textureCutout"}[mode];
+  }
+  if(shader){
+    if(resource.surface.type!=="mask")entry.preview=resource.surface.type;
+    if(entry.preview==="layerPreview")entry.mode=resource.surface.mode;
+    else if(resource.surface.outputBlending===1)entry.mode="cutout";
+    const material=files.get(id);
+    check(digest.test(material?.sha256));
+    entry.material=material.sha256;
+  }
+  return entry;
 }
 
 export function importSurfaces(root,workspace,client,revision,id){

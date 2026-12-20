@@ -10,6 +10,19 @@ export async function catalogSnapshot(revision){
   return doc;
 }
 
+export function mappedSlots(model){
+  const slots=new Set((model.game?.surfaces??[]).filter(s=>!s.empty).map(s=>s.slot));
+  for(const slot of Object.keys(model.overrides??{}))slots.add(Number(slot));
+  return slots.size;
+}
+export function materialSummary(model){
+  const count=mappedSlots(model),bindings=Object.values(model.overrides??{});
+  const auto=bindings.filter(b=>b.sourceId).length;
+  const missing=model.game?.missing?.filter(i=>!model.overrides?.[i]).length;
+  return (count?"Секции с текстурами · "+count:"Без материала")+
+    (auto?" · Из графа · "+auto:"")+(missing?" · Не восстановлено · "+missing:"");
+}
+
 export async function readCatalog(){return (await catalogSnapshot()).models;}
 
 function mountDependencies(root){
@@ -321,7 +334,7 @@ export function mountCompiler(panel,root){
     const doc=await catalogSnapshot(revision);
     if(serial!==request)return;
     const {models,registry,errors=[]}=doc;
-    const textured=models.filter(m=>m.game?.surfaces).length;
+    const textured=models.filter(mappedSlots).length;
     activeRevision=doc.revision===doc.current&&models.length?doc.revision:null;
     get("[data-history]").hidden=!doc.versions?.length;
     versions.replaceChildren(...(doc.versions??[]).map(id=>new Option(
@@ -348,7 +361,7 @@ export function mountCompiler(panel,root){
       links.onclick=()=>inspect(assets,m.assetId);
       get("a").href=modelUrl(m);
       get("a").download=m.path+".glb";
-      get("[data-files] span").textContent=m.vertices+" вершин · "+m.triangles+" треугольников"+(m.game?.surfaces?" · Секции с текстурами · "+m.game.surfaces.length:"");
+      get("[data-files] span").textContent=m.vertices+" вершин · "+m.triangles+" треугольников"+(m.game?" · "+materialSummary(m):"");
     };
     select.onchange();
   }

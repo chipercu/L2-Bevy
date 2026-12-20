@@ -6,13 +6,14 @@ import path from "node:path";
 import {createHash} from "node:crypto";
 import {treeInfo,textureReader} from "./content-tree.mjs";
 import {placementSnapshot} from "./mesh-placements.mjs";
-import {withBindings,overrideImage} from "./material-store.mjs";
+import {withMeshMaterials} from "./mesh-materials.mjs";
+import {overrideImage} from "./material-store.mjs";
 import {preparedPacket} from "../web/static-glb.mjs";
 import {placementPacket} from "../web/static-world.mjs";
 
 export async function* staticAssets(project){
   const local=textureReader(project,treeInfo(project));
-  const snapshot=withBindings(project,placementSnapshot(project));
+  const snapshot=await withMeshMaterials(project,placementSnapshot(project));
   const rows=placementPacket(1,snapshot).subarray(8);
   if(!rows.length)return;
   yield ["world/static.l2s",rows];

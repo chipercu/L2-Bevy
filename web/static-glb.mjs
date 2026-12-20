@@ -1,4 +1,4 @@
-import {readCatalog,modelUrl} from "./asset-compiler.mjs";
+import {readCatalog,modelUrl,mappedSlots,materialSummary} from "./asset-compiler.mjs";
 
 // Narrow preview reader for the compiler's GLB profile. No external URIs,
 // transforms or extensions. The original GLB stays usable in other tools.
@@ -66,8 +66,8 @@ export async function preparedPacket(buffer,model,position,fetcher=globalThis.fe
   const min=vector(24),max=vector(36);
   check(min.every((v,i)=>Number.isFinite(v)&&Number.isFinite(max[i])&&v<=max[i]));
   const preview=packet(buffer,model,position,bin,min,max);
-  if(!model.overrides)return model.game.surfaces?attachSurfaces(preview,view,slots,model.game.surfaces,fetcher,check):preview;
-  if(Object.values(model.overrides).some(s=>[-4,-7].includes(s?.layers?.[0]))){
+  if(!model.overrides&&!model.game.partial)return model.game.surfaces?attachSurfaces(preview,view,slots,model.game.surfaces,fetcher,check):preview;
+  if(Object.values(model.overrides??{}).some(s=>[-4,-7].includes(s?.layers?.[0]))){
     const digest=model.game.colors;
     if(!/^[a-f0-9]{64}$/.test(digest))throw Error("Импортируйте цвет вершин для выбранной модели");
     const response=await fetcher("/asset-compiler/colors/"+digest);
@@ -83,7 +83,8 @@ export async function preparedPacket(buffer,model,position,fetcher=globalThis.fe
   const surfaces=[];
   for(let slot=0;slot<slots;slot++){
     if(!word(48+24*slot+8))continue;
-    const local=model.overrides[slot];
+    const local=model.overrides?.[slot];
+    if(local?.sourceId)check(word(60+24*slot)===1&&view.getBigUint64(64+slot*24,true).toString(16).padStart(16,"0")===local.sourceId);
     if(local)check(/^[a-f0-9]{64}$/.test(local.digest)&&typeof local.alpha==="boolean");
     surfaces.push(local?{slot,local}:saved.get(slot)??{slot,empty:true});
   }
@@ -261,7 +262,7 @@ export function nearbyModels(anchor,rows,models,radius){
     if(count>=32||bytes+extra>16*1024*1024){limited++;continue;}
     if(!groups.has(key))groups.set(key,{model,instances:[]});
     groups.get(key).instances.push(row);
-    if(!model.game.surfaces)gray++;
+    if(!mappedSlots(model))gray++;
     count++;
     bytes+=extra;
   }
@@ -322,11 +323,11 @@ export function mountPreview(panel,queue,regionRows){
     button.hidden=!row?.point||!model||!!issue;
     const singleText=model?.game?"Показать модель 1:1":"Показать GLB 1:1";
     const noteText=!row?.point?"":issue?issue:!target?"":model?
-      model.triangles+" треугольников · "+(model.game?.surfaces?"Секции с текстурами · "+model.game.surfaces.length+
+      model.triangles+" треугольников · "+materialSummary(model)+(model.game?.surfaces?
         (model.game.surfaces.some(s=>s.preview==="textureRgb")?" · RGB без подтверждённого режима альфа":"")+
         (model.game.surfaces.some(s=>s.empty)?" · Пустой исходный слот, можно назначить материал":"")+
         (model.game.surfaces.some(s=>s.preview==="textureCutout"&&s.alphaRef===null||s.mode==="cutout")?" · Порог маски 128/255 для просмотра":"")+
-        (model.game.surfaces.some(s=>s.preview?.endsWith("Preview"))?" · Упрощённый шейдер":""):"Без материала")+" · "+placementNote(row.actor):
+        (model.game.surfaces.some(s=>s.preview?.endsWith("Preview"))?" · Упрощённый шейдер":""):"")+" · "+placementNote(row.actor):
       "Для просмотра запустите экспорт на вкладке «Импорт».";
     const plan=row?.point?nearbyModels(row,regionRows(),models,Number(radius.value)):null;
     get("[data-nearby-tools]").hidden=!plan;

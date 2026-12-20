@@ -151,7 +151,8 @@ function cacheSample(root,w,frames,map,profile,animation,layers){
   return entry;
 }
 export function overrideImage(root,id){
-  const p=file(root,id,".ktx2");
+  let p=file(root,id,".ktx2");
+  if(!fs.existsSync(p))p=path.join(root,"content/.registry/mesh-materials",id+".ktx2");
   if(!fs.existsSync(p))return;
   const b=fs.readFileSync(p);
   check(sha(b)===id,"Повреждена текстура материала");
@@ -165,7 +166,7 @@ export function overrideBsp(root,table,ref){
 }
 
 const codes=["color","texture","checker","multiply","add","mix","channel","output","subtract","combine","cube"];
-function encode(root,order,size,frame){
+export function encodeMap(order,size,frame,readImage){
   const indices=new Map();
   const header=Buffer.alloc(12);
   header.write("MAT1");
@@ -191,7 +192,7 @@ function encode(root,order,size,frame){
     parts.push(row);
     bytes+=32;
     if(n.type==="texture"){
-      const image=readInputImage(folder(root),n.image);
+      const image=readImage(n.image);
       check((bytes+=image.length)<=64*1024*1024,"Лимит текстур 64 МиБ");
       parts.push(image);
     }
@@ -303,7 +304,7 @@ export function materialApi(root,run,lookup){
         const {color,normal,profile,animation,layers,extra,missingUV}=lower(graph);
         check(!missingUV,"Требуется дополнительный канал UV. Проверьте TexCoordSource.");
         async function bake(nodes,frame=0){
-          const result=await run(root,["--material-map"],encode(root,nodes,w,frame));
+          const result=await run(root,["--material-map"],encodeMap(nodes,w,frame,id=>readInputImage(folder(root),id)));
           check(result.length===4*w*w);
           return result;
         }
