@@ -37,7 +37,10 @@ export function assetCompiler(project,port,onExport=()=>{}){
   let tree,tiles,problem;
   function updateTree(startup=false){
     try{
-      tree=startup?initialTree(project):syncTree(project)??treeInfo(project);
+      // An isolated test project may read the published catalog, but starting
+      // it must never launch a migration in the owner's working directory.
+      if(startup&&process.env.L2_BSP_PROJECT_DIR)tree=treeInfo(project);
+      else tree=startup?initialTree(project):syncTree(project)??treeInfo(project);
       tiles=new Map(tree.rows.map(r=>[r.id,r]));
       problem=null;
     }catch(e){problem=e.code||e.message;console.warn("Content:",problem);}

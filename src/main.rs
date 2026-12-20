@@ -466,6 +466,28 @@ impl ModelView {
         }
         self.focus = None;
     }
+    fn turn(&self, root: &mut Transform, eye: Quat, action: &str) {
+        let Some(focus) = self.focus else { return };
+        if action == "reset" {
+            *root = Transform::IDENTITY;
+            return;
+        }
+        let Some((x, y)) = action.split_once(',') else {
+            return;
+        };
+        let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) else {
+            return;
+        };
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        // Rotate the isolated parent in screen axes. An off-centre source
+        // pivot, per-section transforms and the placement in the map stay intact.
+        let delta = eye * Quat::from_rotation_y(x) * Quat::from_rotation_x(y) * eye.inverse();
+        root.rotation = (delta * root.rotation).normalize();
+        let center = focus.truncate();
+        root.translation = center - root.rotation * center;
+    }
     fn leave(
         &mut self,
         pose: &mut Transform,
@@ -480,6 +502,28 @@ impl ModelView {
         self.focus = None;
     }
 }
+#[cfg(all(test, not(feature = "game-client")))]
+#[test]
+fn model_drag_uses_camera_axes_and_keeps_off_center_geometry_in_place() {
+    let center = Vec3::new(7., -2., 19.);
+    let view = ModelView {
+        focus: Some(center.extend(4.)),
+        ..default()
+    };
+    let mut root = Transform::IDENTITY;
+    let eye = camera_start().rotation;
+    for (drag, direction) in [("1.5707963,0", Vec3::X), ("0,1.5707963", Vec3::NEG_Y)] {
+        view.turn(&mut root, eye, drag);
+        assert!(root.transform_point(center).distance(center) < 1e-5);
+        assert!((root.rotation * (eye * Vec3::Z)).distance(eye * direction) < 1e-5);
+        let last = root;
+        view.turn(&mut root, eye, "NaN,12");
+        assert_eq!(root, last);
+        view.turn(&mut root, eye, "reset");
+        assert_eq!(root, Transform::IDENTITY);
+    }
+}
+
 #[cfg(all(test, not(feature = "game-client")))]
 #[test]
 fn model_view_restores_camera_after_multiple_selections() {
@@ -507,6 +551,7 @@ fn editor_input(
     mut marker_view: Local<Option<Mat4>>,
     mut preview: static_preview::Preview,
     mut model: Local<ModelView>,
+    mut isolated: Query<&mut Transform, (With<static_preview::Isolated>, Without<Camera3d>)>,
     mut controller: Query<(&mut FreeCameraState, &mut RenderLayers), With<Camera3d>>,
     mut lights: Query<(&EditorLight, &mut DirectionalLight)>,
     mut bsp: ResMut<bsp_viewport::CanonicalLayer>,
@@ -536,6 +581,12 @@ fn editor_input(
         else {
             return;
         };
+        if let Some(turn) = action.strip_prefix("turn:") {
+            if let Ok(mut root) = isolated.single_mut() {
+                model.turn(&mut root, pose.rotation, turn);
+            }
+            return;
+        }
         match action {
             "enter" => {
                 preview.update("hide");

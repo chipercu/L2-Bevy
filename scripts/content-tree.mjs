@@ -9,6 +9,7 @@ import {firstLevel,levelFile,readLevels,validSize} from "./texture-levels.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const hash=/^[0-9a-f]{64}$/;
+const layout="by-kind-v1";
 const roots=["StaticMeshes","Textures","SysTextures","Materials","Objects"];
 function check(ok,msg="Некорректная запись Content"){if(!ok)throw Error(msg);}
 const stat=p=>fs.lstatSync(p,{throwIfNoEntry:false});
@@ -41,11 +42,27 @@ function target(base,row,create=false){
   return path.join(directory(base,row.dir.split("/"),create),row.name+row.ext);
 }
 
-function describe(base,a){
+function folderFor(a){
+  switch(a.kind){
+    case "mesh":return "StaticMeshes";
+    case "texture":return "Textures";
+    case "material":return "Materials";
+    default:return "Objects";
+  }
+}
+
+function describe(base,a,primary){
   if(a.graph)return {dir:"Materials",name:clean(a.graph.name),ext:".material.json"};
   const file=a.file??"",parts=(a.path||a.id).split(".");
-  const name=clean(parts.pop()),pack=clean(file.split("/").at(-1).replace(/\.[^.]+$/,"")||parts[0]||"Shared");
-  const folder=roots.find(r=>r.toLowerCase()===file.split("/")[0].toLowerCase())??"Objects";
+  let name=clean(parts.pop());
+  const pack=clean(file.split("/").at(-1).replace(/\.[^.]+$/,"")||parts[0]||"Shared");
+  const folder=folderFor(a);
+  // UTX and USX may contain distinct exports with the same qualified name.
+  // Keep the usual name for the native package, independent of asset order.
+  if(primary.has(a.kind+":"+a.path?.toLowerCase())){
+    if(a.kind==="mesh"&&/\.utx$/i.test(file))name=clean(name+" (UTX)");
+    if(a.kind==="texture"&&/\.usx$/i.test(file))name=clean(name+" (USX)");
+  }
   const dir=[folder,pack,...parts.slice(1).map(clean)].join("/");
   const id=a.kind==="mesh"?a.working?.digest:a.kind==="texture"?a.surface?.digest:null;
   if(!id)return {dir,name,ext:a.kind==="material"?".material.json":a.kind==="texture"?".texture.json":".object.json"};
@@ -82,7 +99,7 @@ export function initialTree(root){
     const file=path.join(directory(base,[".registry","material-editor"]),"library.json");
     if(stat(file)?.isFile())revision=JSON.parse(fs.readFileSync(file)).revision;
   }
-  if(tree.generation&&tree.current===current&&tree.materials===revision)return tree;
+  if(tree.layout===layout&&tree.generation&&tree.current===current&&tree.materials===revision)return tree;
   return syncTree(root)??treeInfo(root);
 }
 export function treeInfo(root){
@@ -146,6 +163,8 @@ export function syncTree(root,change=null,pending=null,animationsOnly=false){
     assets=JSON.parse(bytes).assets;
     applyAttributes(root,current,assets);
   }
+  const primary=new Set(assets.filter(a=>a.kind==="mesh"&&/\.usx$/i.test(a.file)||
+    a.kind==="texture"&&/\.utx$/i.test(a.file)).map(a=>a.kind+":"+a.path?.toLowerCase()));
   const used=new Set(),rows=[],changes=[],remove=[];
   const edits=new Map(custom.materials.filter(m=>m.source).map(m=>[m.id,m]));
   if(animationsOnly)for(const r of old.rows)if(r.ext!==".anim.json"){rows.push(r);used.add(logical(r));}
@@ -159,7 +178,7 @@ export function syncTree(root,change=null,pending=null,animationsOnly=false){
   for(const a of entries){
     const before=prev.get(a.id);
     const anchor=a.frames&&locations.get(a.entry);
-    const d=a.frames?{dir:anchor?.dir??before?.dir??"Materials",name:clean(a.name),ext:".anim.json"}:describe(base,a);
+    const d=a.frames?{dir:anchor?.dir??"Textures",name:clean(a.name),ext:".anim.json"}:describe(base,a,primary);
     const override=change?.id===a.id?{dir:change.dir,name:change.name}:before?.override;
     const row={id:a.id,dir:override?.dir??d.dir,name:override?.name??d.name,ext:d.ext};
     if(override)row.override=override;
@@ -184,7 +203,17 @@ export function syncTree(root,change=null,pending=null,animationsOnly=false){
     if(!same)check(!stat(file),"В папке уже есть файл "+row.name+row.ext);
     if(before){
       const from=target(base,before,true);
-      if(stat(from)){verify(from,before);remove.push(from);}
+      if(stat(from)){
+        verify(from,before);
+        remove.push(from);
+        if(!same&&row.sha===before.sha){
+          // A pure move can reuse the verified working file. Never link to
+          // immutable registry blobs. Keep rollback copies until publication.
+          rows.push(row);
+          changes.push({row,file,move:remove.length-1});
+          continue;
+        }
+      }
     }
     if(d.source){
       const bytes=fs.readFileSync(d.source);
@@ -199,11 +228,12 @@ export function syncTree(root,change=null,pending=null,animationsOnly=false){
     const file=target(base,row,true);
     if(stat(file)){verify(file,row);remove.push(file);}
   }
-  if(!pending&&!change&&!changes.length&&!remove.length&&old.current===current&&old.materials===custom.revision)return old;
-  const doc={schema:1,current,materials:custom.revision,generation:randomUUID(),rows};
+  if(old.layout===layout&&!pending&&!change&&!changes.length&&!remove.length&&old.current===current&&old.materials===custom.revision)return old;
+  const doc={schema:1,layout:animationsOnly?old.layout:layout,current,materials:custom.revision,generation:randomUUID(),rows};
   const stage=fs.mkdtempSync(path.join(db,"tree-")),saved=[],added=[];
   try{
     for(const [i,c] of changes.entries()){
+      if(c.move!==undefined)continue;
       const temp=path.join(stage,"new"+i);
       if(c.source)fs.copyFileSync(c.source,temp,fs.constants.COPYFILE_FICLONE);
       else fs.writeFileSync(temp,c.data,{flag:"wx"});
@@ -211,13 +241,22 @@ export function syncTree(root,change=null,pending=null,animationsOnly=false){
     }
     const manifest=path.join(stage,"next.json");
     fs.writeFileSync(manifest,JSON.stringify(doc),{flag:"wx"});
+    check(index(base).generation===old.generation,"Каталог изменился. Обновите список.");
     for(const [i,p] of remove.entries()){
       const backup=path.join(stage,"old"+i);
       fs.renameSync(p,backup);saved.push([backup,p]);
     }
     for(const [i,c] of changes.entries()){
-      const temp=path.join(stage,"new"+i);
-      fs.copyFileSync(temp,c.file,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);
+      const flags=fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE;
+      if(c.move===undefined)fs.copyFileSync(path.join(stage,"new"+i),c.file,flags);
+      else{
+        const backup=saved[c.move][0];
+        try{fs.linkSync(backup,c.file);}
+        catch(e){
+          if(!["EPERM","ENOSYS","ENOTSUP","EOPNOTSUPP","EXDEV"].includes(e.code))throw e;
+          fs.copyFileSync(backup,c.file,flags);
+        }
+      }
       added.push(c.file);
     }
     if(pending){

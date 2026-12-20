@@ -5,6 +5,14 @@ const labels={model:"StaticMesh",material:"Материал",texture:"Texture",a
 const simple=s=>s.split(".").at(-1);
 const format=new Intl.Collator("ru",{numeric:true,sensitivity:"base"});
 const inside=(dir,base)=>!base||dir===base||dir.startsWith(base+"/");
+// The registry can arrive before the named Content tree. Do not expose
+// the source package folder as a project type while the tree is loading.
+function pendingDir(node){
+  const folder=({mesh:"StaticMeshes",texture:"Textures",material:"Materials"})[node.kind]??"Objects";
+  const parts=node.path.split(".");
+  return [folder,...parts.slice(0,-1)].join("/");
+}
+
 export function contentItems(list,registry,layout){
   const files=new Map(layout.rows.map(r=>[r.id,r]));
   const users=new Map();
@@ -17,7 +25,7 @@ export function contentItems(list,registry,layout){
     const node=registry.get(id),local=files.get(id);
     const source=!!a.catalogId;
     const dir=local?.dir??(source?"Исходники/"+a.name.split("/").slice(0,-1).join("/"):
-      a.entry?"Materials":node?node.file.replace(/\.[^.]+$/,""):"Maps/17_22/BSP");
+      a.entry?"Materials":node?pendingDir(node):"Maps/17_22/BSP");
     const name=local?.name??(source?a.name.split("/").at(-1):a.entry?a.name:simple(a.name));
     const type=a.clip?"Animated Texture":node?simple(node.classPath):a.entry?"Граф":labels[a.group];
     return {a,id,node,dir,local,name,type,source,used:users.get(id)??[],deps:a.clip?.frames??node?.dependencies??[],

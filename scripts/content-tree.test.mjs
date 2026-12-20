@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import {createHash} from "node:crypto";
-import {syncTree,treeInfo,location,swatch} from "./content-tree.mjs";
+import {initialTree,syncTree,treeInfo,location,swatch} from "./content-tree.mjs";
 import {migrateContent} from "./migrate-content.mjs";
 import {libraryCatalog,publishCollection} from "./asset-library.mjs";
 import {storeLevels} from "./texture-levels.mjs";
@@ -46,7 +46,51 @@ test("named levels, immutable references, folder edits and stale requests",t=>{
   assert.equal(fs.readFileSync(name,"utf8"),"external edit");
   assert.deepEqual(treeInfo(root),next);
   assert.equal(JSON.parse(fs.readFileSync(path.join(db,"registry.json"))).current,current);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(root,"content/Textures/Town/Road/Floor.material.json"))).id,b.id);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root,"content/Materials/Town/Road/Floor.material.json"))).id,b.id);
+});
+
+test("typed layout moves old files, keeps manual names and distinguishes USX and UTX exports",t=>{
+  const {root,db,a,b}=fixture(t);
+  const mesh={kind:"mesh",id:"3".repeat(16),file:"StaticMeshes/Town.usx",path:"Town.Road.Box",links:[],dependencies:[]};
+  const other={...mesh,id:"4".repeat(16),file:a.file};
+  const system={...a,id:"5".repeat(16),file:"SysTextures/UI.utx",path:"UI.Icon"};
+  const embedded={...a,id:"6".repeat(16),file:mesh.file};
+  publishCollection(root,"test",[a,b,mesh,other,system,embedded],{});
+  const doc=syncTree(root);
+  const row=id=>doc.rows.find(r=>r.id===id);
+  assert.equal(row(other.id).dir,"StaticMeshes/Town/Road");
+  assert.equal(row(other.id).name,"Box (UTX)");
+  assert.equal(row(embedded.id).dir,"Textures/Town/Road");
+  assert.equal(row(embedded.id).name,"Stone (USX)");
+  assert.equal(row(system.id).dir,"Textures/UI");
+  const manual=syncTree(root,{id:a.id,generation:doc.generation,dir:"Textures/Custom",name:"Stone"});
+  const file=r=>path.join(root,"content",r.dir,r.name+r.ext);
+  const old=manual.rows.find(r=>r.id===b.id);
+  const dest=file(old);
+  old.dir="Textures/Town/Road";
+  fs.renameSync(dest,file(old));
+  delete manual.layout;
+  fs.writeFileSync(path.join(db,"tree.json"),JSON.stringify(manual));
+  fs.writeFileSync(dest,"unmanaged");
+  assert.throws(()=>initialTree(root),/уже есть/);
+  assert(fs.existsSync(file(old)));
+  assert.deepEqual(treeInfo(root),manual);
+  fs.unlinkSync(dest);
+  const link=fs.linkSync;
+  try{
+    fs.linkSync=()=>{throw Object.assign(Error("test write failure"),{code:"EIO"});};
+    assert.throws(()=>initialTree(root),/test write failure/);
+    assert(fs.existsSync(file(old)));
+    assert(!fs.existsSync(dest));
+    assert.deepEqual(treeInfo(root),manual);
+  }finally{fs.linkSync=link;}
+  const moved=initialTree(root);
+  assert(!fs.existsSync(file(old)));
+  assert.equal(JSON.parse(fs.readFileSync(dest)).dependencies[0],a.id);
+  assert.equal(moved.rows.find(r=>r.id===a.id).dir,"Textures/Custom");
+  assert.equal(moved.rows.find(r=>r.id===b.id).sha,old.sha);
+  assert.deepEqual(initialTree(root),moved);
+  assert.deepEqual(syncTree(root),moved);
 });
 
 test("case-insensitive collisions, invalid names and unmanaged files",t=>{
@@ -82,17 +126,20 @@ test("migration preserves history and BSP draft, keeps a separate backup, reruns
 
 import {contentItems,findContent} from "../web/content-browser.mjs";
 test("the project browser keeps package boundaries, type, aliases and references by ID",()=>{
-  const model={id:"aa",path:"Town.A.Lamp",file:"StaticMeshes/Town.usx",classPath:"Engine.StaticMesh",dependencies:["bb"]};
-  const mat={id:"bb",path:"City.G.Stone",file:"Textures/City.utx",classPath:"Engine.Shader",dependencies:[]};
+  const model={id:"aa",kind:"mesh",path:"Town.A.Lamp",file:"Textures/Town.utx",classPath:"Engine.StaticMesh",dependencies:["bb"]};
+  const mat={id:"bb",kind:"material",path:"City.G.Stone",file:"Textures/City.utx",classPath:"Engine.Shader",dependencies:[]};
+  const pending=contentItems([{group:"model",assetId:"aa",name:model.path},{group:"material",node:mat,name:mat.path}],
+    new Map([["aa",model],["bb",mat]]),{rows:[]});
+  assert.deepEqual(pending.map(r=>r.dir),["Materials/City/G","StaticMeshes/Town/A"]);
   const rows=contentItems([{group:"model",assetId:"aa",name:model.path},{group:"material",node:mat,name:mat.path},
     {group:"source",catalogId:"id",name:"StaticMeshes/Town.usx"}],
     new Map([["aa",model],["bb",mat]]),{rows:[
       {id:"aa",dir:"StaticMeshes/Town/A",name:"Фонарь"},
-      {id:"bb",dir:"Textures/City/G",name:"Stone"}
+      {id:"bb",dir:"Materials/City/G",name:"Stone"}
     ]});
   assert.equal(findContent(rows,{}).length,2);
   assert.equal(findContent(rows,{dir:"StaticMeshes/To"}).length,0);
-  assert.equal(findContent(rows,{dir:"StaticMeshes/Town",query:"lamp ФОНАРЬ Town.usx"})[0].id,"aa");
+  assert.equal(findContent(rows,{dir:"StaticMeshes/Town",query:"lamp ФОНАРЬ Town.utx"})[0].id,"aa");
   const [shader]=findContent(rows,{kind:"Shader"});
   assert.deepEqual(shader.used,["aa"]);
   assert.deepEqual(findContent(rows,{ids:new Set(shader.used)})[0].deps,["bb"]);

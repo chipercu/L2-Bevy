@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {mediaFolders,packageObjects} from "../web/media-browser.mjs";
-import {modelSlots} from "../web/model-studio.mjs";
+import {modelDrag,modelSlots} from "../web/model-studio.mjs";
 import {sectionItems} from "../web/content-browser.mjs";
 import {cardLayout} from "../web/material-studio.mjs";
 import { layout } from "../web/layout.mjs";
@@ -86,6 +86,29 @@ test("resource sections separate project materials from world models and externa
   assert.deepEqual(sectionItems(entries,"material").map(r=>r.a.group),["texture","material"]);
   assert.equal(sectionItems(entries,"world").length,6);
   assert.deepEqual(sectionItems([...entries,{a:{group:"model"},source:true}],"model"),[entries[0]]);
+});
+
+test("left drags rotate only the active model, coalesce motion and clear on cancel",t=>{
+  const originalWindow=globalThis.window,originalDocument=globalThis.document;
+  t.after(()=>{globalThis.window=originalWindow;globalThis.document=originalDocument;});
+  globalThis.window=new EventTarget();
+  globalThis.document={pointerLockElement:null};
+  const canvas=Object.assign(new EventTarget(),{clientWidth:800,clientHeight:400,
+    classList:{add(){},remove(){},toggle(){}},hasPointerCapture:()=>false});
+  const commands=[],enable=modelDrag(canvas,()=>commands);
+  const send=(type,x,y,button=0)=>canvas.dispatchEvent(Object.assign(new Event(type),
+    {pointerId:1,button,buttons:button===0?1:2,isPrimary:true,clientX:x,clientY:y}));
+  send("pointerdown",0,0);send("pointermove",20,20);
+  enable(true);send("pointerdown",0,0,2);send("pointermove",40,40,2);
+  assert.equal(commands.length,0);
+  send("pointerdown",10,10);send("pointermove",110,10);send("pointermove",210,-90);
+  assert.equal(commands.length,1);
+  const [x,y]=commands[0].split(":")[2].split(",").map(Number);
+  assert(Math.abs(x-Math.PI/2)<1e-6&&Math.abs(y+Math.PI/4)<1e-6);
+  send("pointercancel",210,-90);send("pointermove",90,90);
+  send("pointerdown",0,0);enable(false);send("pointermove",30,10);
+  assert.equal(commands.length,1);
+  assert.equal(commands[0],"model:turn:"+x+","+y);
 });
 
 test("model inspector shows effective slots including unplaced meshes and overrides",()=>{
