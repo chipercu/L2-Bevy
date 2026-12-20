@@ -13,14 +13,14 @@ export function contentItems(list,registry,layout){
     users.get(id).push(a.id);
   }
   return list.map(a=>{
-    const id=a.assetId??a.node?.id??a.imageAsset??a.entry?.id;
+    const id=a.clip?.id??a.assetId??a.node?.id??a.imageAsset??a.entry?.id;
     const node=registry.get(id),local=files.get(id);
     const source=!!a.catalogId;
     const dir=local?.dir??(source?"Исходники/"+a.name.split("/").slice(0,-1).join("/"):
       a.entry?"Materials":node?node.file.replace(/\.[^.]+$/,""):"Maps/17_22/BSP");
     const name=local?.name??(source?a.name.split("/").at(-1):a.entry?a.name:simple(a.name));
-    const type=node?simple(node.classPath):a.entry?"Граф":labels[a.group];
-    return {a,id,node,dir,local,name,type,source,used:users.get(id)??[],deps:node?.dependencies??[],
+    const type=a.clip?"Animated Texture":node?simple(node.classPath):a.entry?"Граф":labels[a.group];
+    return {a,id,node,dir,local,name,type,source,used:users.get(id)??[],deps:a.clip?.frames??node?.dependencies??[],
       text:[dir,name,a.name,node?.file,type,node?.classPath].join(" ").toLowerCase()};
   }).sort((a,b)=>format.compare(a.dir,b.dir)||format.compare(a.name,b.name));
 }
@@ -347,7 +347,7 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
         }
         const label=r.local?.ext===".texture.json"?"Texture · описание":r.type;
         b.append(el("span",r.name),el("small",label),el("small",r.dir,"card-dir"));
-        const texture=a.group==="texture"&&(a.size||a.imageAsset)&&
+        const texture=a.group==="texture"&&(a.size||a.imageAsset||a.clip)&&
           registry().get(a.imageAsset)?.surface?.format!=="G16"?studio.drag(b,a):null;
         if(r.source&&canInspect(a.name))b.ondblclick=()=>inspect(a);
         part.append(b);

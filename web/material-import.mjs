@@ -33,8 +33,11 @@ export async function importGraph(root,registry,load,source){
     const take=k=>{used.add(k);return link(k);};
     if(n.kind==="texture"){
       const sample=await load(n);
-      const t=add("texture");
-      t.label=n.path;t.image=sample.image;result=t.id;
+      const t=add(sample.frames?"animated":"texture");
+      t.label=n.path;
+      if(sample.frames){t.frames=sample.frames;t.values.splice(5,3,sample.fps,+sample.loop,sample.loopStart+1);}
+      else t.image=sample.image;
+      result=t.id;
     }else if(n.kind==="material"&&n.ir?.status&&n.ir.status!=="linked"){
       throw Error("Проверьте исходные связи "+n.path+" · "+n.ir.status);
     }else switch(n.ir?.op){

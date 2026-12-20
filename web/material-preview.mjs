@@ -1,5 +1,7 @@
 // Analytic UV preview on the CPU. Reuse the projection until the user orbits.
+import {frameAt} from "./material-model.mjs";
 export function projection(canvas){
+  let sequence,frames;
   const ctx=canvas.getContext("2d");
   const side=canvas.width=canvas.height=192;
   const image=ctx.createImageData(side,side);
@@ -54,6 +56,10 @@ export function projection(canvas){
   function paint(){
     if(!map)return;
     const t=(performance.now()-startTime)/1000,tau=2*Math.PI;
+    if(sequence){
+      const i=frameAt(sequence,t),stride=frames.length/sequence.count;
+      map=frames.subarray(stride*i,stride*(i+1));
+    }
     const a=fx?tau*t*fx[2]:0,c=Math.cos(a),s=Math.sin(a);
     const offset=k=>0.5+t*fx[k]+fx[10+k]*Math.sin(tau*(t*fx[8+k]+fx[24+k]));
     const du=fx?offset(0):0,dv=fx?offset(1):0;
@@ -81,8 +87,9 @@ export function projection(canvas){
   canvas.onpointermove=e=>{if(start){angle=start[1]+(e.clientX-start[0])/54;geometry();}};
   canvas.onlostpointercapture=()=>{start=null;};
   geometry();
-  return {shape(value){kind=value;geometry();},update(bytes,profile){
+  return {shape(value){kind=value;geometry();},update(bytes,profile,clip){
+    sequence=clip;frames=bytes;
     cancelAnimationFrame(frame);map=bytes;fx=profile;startTime=performance.now();paint();
-    if(fx&&[0,1,2,8,9,15].some(i=>fx[i]))frame=requestAnimationFrame(animate);
+    if(sequence||fx&&[0,1,2,8,9,15].some(i=>fx[i]))frame=requestAnimationFrame(animate);
   }};
 }

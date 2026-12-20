@@ -60,7 +60,9 @@ function effectTable(mesh){
     if(program.profile){
       const p=program.profile;
       if(p.length!==28||!p.every(Number.isFinite)||material<0x10000000||material>=0x20000000)throw Error("Профиль материала");
+      const clip=program.animation;
       const record=[5,...Array(10).fill(0),...p];
+      if(clip)record.splice(1,3,clip.fps,clip.loopStart,clip.count);
       if(table.has(material)&&table.get(material).some((v,i)=>v!==record[i]))throw Error("Конфликт профилей BSP");
       table.set(material,record);
       if(table.size>256)throw Error("Слишком много профилей BSP");
@@ -105,7 +107,7 @@ export function compileScene(mesh,draft,view={}) {
     const {ref,alpha,size}=binding;
     if(!Number.isInteger(ref)||ref<0x10000000||ref>=0x20000000)throw Error("Неверная привязка BSP");
     return {...face,material:ref,source:face.material,custom:true,size:face.size??[size,size],
-      program:binding.profile?{profile:binding.profile}:alpha?{kind:"tintAlpha",tint:[1,1,1,1],motion:[0,0,0,0,0,0]}:undefined};
+      program:binding.profile?{profile:binding.profile,animation:binding.animation}:alpha?{kind:"tintAlpha",tint:[1,1,1,1],motion:[0,0,0,0,0,0]}:undefined};
   }):mesh.faces;
   const effects=effectTable({faces}),end=12+points.length*24;
   const stride=[...effects.values()].some(row=>row[0]===5)?160:48;

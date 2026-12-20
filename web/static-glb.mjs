@@ -84,10 +84,10 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
   const bindings=new Map(surfaces.map(s=>[s.slot,s]));
   check(bindings.size===surfaces.length&&bindings.size>0&&bindings.size<=slots);
   const base=preview.bytes.length;
-  const stride=surfaces.some(s=>s.local?.profile||s.mode==="glow")?188:44;
+  const stride=surfaces.some(s=>s.animation||s.local?.animation)?204:surfaces.some(s=>s.local?.profile||s.mode==="glow")?188:44;
   const data=new Uint8Array(base+4+stride*bindings.size);
   data.set(preview.bytes);
-  data.set([83,85,82,stride===44?49:50],base);
+  data.set([83,85,82,stride===44?49:stride===188?50:51],base);
   const out=new DataView(data.buffer);
   const descriptors=new Map();
   let offset=base+4;
@@ -108,6 +108,12 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
       if(fx){
         check(fx.length===28&&fx.every(Number.isFinite));
         fx.forEach((v,i)=>out.setFloat32(offset+44+i*4,v,true));
+        const clip=surface.local?.animation;
+        if(clip){
+          out.setFloat32(offset+188,clip.fps,true);
+          out.setFloat32(offset+192,clip.loopStart,true);
+          out.setFloat32(offset+196,clip.count,true);
+        }
         if(fx[23]>0){
           check(/^[a-f0-9]{64}$/.test(surface.local.normal));
           data.set(surface.local.normal.match(/../g).map(v=>parseInt(v,16)),offset+156);
@@ -167,6 +173,15 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
     out.setUint32(offset,view.getUint32(at+4,true),true);
     out.setUint32(offset+4,length,true);
     out.setUint32(offset+8,mode,true);
+    if(surface.animation){
+      const {fps,count,loopStart}=surface.animation;
+      if(surface.mode!=="glow"){
+        const blend=mode===258?3:mode===257?2:mode?1:0;
+        const fx=[0,0,0,0,1,1,0,0,0,0,0,0,1,1,1,0,1,1,1,0,0.8,0,0,0,0,0,blend,blend===1?(mode-1)/255:0.5];
+        fx.forEach((v,j)=>out.setFloat32(offset+44+4*j,v,true));
+      }
+      out.setFloat32(offset+188,fps,true);out.setFloat32(offset+192,loopStart,true);out.setFloat32(offset+196,count,true);
+    }
     data.set(surface.digest.match(/../g).map(v=>parseInt(v,16)),offset+12);
     offset+=stride;
   }

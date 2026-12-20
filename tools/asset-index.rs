@@ -222,6 +222,11 @@ fn main() -> io::Result<()> {
         {
             return asset_package::texture::plan::inspect_stream(stem, size, sha);
         }
+        if let [flag, stem, size] = args.as_slice()
+            && flag == "--animations-stream"
+        {
+            return asset_package::texture::animation::inspect(stem, size);
+        }
         if args == ["--batch-materials"] {
             return asset_package::texture::batch::export();
         }

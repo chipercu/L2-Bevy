@@ -7,6 +7,26 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var<uniform> fx: array<vec4f,7>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var normals: texture_2d<f32>;
 
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var frames: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var frame_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(8) var<uniform> clip: vec4f;
+
+fn sample_color(uv: vec2f) -> vec4f {
+    if clip.x > 0.0 {
+        // Bevy's default wrapped time resets each hour.
+        let elapsed = globals.time - clip.w;
+        let tick = floor(select(elapsed, elapsed + 3600.0, elapsed < 0.0) * clip.x);
+        let count = f32(textureNumLayers(frames));
+        var layer = min(tick, count - 1.0);
+        if clip.y >= 0.0 && tick >= count {
+            let period = max(1.0, count - clip.y);
+            layer = clip.y + (tick - clip.y) % period;
+        }
+        return textureSample(frames, frame_sampler, uv, i32(layer));
+    }
+    return textureSample(diffuse, tex_sampler, uv);
+}
+
 fn fx_linear(rgb:vec3f) -> vec3f {
     return select(pow((rgb + 0.055) / 1.055, vec3f(2.4)), rgb / 12.92, rgb <= vec3f(0.04045));
 }
@@ -23,7 +43,7 @@ fn surface(relative:vec3f, original:vec2f, normal:vec3f) -> vec4f {
     let r = reflect(-eye, normal);
     let sphere = vec2f(atan2(r.x,r.z) / tau, -asin(clamp(r.y,-1.,1.)) / 3.14159265) + 0.5;
     let uv = mix(animated,sphere,fx[0].w);
-    let tex = textureSample(diffuse,tex_sampler,uv);
+    let tex = sample_color(uv);
     var n = normal;
     let dx = dpdx(relative);
     let dy = dpdy(relative);

@@ -195,6 +195,7 @@ export function mountCompiler(panel,root){
       <button data-compile="plan" title="Проверить пакеты, связи и объём текстур без импорта">Рассчитать импорт</button>
       <button data-show-plan hidden>Открыть план</button>
       <button data-compile="glb">Экспорт USX → GLB</button>
+      <button data-compile="animations" title="Восстановить цепочки AnimNext, сохранив правки">Анимации текстур</button>
       <button data-compile="textures" title="Загрузить из активного источника только текстуры текущей библиотеки без пикселей">Дозагрузить текстуры</button>
       <button data-compile="batch" title="Обработать непустые секции текущего каталога. Готовые материалы будут сохранены.">Материалы всех моделей</button>
       <button data-compile="placements" title="Сверить активные карты, геометрию и чанки. Сохранить локальный отчёт.">Проверить размещения</button>
@@ -241,8 +242,8 @@ export function mountCompiler(panel,root){
   let saving=false,busy=false,loaded=false,activePath="";
   function controls(){
     for(const b of dialog.querySelectorAll("input,button:not([data-close])"))b.disabled=!token||busy||saving;
-    buttons.forEach(b=>b.disabled=!token||busy||saving||["glb","surfaces","batch","textures","placements","plan","trial"].includes(b.dataset.compile)&&(!loaded||!activePath)||
-      ["batch","textures","placements"].includes(b.dataset.compile)&&!activeRevision||b.dataset.compile==="surfaces"&&(!activeRevision||!selectedId));
+    buttons.forEach(b=>b.disabled=!token||busy||saving||["glb","surfaces","batch","animations","textures","placements","plan","trial"].includes(b.dataset.compile)&&(!loaded||!activePath)||
+      ["batch","animations","textures","placements"].includes(b.dataset.compile)&&!activeRevision||b.dataset.compile==="surfaces"&&(!activeRevision||!selectedId));
   }
   function displayPaths(paths){
     activePath=paths[0]??"";
@@ -366,12 +367,12 @@ export function mountCompiler(panel,root){
       if(!showPlan.hidden)plan.update(t);
       const summary=t.kind==="trial"&&!busy?t.log.lastIndexOf("Пробная сборка ·"):t.kind==="plan"&&!busy?t.log.lastIndexOf("План импорта ·"):t.kind==="batch"&&!busy?t.log.search(/^Готово \d+ из /m):-1;
       get("pre").textContent=summary<0?t.log:t.log.slice(summary);
-      if(["batch","textures","plan","trial"].includes(t.kind)&&busy)get("pre").scrollTop=get("pre").scrollHeight;
+      if(["batch","animations","textures","plan","trial"].includes(t.kind)&&busy)get("pre").scrollTop=get("pre").scrollHeight;
       else if(previous==="running")get("pre").scrollTop=0;
       controls();
       if(busy)timer=setTimeout(refresh,650);
       else{
-        if(["glb","rebuild","surfaces","batch","textures","placements"].includes(t.kind)&&previous==="running"&&t.state!=="failed")window.dispatchEvent(new Event("l2-glb-update"));
+        if(["glb","rebuild","surfaces","batch","animations","textures","placements"].includes(t.kind)&&previous==="running"&&t.state!=="failed")window.dispatchEvent(new Event("l2-glb-update"));
         await list();
       }
       previous=t.state;
@@ -381,9 +382,9 @@ export function mountCompiler(panel,root){
     busy=true;controls();
     try{
       const headers={"X-L2-Token":token};
-      if(["glb","surfaces","batch","textures","placements","plan","trial"].includes(b.dataset.compile))headers["X-L2-Source"]=encodeURIComponent(activePath);
+      if(["glb","surfaces","batch","animations","textures","placements","plan","trial"].includes(b.dataset.compile))headers["X-L2-Source"]=encodeURIComponent(activePath);
       if(b.dataset.compile==="trial")headers["X-L2-Selection"]=plan.ids().join(",");
-      if(["batch","textures","placements"].includes(b.dataset.compile))headers["X-L2-Revision"]=activeRevision;
+      if(["batch","animations","textures","placements"].includes(b.dataset.compile))headers["X-L2-Revision"]=activeRevision;
       if(b.dataset.compile==="surfaces"){
         headers["X-L2-Mesh"]=selectedId;
         headers["X-L2-Revision"]=activeRevision;

@@ -127,3 +127,99 @@ test("Khronos encodes real BC, ASTC and ETC2 blocks with complete mip chains",{s
     assert.deepEqual(run(),files);
   }
 });
+
+import {resolveAnimations,mergeAnimations} from "./texture-animations.mjs";
+import {animationArray} from "./terrain-mips.mjs";
+import {fresh,make,lower,frameAt} from "../web/material-model.mjs";
+import {zstdDecompressSync} from "node:zlib";
+
+test("AnimNext follows signed links, preserves entry timing and deduplicates rotations",()=>{
+  const assets=["A.P3","A.P1","B.P2"].map((p,i)=>({
+    id:"key"+i,file:p[0]+".utx",path:p,ref:i+1,kind:"texture",surface:{width:2,height:2}
+  }));
+  const rows=[{...assets[0],next:2,target:"A.P1"},
+    {...assets[1],next:-1,target:"B.P2",min:20,max:20,prime:2},
+    {...assets[2],next:-1,target:"A.P3"}];
+  const {clips,issues}=resolveAnimations(assets,rows);
+  assert.deepEqual(issues,[]);assert.equal(clips.length,1);
+  const [clip]=clips;
+  assert.deepEqual(clip.frames,["key1","key2","key0"]);
+  assert.equal(clip.source[0].prime,2);
+  assert.equal(clip.fps,20);assert.equal(clip.loop,true);
+  assert.deepEqual(resolveAnimations(assets,rows.toReversed()).clips,clips);
+  const edited={...clip,fps:5,edited:true};
+  assert.deepEqual(mergeAnimations([edited],clips),[edited]);
+  assert.throws(()=>mergeAnimations([edited],[]));
+  const broken=resolveAnimations(assets,[{...rows[1],target:"Missing"}]);
+  assert.equal(broken.clips.length,0);assert.equal(broken.issues[0].reason,"unresolved");
+  const intro=resolveAnimations(assets,[rows[0],rows[1],{...rows[2],target:"A.P1"}]);
+  assert.equal(intro.clips[0].loopStart,1);
+});
+
+test("single playback, intro and looping use the same timeline",()=>{
+  const clip={fps:20,count:10,loopStart:0};
+  assert.equal(frameAt(clip,0.499),9);
+  assert.equal(frameAt(clip,0.5),0);
+  assert.equal(frameAt({...clip,loopStart:1},0.5),1);
+  assert.equal(frameAt({...clip,loopStart:-1},3),9);
+  const doc=fresh(),node=make("animated",1,0,0);
+  doc.nodes[0]=node;
+  assert.throws(()=>lower(doc));
+  node.frames=["a".repeat(64),"b".repeat(64)];
+  assert.deepEqual(lower(doc).animation,{fps:10,count:2,loopStart:0});
+  node.values[7]=3;assert.throws(()=>lower(doc));
+});
+
+test("array layers preserve authored mip bytes and GPU profiles",t=>{
+  const root=temp(t);
+  const frames=[12,47,255].map(value=>[{w:8,h:4,pixels:Buffer.alloc(128,value)},
+    {w:4,h:2,pixels:Buffer.alloc(32,255-value)}]);
+  const bytes=animationArray(frames);
+  assert.equal(bytes.readUInt32LE(32),3);
+  assert.equal(bytes.readUInt32LE(40),4);
+  const offset=Number(bytes.readBigUInt64LE(104)),len=Number(bytes.readBigUInt64LE(112));
+  assert.deepEqual(zstdDecompressSync(bytes.subarray(offset,offset+len)),Buffer.concat(frames.map(f=>f[1].pixels)));
+  assert.throws(()=>animationArray([frames[0]]));
+  assert.throws(()=>animationArray([frames[0],[{w:2,h:2,pixels:Buffer.alloc(16)}]]));
+  if(encoder)for(const [,data] of gpuVariants(root,encoder,"textures/clip.ktx2",bytes)){
+    assert.equal(data.readUInt32LE(32),3);assert.equal(data.readUInt32LE(40),4);
+  }
+});
+
+test("sequence edits are atomic, enforce compatible frames and survive reload",async t=>{
+  const {materialApi,library}=await import("./material-store.mjs");
+  const {Readable}=await import("node:stream");
+  const root=temp(t),dir=path.join(root,"content/.registry/textures");
+  const assets=[1,2,3].map(i=>{
+    const width=i===3?4:2,raw=Buffer.alloc(width*8,i);
+    const surface={width,height:2,type:"texture",levels:1,digest:sha(raw)};
+    storeLevels(dir,surface,raw);
+    return {id:String(i).repeat(16),path:"Town.Flame"+i,kind:"texture",file:"Textures/Town.utx",dependencies:[],links:[],surface};
+  });
+  publishCollection(root,"staticMesh",assets,{});syncTree(root);
+  const post=(route,body)=>{
+    const req=Readable.from([Buffer.from(JSON.stringify(body))]);
+    Object.assign(req,{url:"/asset-compiler/materials/"+route,method:"POST",headers:{"content-type":"application/json"}});
+    return materialApi(root)(req,(status,result)=>({status,...result}));
+  };
+  const [first,next,wrong]=assets.map(a=>a.id);
+  const clip={frames:[first,next],name:"Flame",fps:20,loop:true,loopStart:0};
+  const saved=await post("animation",{id:null,revision:0,clip});
+  assert.equal(saved.status,200,saved.error);
+  const id=saved.clipId;
+  const file=path.join(root,"content/Textures/Town/Flame.anim.json");
+  assert.equal(JSON.parse(fs.readFileSync(file)).id,id);
+  assert.equal((await post("animation",{revision:0,id,clip})).status,409);
+  clip.frames=[first,wrong];
+  assert.equal((await post("animation",{revision:1,id,clip})).status,422);
+  clip.frames=[next,first];clip.fps=8;
+  assert.equal((await post("animation",{revision:1,id,clip})).status,200);
+  assert.deepEqual(library(root).animations[0].frames,[next,first]);
+  const graph=await post("image",{animation:id});
+  assert.equal(graph.frames.length,2);
+  assert.equal(graph.fps,8);
+  assert.equal(syncTree(root).rows.filter(r=>r.ext===".anim.json").length,1);
+  fs.appendFileSync(file,"external change");
+  assert.equal((await post("animation",{revision:2,id,clip:{...clip,fps:15}})).status,422);
+  assert.equal(library(root).revision,2);
+});

@@ -1,4 +1,5 @@
 import {mediaBrowser,packageTable} from "./media-browser.mjs";
+import {showSequence} from "./texture-sequence.mjs";
 import {mountContent} from "./content-browser.mjs";
 import {catalogSnapshot} from "./asset-compiler.mjs";
 import {materialStudio} from "./material-studio.mjs";
@@ -504,7 +505,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     library();
     if(["animation","sound"].includes(page))media.show(page);
   }
-  window.addEventListener("l2-glb-update",reload);
+  window.addEventListener("l2-glb-update",e=>{if(!e.detail?.draft&&!studio.active())studio.ready();reload();});
   window.addEventListener("l2-source-change",()=>{
     if(selected?.kind)selected=undefined;
     if(["animation","sound"].includes(page)){sources=[];media.show(page);}
@@ -613,10 +614,23 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       copy.onclick=()=>studio.copySource(item);
       inspector.append(copy);
     }
+    if(a.clip){studio.guard(showSequence(view,inspector,a.clip,registryNodes,studio));return;}
     if(a.imageAsset){
       const texture=registryNodes.get(a.imageAsset);
       if(texture?.surface?.format==="G16")inspector.append(textNode("p","Карта данных · 16 бит. Яркость показывает старший байт отсчёта."));
-      else editableTexture({asset:a.imageAsset,name:a.name});
+      else{
+        editableTexture({asset:a.imageAsset,name:a.name});
+        const existing=studio.sequences().filter(c=>c.frames.includes(a.imageAsset));
+        const create=textNode("button","Новая анимация");
+        create.onclick=()=>studio.guard(showSequence(view,inspector,{id:null,name:texture.path.split(".").at(-1)+"_anim",
+          frames:[a.imageAsset],fps:10,loop:true,loopStart:0},registryNodes,studio));
+        inspector.append(create);
+        for(const clip of existing){
+          const open=textNode("button","▶ "+clip.name+" · "+clip.frames.length);
+          open.onclick=()=>openAsset({clip,name:clip.name,group:"texture"});
+          inspector.append(open);
+        }
+      }
       showGraph(view,inspector,texture,registryNodes,sources[0]?.catalogId);
       return;
     }

@@ -53,7 +53,10 @@ fn effects(
                     id,
                     Effect {
                         tint: LinearRgba::WHITE,
-                        motion: [Vec4::ZERO, Vec4::new(0., 0., 5., 0.)],
+                        motion: [
+                            super::precision::read_clip(&record[8..24])?,
+                            Vec4::new(0., 0., 5., 0.),
+                        ],
                         profile,
                     },
                 )

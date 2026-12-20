@@ -282,6 +282,11 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
       if(!client||client!==process.env.L2_EDITOR_IMPORT_ROOT)throw Error("Проверьте активный источник");
       const result=await fillTextures(root,client,process.argv[3],console.log);
       console.log("Добавлено текстур · "+result.added+" · версия "+result.current.slice(0,12));
+      if(result.added){
+        const {importAnimations}=await import("../../scripts/texture-animations.mjs");
+        const report=await importAnimations(root,result.current,client,console.log);
+        if(report.issues.length)process.exitCode=2;
+      }
     }catch(error){console.error(error.message);process.exitCode=1;}
   }else if(process.argv[2]==="--batch"){
     const started=performance.now();

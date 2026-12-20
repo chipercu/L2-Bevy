@@ -10,7 +10,7 @@ export function animated(node,graph){
   return false;
 }
 
-async function pixels(node){
+export async function pixels(node){
   const {digest,width,height}=node.surface;
   const response=await fetch("/asset-compiler/texture/"+node.id+"/"+digest,{cache:"no-store"});
   if(!response.ok)throw Error("Не удалось открыть уровни текстуры из Content. Обновите каталог.");

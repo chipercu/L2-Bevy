@@ -35,7 +35,7 @@ function state(root){
 }
 function target(base,r,create){
   location(r.dir,r.name);
-  check([".glb",".object.json",".material.json",".texture.json",".rgba",".rgba.zst",".ktx2"].includes(r.ext));
+  check([".glb",".object.json",".anim.json",".material.json",".texture.json",".rgba",".rgba.zst",".ktx2"].includes(r.ext));
   return path.join(folder(base,r.dir.split("/"),create),r.name+r.ext);
 }
 function free(root){const s=fs.statfsSync(root);return s.bavail*s.bsize;}

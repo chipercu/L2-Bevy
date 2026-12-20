@@ -1,8 +1,14 @@
 // The versioned graph is shared between the local editor and its server.
 // No expressions or shader source are accepted from material documents.
+export function frameAt({count,fps,loopStart},seconds){
+  const tick=Math.max(0,Math.floor(seconds*fps));
+  return tick<count?tick:loopStart<0?count-1:loopStart+(tick-loopStart)%(count-loopStart);
+}
+const uv=[["Масштаб U",1,-64,64],["Масштаб V",1,-64,64],["Сдвиг U",0,-64,64],["Сдвиг V",0,-64,64],["Поворот °",0,-360,360]];
 export const types={
   color:{label:"Цвет",ports:[],params:[["Цвет","#38cbb0"],["Альфа",1,0,1]]},
-  texture:{label:"Текстура",ports:[],params:[["Масштаб U",1,-64,64],["Масштаб V",1,-64,64],["Сдвиг U",0,-64,64],["Сдвиг V",0,-64,64],["Поворот °",0,-360,360]]},
+  texture:{label:"Текстура",ports:[],params:uv},
+  animated:{label:"Animated Texture",ports:[],params:[...uv,["Кадров/с",10,0.01,240],["Повтор",1,0,1,["Один раз","Цикл"]],["Цикл с кадра",1,1,256]]},
   checker:{label:"Шахматная сетка",ports:[],params:[["Цвет A","#c0d6dd"],["Цвет B","#245064"],["Клеток",8,1,128]]},
   multiply:{label:"Умножение",ports:["A","B"],params:[["Усиление",1,0,4]]},
   add:{label:"Сложение",ports:["A","B"],params:[["Усиление",1,0,4]]},
@@ -45,6 +51,11 @@ export function plan(doc){
       check(typeof d==="string"?typeof v==="string"&&/^#[a-f0-9]{6}$/i.test(v):Number.isFinite(v)&&v>=min&&v<=max,"Проверьте значения узла");
     });
     if(["channel","checker"].includes(n.type))check(Number.isInteger(n.values.at(-1)));
+    if(n.type==="animated"){
+      check(Array.isArray(n.frames)&&n.frames.length>=2&&n.frames.length<=256&&
+        n.frames.every(id=>typeof id==="string"&&/^[a-f0-9]{64}$/.test(id)),"Выберите анимацию из Content");
+      check(Number.isInteger(n.values[7])&&n.values[7]<=n.frames.length,"Проверьте начало цикла");
+    }
     if(n.type==="texture")check(typeof n.image==="string"&&/^[a-f0-9]{64}$/.test(n.image),"Выберите текстуру");
     if(n.type==="output"){check(!output,"Допускается один выход");output=n;}
     nodes.set(n.id,n);
@@ -124,5 +135,13 @@ export function lower(doc){
       return {...n,type:["multiply","add","mix","subtract"][op],values:[k]};
     });
   }
-  return {color:bake(id,out.inputs[1]),normal:normal===null?null:bake(normal,null),profile:stage===stages.length?null:p};
+  const color=bake(id,out.inputs[1]),map=normal===null?null:bake(normal,null);
+  if(map?.some(n=>n.type==="animated"))throw Error("Для нормалей нужна статичная карта");
+  let animation;
+  for(const node of color)if(node.type==="animated"){
+    const clip={count:node.frames.length,fps:node.values[5],loopStart:node.values[6]?node.values[7]-1:-1};
+    if(animation&&JSON.stringify(animation)!==JSON.stringify(clip))throw Error("Синхронизируйте количество кадров, скорость и повтор");
+    animation=clip;
+  }
+  return {color,normal:map,profile:stage===stages.length&&!animation?null:p,...(animation?{animation}:{})};
 }

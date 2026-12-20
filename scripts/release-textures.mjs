@@ -53,7 +53,7 @@ function opaque(source){
   if(source.readUInt32LE(44)!==2)return false;
   for(let i=0;i<source.readUInt32LE(40);i++){
     const p=80+24*i,at=Number(source.readBigUInt64LE(p)),n=Number(source.readBigUInt64LE(p+8));
-    const pixels=zstdDecompressSync(source.subarray(at,at+n),{maxOutputLength:24*1024*1024});
+    const pixels=zstdDecompressSync(source.subarray(at,at+n),{maxOutputLength:64*1024*1024});
     for(let j=3;j<pixels.length;j+=4)if(pixels[j]!==255)return false;
   }
   return true;
@@ -63,7 +63,7 @@ export function* gpuVariants(project,exe,name,source,usage="color"){
   if(!exe||!name.endsWith(".ktx2"))return;
   const field=n=>source.readUInt32LE(n);
   if(source.length<104||source.subarray(0,12).toString("hex")!=="ab4b5458203230bb0d0a1a0a"||
-     ![37,43].includes(field(12))||field(36)!==1||field(28)||!field(40)||field(40)>12)
+     ![37,43].includes(field(12))||field(36)!==1||field(28)||!field(40)||field(40)>13)
     throw Error("Неподдерживаемый KTX2 "+name);
   // WebGPU requires block-aligned base dimensions on baseline devices.
   if(field(20)%4||field(24)%4)return;

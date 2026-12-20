@@ -34,7 +34,7 @@ async function api(path="",data,signal){
   if(!res.ok)throw Error((await res.json().catch(()=>null))?.error||"Библиотека недоступна");
   if(path==="/preview"){
     const bytes=new Uint8Array(await res.arrayBuffer());
-    if(![65536,131072].includes(bytes.length))throw Error("Повреждён образец");
+    if(!bytes.length||bytes.length%65536||bytes.length>33554432)throw Error("Повреждён образец");
     return bytes;
   }
   return res.json();
@@ -95,7 +95,10 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       }catch(e){if(serial===draftSerial){restoreScene();notify(e.message,true);}}
     },350);
   }
+  let guard;
   function close(){
+    if(guard&&!guard())return false;
+    guard=null;
     if(!active)return true;
     if(!confirmLeave())return false;
     restoreScene();active=false;doc=null;session++;request?.abort();clearTimeout(timer);return true;
@@ -133,7 +136,8 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       try{
         const rgba=await api("/preview",{graph:doc},request.signal);
         if(active&&seq===renderId){
-          preview.update(rgba,compiled.profile);updateScene();
+          if(rgba.length!==65536*(compiled.normal?2:1)*(compiled.animation?.count??1))throw Error("Размер образца изменился");
+          preview.update(rgba,compiled.profile,compiled.animation);updateScene();
           notify(dirty()?"Есть изменения":editing&&!state.materials.some(m=>m.id===id)?"Материал Content":id?"Сохранено":"Новый материал");
         }
       }catch(e){if(seq===renderId&&e.name!=="AbortError")notify(e.message,true);}
@@ -172,6 +176,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     });
   }
   async function ingest(item){
+    if(item.animation)return api("/image",{animation:item.animation});
     if(item.asset)return api("/image",{asset:item.asset});
     const blob=item instanceof File?item:await fetch("/assets/bsp-local/"+item.material+".png").then(r=>r.blob());
     const img=await createImageBitmap(blob);
@@ -188,11 +193,15 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
   async function image(item,at,replace){
     const s=session;
     try{
-      const {image}=await ingest(item);
+      const sample=await ingest(item);
       if(s!==session)return;
-      const fields={image,label:item.name.slice(0,180)};
-      if(replace&&doc.nodes.includes(replace))change(()=>Object.assign(replace,fields));
-      else add("texture",at,fields);
+      const fields=sampleNode(sample,item.name);
+      if(replace&&doc.nodes.includes(replace))change(()=>{
+        const uv=replace.values.slice(0,5);
+        delete replace.image;delete replace.frames;
+        Object.assign(replace,fields);replace.values.splice(0,5,...uv);
+      });
+      else add(fields.type,at,fields);
     }catch(e){notify(e.message,true);}
   }
   function fileInput(replace){
@@ -201,7 +210,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     f.click();
   }
   function drag(b,a){
-    const item=a.imageAsset?{name:a.name,asset:a.imageAsset}:{name:a.name,material:a.material};
+    const item=a.clip?{name:a.name,animation:a.clip.id}:a.imageAsset?{name:a.name,asset:a.imageAsset}:{name:a.name,material:a.material};
     b.draggable=true;
     b.ondragstart=e=>{e.dataTransfer.setData(dragType,JSON.stringify(item));e.dataTransfer.effectAllowed="copy";};
     b.querySelector("img")?.setAttribute("draggable","false");
@@ -353,9 +362,9 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       const raw=e.dataTransfer.getData(dragType);
       try{
         const item=raw?JSON.parse(raw):e.dataTransfer.files[0];
-        if(!item||(!item.asset&&!Number.isInteger(item.material)&&!(item instanceof File)))return;
+        if(!item||(!item.asset&&!item.animation&&!Number.isInteger(item.material)&&!(item instanceof File)))return;
         const id=Number(e.target.closest(".mat-node")?.dataset.node);
-        image(item,point(e),doc.nodes.find(n=>n.type==="texture"&&n.id===id));
+        image(item,point(e),doc.nodes.find(n=>["texture","animated"].includes(n.type)&&n.id===id));
       }catch{notify("Не удалось прочитать текстуру",true);}
     };
   }
@@ -371,6 +380,14 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
   }
   function properties(n,card){
     const detail=el("div",null,"mat-fields");
+    if(n.type==="animated"){
+      detail.append(el("small",(n.label??"Перетащите анимацию из Content")+" · "+(n.frames?.length??0)+" кадров"));
+      const choices=(state.animations??[]).map(c=>[c.id,c.name+" · "+c.frames.length+" · "+(registry().get(c.entry)?.path.split(".")[0]??"Content")]);
+      choices.sort((a,b)=>a[1].localeCompare(b[1],"ru",{numeric:true}));
+      const choose=options([["",n.frames?"Заменить анимацию…":"Выберите анимацию…"],...choices],"");
+      choose.onchange=()=>{const clip=state.animations?.find(c=>c.id===choose.value);if(clip)image({animation:clip.id,name:clip.name},null,n);};
+      detail.append(choose);
+    }
     if(n.type==="texture"){
       const name=el("small",n.label?.split(".").at(-1)??"Перетащите текстуру");
       name.title=n.label||name.textContent;
@@ -603,12 +620,18 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
   }
   window.addEventListener("keydown",keys,true);
   window.addEventListener("beforeunload",e=>{if(active&&dirty()){e.preventDefault();e.returnValue=true;}});
+  function sampleNode(sample,label){
+    const type=sample.frames?"animated":"texture",values=make(type,0,0,0).values;
+    if(sample.frames)values.splice(5,3,sample.fps,+sample.loop,sample.loopStart+1);
+    return {type,values,label:label.slice(0,180),...(sample.frames?{frames:sample.frames}:{image:sample.image})};
+  }
   async function copySource(a){
     try{
       const name=(a.source||a.name).split(".").at(-1);
-      const {image}=await ingest(a);
+      const sample=await ingest(a);
       const graph=fresh((name+" · копия").slice(0,80));
-      graph.nodes[0]={...make("texture",1,48,96),image,label:a.name};
+      graph.nodes[0]={...make("texture",1,48,96),...sampleNode(sample,a.name)};
+      if(sample.frames)graph.size=256;
       graph.origin=a.source||a.name;
       if(a.program?.tint){
         const [r,g,b,alpha]=a.program.tint;
@@ -637,6 +660,8 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     }
     const graph=await importGraph(node,nodes,async n=>{
       if(n===source)return ingest(source);
+      const clip=state.animations?.find(c=>c.entry===n.id&&c.source?.length);
+      if(clip)return ingest({animation:clip.id});
       if(n.surface?.digest)return ingest({asset:n.id});
       if(!catalog()||!n.packageHash)throw Error("Обновите каталог источника");
       const {token}=await (await fetch("/asset-compiler/status",{cache:"no-store"})).json();
@@ -661,5 +686,13 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     }else start({graph});
   }
   return {ready,close,start,drag,image,copySource,importSource,active:()=>active,
-    items:()=>state.materials.filter(entry=>!entry.source).map(entry=>({name:entry.graph.name,entry,group:"material"}))};
+    guard:fn=>{guard=fn;},sequences:()=>state.animations??[],
+    async saveSequence(clip){
+      state=await api("/animation",{clip,id:clip.id,revision:state.revision});
+      refresh();
+      window.dispatchEvent(new Event("l2-glb-update"));
+      return state.animations.find(c=>c.id===state.clipId);
+    },
+    items:()=>[...state.materials.filter(entry=>!entry.source).map(entry=>({name:entry.graph.name,entry,group:"material"})),
+      ...(state.animations??[]).map(clip=>({name:clip.name,clip,group:"texture"}))]};
 }

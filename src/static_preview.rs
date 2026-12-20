@@ -131,7 +131,7 @@ impl Preview<'_, '_> {
                     .load(file)
             };
             let texture = load(path(digest), true);
-            if let Some((mut profile, normal)) = fx {
+            if let Some((mut profile, normal, clip)) = fx {
                 let normals = if profile[5].w > 0. {
                     let file = path(normal);
                     #[cfg(all(feature = "game-client", target_arch = "wasm32"))]
@@ -149,7 +149,9 @@ impl Preview<'_, '_> {
                     None
                 };
                 return SectionMaterial::Custom(self.custom.add(MeshFx {
-                    texture,
+                    texture: (clip.x == 0.).then(|| texture.clone()),
+                    frames: (clip.x > 0.).then_some(texture),
+                    clip,
                     profile,
                     normals,
                 }));
@@ -168,7 +170,7 @@ impl Preview<'_, '_> {
     }
 }
 
-type Surface = Option<([u8; 32], AlphaMode, Option<(Profile, [u8; 32])>)>;
+type Surface = Option<([u8; 32], AlphaMode, Option<(Profile, [u8; 32], Vec4)>)>;
 type Parts = Vec<(Mesh, Surface)>;
 
 // The browser appends one record per nonempty section after checking the
@@ -180,7 +182,9 @@ fn sections(
     if bytes.is_empty() {
         return Ok(vec![(0..count, None)]);
     }
-    let (bytes, stride) = if let Some(b) = bytes.strip_prefix(b"SUR2") {
+    let (bytes, stride) = if let Some(b) = bytes.strip_prefix(b"SUR3") {
+        (b, 204)
+    } else if let Some(b) = bytes.strip_prefix(b"SUR2") {
         (b, 188)
     } else {
         (
@@ -216,11 +220,16 @@ fn sections(
         end += length;
         let fx = if record[44..].iter().any(|v| *v != 0) {
             let profile = read_profile(&record[44..156])?;
-            let normal: [u8; 32] = record[156..].try_into().unwrap();
+            let normal: [u8; 32] = record[156..188].try_into().unwrap();
             if (normal != [0; 32]) != (profile[5].w > 0.) {
                 return Err("Invalid normal map");
             }
-            Some((profile, normal))
+            let clip = if stride == 204 {
+                l2_bevy::bsp_render::precision::read_clip(&record[188..])?
+            } else {
+                Vec4::ZERO
+            };
+            Some((profile, normal, clip))
         } else {
             None
         };

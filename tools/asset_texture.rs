@@ -16,8 +16,12 @@ impl Reader<'_> {
     }
 }
 
+#[path = "asset_animation.rs"]
+pub mod animation;
+
 #[derive(Default)]
 struct Properties {
+    animation: animation::Animation,
     tags: material_ir::Tags,
     alpha_ref: Option<u8>,
     output_blending: Option<u8>,
@@ -97,6 +101,9 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
             return Err("unsupported property index");
         }
         let data = r.take(size)?;
+        if !material {
+            props.animation.field(name, ty, data, flag)?;
+        }
         if (material && (ty != 5 || flag))
             || scalar
             || matches!(

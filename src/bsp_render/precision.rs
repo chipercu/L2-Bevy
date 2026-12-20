@@ -36,6 +36,36 @@ pub fn read_profile(bytes: &[u8]) -> Result<Profile, &'static str> {
     }))
 }
 
+pub fn read_clip(bytes: &[u8]) -> Result<Vec4, &'static str> {
+    if bytes.len() != 16 {
+        return Err("Invalid clip size");
+    }
+    let [fps, start, count, pad]: [f32; 4] =
+        std::array::from_fn(|i| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap()));
+    if bytes.iter().all(|&v| v == 0) {
+        return Ok(Vec4::ZERO);
+    }
+    if !(0.01..=240.).contains(&fps)
+        || !(2.0..=256.).contains(&count)
+        || count.fract() != 0.
+        || !(-1.0..count).contains(&start)
+        || start.fract() != 0.
+        || pad != 0.
+    {
+        return Err("Invalid animation timing");
+    }
+    Ok(Vec4::new(fps, start, count, 0.))
+}
+
+#[test]
+fn clip_timing_is_bounded() {
+    let parse = |a: [f32; 4]| read_clip(a.map(f32::to_le_bytes).as_flattened());
+    assert_eq!(parse([20., 1., 10., 0.]).unwrap().z, 10.);
+    assert!(parse([20., 10., 10., 0.]).is_err());
+    assert!(parse([f32::NAN, 0., 10., 0.]).is_err());
+    assert!(parse([20., 0., 1., 0.]).is_err());
+}
+
 pub fn blend(p: &Profile) -> AlphaMode {
     match p[6].z as i32 {
         1 => AlphaMode::Mask(p[6].w),
@@ -61,11 +91,16 @@ fn bounded_profile() {
 pub struct MeshFx {
     #[texture(1)]
     #[sampler(2)]
-    pub texture: Handle<Image>,
+    pub texture: Option<Handle<Image>>,
     #[uniform(4)]
     pub profile: Profile,
     #[texture(5)]
     pub normals: Option<Handle<Image>>,
+    #[texture(6, dimension = "2d_array")]
+    #[sampler(7)]
+    pub frames: Option<Handle<Image>>,
+    #[uniform(8)]
+    pub clip: Vec4,
 }
 impl Material for MeshFx {
     fn alpha_mode(&self) -> AlphaMode {
@@ -110,6 +145,71 @@ pub struct SplitMaterial {
     pub profile: Profile,
     #[texture(5)]
     pub normals: Option<Handle<Image>>,
+    #[texture(6, dimension = "2d_array")]
+    #[sampler(7)]
+    pub frames: Option<Handle<Image>>,
+    #[uniform(8)]
+    pub clip: Vec4,
+}
+
+// Mark playback only once the texture is loaded. An open chain must not
+// start on its last layer when a model is selected late in a session.
+trait ClipSource: Material {
+    fn frames(&self) -> Option<&Handle<Image>>;
+    fn timing(&mut self) -> &mut Vec4;
+}
+impl ClipSource for MeshFx {
+    fn frames(&self) -> Option<&Handle<Image>> {
+        self.frames.as_ref()
+    }
+    fn timing(&mut self) -> &mut Vec4 {
+        &mut self.clip
+    }
+}
+impl ClipSource for SplitMaterial {
+    fn frames(&self) -> Option<&Handle<Image>> {
+        self.frames.as_ref()
+    }
+    fn timing(&mut self) -> &mut Vec4 {
+        &mut self.clip
+    }
+}
+fn start_clips<T: ClipSource>(
+    mut changes: MessageReader<AssetEvent<T>>,
+    mut materials: ResMut<Assets<T>>,
+    images: Res<Assets<Image>>,
+    server: Res<AssetServer>,
+    time: Res<Time>,
+    mut waiting: Local<Vec<AssetId<T>>>,
+) {
+    for event in changes.read() {
+        if let AssetEvent::Added { id } = event
+            && materials.get(*id).and_then(ClipSource::frames).is_some()
+        {
+            waiting.push(*id);
+        }
+    }
+    waiting.retain(|&id| {
+        let Some(texture) = materials.get(id).and_then(ClipSource::frames) else {
+            return false;
+        };
+        if !images.contains(texture.id()) && !server.is_loaded(texture.id()) {
+            return !matches!(
+                server.get_load_state(texture.id()),
+                Some(bevy::asset::LoadState::Failed(_))
+            );
+        }
+        if let Some(mut m) = materials.get_mut(id) {
+            m.timing().w = time.elapsed_secs_wrapped();
+        }
+        false
+    });
+}
+pub fn register_clip_clocks(app: &mut App) {
+    app.add_systems(Update, start_clips::<MeshFx>);
+    if app.world().contains_resource::<Assets<SplitMaterial>>() {
+        app.add_systems(Update, start_clips::<SplitMaterial>);
+    }
 }
 
 impl SplitMaterial {
@@ -119,7 +219,17 @@ impl SplitMaterial {
         effect: Option<&super::scene::Effect>,
         normals: Option<Handle<Image>>,
     ) -> Self {
+        let clip = effect
+            .filter(|p| p.motion[1].z == 5.)
+            .map_or(Vec4::ZERO, |p| p.motion[0]);
+        let (texture, frames) = if clip.x > 0. {
+            (None, texture)
+        } else {
+            (texture, None)
+        };
         Self {
+            clip,
+            frames,
             color: effect.map_or(color, |p| p.tint),
             texture,
             profile: effect.map_or(default(), |p| p.profile),

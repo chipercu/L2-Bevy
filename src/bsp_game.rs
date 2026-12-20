@@ -81,19 +81,27 @@ pub fn decode(mut bytes: &[u8]) -> Result<Region, &'static str> {
         let w = number(&mut fields)?;
         let h = number(&mut fields)?;
         let levels = w.max(h).checked_ilog2().ok_or("Empty texture")? + 1;
+        let layers = scene
+            .effects
+            .get(&id)
+            .filter(|e| e.motion[1].z == 5.)
+            .map_or(0, |e| e.motion[0].z as u32);
         if format != 43
             || unit != 1
             || !w.is_power_of_two()
             || !h.is_power_of_two()
             || w.max(h) > 2048
-            || fields != [0u32, 0, 1, levels, 2].map(u32::to_le_bytes).as_flattened()
+            || fields
+                != [0u32, layers, 1, levels, 2]
+                    .map(u32::to_le_bytes)
+                    .as_flattened()
         {
             return Err("Invalid BSP texture profile");
         }
         for i in 0..levels {
             let offset = 80 + 24 * i as usize;
             let entry = data.get(offset..offset + 24).ok_or("Missing BSP mip")?;
-            let size = ((w >> i).max(1) * (h >> i).max(1) * 4) as usize;
+            let size = ((w >> i).max(1) * (h >> i).max(1) * 4) as usize * layers.max(1) as usize;
             if entry[16..] != (size as u64).to_le_bytes() {
                 return Err("Wrong BSP mip size");
             }

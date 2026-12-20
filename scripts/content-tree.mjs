@@ -36,7 +36,7 @@ function directory(base,parts,create){
 }
 function target(base,row,create=false){
   location(row.dir,row.name);
-  check([".material.json",".texture.json",".object.json",".glb",".ktx2",".rgba",".rgba.zst"].includes(row.ext));
+  check([".anim.json",".material.json",".texture.json",".object.json",".glb",".ktx2",".rgba",".rgba.zst"].includes(row.ext));
   return path.join(directory(base,row.dir.split("/"),create),row.name+row.ext);
 }
 
@@ -111,7 +111,7 @@ export function reveal(root,id,generation){
 
 // Preserve AssetId, original object path, slots and source identity. File
 // operations use the previous manifest as the ownership and integrity check.
-export function syncTree(root,change=null,pending=null){
+export function syncTree(root,change=null,pending=null,animationsOnly=false){
   const base=path.join(root,"content"),db=path.join(base,".registry");
   if(!stat(db)){
     check(!change,"Обновите каталог");
@@ -132,8 +132,11 @@ export function syncTree(root,change=null,pending=null){
       prev.has(change.id),"Каталог изменился. Обновите список.");
     location(change.dir,change.name);
   }
+  // A clip edit cannot change any existing texture, material or model.
+  if(animationsOnly)check(pending&&!change&&old.current===current&&old.materials===pending.revision-1,
+    "Сначала обновите каталог Content");
   let assets=[];
-  if(current){
+  if(current&&!animationsOnly){
     check(hash.test(current));
     const file=path.join(directory(base,[".registry","versions"]),current+".json");
     check(stat(file)?.isFile());
@@ -143,15 +146,23 @@ export function syncTree(root,change=null,pending=null){
   }
   const used=new Set(),rows=[],changes=[],remove=[];
   const edits=new Map(custom.materials.filter(m=>m.source).map(m=>[m.id,m]));
-  const entries=[...assets,...custom.materials.filter(m=>!m.source)].sort((a,b)=>a.id.localeCompare(b.id));
-  const ids=new Set(entries.map(a=>a.id));
-  check(ids.size===entries.length);
+  if(animationsOnly)for(const r of old.rows)if(r.ext!==".anim.json"){rows.push(r);used.add(logical(r));}
+  const entries=animationsOnly?[]:[...assets,...custom.materials.filter(m=>!m.source)].sort((a,b)=>a.id.localeCompare(b.id));
+  const clips=custom.animations??[];
+  const ids=new Set([...rows,...entries,...clips].map(a=>a.id));
+  check(ids.size===entries.length+rows.length+clips.length);
+  const locations=new Map();
+  if(animationsOnly)for(const r of rows)locations.set(r.id,r);
+  entries.push(...clips);
   for(const a of entries){
-    const d=describe(base,a),before=prev.get(a.id);
+    const before=prev.get(a.id);
+    const anchor=a.frames&&locations.get(a.entry);
+    const d=a.frames?{dir:anchor?.dir??before?.dir??"Materials",name:clean(a.name),ext:".anim.json"}:describe(base,a);
     const override=change?.id===a.id?{dir:change.dir,name:change.name}:before?.override;
     const row={id:a.id,dir:override?.dir??d.dir,name:override?.name??d.name,ext:d.ext};
     if(override)row.override=override;
-    if(!override&&used.has(logical(row))&&change)throw Error("Имя занято в этой папке");
+    if(a.kind==="texture")locations.set(a.id,row);
+    if(!override&&used.has(logical(row))&&change&&!a.frames)throw Error("Имя занято в этой папке");
     if(used.has(logical(row))&&!override)row.name=clean(row.name.slice(0,68)+"_"+a.id.slice(0,16));
     check(!used.has(logical(row)),"Имя занято в этой папке");
     used.add(logical(row));

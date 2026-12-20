@@ -68,6 +68,13 @@ export function textureArray(side, chains, srgb) {
   return encodeTexture(side,side,chains,srgb,chains.length);
 }
 
+export function animationArray(frames){
+  if(frames.length<2||frames.length>256)throw Error("Invalid animation length");
+  const {w,h}=frames[0][0];
+  if(frames.some(chain=>chain[0].w!==w||chain[0].h!==h))throw Error("Размеры кадров различаются");
+  return encodeTexture(w,h,frames.map(diffuseChain),true,frames.length);
+}
+
 export function texture2D(levels) {
   const {w,h}=levels[0];
   return encodeTexture(w,h,[diffuseChain(levels)],true,0);
