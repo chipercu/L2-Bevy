@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {compileScene,loadScene,revision,visible,recordOffset} from "../web/bsp-scene.mjs";
+import {compileScene,loadScene,revision,visible,recordOffset,uvNeighbors} from "../web/bsp-scene.mjs";
 import {replay,selectGeometry} from "../web/bsp-selection.mjs";
 import {openProject,projectPaths} from "../scripts/bsp-project.mjs";
 
@@ -43,6 +43,37 @@ test("BSP editor and game retain unwrapped UVs at the original corners after a m
     const coords=Array.from({length:6},(_,i)=>view.getFloat32(12+3*24+28+4*i,true));
     assert.deepEqual(coords,[1,-1,4.125,-1,1,-2.5625]);
   }
+});
+
+test("UV edits align the whole source face, preserve other corners and undo without drift",()=>{
+  const face={kind:"solid",material:-8,size:[128,256],origin:[-81920,147456,0],axes:[[1,0,0],[0,0,1]]};
+  const mesh={base,points:[[0,0,0],[1,0,0],[0,1,0],[1,1,0],[2,0,0]],
+    polygons:new Map([["1/4",[0,1]],["2/4",[2]]]),
+    faces:[{...face,key:"1/4",vertices:[0,1,2]},{...face,key:"1/4",vertices:[1,3,2]},
+      {...face,key:"2/4",vertices:[1,4,3],origin:[-81960,147456,265]}]};
+  const match=uvNeighbors(mesh,mesh.faces[0],new Map());
+  assert.deepEqual(match,[{key:"2/4",offset:[40,-9]}]);
+  assert.deepEqual(uvNeighbors(mesh,mesh.faces[0],new Map([["2/4",[1,2]]]))[0].offset,[41,-7]);
+  assert.deepEqual(uvNeighbors(mesh,mesh.faces[0],new Map(),{"b:1/4":{ref:1}}),[]);
+  const moves=[["uv","1/4",...match[0].offset]];
+  for(const game of [false,true]){
+    const bake=moves=>compileScene(mesh,{base,moves},{game});
+    const original=bake([]),aligned=bake(moves);
+    const start=recordOffset(original.bytes),before=new DataView(original.bytes.buffer),after=new DataView(aligned.bytes.buffer);
+    assert.deepEqual(original.header,aligned.header);
+    assert.deepEqual(original.bytes.slice(start+112),aligned.bytes.slice(start+112));
+    for(const at of [start,start+56])for(let i=0;i<3;i++)for(const k of [0,1]){
+      const pos=at+28+i*8+k*4;
+      assert.equal(after.getFloat32(pos,true)-before.getFloat32(pos,true),match[0].offset[k]/face.size[k]);
+    }
+    assert.deepEqual(bake([...moves,["uv","1/4",0,0]]).bytes,original.bytes);
+    assert.deepEqual(bake([]).bytes,original.bytes);
+    assert.deepEqual(bake([...moves,[0,3,1,0,0]]).points,bake([[0,3,1,0,0]]).points);
+  }
+  mesh.faces[2].axes=[[0,1,0],[0,0,1]];
+  assert.deepEqual(uvNeighbors(mesh,mesh.faces[0],new Map()),[]);
+  for(const row of [["uv","9/0",0,1],["uv","1/4",NaN,0],["uv","1/4",0,16385],["uv","1/4",1,0,0]])
+    assert.throws(()=>compileScene(mesh,{base,moves:[row]}));
 });
 
 test("compiled material table is shared across faces and preserves raw UVs",()=>{
@@ -124,6 +155,13 @@ async function checkPaving(catalog,packet){
   const {surfaces}=readModelTables(data,positions,"Model400",()=>true);
   const byFace=new Map(surfaces.map(s=>[s.ref+"/"+s.face,s]));
   const mesh=await loadScene(read(bci),read(csv),catalog);
+  if(catalog["352/4"].size&&catalog["323/4"].size){
+    const face=mesh.faces[mesh.polygons.get("352/4")[0]];
+    const match=uvNeighbors(mesh,face,new Map()).find(m=>m.key==="323/4");
+    assert.deepEqual(match.offset,[70,-64]);
+    const aligned=compileScene(mesh,{base,moves:[["uv",face.key,...match.offset]]},{game:true});
+    assert.deepEqual(uvNeighbors(mesh,face,aligned.offsets).find(m=>m.key==="323/4").offset,match.offset);
+  }
   let checked=0,street=0;
   for(let pos=recordOffset(packet);pos<packet.length;pos+=56){
     const face=mesh.faces[packet.readUInt32LE(pos)],frame=byFace.get(face.key);

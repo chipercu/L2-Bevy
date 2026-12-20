@@ -48,7 +48,7 @@ function normal(points,ids){
   });
 }
 
-export function replay(mesh,moves) {
+export function replay(mesh,moves,offsets=new Map()) {
   if(!Array.isArray(moves)||moves.length>512||JSON.stringify(moves).length>2*1024*1024)
     throw Error("Превышен лимит правок");
   const points=mesh.points.map(p=>p.slice());
@@ -58,6 +58,16 @@ export function replay(mesh,moves) {
   }
   const adjacent=mesh.adjacent;
   for(const row of moves) {
+    if(Array.isArray(row)&&row[0]==="uv"){
+      const [,key,u,v]=row;
+      const ids=mesh.polygons?.get(key);
+      const face=mesh.faces[ids?.[0]];
+      if(row.length!==4||typeof key!=="string"||!face?.size||face.kind!=="solid"||
+         ![u,v].every(n=>Number.isFinite(n)&&Math.abs(n)<=16384))
+        throw Error("Проверьте грань и смещение UV до 16 384 текселей");
+      offsets.set(key,[u,v]);
+      continue;
+    }
     if(!Array.isArray(row)||![5,6].includes(row.length))throw Error("Неверная запись правки");
     const [hit,target,x,y,z,op="move"]=row,values=[x,y,z];
     const tri=mesh.faces[hit]?.vertices;

@@ -1,4 +1,4 @@
-import {editorMesh,replay} from "./bsp-selection.mjs";
+import {boundary,editorMesh,replay} from "./bsp-selection.mjs";
 
 export const revision="17_22-v1-bf618e63c3ab2c7d";
 export const kinds={solid:"Твёрдые",sheet:"Стены и листы",water:"Вода",portal:"Порталы",anti:"Антипорталы",waterAnti:"Антипорталы воды",sky:"Облака"};
@@ -39,10 +39,37 @@ export function visible(face,id,{game=false,disabled,hidden,only}={}) {
 }
 
 // Texture lock. Evaluate source axes at the unmodified corner in UE units.
-function uv(face,[x,y,z]){
+function uv(face,[x,y,z],offset){
   if(!face.size)return [0,0];
   const d=[100*x-81920,100*z+147456,100*y].map((v,k)=>v-face.origin[k]);
-  return face.axes.map((axis,i)=>axis.reduce((sum,v,k)=>sum+v*d[k],0)/face.size[i]);
+  return face.axes.map((axis,i)=>(axis.reduce((sum,v,k)=>sum+v*d[k],0)+(offset?.[i]??0))/face.size[i]);
+}
+
+// A shared indexed edge, equal projections and the same material make the
+// phase difference constant. Only translate the selected polygon, never weld it.
+export function uvNeighbors(mesh,face,offsets,bindings={}){
+  const matches=[];
+  if(!face.size||face.kind!=="solid")return matches;
+  const edges=boundary(mesh,mesh.polygons.get(face.key));
+  const current=offsets.get(face.key)??[0,0];
+  const seen=new Set();
+  for(const other of mesh.faces){
+    if(other.key===face.key||seen.has(other.key)||other.kind!=="solid"||
+       other.material!==face.material||!other.size||
+       bindings["b:"+other.key]?.ref!==bindings["b:"+face.key]?.ref||
+       !edges.some(([a,b])=>other.vertices.includes(a)&&other.vertices.includes(b)))continue;
+    seen.add(other.key);
+    if(!face.size.every((v,k)=>v===other.size[k]&&
+       face.axes[k].every((c,i)=>c===other.axes[k][i])))continue;
+    const offset=face.axes.map((axis,k)=>{
+      const delta=axis.reduce((sum,v,i)=>sum+v*(face.origin[i]-other.origin[i]),0)
+        +(offsets.get(other.key)?.[k]??0)-current[k];
+      // Choose the nearest repeat without wrapping individual vertices.
+      return current[k]+(delta-Math.round(delta/face.size[k])*face.size[k]);
+    });
+    matches.push({key:other.key,offset});
+  }
+  return matches;
 }
 
 function normal([a,b,c]){
@@ -100,7 +127,8 @@ export function recordOffset(cells){
 // Partition by XZ centroid, as in bsp::spatial. Never clip or weld contacts.
 export function compileScene(mesh,draft,view={}) {
   if(draft?.base!==mesh.base)throw Error("Файл от другой версии BSP");
-  const points=replay(mesh,draft.moves);
+  const offsets=new Map();
+  const points=replay(mesh,draft.moves,offsets);
   // Override only the draw key. Collision and picking keep the source material.
   const faces=view.bindings?mesh.faces.map(face=>{
     const binding=view.bindings["b:"+face.key];
@@ -144,7 +172,7 @@ export function compileScene(mesh,draft,view={}) {
     if(style===4||style===6||style>=0x10000000)textured++;
     const pos=offset+56*id;
     [id,(face.custom?face.source:face.material)??0,face.flags??0,style,...face.vertices].forEach((v,k)=>out.setUint32(pos+4*k,v,true));
-    face.vertices.forEach((i,j)=>uv(face,mesh.points[i]).forEach((v,k)=>{
+    face.vertices.forEach((i,j)=>uv(face,mesh.points[i],offsets.get(face.key)).forEach((v,k)=>{
       if(!Number.isFinite(Math.fround(v)))throw Error("Неверные UV грани "+face.key);
       out.setFloat32(pos+28+j*8+k*4,v,true);
     }));
@@ -154,5 +182,5 @@ export function compileScene(mesh,draft,view={}) {
     if(!cells.has(key))cells.set(key,[]);
     cells.get(key).push(bytes.subarray(pos,pos+56));
   });
-  return {points,bytes,header:bytes.subarray(0,offset),cells,shown,textured};
+  return {points,offsets,bytes,header:bytes.subarray(0,offset),cells,shown,textured};
 }

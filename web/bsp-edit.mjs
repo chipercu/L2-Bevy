@@ -1,4 +1,4 @@
-import {compileScene,loadScene,kinds,visible} from "./bsp-scene.mjs";
+import {compileScene,loadScene,kinds,visible,uvNeighbors} from "./bsp-scene.mjs";
 import {mountGizmo} from "./bsp-gizmo.mjs";
 
 function validTarget(target) {
@@ -74,6 +74,19 @@ export function mountBspEdit(panel,tools,root) {
         '<label>'+axis+'<input type="number" step="any" min="-10000" max="10000" value="0" required></label>').join("")}</div>
       <small>Y вверх. Общие вершины двигаются и на соседних гранях.</small>
       <button data-edit="move">Применить</button>
+      <div data-uv hidden>
+        <h3>Текстура грани · UV</h3>
+        <div class="edit-axes" style="grid-template-columns:1fr 1fr">
+          ${["U","V"].map(axis=>'<label>'+axis+' · тексели<input data-uv-axis="'+axis+'" type="number" min="-16384" max="16384" step="any" required></label>').join("")}
+        </div>
+        <div class="buttons">
+          <button data-edit="uv-apply">Сместить UV</button>
+          <button data-edit="uv-reset">Исходные UV</button>
+        </div>
+        <label data-uv-pair>Общее ребро<select aria-label="Соседняя грань"></select></label>
+        <button data-edit="uv-align">Выровнять по соседней</button>
+        <small data-uv-note></small>
+      </div>
       <h3>Проект</h3>
       <div class="buttons">
         <button data-edit="game">Игровой вид</button>
@@ -98,7 +111,7 @@ export function mountBspEdit(panel,tools,root) {
     <small>Черновик сохраняется на диске. Ctrl+S сохраняет проект и собирает чанки.</small>`;
   const get = s => panel.querySelector(s);
   const button = name => get('[data-edit="'+name+'"]');
-  const inputs = [...panel.querySelectorAll('input[type="number"]')];
+  const inputs = [...panel.querySelectorAll('input[type="number"]:not([data-uv-axis])')];
   const file = get('input[type="file"]');
   let base = "", moves = [], redo = [], pending = null, selected = null, running = false;
   let mesh, points, center, loading;
@@ -316,10 +329,53 @@ export function mountBspEdit(panel,tools,root) {
     finally {if(!signal.aborted){busy=false;refresh();}}
   }
   for(const action of ["save","load","chunks"])button(action).onclick=()=>projectAction(action);
+  const uvBox=get("[data-uv]");
+  const uvFields=[...uvBox.querySelectorAll("input")];
+  const neighbor=get("[data-uv-pair] select");
+  let offsets=new Map(),matches=[],lastFace,lastOffsets,lastBindings;
+  const format=n=>Number(n.toFixed(6));
+  function uvHint(){
+    const match=matches[neighbor.selectedIndex];
+    const current=offsets.get(selected?.face.key)??[0,0];
+    const delta=match?.offset.map((v,i)=>format(v-current[i]));
+    const aligned=delta?.every(v=>v===0);
+    button("uv-align").disabled=!match||aligned;
+    get("[data-uv-note]").textContent=!match?"Нет соседа с тем же материалом и осями UV.":
+      aligned?"Рисунок совпадает по ребру.":"Поправка по ребру · U "+delta[0]+" · V "+delta[1];
+  }
+  neighbor.onchange=uvHint;
+  function refreshUV(){
+    const face=selected?.face;
+    uvBox.hidden=view.game||selected?.mode!=="face"||face?.kind!=="solid"||!face.size;
+    if(uvBox.hidden){lastFace=null;return;}
+    if(lastFace===face&&lastOffsets===offsets&&lastBindings===bindings)return;
+    const previous=lastFace===face?neighbor.value:"";
+    lastFace=face;lastOffsets=offsets;lastBindings=bindings;
+    const current=offsets.get(face.key)??[0,0];
+    uvFields.forEach((field,i)=>field.value=String(format(current[i])));
+    button("uv-reset").disabled=current.every(v=>v===0);
+    matches=uvNeighbors(mesh,face,offsets,bindings);
+    neighbor.replaceChildren(...matches.map(m=>new Option("Грань "+m.key,m.key)));
+    if(matches.some(m=>m.key===previous))neighbor.value=previous;
+    get("[data-uv-pair]").hidden=button("uv-align").hidden=!matches.length;
+    uvHint();
+  }
+  function setUV(values){
+    if(!enabled()||uvBox.hidden||!values)return;
+    const key=selected.face.key,current=offsets.get(key)??[0,0];
+    if(values.every((v,k)=>v===current[k]))return;
+    submit({base,moves:[...moves,["uv",key,...values]]});
+  }
+  button("uv-apply").onclick=()=>{
+    if(uvFields.every(field=>field.reportValidity()))setUV(uvFields.map(field=>field.valueAsNumber));
+  };
+  button("uv-align").onclick=()=>setUV(matches[neighbor.selectedIndex]?.offset);
+  button("uv-reset").onclick=()=>setUV([0,0]);
   function refresh() {
     panel.dataset.active = String(Boolean(base));
     const locked=!mesh||!!pending||running||busy;
     get("fieldset").disabled = locked;
+    refreshUV();
     for(const b of filters){
       if(b.dataset.kind)b.checked=!view.disabled.has(b.dataset.kind);
       b.disabled=locked||view.game||(!selected&&["only","hide"].includes(b.dataset.filter));
@@ -361,7 +417,7 @@ export function mountBspEdit(panel,tools,root) {
     try {
       if (globalThis.l2EditorCommands.length >= 8) throw Error("Очередь занята, повторите");
       const scene=packet?{points:mesh.points,shown:project.manifest?.shown??mesh.faces.filter((face,id)=>visible(face,id,next)).length}:compileScene(mesh,draft,{...next,bindings});
-      pending = {moves:draft.moves,redo:future,points:scene.points,view:next,message,shown:scene.shown,packet:!!packet};
+      pending = {offsets:scene.offsets??offsets,moves:draft.moves,redo:future,points:scene.points,view:next,message,shown:scene.shown,packet:!!packet};
       globalThis.l2BspPacket=packet||scene.bytes;
       globalThis.l2EditorCommands.push("bsp-edit:scene");
       note("Проверяем сетку и коллизии…");
@@ -430,7 +486,7 @@ export function mountBspEdit(panel,tools,root) {
       if(!view.game&&!pending)gizmo.select(value === "" ? null : Number(value));
     } else if (channel === "bsp-edit-result" && pending) {
       if (value === "ok") {
-        ({moves,redo,points,view}=pending);
+        ({moves,redo,points,view,offsets}=pending);
         if(view.game||selected&&!visible(selected.face,selected.hit,view))gizmo.select(null);
         gizmo.geometry(mesh,points);
         if(pending.packet&&!root.classList.contains("game"))root.querySelector("#editor-hide").click();

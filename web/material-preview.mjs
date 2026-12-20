@@ -4,6 +4,7 @@ export function projection(canvas){
   let sequence,frames,layers;
   const ctx=canvas.getContext("2d");
   const side=canvas.width=canvas.height=192;
+  const checker=[[52,62,71],[39,47,56]];
   const image=ctx.createImageData(side,side);
   const lookup=new Int32Array(side*side),shade=new Float32Array(side*side);
   const coords=new Float32Array(lookup.length*2);
@@ -99,16 +100,19 @@ export function projection(canvas){
         spec=Math.pow(Math.max(0,light-0.12),3+24*(1-fx[20]))*(1-fx[20])*60;
         light=Math.max(0,light*(1-0.5*fx[21])+fx[22]);
       }
+      const alpha=map[j+3],mode=fx?.[26];
+      // Canvas putImageData replaces the destination. For additive materials
+      // composite against the same checkerboard as .mat-side canvas.
+      const bg=mode===3?checker[((i%side>>3)^(Math.floor(i/side)>>3))&1]:null;
       for(let k=0;k<3;k++){
         let value=map[j+k];
         if(layers?.[0]===-7)value=255*gradient;
         else if(layers)value=layers[0]===-1?value+map[j2+k]*weight*layers[1]:value*(1-weight)+map[j2+k]*weight;
         if(dual)value+=map[j3+k]*strength;
-        image.data[4*i+k]=value*light*tint[k]+spec;
+        const rgb=value*light*tint[k]+spec;
+        image.data[4*i+k]=bg?bg[k]+rgb*alpha/255:rgb;
       }
-      const alpha=map[j+3];
-      const mode=fx?.[26];
-      image.data[4*i+3]=(mode===1||mode===4)&&alpha<255*fx[27]?0:mode===0||mode===1?255:alpha;
+      image.data[4*i+3]=(mode===1||mode===4)&&alpha<255*fx[27]?0:mode===0||mode===1||bg?255:alpha;
     }
     ctx.putImageData(image,0,0);
   }
@@ -119,7 +123,8 @@ export function projection(canvas){
   return {shape(value){kind=value;geometry();},update(bytes,profile,clip,stack){
     layers=stack;
     sequence=clip;frames=bytes;
-    cancelAnimationFrame(frame);map=bytes;fx=profile;startTime=performance.now();paint();
+    if(frame!=null)cancelAnimationFrame(frame);
+    map=bytes;fx=profile;startTime=performance.now();paint();
     if(sequence||layers?.[0]===-2||layers?.[0]===-5||fx&&[0,1,2,8,9,15].some(i=>fx[i]))frame=requestAnimationFrame(animate);
   }};
 }

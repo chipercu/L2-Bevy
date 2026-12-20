@@ -8,6 +8,32 @@ import { layout } from "../web/layout.mjs";
 import {startupPolicy} from "../web/startup-policy.mjs";
 import {packagesFor,matchesAsset,materialsOf,workspaceHeader,dockHeader} from "../web/workspace.mjs";
 
+import {projection} from "../web/material-preview.mjs";
+
+test("additive black preserves the preview background and ordinary alpha remains independent",()=>{
+  let pixels;
+  const preview=projection({getContext:()=>({
+    createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),
+    putImageData:image=>{pixels=image.data;}
+  })});
+  preview.shape("plane");
+  const map=new Uint8Array(128*128*4);
+  const profile=[0,0,0,0,1,1,0,0,0,0,0,0,1,1,1,0,1,1,1,0,1,0,0,0,0,0,3,0.5];
+  const center=(r,a)=>{
+    for(let i=0;i<map.length;i+=4){map[i]=r;map[i+3]=a;}
+    preview.update(map,profile);
+    const j=4*(96*192+96);
+    return Array.from(pixels.slice(j,j+4));
+  };
+  const bg=center(0,255);
+  assert(bg[0]>0);
+  assert.deepEqual(center(80,0),bg);
+  assert.deepEqual(center(80,255),[bg[0]+80,...bg.slice(1)]);
+  assert.deepEqual(center(80,128),[bg[0]+40,...bg.slice(1)]);
+  profile[26]=2;
+  assert.deepEqual(center(80,128),[80,0,0,128]);
+});
+
 test("local launch modes override stale browser flags without weakening production",()=>{
   const query="?asset-cache=1&launcher=1&release=1";
   assert.deepEqual(startupPolicy(query,null,false,"editor"),{editor:true,cache:false,launcher:false,release:false});

@@ -97,6 +97,11 @@ fn surface(relative:vec3f, original:vec2f, normal:vec3f, vertex_color:vec4f) -> 
     let rgb = base*(0.25 + 0.75*nl*(1.-metal) + fx[5].z) + spec*nl;
     let mode = fx[6].z;
     if (mode==1.0 || mode==4.0) && tex.a<fx[6].w {discard;}
+    // Bevy 0.19 uses One / OneMinusSrcAlpha for AlphaMode::Add.
+    // Leave the destination intact, including behind opaque black flame frames.
+    if mode == 3.0 {
+        return vec4f(rgb * tex.a, 0.0);
+    }
     return vec4f(rgb,select(1.0,tex.a,mode>=2.0));
 }
 
