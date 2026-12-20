@@ -197,7 +197,17 @@ fn mips<'a>(
     props: Properties,
     fmt: Format,
 ) -> Result<Vec<Mip<'a>>> {
-    if version >> 16 != 0 {
+    // Embedded BGRA exports in 123/33 have a distinct fixed prefix. Only
+    // accept the measured shape and validate the complete chain below.
+    let embedded = version == (33 << 16 | 123)
+        && matches!(fmt, Format::Bgra8)
+        && r.data
+            .get(4..1088)
+            .is_some_and(|padding| padding.iter().all(|b| *b == 0))
+        && r.data.get(1088).is_some_and(|v| (1..=16).contains(v));
+    if embedded {
+        r.take(1088)?;
+    } else if version >> 16 != 0 {
         let skip = match version & 65535 {
             123 | 125 => 36,
             131 | 132 => 92,
@@ -231,7 +241,14 @@ fn mips<'a>(
         }
         let w = r.word()? as usize;
         let h = r.word()? as usize;
-        r.take(2)?;
+        let bits = r.take(2)?;
+        if embedded
+            && (!w.is_power_of_two()
+                || !h.is_power_of_two()
+                || bits != [w.ilog2() as u8, h.ilog2() as u8])
+        {
+            return Err("invalid embedded mip dimensions");
+        }
         if !(1..=8192).contains(&w) || !(1..=8192).contains(&h) || data.len() != fmt.size(w, h) {
             return Err("invalid mip dimensions or length");
         }
@@ -246,10 +263,45 @@ fn mips<'a>(
         }
         levels.push(Mip { w, h, data });
     }
-    if !r.data.is_empty() {
+    if !r.data.is_empty() || embedded && levels.last().is_none_or(|m| m.w != 1 || m.h != 1) {
         return Err("unexpected texture tail");
     }
     Ok(levels)
+}
+
+#[test]
+fn embedded_mips_require_the_full_extent_and_dimensions() {
+    let mut bytes = vec![0u8; 1088];
+    bytes.push(1);
+    bytes.extend(1098u32.to_le_bytes());
+    bytes.extend([4, 3, 2, 1, 255]);
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend([0u8; 2]);
+    let parse = |data: &[u8]| {
+        mips(
+            Reader { data },
+            (33 << 16) | 123,
+            data.len(),
+            Properties {
+                width: Some(1),
+                height: Some(1),
+                ..Default::default()
+            },
+            Format::Bgra8,
+        )
+        .map(|m| m.len())
+    };
+    assert_eq!(parse(&bytes), Ok(1));
+    assert!(parse(&bytes[..1107]).is_err());
+    bytes[1107] = 1;
+    assert!(parse(&bytes).is_err());
+    bytes[1107] = 0;
+    bytes[1089] ^= 1;
+    assert!(parse(&bytes).is_err());
+    bytes[1089] ^= 1;
+    bytes[1050] = 1;
+    assert!(parse(&bytes).is_err());
 }
 
 fn rgb565(x: u16) -> [u8; 4] {
@@ -491,6 +543,72 @@ pub mod batch;
 #[path = "material_preview.rs"]
 pub mod swatch;
 
+// Preserve the verified colour layer of a richer shader. The descriptor names
+// the approximation explicitly. Extra specular inputs remain in the source IR.
+fn layer_descriptor(props: &Properties) -> Result<(i32, String)> {
+    let mut slots = std::collections::BTreeMap::new();
+    for (field, id) in &props.links {
+        if *id == 0
+            || !matches!(
+                field.as_str(),
+                "Diffuse"
+                    | "Opacity"
+                    | "Specular"
+                    | "SpecularityMask"
+                    | "SelfIllumination"
+                    | "SelfIlluminationMask"
+            )
+            || slots.insert(field.as_str(), *id).is_some()
+        {
+            return Err("unsupported layer inputs");
+        }
+    }
+    let input = *slots.get("Diffuse").ok_or("missing Diffuse")?;
+    let opacity = slots.get("Opacity").copied();
+    if !props.profile_ok
+        || props.tags.duplicate
+        || props.tags.frame.is_some()
+        || opacity.is_some_and(|id| id != input)
+        || props.alpha_ref.is_some()
+    {
+        return Err("unsupported layer settings");
+    }
+    let mode = match (props.output_blending, props.alpha_test, props.two_sided) {
+        (None, Some(true), Some(true)) if opacity.is_some() && slots.len() == 2 => "cutout",
+        (Some(1), None, None) => "cutout",
+        (Some(3 | 5), None, None) if slots.len() == 1 => "glow",
+        (None, None, None) if slots.contains_key("Specular") => {
+            if opacity.is_some() {
+                "blend"
+            } else {
+                "opaque"
+            }
+        }
+        _ => return Err("unknown layer mode"),
+    };
+    Ok((input, format!(r#""type":"layerPreview","mode":"{mode}""#)))
+}
+
+#[test]
+fn layer_never_uses_an_unrelated_opacity_or_unknown_state() {
+    let mut p = Properties {
+        profile_ok: true,
+        alpha_test: Some(true),
+        two_sided: Some(true),
+        links: vec![("Diffuse".into(), 4), ("Opacity".into(), 4)],
+        ..Default::default()
+    };
+    assert!(layer_descriptor(&p).unwrap().1.contains("cutout"));
+    p.links[1].1 = 3;
+    assert!(layer_descriptor(&p).is_err());
+    p.links[1].1 = 4;
+    p.output_blending = Some(4);
+    assert!(layer_descriptor(&p).is_err());
+    p.output_blending = None;
+    p.links.push(("Diffuse".into(), 4));
+    assert!(layer_descriptor(&p).is_err());
+}
+
 struct SurfaceRecord {
     header: String,
     input: Option<i32>,
@@ -514,7 +632,7 @@ fn extract(bytes: &[u8], p: &Package, stem: &str, id: i32) -> Result<SurfaceReco
             let (texture, descriptor) = if class == "Engine.FinalBlend" {
                 final_blend(&props)?
             } else {
-                shader_descriptor(&props)?
+                shader_descriptor(&props).or_else(|_| layer_descriptor(&props))?
             };
             Ok(SurfaceRecord {
                 header: format!(

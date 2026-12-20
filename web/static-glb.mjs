@@ -84,7 +84,7 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
   const bindings=new Map(surfaces.map(s=>[s.slot,s]));
   check(bindings.size===surfaces.length&&bindings.size>0&&bindings.size<=slots);
   const base=preview.bytes.length;
-  const stride=surfaces.some(s=>s.local?.profile)?188:44;
+  const stride=surfaces.some(s=>s.local?.profile||s.mode==="glow")?188:44;
   const data=new Uint8Array(base+4+stride*bindings.size);
   data.set(preview.bytes);
   data.set([83,85,82,stride===44?49:50],base);
@@ -95,7 +95,11 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
     const at=48+i*24,length=view.getUint32(at+8,true);
     if(!length)continue;
     const surface=bindings.get(i);
-    if(custom&&(surface?.local||surface?.empty)){
+    if(surface?.preview==="unassigned"){
+      check(surface.empty===true&&!surface.local&&!surface.digest&&
+        view.getUint32(at+12,true)===0&&view.getBigUint64(at+16,true)===0n);
+    }
+    if((custom&&(surface?.local||surface?.empty))||surface?.preview==="unassigned"){
       out.setUint32(offset,view.getUint32(at+4,true),true);
       out.setUint32(offset+4,length,true);
       out.setUint32(offset+8,surface.empty?65535:surface.local.alpha?257:0,true);
@@ -131,6 +135,17 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
       if(d.type==="mask"){
         check(!surface.preview&&d.doubleSided===true&&Number.isInteger(d.alphaRef)&&d.alphaRef>=0&&d.alphaRef<=255);
         mode=d.alphaRef+1;
+      }else if(d.type==="layerPreview"){
+        check(surface.preview===d.type&&surface.mode===d.mode&&["opaque","blend","cutout","glow"].includes(d.mode));
+        mode={opaque:0,blend:257,cutout:129,glow:258}[d.mode];
+        if(d.mode==="glow"){
+          const fade=d.fade??[1,1,1,0,1,1,1,0];
+          check(Array.isArray(fade)&&fade.length===8&&fade.every((x,j)=>Number.isFinite(x)&&
+            (j===7?Math.abs(x)<=64:x>=0&&x<=(j===3?50:1))));
+          // Use the shared SUR2 emissive pass. RGB tint only, never infer a missing alpha operation.
+          const fx=[0,0,0,0, 1,1,0,0, 0,0,0,0,...fade, 1,0,d.fade?2:1,0, 0,0,3,0.5];
+          fx.forEach((v,j)=>out.setFloat32(offset+44+4*j,v,true));
+        }else check(d.fade===undefined);
       }else if(d.type==="finalBlend"){
         check(surface.preview===d.type&&Number.isInteger(d.frame)&&typeof d.mode==="string"&&
           ({0:"opaque",2:"alpha",8:"add"})[d.frame]===d.mode&&(d.twoSided===null||typeof d.twoSided==="boolean"));
@@ -138,11 +153,16 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
       }else{
         check(surface.preview===d.type&&["diffusePreview","litDiffusePreview","opacityPreview"].includes(d.type)&&
           (d.outputBlending===null||d.outputBlending===1)&&(d.twoSided===null||typeof d.twoSided==="boolean"));
-        mode=d.type==="opacityPreview"?257:0;
+        mode=d.outputBlending===1?129:d.type==="opacityPreview"?257:0;
       }
     }else{
-      check(surface.id===surface.texture&&[undefined,"textureRgb","textureAlpha"].includes(surface.preview));
+      check(surface.id===surface.texture&&[undefined,"textureRgb","textureAlpha","textureCutout"].includes(surface.preview));
       if(surface.preview==="textureAlpha")mode=257;
+      if(surface.preview==="textureCutout"){
+        const ref=surface.alphaRef;
+        check(ref===null||Number.isInteger(ref)&&ref>=0&&ref<=255);
+        mode=1+(ref??128);
+      }
     }
     out.setUint32(offset,view.getUint32(at+4,true),true);
     out.setUint32(offset+4,length,true);
@@ -274,7 +294,9 @@ export function mountPreview(panel,queue,regionRows){
     const noteText=!row?.point?"":issue?issue:!target?"":model?
       model.triangles+" треугольников · "+(model.game?.surfaces?"Секции с текстурами · "+model.game.surfaces.length+
         (model.game.surfaces.some(s=>s.preview==="textureRgb")?" · RGB без подтверждённого режима альфа":"")+
-        (model.game.surfaces.some(s=>s.preview?.endsWith("Preview"))?" · Упрощённый шейдер, без самосвечения":""):"Без материала")+" · "+placementNote(row.actor):
+        (model.game.surfaces.some(s=>s.empty)?" · Пустой исходный слот, можно назначить материал":"")+
+        (model.game.surfaces.some(s=>s.preview==="textureCutout"&&s.alphaRef===null||s.mode==="cutout")?" · Порог маски 128/255 для просмотра":"")+
+        (model.game.surfaces.some(s=>s.preview?.endsWith("Preview"))?" · Упрощённый шейдер":""):"Без материала")+" · "+placementNote(row.actor):
       "Для просмотра запустите экспорт на вкладке «Импорт».";
     const plan=row?.point?nearbyModels(row,regionRows(),models,Number(radius.value)):null;
     get("[data-nearby-tools]").hidden=!plan;

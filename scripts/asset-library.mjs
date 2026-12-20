@@ -6,7 +6,7 @@ import {createHash,randomUUID} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {texture2D} from "./terrain-mips.mjs";
 import {runBatch,verifySources} from "./asset-batch.mjs";
-import {readSurfaces,shaderSurface} from "./mesh-surfaces.mjs";
+import {readSurfaces,shaderSurface,unassigned,directMode,maskThreshold} from "./mesh-surfaces.mjs";
 import {glbProfile} from "../web/static-glb.mjs";
 
 const hash=b=>createHash("sha256").update(b).digest("hex");
@@ -216,7 +216,7 @@ function compile(root,workspace,models,byId){
 }
 
 
-function writeSurfaces(root,assets,outputs){
+function writeSurfaces(root,assets,outputs,byId=new Map(assets.map(a=>[a.id,a]))){
   for(const a of assets){
     const s=a.surface;
     if(!s||a.kind==="mesh")continue;
@@ -238,7 +238,7 @@ function writeSurfaces(root,assets,outputs){
       folder="textures";ext="ktx2";
     }else{
       const textureRef=a.links.find(l=>l.property===(s.type==="finalBlend"?"Material":"Diffuse"))?.ref;
-      const normalized=shaderSurface(a,{...s,textureRef});
+      const normalized=shaderSurface(a,{...s,textureRef},byId);
       check(JSON.stringify(normalized)===JSON.stringify(s),"Неверное описание материала");
       bytes=json({schema:1,...s});
       folder="materials";ext="json";
@@ -252,6 +252,7 @@ function writeSurfaces(root,assets,outputs){
 function bindings(mesh,byId,files){
   if(!mesh.surface)return;
   return mesh.surface.slots.map(slot=>{
+    if(unassigned(mesh.links[slot]))return {slot,empty:true,preview:"unassigned"};
     const id=mesh.links[slot].targetId;
     const resource=byId.get(id);
     const shader=resource.kind==="material";
@@ -260,11 +261,15 @@ function bindings(mesh,byId,files){
     check(file?.kind==="texture"&&digest.test(file.sha256),"Нет сборки текстуры");
     const entry={slot,id,texture,digest:file.sha256};
     if(!shader&&resource.surface.hasAlpha){
-      check(["blend","rgb"].includes(resource.ir?.direct),"Нет режима прямой текстуры");
-      entry.preview=resource.ir.direct==="blend"?"textureAlpha":"textureRgb";
+      const mode=directMode(resource);
+      check(["blend","rgb","cutout"].includes(mode),"Нет режима прямой текстуры");
+      if(mode==="cutout")entry.alphaRef=maskThreshold(resource);
+      entry.preview={blend:"textureAlpha",rgb:"textureRgb",cutout:"textureCutout"}[mode];
     }
     if(shader){
       if(resource.surface.type!=="mask")entry.preview=resource.surface.type;
+      if(entry.preview==="layerPreview")entry.mode=resource.surface.mode;
+      else if(resource.surface.outputBlending===1)entry.mode="cutout";
       const material=files.get(id);
       check(digest.test(material?.sha256));
       entry.material=material.sha256;
@@ -316,6 +321,7 @@ function carrySurfaces(root,assets){
     if(mesh.kind!=="mesh"||!surface)continue;
     const keep=new Set([mesh.id]);
     const ok=surface.slots.every(slot=>{
+      if(unassigned(mesh.links[slot]))return true;
       const id=mesh.links[slot]?.targetId;
       const entry=matching.get(id);
       if(!entry)return false;
@@ -386,7 +392,7 @@ export function migrateLibrary(root,workspace=root){
 
 // The negative cache belongs to one immutable snapshot and one decoder profile.
 // Missing or unreadable reports trigger a fresh attempt, never a library change.
-const profile="mesh-materials-3";
+const profile="mesh-materials-4";
 function previousFailures(file,revision,missing){
   try{
     const data=JSON.parse(fs.readFileSync(file));
@@ -456,9 +462,14 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
     for(const id of result.accepted){
       const mesh=byId.get(id),slots=pending.get(id);
       for(const slot of slots){
+        if(unassigned(mesh.links[slot]))continue;
         const target=byId.get(mesh.links[slot].targetId);
         used.add(target.id);
-        for(const input of target.dependencies)used.add(input);
+        if(target.kind==="material"){
+          const profile=result.results.get(target.id)??target.surface;
+          check(profile?.texture,"Нет входа материала");
+          used.add(profile.texture);
+        }
       }
       // Keep the same field order as rebuildSnapshot for stable revision hashes.
       const {working}=mesh;
@@ -479,7 +490,7 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
     }
     const missing=state.assets.filter(a=>a.surface&&a.kind!=="mesh"&&!outputs.has(a.id));
     if(missing.length)progress("Подготовка игровых файлов · "+missing.length);
-    writeSurfaces(workspace,missing,outputs);
+    writeSurfaces(workspace,missing,outputs,byId);
     check(history(workspace).current===revision,"Версия изменилась. Обновите библиотеку.");
     const current=result.accepted.length?publish(workspace,state.assets,state.imports,outputs):revision;
     const report={profile,revision:current,total:models.length,ready,added:result.accepted.length,

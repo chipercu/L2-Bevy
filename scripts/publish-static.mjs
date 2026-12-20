@@ -27,7 +27,7 @@ export async function* staticAssets(project){
     const data=read("meshes/"+m.game.digest+".l2m");
     const {bytes}=await preparedPacket(Uint8Array.from(data).buffer,m,[0,0,0],descriptor);
     yield ["world/meshes/"+m.assetId+".l2s",bytes];
-    for(const s of m.game.surfaces??[])if(!m.overrides?.[s.slot])maps.add(s.digest);
+    for(const s of m.game.surfaces??[])if(!s.empty&&!m.overrides?.[s.slot])maps.add(s.digest);
     for(const [slot,b] of Object.entries(m.overrides??{})){
       if(Number(slot)>=data.readUInt32LE(20)||!data.readUInt32LE(56+Number(slot)*24))continue;
       maps.add(b.digest);

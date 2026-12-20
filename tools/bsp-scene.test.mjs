@@ -115,6 +115,40 @@ test("installed sheet index, source faces, f64 replay, move isolated water",{ski
   new Uint8Array(sheets)[21]^=1;
   await assert.rejects(()=>loadScene(read(bci),sheets));
 });
+// Compare the emitted packet (including cell reordering) with the Model400
+// table, independent of the editor's UV helper and keyed by triangle ID.
+async function checkPaving(catalog,packet){
+  const {openPackage}=await import("./l2-world-extractor/legacy/unreal-package.mjs");
+  const {coordinateTables,readModelTables}=await import("./l2-world-extractor/legacy/bsp-model400.mjs");
+  const {data,positions,vectors}=coordinateTables(openPackage(clientFile("Maps/17_22.unr")));
+  const {surfaces}=readModelTables(data,positions,"Model400",()=>true);
+  const byFace=new Map(surfaces.map(s=>[s.ref+"/"+s.face,s]));
+  const mesh=await loadScene(read(bci),read(csv),catalog);
+  let checked=0,street=0;
+  for(let pos=recordOffset(packet);pos<packet.length;pos+=56){
+    const face=mesh.faces[packet.readUInt32LE(pos)],frame=byFace.get(face.key);
+    if(!frame||!face.size||face.kind!=="solid"||!/floor|wallll/i.test(face.name))continue;
+    assert.equal(packet.readInt32LE(pos+4),frame.material);
+    for(let j=0;j<3;j++){
+      const vertex=packet.readUInt32LE(pos+16+4*j);
+      assert.equal(vertex,face.vertices[j]);
+      const [x,y,z]=mesh.points[vertex];
+      const delta=[100*x-81920,100*z+147456,100*y].map((v,k)=>v-positions[frame.base][k]);
+      for(let k=0;k<2;k++){
+        const [u,v,w]=vectors[frame.vectors[1+k]];
+        const expected=delta[0]*u+delta[1]*v+delta[2]*w;
+        const actual=packet.readFloatLE(pos+28+j*8+k*4);
+        // The packet may canonicalize signed zero.
+        assert(actual===Math.fround(expected/face.size[k]),face.key);
+      }
+      checked++;
+      if(face.key==="165/4")street++;
+    }
+  }
+  assert(checked>0);
+  if(catalog["165/4"].size)assert.equal(street,207*3);
+}
+
 test("saved game build reloads exact edits, protects current revision and checks chunk hashes",{skip},async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"bsp-test-"));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
@@ -167,6 +201,7 @@ test("saved game build reloads exact edits, protects current revision and checks
   assert.throws(()=>p.save({base,moves:[[99999,3,1,1,1]]},version));
   assert.equal(p.get().version,version);
   const bytes=p.build(version);
+  if(p.textures.has(-220)&&fs.existsSync(clientFile("Maps/17_22.unr")))await checkPaving(p.catalog,bytes);
   assert.equal(bytes.length,recordOffset(bytes)+9806*56);
   if(p.textures.has(-316))assert.equal(bytes.subarray(0,8).toString(),"BSPED252");
   if(p.textures.has(-368)){

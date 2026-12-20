@@ -81,7 +81,7 @@ impl<'a> Plan<'a> {
                 }
                 let preview_alpha = code == "T"
                     && match fields.next() {
-                        Some("rgb" | "blend") => true,
+                        Some("rgb" | "blend" | "cutout") => true,
                         Some("mask" | "unresolved") | None => false,
                         _ => return Err("bad direct profile"),
                     };

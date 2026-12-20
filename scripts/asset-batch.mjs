@@ -1,6 +1,6 @@
 // Local bridge to the Rust batch worker. It requests one verified source at a
 // time and sends one surface at a time. No package or pixel list is accumulated.
-import {shaderSurface} from "./mesh-surfaces.mjs";
+import {shaderSurface,surfaceInput,unassigned,directMode} from "./mesh-surfaces.mjs";
 import {spawn} from "node:child_process";
 import {createHash} from "node:crypto";
 import fs from "node:fs";
@@ -34,14 +34,14 @@ function sourceBytes(client,asset,decode){
   return bytes&&scanPackage(bytes,asset.file,{tableReader:raw=>raw});
 }
 
-function row(a,cached){
+function row(a,cached,byId){
   check(!/[\r\n\t]/.test(a.path));
   const base=[a.id,a.path,a.packageHash,a.ref,cached];
-  if(a.classPath==="Engine.Texture")return ["T",...base,a.ir?.direct??"unresolved"];
-  const input=a.links.find(l=>l.property===(a.classPath==="Engine.FinalBlend"?"Material":"Diffuse"));
-  if(["Engine.Shader","Engine.FinalBlend"].includes(a.classPath)&&input?.targetId&&a.dependencies.length===1&&
-     a.links.every(l=>l.targetId===input.targetId&&l.ref===input.ref))
-    return ["S",...base,input.targetId,input.ref];
+  if(a.classPath==="Engine.Texture")return ["T",...base,directMode(a)];
+  if(["Engine.Shader","Engine.FinalBlend"].includes(a.classPath)){
+    const input=surfaceInput(a,byId);
+    if(input)return ["S",...base,input.texture,input.ref];
+  }
   return ["X",...base];
 }
 
@@ -88,14 +88,14 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
   const entries=new Set();
   for(const [id,slots] of models){
     const mesh=byId.get(id);
-    const keys=slots.map(i=>mesh.links[i]?.targetId??"0000000000000000");
+    const keys=slots.filter(i=>!unassigned(mesh.links[i])).map(i=>mesh.links[i]?.targetId??"0000000000000000");
     for(const key of keys)entries.add(key);
-    rows.push(["M",id,keys.join(",")]);
+    rows.push(["M",id,keys.join(",")||"0000000000000000"]);
   }
   for(const key of entries){
     const a=byId.get(key);
     if(!a)continue;
-    const record=row(a,cache.get(key)??0);
+    const record=row(a,cache.get(key)??0,byId);
     rows.push(record);
     if(record[0]==="S")entries.add(record[6]);
     if(record[0]!=="X")packages.set(a.packageHash,a);
@@ -138,7 +138,7 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
           results.set(a.id,record);
         }else{
           check(r.bytes===0);
-          results.set(a.id,shaderSurface(a,r));
+          results.set(a.id,shaderSurface(a,r,byId));
         }
       }
     }
@@ -159,6 +159,8 @@ export function verifySources(client,byId,models,requested){
       const a=byId.get(l.targetId);
       if(!a)continue;
       packages.set(a.file,a);
+      const layer=a.kind==="material"&&surfaceInput(a,byId);
+      if(layer){const base=byId.get(layer.texture);packages.set(base.file,base);}
       for(const key of a.dependencies){
         const dep=byId.get(key);
         if(dep.kind==="texture")packages.set(dep.file,dep);

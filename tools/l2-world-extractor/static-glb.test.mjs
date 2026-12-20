@@ -280,7 +280,9 @@ async function compareBatch(dir,client,current,prior,built){
   const progress=[];
   const first=await importBatch(".",dir,client,current,line=>progress.push(line));
   assert.equal(first.ready,1);
-  assert.ok(first.added>0&&first.rejected.length>0);
+  assert.ok(first.added>0);
+  // For the checked two-region snapshot all referenced sections have a profile.
+  if(first.total===335)assert.deepEqual(first.rejected,[]);
   assert.equal(first.total,first.ready+first.added+first.rejected.length);
   const requests=progress.filter(l=>l.startsWith("Пакет ")).map(l=>l.split(" · ")[1]);
   assert.equal(new Set(requests).size,first.packages);
@@ -291,6 +293,19 @@ async function compareBatch(dir,client,current,prior,built){
   const prepared=after.models.filter(m=>m.game.surfaces);
   assert.equal(prepared.length,first.ready+first.added);
   assert(prepared.some(m=>m.game.surfaces.some(s=>s.preview==="diffusePreview")));
+  const big=prepared.find(m=>m.path==="gludio_tree_S.General.GeneralBigtreeLC");
+  if(big){
+    const leaf=big.game.surfaces.find(s=>s.slot===2);
+    assert.equal(leaf.mode,"cutout");
+    const data=Uint8Array.from(load("assets/meshes/"+big.game.digest+".l2m")).buffer;
+    const packet=await preparedPacket(data,big,[0,0,0],async url=>new Response(load(url)));
+    const tail=Buffer.from(packet.bytes).subarray(-4-44*3);
+    assert.equal(tail.subarray(0,4).toString(),"SUR1");
+    assert.equal(tail.readUInt32LE(4+2*44+8),129);
+    const fake=structuredClone(big);
+    fake.game.surfaces[2]={slot:2,empty:true,preview:"unassigned"};
+    await assert.rejects(preparedPacket(data,fake,[0,0,0],async url=>new Response(load(url))));
+  }
   for(const m of prepared){
     assert.equal(m.game.digest,built.models.find(a=>a.assetId===m.assetId).game.digest);
     const input=Uint8Array.from(load("assets/meshes/"+m.game.digest+".l2m")).buffer;
@@ -305,7 +320,7 @@ async function compareBatch(dir,client,current,prior,built){
   assert.equal(again.skipped,first.rejected.length);
   assert.deepEqual([again.added,again.decoded,again.built,again.packages],[0,0,0,0]);
   assert.deepEqual(libraryCatalog(dir),after);
-  const tex="assets/textures/"+prepared[0].game.surfaces[0].digest+".ktx2";
+  const tex="assets/textures/"+prepared.flatMap(m=>m.game.surfaces).find(s=>s.digest).digest+".ktx2";
   const expected=load(tex);
   fs.unlinkSync(path.join(dir,tex));
   const repair=await importBatch(".",dir,client,again.revision);
