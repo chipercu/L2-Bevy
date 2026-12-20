@@ -93,7 +93,7 @@ export async function trial(root,client,selection=[],progress=console.log){
   if(!fs.lstatSync(file,{throwIfNoEntry:false})?.isFile())throw Error("Сначала рассчитайте план импорта");
   const plan=JSON.parse(fs.readFileSync(file,"utf8"));
   const batches=groups(plan.packages,selection);
-  const registry=path.join(root,"content/registry.json");
+  const registry=path.join(root,"content/.registry/registry.json");
   const revision=()=>fs.existsSync(registry)?hash(fs.readFileSync(registry)):null;
   const before=revision();
   const current=before?JSON.parse(fs.readFileSync(registry,"utf8")).current:null;
@@ -136,7 +136,7 @@ export async function trial(root,client,selection=[],progress=console.log){
       row.bytes=footprint(files);
       for(const [file,n] of files){
         // Registry history is package-specific, while payloads are content-addressed.
-        const key=/^(content|assets)\/(meshes|textures|materials)\//.test(file)?file:i+"/"+file;
+        const key=/^(content\/\.registry|assets)\/(meshes|textures|materials)\//.test(file)?file:i+"/"+file;
         if(outputs.has(key)&&outputs.get(key)!==n)throw Error("Размер ресурса изменился");
         outputs.set(key,n);
       }

@@ -14,7 +14,7 @@ function base(dir,id){
   if(!/^[a-f0-9]{64}$/.test(id))throw Error("Неверный идентификатор текстуры");
   return path.join(dir,id+".rgba");
 }
-export const textureDir=root=>path.join(root,"content/textures");
+export const textureDir=root=>path.join(root,"content/.registry/textures");
 
 export function readLevels(dir,id){
   const file=base(dir,id),raw=fs.existsSync(file);

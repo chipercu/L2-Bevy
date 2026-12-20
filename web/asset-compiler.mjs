@@ -211,7 +211,7 @@ export function mountCompiler(panel,root){
     </div>
     <small data-graph-note></small>
     <pre></pre>
-    <small>Экспорт GLB использует Maps, StaticMeshes, Textures и SysTextures выбранного клиента для 17_22 и 17_23. Рабочие GLB хранятся в content/meshes. Сборки из assets/meshes можно восстановить без исходного клиента. Для просмотра выберите объект в разделе Static Mesh.</small>`;
+    <small>Экспорт GLB использует Maps, StaticMeshes, Textures и SysTextures выбранного клиента для 17_22 и 17_23. Рабочие GLB доступны в content/StaticMeshes по пакетам и группам. Сборки из assets/meshes можно восстановить без исходного клиента. Для просмотра выберите объект в разделе Static Mesh.</small>`;
   const get=s=>panel.querySelector(s);
   const buttons=[...panel.querySelectorAll("[data-compile]"),plan.trial];
   const showPlan=get("[data-show-plan]");

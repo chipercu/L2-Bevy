@@ -19,7 +19,7 @@ test("uncompiled BSP texture bases follow Location minus PrePivot exactly once",
 
 test("editor paths separate work, generated cells and previous installations",()=>{
   const root=path.resolve("project"),paths=projectPaths(root);
-  assert.equal(paths.dir,path.join(root,"content/world/regions/17_22/bsp"));
+  assert.equal(paths.dir,path.join(root,"content/Maps/17_22/BSP"));
   assert.equal(paths.cache,path.join(root,"data/cache/bsp/17_22"));
   assert.equal(paths.legacy,path.join(root,"data/bsp-project/17_22"));
 });

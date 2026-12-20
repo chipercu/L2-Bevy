@@ -14,7 +14,7 @@ const read=file=>Uint8Array.from(fs.readFileSync(file)).buffer;
 export function projectPaths(root,override){
   if(override)return {dir:override,cache:path.join(override,"cache"),legacy:override};
   return {
-    dir:path.join(root,"content/world/regions/17_22/bsp"),
+    dir:path.join(root,"content/Maps/17_22/BSP"),
     cache:path.join(root,"data/cache/bsp/17_22"),
     legacy:path.join(root,"data/bsp-project/17_22")
   };

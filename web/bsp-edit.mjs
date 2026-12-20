@@ -421,7 +421,7 @@ export function mountBspEdit(panel,tools,root) {
         value.startsWith("VISUAL ONLY")?"Выгрузить BSP":"Загрузить BSP";
       if (!base && value !== "Off") {
         if(/error/i.test(value)){
-          preparing=false;refresh();note("Проверьте файлы BSP в content/world/regions/17_22/bsp/base");
+          preparing=false;refresh();note("Проверьте файлы BSP в content/Maps/17_22/BSP/base");
         }else if(preparing)note("Подготовка поверхностей и коллизий…");
         else note(value);
       }

@@ -18,6 +18,8 @@ const port = Number(process.env.VITE_DEV_PORT || process.env.PORT || 8030);
 const local = process.argv.includes('--local-bsp');
 const preview=process.argv.includes('--local-release');
 if(preview&&local)throw Error('Choose one client mode');
+if(local&&["registry.json","world/regions/17_22/bsp","material-editor","meshes"].some(n=>fs.existsSync(path.join(project,"content",n))))
+  throw Error("Старая структура Content. Закройте редактор и выполните node scripts/migrate-content.mjs");
 const loopback=local||preview;
 const releasePolicy=preview&&await import('./production-policy.mjs');
 const distribution=path.join(project,'target','release-preview','distribution');

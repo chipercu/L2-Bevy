@@ -1,0 +1,207 @@
+// Human-readable working files for the active editor revision. Keep archived
+// blobs isolated from external edits. Never accept an absolute path from HTTP.
+import path from "node:path";
+import fs from "node:fs";
+import {createHash,randomUUID} from "node:crypto";
+import {spawn} from "node:child_process";
+import {readLevels} from "./texture-levels.mjs";
+
+const sha=b=>createHash("sha256").update(b).digest("hex");
+const hash=/^[0-9a-f]{64}$/;
+const roots=["StaticMeshes","Textures","SysTextures","Materials","Objects"];
+function check(ok,msg="Некорректная запись Content"){if(!ok)throw Error(msg);}
+const stat=p=>fs.lstatSync(p,{throwIfNoEntry:false});
+const device=/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(\.|$)/i;
+const invalid=/[<>:"/\\|?*\x00-\x1f]/g;
+function safe(s){
+  return typeof s==="string"&&s.length>0&&s.length<=100&&s.trim()===s&&
+    !s.startsWith(".")&&!s.endsWith(".")&&!device.test(s)&&s.replace(invalid,"")===s;
+}
+function clean(s){
+  const v=s.replace(invalid,"_").trim().replace(/^[. ]+|[. ]+$/g,"");
+  return safe(v)?v:"_"+(v.slice(0,74).trimEnd().replace(/\.+$/,"")||"Object")+"_"+sha(s).slice(0,8);
+}
+export function location(dir,name){
+  const parts=typeof dir==="string"?dir.split("/"):[];
+  check(roots.includes(parts[0])&&parts.length<=12&&parts.every(safe)&&safe(name)&&
+    dir.length+name.length<=190,"Проверьте имя и папку внутри "+roots.join(", "));
+  return dir+"/"+name;
+}
+function directory(base,parts,create){
+  for(const p of [base,...parts.map((_,i)=>path.join(base,...parts.slice(0,i+1)))]){
+    if(create&&!stat(p))fs.mkdirSync(p);
+    check(stat(p)?.isDirectory(),"Проверьте папку проекта. Ссылки запрещены.");
+  }
+  return path.join(base,...parts);
+}
+function target(base,row,create=false){
+  location(row.dir,row.name);
+  check([".material.json",".texture.json",".object.json",".glb",".rgba",".rgba.zst"].includes(row.ext));
+  return path.join(directory(base,row.dir.split("/"),create),row.name+row.ext);
+}
+
+function describe(base,a){
+  if(a.graph)return {dir:"Materials",name:clean(a.graph.name),ext:".material.json"};
+  const file=a.file??"",parts=(a.path||a.id).split(".");
+  const name=clean(parts.pop()),pack=clean(file.split("/").at(-1).replace(/\.[^.]+$/,"")||parts[0]||"Shared");
+  const folder=roots.find(r=>r.toLowerCase()===file.split("/")[0].toLowerCase())??"Objects";
+  const dir=[folder,pack,...parts.slice(1).map(clean)].join("/");
+  const id=a.kind==="mesh"?a.working?.digest:a.kind==="texture"?a.surface?.digest:null;
+  if(!id)return {dir,name,ext:a.kind==="material"?".material.json":a.kind==="texture"?".texture.json":".object.json"};
+  check(hash.test(id));
+  const mesh=a.kind==="mesh",store=directory(base,[".registry",mesh?"meshes":"textures"]);
+  const ext=mesh?".glb":stat(path.join(store,id+".rgba"))?".rgba":".rgba.zst";
+  const source=path.join(store,id+ext);
+  check(stat(source)?.isFile(),"Нет файла для "+a.path);
+  return {dir,name,ext,source,id};
+}
+
+function index(base){
+  const file=path.join(base,".registry/tree.json");
+  if(!stat(file))return {rows:[],generation:null};
+  check(stat(file).isFile());
+  const doc=JSON.parse(fs.readFileSync(file));
+  check(doc.schema===1&&Array.isArray(doc.rows)&&typeof doc.generation==="string");
+  return doc;
+}
+export function treeInfo(root){
+  return index(path.join(root,"content"));
+}
+const logical=r=>(r.dir+"/"+r.name+r.ext).normalize().toLowerCase();
+function verify(p,row){
+  check(stat(p)?.isFile()&&sha(fs.readFileSync(p))===row.sha,
+    "Файл изменён вне редактора. Сохраните его отдельно и верните исходную версию · "+row.dir+"/"+row.name+row.ext);
+}
+export function reveal(root,id,generation){
+  const base=path.join(root,"content"),doc=index(base);
+  const row=doc.rows.find(r=>r.id===id);
+  check(row&&generation===doc.generation,"Обновите каталог");
+  directory(base,[".registry"]);
+  const p=target(base,row);
+  verify(p,row);
+  check(process.platform==="win32"&&process.env.SystemRoot,"Проводник доступен в Windows");
+  const exe=path.join(process.env.SystemRoot,"explorer.exe");
+  check(stat(exe)?.isFile());
+  return new Promise((resolve,reject)=>{
+    const child=spawn(exe,["/select,",p],{shell:false,stdio:"ignore",windowsHide:false});
+    child.once("error",reject);
+    child.once("spawn",()=>{child.unref();resolve();});
+  });
+}
+
+// Preserve AssetId, original object path, slots and source identity. File
+// operations use the previous manifest as the ownership and integrity check.
+export function syncTree(root,change=null){
+  const base=path.join(root,"content"),db=path.join(base,".registry");
+  if(!stat(db)){
+    check(!change,"Обновите каталог");
+    return;
+  }
+  directory(base,[".registry"]);
+  const read=(file,fallback)=>{
+    if(!stat(file))return fallback;
+    check(stat(file).isFile());
+    return JSON.parse(fs.readFileSync(file));
+  };
+  const current=read(path.join(db,"registry.json"),{})?.current??null;
+  if(stat(path.join(db,"material-editor")))directory(base,[".registry","material-editor"]);
+  const custom=read(path.join(db,"material-editor/library.json"),{revision:0,materials:[]});
+  const old=index(base),prev=new Map(old.rows.map(r=>[r.id,r]));
+  if(change){
+    check(change.generation===old.generation&&old.current===current&&old.materials===custom.revision&&
+      prev.has(change.id),"Каталог изменился. Обновите список.");
+    location(change.dir,change.name);
+  }
+  let assets=[];
+  if(current){
+    check(hash.test(current));
+    const file=path.join(directory(base,[".registry","versions"]),current+".json");
+    check(stat(file)?.isFile());
+    const bytes=fs.readFileSync(file);
+    check(sha(bytes)===current);
+    assets=JSON.parse(bytes).assets;
+  }
+  const used=new Set(),rows=[],changes=[],remove=[];
+  const entries=[...assets,...custom.materials].sort((a,b)=>a.id.localeCompare(b.id));
+  const ids=new Set(entries.map(a=>a.id));
+  check(ids.size===entries.length);
+  for(const a of entries){
+    const d=describe(base,a),before=prev.get(a.id);
+    const override=change?.id===a.id?{dir:change.dir,name:change.name}:before?.override;
+    const row={id:a.id,dir:override?.dir??d.dir,name:override?.name??d.name,ext:d.ext};
+    if(override)row.override=override;
+    if(!override&&used.has(logical(row))&&change)throw Error("Имя занято в этой папке");
+    if(used.has(logical(row))&&!override)row.name=clean(row.name.slice(0,68)+"_"+a.id.slice(0,16));
+    check(!used.has(logical(row)),"Имя занято в этой папке");
+    used.add(logical(row));
+    const file=target(base,row,true);
+    const data=d.source?null:Buffer.from(JSON.stringify(a,null,2)+"\n");
+    row.sha=data?sha(data):d.id===before?.digest&&before.ext===row.ext?before.sha:null;
+    if(d.source)row.digest=d.id;
+    if(d.source&&a.kind==="texture"){row.width=a.surface.width;row.height=a.surface.height;}
+    const same=before&&logical(row)===logical(before);
+    if(same&&row.sha===before.sha&&row.name===before.name&&row.dir===before.dir&&stat(file)?.isFile()){
+      rows.push(row);continue;
+    }
+    if(!same)check(!stat(file),"В папке уже есть файл "+row.name+row.ext);
+    if(before){
+      const from=target(base,before,true);
+      if(stat(from)){verify(from,before);remove.push(from);}
+    }
+    if(d.source){
+      const bytes=fs.readFileSync(d.source);
+      row.sha=sha(bytes);
+      if(d.ext===".glb")check(row.sha===d.id);
+      else readLevels(path.dirname(d.source),d.id);
+    }
+    rows.push(row);
+    changes.push({row,file,data,source:d.source});
+  }
+  for(const row of old.rows)if(!ids.has(row.id)){
+    const file=target(base,row,true);
+    if(stat(file)){verify(file,row);remove.push(file);}
+  }
+  if(!change&&!changes.length&&!remove.length&&old.current===current&&old.materials===custom.revision)return old;
+  const doc={schema:1,current,materials:custom.revision,generation:randomUUID(),rows};
+  const stage=fs.mkdtempSync(path.join(db,"tree-")),saved=[],added=[];
+  try{
+    for(const [i,c] of changes.entries()){
+      const temp=path.join(stage,"new"+i);
+      if(c.source)fs.copyFileSync(c.source,temp,fs.constants.COPYFILE_FICLONE);
+      else fs.writeFileSync(temp,c.data,{flag:"wx"});
+      verify(temp,c.row);
+    }
+    const manifest=path.join(stage,"next.json");
+    fs.writeFileSync(manifest,JSON.stringify(doc),{flag:"wx"});
+    for(const [i,p] of remove.entries()){
+      const backup=path.join(stage,"old"+i);
+      fs.renameSync(p,backup);saved.push([backup,p]);
+    }
+    for(const [i,c] of changes.entries()){
+      const temp=path.join(stage,"new"+i);
+      fs.copyFileSync(temp,c.file,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);
+      added.push(c.file);
+    }
+    fs.renameSync(manifest,path.join(db,"tree.json"));
+  }catch(e){
+    for(const p of added)fs.unlinkSync(p);
+    for(const [backup,p] of saved)fs.renameSync(backup,p);
+    fs.rmSync(stage,{recursive:true});
+    throw e;
+  }
+  fs.rmSync(stage,{recursive:true});
+  return doc;
+}
+
+export function swatch(root,row){
+  check(row?.ext?.startsWith(".rgba")&&hash.test(row.digest));
+  const {width:w,height:h}=row;
+  check([w,h].every(n=>Number.isInteger(n)&&n>0&&n<=2048));
+  const dir=directory(path.join(root,"content"),[".registry","textures"]);
+  const pixels=readLevels(dir,row.digest);
+  check(pixels.length>=w*h*4);
+  const image=Buffer.alloc(64*64*4);
+  for(let y=0;y<64;y++)for(let x=0;x<64;x++)
+    image.writeUInt32LE(pixels.readUInt32LE((Math.floor(y*h/64)*w+Math.floor(x*w/64))*4),(y*64+x)*4);
+  return image;
+}

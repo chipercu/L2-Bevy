@@ -1,3 +1,4 @@
+import {syncTree,treeInfo,reveal,swatch} from "./content-tree.mjs";
 import {materialApi,withBindings} from "./material-store.mjs";
 import {placementSnapshot} from "./mesh-placements.mjs";
 import {scanPackage,packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
@@ -31,6 +32,15 @@ export function nativePreview(project,name,bytes,ref,level){
 }
 
 export function assetCompiler(project,port,onExport=()=>{}){
+  let tree,tiles,problem;
+  function updateTree(){
+    try{
+      tree=syncTree(project)??treeInfo(project);
+      tiles=new Map(tree.rows.map(r=>[r.id,r]));
+      problem=null;
+    }catch(e){problem=e.code||e.message;console.warn("Content:",problem);}
+  }
+  updateTree();
   const token=randomBytes(32).toString("hex");
   const origin="http://127.0.0.1:"+port;
   let task={state:"idle",log:"",exit:null};
@@ -146,7 +156,11 @@ export function assetCompiler(project,port,onExport=()=>{}){
     job.on("close",code=>{
       task.exit=code;
       task.state=code===0?"done":mesh&&code===2?"partial":"failed";
-      if(mesh&&!["plan","trial"].includes(kind))onExport();
+      if(mesh&&!["plan","trial"].includes(kind)){
+        updateTree();
+        if(problem){append("\nContent · "+problem);task.state="partial";}
+        onExport();
+      }
       child=null;
     });
   }
@@ -166,6 +180,12 @@ export function assetCompiler(project,port,onExport=()=>{}){
        (req.headers["sec-fetch-site"]&&req.headers["sec-fetch-site"]!=="same-origin"))
       return reply(403);
     if(req.method==="GET"){
+      if(req.url==="/asset-compiler/content.json")return reply(problem?409:200,problem?{error:problem}:tree);
+      const thumb=/^\/asset-compiler\/swatch\/([a-f0-9]{16})$/.exec(req.url);
+      if(thumb){
+        try{return reply(200,swatch(project,tiles.get(thumb[1])));}
+        catch{return reply(404);}
+      }
       if(req.url==="/asset-compiler/materials")return materials(req,reply);
       if(req.url==="/asset-compiler/placements.json"){
         try{return reply(200,withBindings(project,placementSnapshot(project)));}
@@ -216,7 +236,25 @@ export function assetCompiler(project,port,onExport=()=>{}){
     }
     if(req.method!=="POST")return reply(405);
     if(req.headers.origin!==origin||req.headers["x-l2-token"]!==token)return reply(403);
-    if(req.url.startsWith("/asset-compiler/materials/"))return materials(req,reply);
+    if(req.url==="/asset-compiler/content"){
+      const input=await readInput(req,reply);
+      if(!input)return;
+      if(child||changing)return reply(409,{error:"Дождитесь завершения импорта"});
+      try{
+        if(input.action==="show")await reveal(project,input.id,input.generation);
+        else if(input.action==="move"){
+          tree=syncTree(project,input);
+          tiles=new Map(tree.rows.map(r=>[r.id,r]));
+          problem=null;
+        }else if(input.action==="refresh")updateTree();
+        else return reply(400);
+        return reply(problem?409:200,problem?{error:problem}:tree);
+      }catch(e){return reply(409,{error:e.code||e.message});}
+    }
+    if(req.url.startsWith("/asset-compiler/materials/"))return materials(req,(status,data)=>{
+      if(status===200&&req.url==="/asset-compiler/materials/save"&&!process.env.L2_BSP_PROJECT_DIR)updateTree();
+      return reply(status,data);
+    });
     if(req.url==="/asset-compiler/tables"||req.url==="/asset-compiler/preview")return inspect(req,reply);
     if(req.url==="/asset-compiler/source-root"){
       try{return await settings(req,reply);}

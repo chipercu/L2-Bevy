@@ -72,7 +72,7 @@ test("offline catalog reuses files and all shipped render streams round-trip",{s
   assert.deepEqual(compileModels(".",dir),catalog);
   assert.deepEqual(libraryCatalog(dir),catalog);
   assert.deepEqual(catalog.versions,[catalog.revision]);
-  const working=path.join(dir,"content/meshes");
+  const working=path.join(dir,"content/.registry/meshes");
   const runtime=path.join(dir,"assets/meshes");
   const {assets}=catalog.registry;
   const byId=new Map(assets.map(a=>[a.id,a]));
@@ -362,7 +362,7 @@ function fenceContacts(dir,catalog){
   const {actors,p}=scanMap(fs.readFileSync(clientFile("Maps/17_22.unr")),"17_22.unr");
   const actor=ref=>actors.find(a=>a.ref===ref);
   const fence=catalog.models.find(m=>m.path==="GL_V_S.GL_Fence04");
-  const {min,max}=json(fs.readFileSync(path.join(dir,"content/meshes",fence.digest+".glb"))).accessors[0];
+  const {min,max}=json(fs.readFileSync(path.join(dir,"content/.registry/meshes",fence.digest+".glb"))).accessors[0];
   for(const [id,left,right] of [[5747,5418,7048],[2746,4041,6794],[1485,821,5479]]){
     const a=actor(id);
     assert.equal(p.imports[-a.meshRef-1].path,fence.path);

@@ -17,10 +17,10 @@ const json=value=>Buffer.from(JSON.stringify(value));
 function check(ok,reason="Повреждён реестр ресурсов"){
   if(!ok)throw Error(reason);
 }
-export const meshFolder=root=>path.join(root,"content/meshes");
-const pointer=root=>path.join(root,"content/registry.json");
+export const meshFolder=root=>path.join(root,"content/.registry/meshes");
+const pointer=root=>path.join(root,"content/.registry/registry.json");
 const legacy=root=>path.join(root,"data/static-mesh");
-const versionFile=(root,id)=>path.join(root,"content/versions",id+".json");
+const versionFile=(root,id)=>path.join(root,"content/.registry/versions",id+".json");
 const buildFile=(root,id)=>path.join(root,"assets/registry",id+".json");
 
 function atomic(file,bytes){
@@ -44,6 +44,7 @@ function store(file,bytes,id,generated=false){
 }
 
 function history(root){
+  if(fs.existsSync(path.join(root,"content/registry.json")))throw Error("Выполните node scripts/migrate-content.mjs для перехода на новые папки Content");
   if(!fs.existsSync(pointer(root)))return null;
   const index=JSON.parse(fs.readFileSync(pointer(root)));
   check(index.schema===1&&Array.isArray(index.versions)&&index.versions.every(v=>digest.test(v))&&
@@ -159,7 +160,7 @@ export function planLibrary(root){
     const out=outputs.get(a.id);
     const id=a.kind==="mesh"?a.working?.digest:a.surface?.digest;
     const working=a.kind==="material"?!!a.surface:a.kind==="mesh"?
-      intact("content","meshes/"+id+".glb",id):texture(id);
+      intact("content/.registry","meshes/"+id+".glb",id):texture(id);
     const built=!!out?.file&&/^[a-z]+\/[a-f0-9]{64}\.[a-z0-9]+$/.test(out.file)&&intact("assets",out.file,out.sha256);
     entries.set(a.qualified?'@'+a.id:a.path.toLowerCase(),{file:a.file,ref:a.ref,classPath:a.classPath,hash:a.packageHash,
       state:working&&built?"verified":a.surface||a.working?"repair":"registered"});

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 export function bspBase(root){
-  const base=path.join(root,"content/world/regions/17_22/bsp/base");
+  const base=path.join(root,"content/Maps/17_22/BSP/base");
   return fs.existsSync(base)?base:path.join(root,"assets/world/bsp/visual-preview");
 }
 

@@ -11,7 +11,7 @@ const sha=b=>createHash("sha256").update(b).digest("hex");
 const digest=/^[a-f0-9]{64}$/;
 const key=/^(?:b:\d{1,7}\/\d{1,7}|m:[a-f0-9]{16}:(?:0|[1-9]\d{0,2}|10[01]\d|102[0-3]))$/;
 function check(ok,msg="Неверные данные материала"){if(!ok)throw Error(msg);}
-const folder=root=>path.join(process.env.L2_BSP_PROJECT_DIR||path.join(root,"content"),"material-editor");
+const folder=root=>path.join(process.env.L2_BSP_PROJECT_DIR||path.join(root,"content/.registry"),"material-editor");
 function file(root,id,ext){
   check(digest.test(id));
   return path.join(folder(root),id+ext);

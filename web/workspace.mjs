@@ -1,3 +1,4 @@
+import {mountContent} from "./content-browser.mjs";
 import {catalogSnapshot} from "./asset-compiler.mjs";
 import {materialStudio} from "./material-studio.mjs";
 import {showGraph} from "./material-graph.mjs";
@@ -421,72 +422,20 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   view.className="asset-view";
   find("#scene").append(view);
   const browser=find("#asset-browser");
-  browser.innerHTML='<div class="asset-groups">'+categories.map(a=>button("group",...a)).join("")+'</div>'+
-    '<div class="asset-list"><div><select aria-label="Папка оригинала" hidden></select><input aria-label="Поиск ресурсов" type="search" placeholder="Поиск ресурсов…">'+
-    '<small></small><button type="button" data-inspect hidden>Состав пакета</button>'+button("reload","all","reset","Обновить",true)+'</div><div class="asset-grid"></div></div>';
-  const query=browser.querySelector("input");
-  const grid=browser.querySelector(".asset-grid");
-  const folder=browser.querySelector("select");
-  folder.onchange=()=>{grid.scrollTop=0;library();};
-  const modelName=path=>path.split(".").at(-1);
-  let page="world",group="all",models=[],sources=[],materials=[],selected,brushes=[],scanError="";
-  const inspect=browser.querySelector("[data-inspect]");
+  let page="world",models=[],sources=[],materials=[],selected,brushes=[],scanError="";
   const viewPackage=mountPackageViewer(root,()=>sources);
-  inspect.onclick=()=>{if(selected?.catalogId)viewPackage(selected);};
   let materialNodes=[],registryNodes=new Map();
   const studio=materialStudio({root,view,inspector,models:()=>models,registry:()=>registryNodes,catalog:()=>sources[0]?.catalogId,
     activate:()=>{selected=undefined;page="material";section("asset");chooseBottom("assets");category("material");},
-    refresh:library,category});
-  const create=textNode("button","+ Материал");
-  create.dataset.matNew="";
-  create.onclick=()=>studio.start();
-  browser.querySelector(".asset-list>div").append(create);
+    refresh:()=>{library();content.update();},category:id=>category(id)});
+  const content=mountContent(browser,{categories,items,registry:()=>registryNodes,choose:openAsset,
+    inspect:viewPackage,canInspect,icon,thumb,studio,reload,log});
+  const {category,library}=content;
   function items(){
-    const imported=[...registryNodes.values()].filter(a=>a.kind==="texture"&&a.surface?.digest)
-      .map(a=>({name:a.path,imageAsset:a.id,group:"texture"}));
+    const imported=[...registryNodes.values()].filter(a=>a.kind==="texture")
+      .map(a=>({name:a.path,group:"texture",...(a.surface?.digest?{imageAsset:a.id}:{node:a})}));
     return [...studio.items(),...models,...materials,...materialNodes,...imported,...materials.filter(m=>m.size).map(m=>({...m,group:"texture"})),...sources];
   }
-  function library(){
-    for(const b of browser.querySelectorAll("[data-group]"))b.setAttribute("aria-selected",b.dataset.group===group);
-    folder.hidden=group!=="source"||folder.options.length<2;
-    const hits=items().filter(m=>matchesAsset(m,group,query.value,folder.hidden?"":folder.value));
-    inspect.hidden=!selected?.catalogId||!canInspect(selected.name)||!hits.includes(selected);
-    const info=browser.querySelector("small");
-    info.textContent="Найдено "+hits.length;
-    if(group==="source"&&hits.length)info.textContent+=" · "+(hits.reduce((sum,m)=>sum+m.bytes,0)/1024**2).toLocaleString("ru",{maximumFractionDigits:1})+" МиБ";
-    grid.replaceChildren();
-    if(!hits.length)grid.append(textNode("small",query.value?"Нет совпадений":scanError||"Добавьте папку клиента в настройках редактора."));
-    let offset=0;
-    function more(){
-      for(const a of hits.slice(offset,offset+64)){
-        const b=document.createElement("button");
-        b.type="button";
-        b.title=a.name;
-        b.dataset.kind=a.group;
-        b.setAttribute("aria-selected",a.name===selected?.name&&a.group===selected.group);
-        if(a.entry)b.classList.add("mat-custom");
-        if(a.size)b.append(thumb(a));
-        else b.innerHTML=icon(categories.find(c=>c[0]===a.group)[1]);
-        b.append(textNode("span",a.bytes!=null&&a.group!=="model"?a.name.split("/").at(-1):modelName(a.name)));
-        const texture=a.group==="texture"?studio.drag(b,a):null;
-        b.onclick=()=>texture&&studio.active()?studio.image(texture):openAsset(a,group==="source"?"source":a.group);
-        if(a.catalogId&&canInspect(a.name))b.ondblclick=()=>viewPackage(a);
-        grid.append(b);
-      }
-      offset+=64;
-      if(offset<hits.length){
-        const next=textNode("button","Ещё…");
-        next.onclick=()=>{next.remove();more();};
-        grid.append(next);
-      }
-    }
-    more();
-  }
-  function category(id){
-    group=id;query.value="";grid.scrollTop=0;library();
-  }
-  query.oninput=library;
-  browser.querySelectorAll("[data-group]").forEach(b=>b.onclick=()=>category(b.dataset.group));
   let loadId=0;
   async function reload(){
     const id=++loadId;
@@ -499,29 +448,19 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     models=glbs.status==="fulfilled"?glbs.value.models.map(m=>({...m,name:m.path,group:"model"})):[];
     if(glbs.status==="rejected")log(glbs.reason.message);
     registryNodes=new Map((glbs.value?.registry?.assets??[]).map(a=>[a.id,a]));
-    materialNodes=[...registryNodes.values()].filter(a=>a.kind==="material"&&a.ir)
+    materialNodes=[...registryNodes.values()].filter(a=>["material","unsupported"].includes(a.kind))
       .map(node=>({name:node.path,group:"material",node}));
     scanError=index.status==="rejected"?index.reason.message:"";
     sources=scanError?[]:index.value.map(m=>({...m,group:["animation","sound"].includes(m.kind)?m.kind:"source"}));
-    const previous=folder.value;
-    const counts=new Map();
-    for(const {name} of sources){
-      if(!name.includes("/"))continue;
-      const dir=name.split("/")[0];
-      counts.set(dir,(counts.get(dir)??0)+1);
-    }
-    folder.replaceChildren(new Option("Все папки",""));
-    for(const [dir,n] of [...counts].sort())folder.add(new Option(dir+" · "+n,dir));
-    if(counts.has(previous))folder.value=previous;
+    content.update();
     log(scanError||"Каталог · "+sources.length+" исходников, "+models.length+" GLB");
     library();
     if(["animation","sound"].includes(page))openAsset(sources.find(a=>a.group===page),page);
   }
-  browser.querySelector("[data-reload]").onclick=()=>{reload();studio.ready();};
   window.addEventListener("l2-glb-update",reload);
   window.addEventListener("l2-source-change",()=>{
     if(selected?.kind)selected=undefined;
-    folder.value="";query.value="";grid.scrollTop=0;
+    category("all");
     reload();
   });
   const search=tree.querySelector("input");
@@ -574,7 +513,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     if(id==="world"||id==="light")return section(id==="world"?"bsp-edit":"light");
     const asset=items().find(a=>a.group===id&&a.name===selected?.name)||
       items().find(a=>a.group===id&&a.size)||items().find(a=>a.group===id);
-    openAsset(asset,id);
+    category(id);openAsset(asset,id);
   }
   async function openAsset(a,id=a?.group){
     if(a?.entry)return studio.start(a.entry);
@@ -583,20 +522,14 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     if(id==="model"){
       await section("static-mesh");
       root.dispatchEvent(new CustomEvent("mesh-search",{detail:a.path}));
-      library();
       return;
     }
     if(id==="source"){
-      for(const b of grid.querySelectorAll("[aria-selected]"))b.setAttribute("aria-selected",b.title===a.name);
-      browser.querySelector("small").textContent=a.name+" · "+a.bytes.toLocaleString("ru")+" байт";
-      inspect.hidden=!a.catalogId||!canInspect(a.name);
       log("Исходник · "+a.name);
       return;
     }
     page=id;
     section("asset");chooseBottom("assets");
-    if(id==="material"&&group===id)library();
-    else category(id);
     const label=pages.find(p=>p[0]===page)[2];
     inspector.replaceChildren(textNode("h3",label));
     view.replaceChildren();
@@ -633,7 +566,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       inspector.append(b);
     }
     if(a.node){
-      editableGraph(a.node,registryNodes);
+      if(a.node.kind==="material")editableGraph(a.node,registryNodes);
       const diffuse=registryNodes.get(a.node.links.find(l=>l.property==="Diffuse"||l.property==="Material")?.targetId);
       if(diffuse?.kind==="texture"&&diffuse.surface)editableTexture({asset:diffuse.id,name:diffuse.path,source:a.node.path});
       inspector.append(textNode("p","Static Mesh · "+a.node.classPath));
