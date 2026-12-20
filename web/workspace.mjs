@@ -1,3 +1,4 @@
+import {mediaBrowser,packageTable} from "./media-browser.mjs";
 import {mountContent} from "./content-browser.mjs";
 import {catalogSnapshot} from "./asset-compiler.mjs";
 import {materialStudio} from "./material-studio.mjs";
@@ -47,8 +48,8 @@ const button=(type,id,key,label,compact=false)=>
   '<button type="button" data-'+type+'="'+id+'" title="'+label+'" aria-label="'+label+'">'+
   icon(key)+(compact?'':'<span>'+label+'</span>')+'</button>';
 const pages=[
-  ["world","world","Мир"],["animation","anim","Анимация"],["material","material","Материалы"],
-  ["texture","texture","Текстуры"],["sound","sound","Звук"],["light","sun","Свет"]
+  ["world","world","Мир"],["animation","anim","Анимации"],["material","material","Материалы и текстуры"],
+  ["sound","sound","Звук"],["light","sun","Свет"]
 ];
 const docks=[
   ["assets","folder","Ресурсы"],["compiler","import","Импорт"],["console","terminal","Консоль"],
@@ -281,13 +282,8 @@ function mountPackageViewer(root,sources){
     rows.replaceChildren();get(".package-tabs").hidden=true;
     note.textContent="Читаю таблицы пакета…";
     try{
-      const {token}=await (await fetch("/asset-compiler/status",{cache:"no-store",signal})).json();
-      const res=await fetch("/asset-compiler/tables",{method:"POST",signal,
-        headers:{"Content-Type":"application/json","X-L2-Token":token,"X-L2-Catalog":asset.catalogId},
-        body:JSON.stringify({file:asset.name,lookup})});
-      const table=await res.json();
+      const {table,token}=await packageTable(asset,lookup,signal);
       if(signal.aborted)return;
-      if(!res.ok)throw Error(table.error||"Пакет недоступен");
       current={asset,table,token};
       mode=restore.mode??"exports";
       query.value=restore.term??(lookup[0]||"");
@@ -401,6 +397,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   light.innerHTML='<h3>Направленный свет</h3><small>Предпросмотр · люксы</small>';
   for(const [key,label,initial] of [["key","Основной",10000],["fill","Заполняющий",2000]]){
     const line=document.createElement("label");
+    line.dataset.light=key;
     line.innerHTML=label+'<input type="range" min="0" max="40000" step="100" value="'+initial+'"><output>'+initial+'</output>';
     const slider=line.querySelector("input");
     slider.oninput=()=>{
@@ -427,10 +424,60 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   let materialNodes=[],registryNodes=new Map();
   const studio=materialStudio({root,view,inspector,models:()=>models,registry:()=>registryNodes,catalog:()=>sources[0]?.catalogId,
     activate:edit=>{if(!edit)selected=undefined;page="material";section("asset");chooseBottom("assets");if(!edit)category("material");},
-    refresh:()=>{library();content.update();},category:id=>category(id)});
-  const content=mountContent(browser,{categories,items,registry:()=>registryNodes,choose:(a,id)=>openAsset(a,id,true),
+    refresh:()=>{library();content.update();},category:id=>category(id,true)});
+  const content=mountContent(browser,{categories,items,registry:()=>registryNodes,chooseBottom,choose:(a,id)=>{
+      if(!studio.close())return false;
+      openAsset(a,id,true);
+    },
     inspect:viewPackage,canInspect,icon,thumb,studio,reload,log});
   const {category,library}=content;
+  const resourceSide=textNode("div",null,"section-side");
+  left.append(resourceSide);
+  const sectionDock=textNode("div",null,"section-dock");
+  browser.append(sectionDock);
+  const caption=textNode("strong",null,"section-caption");
+  toolbar.prepend(caption);
+  const title=left.querySelector("h3");
+  const media=mediaBrowser({side:resourceSide,dock:sectionDock,view,inspector,files:()=>sources,
+    icon,inspect:viewPackage,chooseBottom,reload});
+  let lastWorld="bsp-edit",activeLight="key";
+  function lights(){
+    const list=textNode("div",null,"world-tree"),cards=textNode("div",null,"asset-grid");
+    resourceSide.replaceChildren(list);sectionDock.replaceChildren(cards);
+    function pick(key){
+      activeLight=key;chooseBottom("assets");
+      for(const line of light.querySelectorAll("label"))line.hidden=line.dataset.light!==key;
+      for(const b of [...list.children,...cards.children])b.setAttribute("aria-selected",b.dataset.light===key);
+    }
+    for(const line of light.querySelectorAll("label")){
+      for(const container of [list,cards]){
+        const b=textNode("button");
+        b.innerHTML=icon("sun");
+        b.append(textNode("span",line.firstChild.textContent));
+        b.dataset.light=line.dataset.light;
+        b.onclick=()=>pick(b.dataset.light);
+        container.append(b);
+      }
+    }
+    pick(activeLight);
+  }
+  function panels(){
+    const mode=page==="texture"?"material":page;
+    const changed=root.dataset.workspace!==mode;
+    if(!changed)return;
+    media.stop();
+    root.dataset.workspace=mode;
+    const label=pages.find(([key])=>key===mode)[2];
+    const world=mode==="world";
+    title.textContent=world?"Иерархия мира":mode==="light"?"Источники света":label;
+    caption.textContent=({animation:"Пакеты анимаций · UKX",sound:"Звук, речь и музыка",material:"Библиотека Content",light:"Освещение сцены"})[mode]??label;
+    caption.hidden=world;tree.hidden=!world;resourceSide.hidden=world;
+    sectionDock.hidden=world||mode==="material";
+    content.scope(mode,resourceSide,selected);
+    if(!world)chooseBottom("assets");
+    if(mode==="light")lights();
+    if(["animation","sound"].includes(mode))media.show(mode,selected?.group===mode?selected:null);
+  }
   function items(){
     const imported=[...registryNodes.values()].filter(a=>a.kind==="texture")
       .map(a=>({name:a.path,group:"texture",...(a.surface?.digest?{imageAsset:a.id}:{node:a})}));
@@ -455,11 +502,12 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     content.update();
     log(scanError||"Каталог · "+sources.length+" исходников, "+models.length+" GLB");
     library();
-    if(["animation","sound"].includes(page))openAsset(sources.find(a=>a.group===page),page);
+    if(["animation","sound"].includes(page))media.show(page);
   }
   window.addEventListener("l2-glb-update",reload);
   window.addEventListener("l2-source-change",()=>{
     if(selected?.kind)selected=undefined;
+    if(["animation","sound"].includes(page)){sources=[];media.show(page);}
     category("all");
     reload();
   });
@@ -484,7 +532,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     tree.querySelector(".brushes summary").textContent="Кисти BSP · "+brushes.length;
     listBrushes();library();
     log("BSP · "+brushes.length+" кистей, "+materials.length+" материалов");
-    if(!studio.active()&&["texture","material"].includes(page))show(page);
+    if(!studio.active()&&selected?.material!=null&&["texture","material"].includes(page))openAsset(selected,page);
   });
   const note=bspPanel.querySelector(".edit-note");
   new MutationObserver(()=>{if(note.textContent)log(note.textContent);}).observe(note,{childList:true});
@@ -492,8 +540,10 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     if(name!=="asset"&&!studio.close())return;
     page=name==="light"?"light":name==="asset"?page:"world";
     view.hidden=name!=="asset";
+    if(page==="world")lastWorld=name;
     const result=select(name);
-    for(const b of header.querySelectorAll("[data-page]"))b.setAttribute("aria-selected",page===b.dataset.page);
+    panels();
+    for(const b of header.querySelectorAll("[data-page]"))b.setAttribute("aria-selected",root.dataset.workspace===b.dataset.page);
     for(const b of tree.querySelectorAll("[data-branch]"))b.setAttribute("aria-selected",b.dataset.branch===name);
     sync();
     return result;
@@ -510,13 +560,22 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     }else section(id);
   };
   function show(id){
-    if(id==="world"||id==="light")return section(id==="world"?"bsp-edit":"light");
-    const asset=items().find(a=>a.group===id&&a.name===selected?.name)||
-      items().find(a=>a.group===id&&a.size)||items().find(a=>a.group===id);
-    category(id);openAsset(asset,id);
+    if(root.dataset.workspace===id){chooseBottom("assets");return;}
+    if(!studio.close())return;
+    selected=undefined;
+    if(id==="world")return section(lastWorld);
+    if(id==="light")return section("light");
+    page=id;section("asset");
+    if(id==="material"){
+      inspector.replaceChildren(textNode("h3","Свойства ресурса"),textNode("p","Выберите материал или текстуру на нижней панели."));
+      view.replaceChildren(textNode("h3","Материалы и текстуры"),
+        textNode("p","Откройте пакет в дереве слева и выберите ресурс внизу."));
+      const create=textNode("button","+ Материал");
+      create.onclick=()=>studio.start();view.append(create);
+    }
   }
   async function openAsset(a,id=a?.group,edit=false){
-    if(a?.entry)return studio.start(a.entry);
+    if(a?.entry){selected=a;return studio.start(a.entry);}
     if(!studio.close())return;
     selected=a;
     if(id==="model"){
@@ -528,9 +587,14 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       log("Исходник · "+a.name);
       return;
     }
+    const same=id===page;
     page=id;
     section("asset");chooseBottom("assets");
-    const label=pages.find(p=>p[0]===page)[2];
+    if(id==="animation"||id==="sound"){
+      if(same)media.show(id,a);
+      return;
+    }
+    const label=id==="texture"?"Текстура":"Материал";
     inspector.replaceChildren(textNode("h3",label));
     view.replaceChildren();
     if(!a){
@@ -612,7 +676,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
             showGraph(view,inspector,node,nodes,sources[0]?.catalogId);
             if(a.size){
               const texture=textNode("button","Текстура BSP");
-              texture.onclick=()=>show("texture");
+              texture.onclick=()=>openAsset({...a,group:"texture"});
               inspector.append(texture);
             }
             return;
@@ -625,7 +689,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       const source=textNode("button",a.size?"Текстура":"Цвет предпросмотра");
       if(a.size){
         source.prepend(thumb(a));
-        source.onclick=()=>show("texture");
+        source.onclick=()=>openAsset({...a,group:"texture"});
       }else source.disabled=true;
       graph.append(source,textNode("span","→"),textNode("strong",a.name),textNode("span","→"),textNode("b","BSP"));
       view.append(graph,textNode("small","Связи текущего предпросмотра BSP · только чтение"));
@@ -664,7 +728,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   }
   for(const b of header.querySelectorAll("[data-page]"))b.onclick=()=>show(b.dataset.page);
   window.addEventListener("keydown",e=>{
-    if(e.altKey&&!e.repeat&&/^Digit[1-6]$/.test(e.code)&&!root.classList.contains("game")){
+    if(e.altKey&&!e.repeat&&/^Digit[1-5]$/.test(e.code)&&!root.classList.contains("game")){
       e.preventDefault();show(pages[Number(e.code.at(-1))-1][0]);
     }
   });

@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {mediaFolders,packageObjects} from "../web/media-browser.mjs";
+import {sectionItems} from "../web/content-browser.mjs";
 import {cardLayout} from "../web/material-studio.mjs";
 import { layout } from "../web/layout.mjs";
 
@@ -14,7 +16,8 @@ test("local launch modes override stale browser flags without weakening producti
   assert.equal(startupPolicy("",{},true,"editor").editor,false);
 });
 test("workspace tabs and asset filters keep signed material identities",()=>{
-  assert.equal(workspaceHeader().match(/data-page=/g).length,6);
+  assert.deepEqual([...workspaceHeader().matchAll(/data-page="([^"]+)"/g)].map(m=>m[1]),["world","animation","material","sound","light"]);
+  assert.match(workspaceHeader(),/Материалы и текстуры/);
   assert.match(workspaceHeader(),/data-editor-settings="open"/);
   assert.equal(dockHeader().match(/data-bottom=/g).length,5);
   assert.doesNotMatch(workspaceHeader()+dockHeader(),/d="undefined"/);
@@ -49,6 +52,27 @@ test("original sources include audio and animation and distinguish same-named pa
   assert(matchesAsset(voice,"sound","voice/"));
   assert(matchesAsset({group:"animation",kind:"animation",name:"Animations/A.ukx",bytes:1},"source",""));
   assert(!matchesAsset({group:"model",kind:"mesh",bytes:12,name:"Music/A"},"source",""));
+});
+
+test("resource sections separate project materials from world models and external files",()=>{
+  const entries=["model","texture","material","animation","sound","source"].map(group=>({a:{group},source:!["model","texture","material"].includes(group)}));
+  assert.deepEqual(sectionItems(entries,true).map(r=>r.a.group),["texture","material"]);
+  assert.equal(sectionItems(entries,false).length,6);
+});
+
+test("media folders use the complete path and expose actual package classes",()=>{
+  const files=[{name:"Animations/Fighter.ukx",group:"animation"},{name:"Animations/Fighter2.ukx",group:"animation"},
+    {name:"Sounds/Effect.uax",group:"sound"},{name:"Voice/Effect.uax",group:"sound"}];
+  assert.deepEqual([...mediaFolders(files,"sound","effect").keys()],["Sounds","Voice"]);
+  assert.equal(mediaFolders(files,"animation","FIGHTER2").get("Animations")[0],files[1]);
+  const entry=classPath=>({classPath});
+  const pkg=entry("Core.Package"),anim=entry("Engine.MeshAnimation"),sound=entry("Engine.Sound"),
+    mesh=entry("Engine.SkeletalMesh"),notify=entry("Engine.AnimNotify_AttackShot");
+  const table={exports:[pkg,mesh,notify,anim]};
+  assert.deepEqual(packageObjects("animation",table),{objects:[mesh,notify,anim],focus:[anim],initial:anim.classPath});
+  assert.equal(packageObjects("animation",{exports:[mesh]}).initial,"");
+  assert.deepEqual(packageObjects("sound",{exports:[pkg,sound]}).objects,[sound]);
+  assert.deepEqual(packageObjects("sound",{exports:[]}).focus,[]);
 });
 
 test("package navigation keeps ambiguous names distinct",()=>{

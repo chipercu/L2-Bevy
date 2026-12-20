@@ -108,6 +108,41 @@
 #l2-editor .move-asset label {display:grid;gap:4px;margin:12px 0}
 #l2-editor .move-asset p {color:#ffb290}
 #l2-editor .move-asset button {margin-right:8px}
+/* The world keeps its hierarchy and full browser. Each resource section
+   gives the package tree the full left column and the results the center. */
+#l2-editor:not([data-workspace=world]) :is(.outliner,.grip.left) {grid-row:3/6}
+#l2-editor:not([data-workspace=world]) :is(.editor-bottom,.grip.bottom) {grid-column:3/4}
+#l2-editor:not([data-workspace=world]) .editor-tools > :is(nav,i,#pick-mode,#scene-hint,[data-action]:not([data-action=import])) {display:none}
+#l2-editor .section-caption {color:#b2c2d4;font-weight:500}
+#l2-editor:not([data-workspace=world]) #asset-browser {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+#l2-editor:not([data-workspace=world]) .outliner {display:flex;flex-direction:column;overflow:hidden;padding:0 9px 8px}
+#l2-editor .section-side {min-height:0;display:flex;flex-direction:column;gap:7px;flex:1}
+#l2-editor .section-side .asset-groups {padding:0 0 4px;border:none}
+#l2-editor .section-side .asset-groups input {margin-bottom:8px}
+#l2-editor .section-side .folder-row button {font-size:12px}
+#l2-editor .section-dock {min-width:0;display:flex;flex-direction:column;gap:6px;padding-top:5px}
+#l2-editor .section-dock .asset-grid button :is(svg,img) {height:45px}
+#l2-editor .section-dock .asset-grid button[data-ref] svg {color:#72d6c4}
+#l2-editor .section-side>input {width:100%;box-sizing:border-box}
+#l2-editor .media-folders {overflow:auto;scrollbar-width:thin}
+#l2-editor .media-folders details {padding:3px 0}
+#l2-editor .media-folders summary {padding:5px;color:#dfc797;cursor:pointer}
+#l2-editor .media-folders button {width:100%;padding:5px 6px 5px 18px;display:block;background:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#l2-editor .media-folders button[data-ref] {padding-left:32px;font-size:12px;color:#a2dcda}
+#l2-editor .media-folders button[aria-selected=true] {color:var(--accent);background:#1b4440}
+#l2-editor .media-folders button:hover {background:#34424f}
+#l2-editor .media-bar {display:flex;align-items:center;gap:6px;flex:none;padding:0 9px;overflow:auto;white-space:nowrap}
+#l2-editor .media-bar select {max-width:28%}
+#l2-editor .media-bar input {flex:1;min-width:60px}
+#l2-editor .media-bar small {padding:0 8px}
+#l2-editor .media-prop {display:grid;gap:2px;padding:9px 0;border-bottom:1px solid var(--edge)}
+#l2-editor .media-prop small {font-size:11px;color:#93a8c0}
+#l2-editor .media-prop+button {margin-top:14px}
+#l2-editor .media-icon svg {width:68px;height:68px;fill:none;stroke:var(--accent);stroke-linecap:round;stroke-linejoin:round;stroke-width:1.15}
+#l2-editor .asset-view>small {color:var(--dim);max-width:90%;text-align:center}
+#l2-editor .asset-view>h3 {font-size:17px}
+#l2-editor .asset-view>p {color:#b0bfd2}
+
 #l2-editor .asset-view {
   position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
   gap:12px;overflow:auto;background:radial-gradient(#303642 1px,transparent 1px) 0 0/18px 18px,#14181e;

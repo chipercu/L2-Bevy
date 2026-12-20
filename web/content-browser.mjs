@@ -25,6 +25,10 @@ export function contentItems(list,registry,layout){
   }).sort((a,b)=>format.compare(a.dir,b.dir)||format.compare(a.name,b.name));
 }
 
+export function sectionItems(items,material){
+  return material?items.filter(r=>!r.source&&["material","texture"].includes(r.a.group)):items;
+}
+
 export function findContent(items,{group="all",dir="",query="",kind="",ids=null}){
   const tokens=query.toLowerCase().split(/\s+/).filter(Boolean);
   return items.filter(r=>inside(r.dir,dir)&&(!kind||kind===r.type)&&
@@ -132,7 +136,7 @@ function previews(grid,registry){
   }};
 }
 
-export function mountContent(browser,{categories,items,registry,choose,inspect,canInspect,icon,thumb,studio,reload,log}){
+export function mountContent(browser,{categories,items,registry,choose,inspect,canInspect,icon,thumb,studio,reload,log,chooseBottom}){
   browser.innerHTML='<div class="asset-groups"><input type="search" placeholder="Найти пакет…" aria-label="Найти пакет"><div></div></div>'+
     '<div class="asset-list"><div><select aria-label="Категория"></select><select aria-label="Класс"></select>'+
     '<input type="search" aria-label="Поиск ресурсов" placeholder="Имя, пакет или класс…"><small></small></div>'+
@@ -141,6 +145,9 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
   const bar=get(".asset-list>div"),grid=get(".asset-grid"),query=bar.querySelector("input"),info=get("small");
   const [group,kind]=bar.querySelectorAll("select"),crumbs=get(".asset-crumbs");
   const preview=previews(grid,registry);
+  const groups=get(".asset-groups"),list=get(".asset-list");
+  let material=false,allRows=[],pick=false;
+  const modes=new Map();
   let layout={rows:[]},rows=[],dirs=new Map(),dir="",selected=null,related=null,serial=0;
   const expanded=new Set([""]);
   const create=action("+ Материал",()=>studio.start());
@@ -155,7 +162,34 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
   const mode=action("☷",()=>{mode.setAttribute("aria-pressed",grid.classList.toggle("as-list"));render();},"Список или плитки");
   const all=action("Везде",()=>{navigate(group.value==="source"?"Исходники":"",true);},"Искать по всему разделу");
   bar.append(all,mode,create,refresh);
-  for(const [id,,name] of categories)group.add(new Option(name,id));
+  function options(){
+    group.replaceChildren();
+    for(const [id,,name] of categories){
+      if(!material||["all","material","texture"].includes(id))group.add(new Option(name,id));
+    }
+  }
+  options();
+  function scope(page,side,asset){
+    const next=page==="material";
+    list.hidden=page!=="world"&&!next;
+    groups.hidden=list.hidden;
+    if(!next)pick=false;
+    if(next===material)return;
+    modes.set(material,{dir,group:group.value,kind:kind.value,query:query.value,search:packages.value});
+    material=next;pick=false;
+    if(material)side.replaceChildren(groups);else browser.prepend(groups);
+    options();
+    const state=modes.get(material);
+    related=null;selected=null;
+    group.value=state?.group??"all";query.value=state?.query??"";
+    selectDir(state?.dir??"");packages.value=state?.search??"";
+    library();
+    const row=asset&&rows.find(r=>r.a===asset||r.a.group===asset.group&&r.a.name===asset.name);
+    if(row){
+      selected=row;group.value="all";kind.value=query.value="";selectDir(row.dir);
+    }else if(state&&[...kind.options].some(o=>o.value===state.kind))kind.value=state.kind;
+    tree();render();
+  }
 
   function selectDir(v){
     dir=v;
@@ -164,6 +198,8 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
     for(let n=1;n<path.length;n++)expanded.add(path.slice(0,n).join("/"));
   }
   function navigate(v,keep=false){
+    if(material)chooseBottom("assets");
+    pick=false;
     const source=inside(v,"Исходники");
     if(!keep||source!==(group.value==="source"))group.value=source?"source":"all";
     selectDir(v);
@@ -197,7 +233,8 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
   }
 
   function library(){
-    rows=contentItems(items(),registry(),layout);
+    allRows=contentItems(items(),registry(),layout);
+    rows=sectionItems(allRows,material);
     const folders=new Map([["",{n:0}]]),types=new Set();
     for(const r of rows){
       if(!r.source)folders.get("").n++;
@@ -277,7 +314,7 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
     },"Показать файл в Проводнике"));
   }
   function render(){
-    const hits=findContent(rows,{group:group.value,dir,kind:kind.value,query:query.value,ids:related?.ids});
+    const hits=findContent(related?allRows:rows,{group:group.value,dir,kind:kind.value,query:query.value,ids:related?.ids});
     info.textContent=hits.length.toLocaleString("ru")+" шт.";
     all.disabled=!dir&&!related;
     breadcrumbs();preview.clear();grid.replaceChildren();
@@ -287,13 +324,17 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
       const part=document.createDocumentFragment();
       for(const r of hits.slice(offset,offset+64)){
         const a=r.a;
-        const b=action("",()=>{
+        const b=action("",event=>{
+          if(texture&&studio.active()&&(event.shiftKey||pick)){
+            studio.image(texture);return;
+          }
+          if(choose(a,r.source&&group.value==="source"?"source":a.group)===false)return;
+          if(!b.isConnected)return;
           selected=r;
           for(const other of grid.querySelectorAll('[aria-selected=true]'))other.setAttribute("aria-selected",false);
           b.setAttribute("aria-selected",true);
           breadcrumbs();
-          if(texture&&studio.active())studio.image(texture);
-          else choose(a,r.source&&group.value==="source"?"source":a.group);
+
         },[r.dir+"/"+r.name+(r.local?.ext??""),r.type,a.name,r.node?.file].filter(Boolean).join("\n"));
         b.dataset.kind=a.group;
         if(r.id)b.dataset.asset=r.id;
@@ -321,7 +362,8 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
   }
   packages.oninput=tree;
   query.oninput=kind.onchange=()=>{selected=null;grid.scrollTop=0;render();};
-  function category(id){
+  function category(id,forGraph=false){
+    pick=forGraph;
     group.value=id;
     if(id==="source")selectDir("Исходники");
     else if(dir.startsWith("Исходники")||["animation","sound"].includes(id))selectDir("");
@@ -335,5 +377,5 @@ export function mountContent(browser,{categories,items,registry,choose,inspect,c
       if(ticket===serial){layout=result;library();}
     }catch(e){log(e.message);info.textContent=e.message;}
   }
-  return {library,category,update};
+  return {library,category,update,scope};
 }

@@ -148,7 +148,7 @@ test('release preview excludes editor modules, source assets and local APIs', {t
   const {address,status}=await localServer(t,'--local-release');
   assert.equal(await status(''),200);
   assert.match(await (await fetch(address+'release-trust.mjs')).text(),/localMode='release'/);
-  for(const route of ['editor.mjs','static-world.mjs','material-graph.mjs','material-studio.mjs','material-model.mjs','material-preview.mjs','material-import.mjs','asset-compiler/materials','bsp-local/graphs','asset-compiler/placements.json','workspace.css','workspace.mjs','content-browser.mjs','asset-compiler/content','asset-compiler/content.json','asset-compiler/sources','asset-compiler/tables','asset-compiler/source-root','asset-compiler/status',
+  for(const route of ['editor.mjs','static-world.mjs','material-graph.mjs','material-studio.mjs','material-model.mjs','material-preview.mjs','material-import.mjs','asset-compiler/materials','bsp-local/graphs','asset-compiler/placements.json','workspace.css','workspace.mjs','content-browser.mjs','media-browser.mjs','asset-compiler/content','asset-compiler/content.json','asset-compiler/sources','asset-compiler/tables','asset-compiler/source-root','asset-compiler/status',
     'bsp-project','bsp-local/catalog','static-mesh/inventory','assets/world/bsp/visual-preview/visual-solids.bsv1','pkg/l2_bevy.js'])
     assert.equal(await status(route),404,route);
 });
@@ -157,7 +157,7 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   const {address,status,port}=await localServer(t,'--local-bsp');
   assert.match(await (await fetch(address+'release-trust.mjs')).text(),/localMode='editor'/);
   assert.equal(await status(''),200);
-  for(const file of ['workspace.mjs','workspace.css','content-browser.mjs','bsp-edit.mjs'])assert.equal(await status(file),200);
+  for(const file of ['workspace.mjs','workspace.css','content-browser.mjs','media-browser.mjs','bsp-edit.mjs'])assert.equal(await status(file),200);
   assert.equal(await status('asset-compiler/sources',{Origin:'null'}),403);
   assert.equal((await fetch(address+'bsp-local/draft',{method:'POST',body:'{}'})).status,403);
   assert.equal(await status('static-mesh.mjs'),200);
