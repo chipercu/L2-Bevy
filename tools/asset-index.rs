@@ -4,6 +4,7 @@ mod asset_package;
 #[allow(dead_code)]
 #[path = "../src/terrain/format.rs"]
 mod format;
+mod material_map;
 mod mesh_build;
 mod mesh_placements;
 #[allow(dead_code)]
@@ -202,6 +203,9 @@ fn main() -> io::Result<()> {
             && flag == "--surfaces"
         {
             return asset_package::texture::export_surfaces(stem, ids);
+        }
+        if args == ["--material-map"] {
+            return material_map::export();
         }
         if args == ["--batch-materials"] {
             return asset_package::texture::batch::export();

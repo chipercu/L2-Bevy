@@ -21,8 +21,10 @@ async function localServer(t,mode){
   await once(socket,'listening');
   const {port} = socket.address();
   await new Promise(resolve => socket.close(resolve));
+  const sandbox=mkdtempSync(join(tmpdir(),"l2-local-server-"));
+  t.after(()=>rmSync(sandbox,{recursive:true,force:true}));
   const server = spawn(process.execPath,['scripts/serve.mjs',mode],{
-    windowsHide:true, env:{...process.env,VITE_SSL_DIR:'missing-test-directory',VITE_DEV_PORT:String(port)}
+    windowsHide:true, env:{...process.env,L2_BSP_PROJECT_DIR:sandbox,VITE_SSL_DIR:'missing-test-directory',VITE_DEV_PORT:String(port)}
   });
   t.after(() => server.kill());
   const address = 'http://127.0.0.1:'+port+'/';
@@ -42,11 +44,58 @@ async function localServer(t,mode){
   return {address,status,port};
 }
 
+import {fresh,make,connect,plan} from "../web/material-model.mjs";
+
+test("material editor blocks cycles, invalid inputs and out-of-range parameters",()=>{
+  const doc=fresh();
+  doc.nodes.push(make("mix",3,0,0,[1,1]),make("channel",4,0,0,[3]));
+  connect(doc,3,2,0);
+  assert.deepEqual(plan(doc).map(n=>n.id),[1,3,2]);
+  assert.throws(()=>connect(doc,4,3,2),/Цикл/);
+  doc.nodes[2].inputs[2]=4;
+  assert.throws(()=>plan(doc),/Цикл/);
+  doc.nodes[2].inputs[2]=null;
+  doc.nodes[2].values[0]=2;
+  assert.throws(()=>plan(doc));
+  assert.throws(()=>connect(doc,2,3,0));
+});
+
+test("local graph saves, previews, reloads, assigns and clears a material", {timeout:30000},async t=>{
+  const {address}=await localServer(t,"--local-bsp");
+  const {token}=await (await fetch(address+"asset-compiler/status")).json();
+  const url=address+"asset-compiler/materials";
+  const post=(route,data)=>fetch(url+route,{method:"POST",headers:{origin:address.slice(0,-1),"x-l2-token":token,
+    "content-type":Buffer.isBuffer(data)?"application/octet-stream":"application/json"},body:Buffer.isBuffer(data)?data:JSON.stringify(data)});
+  assert.equal((await fetch(url+"/save",{method:"POST"})).status,403);
+  const doc=fresh();
+  const raw=Buffer.from([1,0,0,0,1,0,0,0,254,170,64,128]);
+  const {image}=await (await post("/image",raw)).json();
+  doc.nodes[0]={...make("texture",1,0,0),image};
+  const sample=await post("/preview",{graph:doc});
+  assert.equal(sample.status,200);
+  assert.deepEqual([...new Uint8Array(await sample.arrayBuffer()).slice(0,4)],[254,170,64,128]);
+  const save=await post("/save",{revision:0,id:null,graph:doc});
+  assert.equal(save.status,200);
+  const {materials:[material]}=await save.json();
+  assert.equal(material.alpha,true);
+  assert.deepEqual(material.graph,doc);
+  assert.equal((await post("/save",{revision:0,id:material.id,graph:doc})).status,409);
+  assert.equal((await post("/assign",{revision:1,id:material.id,target:"../bad"})).status,422);
+  const target="b:352/4";
+  const bound=await (await post("/assign",{revision:1,id:material.id,target})).json();
+  assert.equal(bound.targets[target].digest,material.digest);
+  assert.equal((await (await fetch(url)).json()).bindings[target],material.id);
+  const bytes=await (await fetch(address+"assets/textures/"+material.digest+".ktx2")).arrayBuffer();
+  assert.equal(Buffer.from(bytes).subarray(1,7).toString(),"KTX 20");
+  const cleared=await (await post("/assign",{revision:2,id:null,target})).json();
+  assert.deepEqual(cleared.targets,{});
+});
+
 test('release preview excludes editor modules, source assets and local APIs', {timeout:15000}, async t=>{
   const {address,status}=await localServer(t,'--local-release');
   assert.equal(await status(''),200);
   assert.match(await (await fetch(address+'release-trust.mjs')).text(),/localMode='release'/);
-  for(const route of ['editor.mjs','static-world.mjs','material-graph.mjs','bsp-local/graphs','asset-compiler/placements.json','workspace.css','workspace.mjs','asset-compiler/sources','asset-compiler/tables','asset-compiler/source-root','asset-compiler/status',
+  for(const route of ['editor.mjs','static-world.mjs','material-graph.mjs','material-studio.mjs','material-model.mjs','material-preview.mjs','asset-compiler/materials','bsp-local/graphs','asset-compiler/placements.json','workspace.css','workspace.mjs','asset-compiler/sources','asset-compiler/tables','asset-compiler/source-root','asset-compiler/status',
     'bsp-project','bsp-local/catalog','static-mesh/inventory','assets/world/bsp/visual-preview/visual-solids.bsv1','pkg/l2_bevy.js'])
     assert.equal(await status(route),404,route);
 });

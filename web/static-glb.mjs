@@ -66,12 +66,21 @@ export async function preparedPacket(buffer,model,position,fetcher=globalThis.fe
   const min=vector(24),max=vector(36);
   check(min.every((v,i)=>Number.isFinite(v)&&Number.isFinite(max[i])&&v<=max[i]));
   const preview=packet(buffer,model,position,bin,min,max);
-  return model.game.surfaces?attachSurfaces(preview,view,slots,model.game.surfaces,fetcher,check):preview;
+  if(!model.overrides)return model.game.surfaces?attachSurfaces(preview,view,slots,model.game.surfaces,fetcher,check):preview;
+  const saved=new Map(model.game.surfaces?.map(s=>[s.slot,s]));
+  const surfaces=[];
+  for(let slot=0;slot<slots;slot++){
+    if(!word(48+24*slot+8))continue;
+    const local=model.overrides[slot];
+    if(local)check(/^[a-f0-9]{64}$/.test(local.digest)&&typeof local.alpha==="boolean");
+    surfaces.push(local?{slot,local}:saved.get(slot)??{slot,empty:true});
+  }
+  return attachSurfaces(preview,view,slots,surfaces,fetcher,check,true);
 }
 
 // Only populated L2M1 slots produce draw ranges. Resolve by slot and AssetId,
 // never by the order or name of the material files.
-async function attachSurfaces(preview,view,slots,surfaces,fetcher,check){
+async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=false){
   const bindings=new Map(surfaces.map(s=>[s.slot,s]));
   check(bindings.size===surfaces.length&&bindings.size>0&&bindings.size<=slots);
   const base=preview.bytes.length;
@@ -85,6 +94,14 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check){
     const at=48+i*24,length=view.getUint32(at+8,true);
     if(!length)continue;
     const surface=bindings.get(i);
+    if(custom&&(surface?.local||surface?.empty)){
+      out.setUint32(offset,view.getUint32(at+4,true),true);
+      out.setUint32(offset+4,length,true);
+      out.setUint32(offset+8,surface.empty?65535:surface.local.alpha?257:0,true);
+      if(surface.local)data.set(surface.local.digest.match(/../g).map(v=>parseInt(v,16)),offset+12);
+      offset+=44;
+      continue;
+    }
     check(surface&&view.getUint32(at+12,true)===1&&
       view.getBigUint64(at+16,true).toString(16).padStart(16,"0")===surface.id&&
       /^[0-9a-f]{64}$/.test(surface.digest));
@@ -239,6 +256,7 @@ export function mountPreview(panel,queue,regionRows){
     selected=row;
     const target=row?.found&&row.mesh?.target;
     const model=matchModel(models,row);
+    if(model)window.dispatchEvent(new CustomEvent("material-mesh",{detail:model.assetId}));
     if(model)window.dispatchEvent(new CustomEvent("l2-glb-select",{detail:model.digest}));
     const issue=row?.actor&&placementIssue(row.actor);
     button.hidden=!row?.point||!model||!!issue;

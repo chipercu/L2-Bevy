@@ -131,7 +131,7 @@ export function publishCollection(root,name,records,report,outputs=new Map()){
 }
 
 // Compatibility projection for the GLB downloader and the dependency inspector.
-export function libraryCatalog(root,revision){
+export function libraryCatalog(root,revision,{textures=false}={}){
   const index=history(root);
   if(!index){
     if(revision)throw Error("Нет такой версии");
@@ -154,7 +154,7 @@ export function libraryCatalog(root,revision){
     if(mesh.surface)game.surfaces=bindings(mesh,byId,files);
     return {...mesh.working,game};
   });
-  return {schema:1,models,...report,registry:{schema:1,issues,assets:assets.map(({working,surface,...a})=>a)},
+  return {schema:1,models,...report,registry:{schema:1,issues,assets:assets.map(({working,surface,...a})=>textures&&a.kind==="texture"&&surface?{...a,surface}:a)},
     revision,current:index.current,versions:index.versions};
 }
 

@@ -156,7 +156,9 @@ fn decode_inner(base: &[u8], bytes: &[u8], picking: bool) -> Result<Scene, &'sta
         seen[id] = true;
         let material = word(record, 4) as i32;
         let flags = word(record, 8);
-        let style = word(record, 12);
+        let draw = word(record, 12);
+        let custom = (0x10000000..0x20000000).contains(&draw);
+        let style = if custom { 4 } else { draw };
         let corners = std::array::from_fn(|k| word(record, 16 + 4 * k) as usize);
         if id < indices.len() {
             if indices[id] != corners {
@@ -191,7 +193,13 @@ fn decode_inner(base: &[u8], bytes: &[u8], picking: bool) -> Result<Scene, &'sta
         let key = (
             cell,
             style,
-            if matches!(style, 4 | 6) { material } else { 0 },
+            if custom {
+                draw as i32
+            } else if matches!(style, 4 | 6) {
+                material
+            } else {
+                0
+            },
         );
         let batch = batches.entry(key).or_insert_with(Batch::default);
         let start = batch.vertices.len();

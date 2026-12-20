@@ -1,3 +1,4 @@
+import {materialApi,library,assignments} from "./material-store.mjs";
 import {placementSnapshot} from "./mesh-placements.mjs";
 import {scanPackage,packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
 import {clientFile,clientRoot} from "./client-sources.mjs";
@@ -146,6 +147,16 @@ export function assetCompiler(project,port,onExport=()=>{}){
       child=null;
     });
   }
+  const materials=materialApi(project,runIndex);
+  function withBindings(snapshot){
+    const models=new Map(snapshot.models.map(m=>[m.assetId,m]));
+    for(const [target,binding] of Object.entries(assignments(library(project)))){
+      const [kind,id,slot]=target.split(":");
+      const model=models.get(id);
+      if(kind==="m"&&model)(model.overrides??={})[slot]=binding;
+    }
+    return snapshot;
+  }
   const handle=async (req,res)=>{
     const reply=(status,body={})=>{
       if(Buffer.isBuffer(body)){
@@ -160,8 +171,9 @@ export function assetCompiler(project,port,onExport=()=>{}){
        (req.headers["sec-fetch-site"]&&req.headers["sec-fetch-site"]!=="same-origin"))
       return reply(403);
     if(req.method==="GET"){
+      if(req.url==="/asset-compiler/materials")return materials(req,reply);
       if(req.url==="/asset-compiler/placements.json"){
-        try{return reply(200,placementSnapshot(project));}
+        try{return reply(200,withBindings(placementSnapshot(project)));}
         catch{return reply(409,{error:"Обновите размещения в редакторе"});}
       }
       if(req.url==="/asset-compiler/status")return reply(200,{...task,token});
@@ -174,7 +186,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
       }
       const catalog=/^\/asset-compiler\/catalog\.json(?:\?revision=([a-f0-9]{64}))?$/.exec(req.url);
       if(catalog){
-        try{return reply(200,libraryCatalog(project,catalog[1]));}
+        try{return reply(200,catalog[1]?libraryCatalog(project,catalog[1]):withBindings(libraryCatalog(project,undefined,{textures:true})));}
         catch{return reply(catalog[1]?404:503,{error:"Проверьте реестр или пересоберите модели"});}
       }
       const base=glbFolder(project);
@@ -193,6 +205,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
     }
     if(req.method!=="POST")return reply(405);
     if(req.headers.origin!==origin||req.headers["x-l2-token"]!==token)return reply(403);
+    if(req.url.startsWith("/asset-compiler/materials/"))return materials(req,reply);
     if(req.url==="/asset-compiler/tables"||req.url==="/asset-compiler/preview")return inspect(req,reply);
     if(req.url==="/asset-compiler/source-root"){
       try{return await settings(req,reply);}

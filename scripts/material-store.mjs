@@ -1,0 +1,175 @@
+// Local editor only. The browser supplies IDs, never paths or shader text.
+import fs from "node:fs";
+import path from "node:path";
+import {randomUUID,createHash} from "node:crypto";
+import {plan} from "../web/material-model.mjs";
+import {texture2D} from "./terrain-mips.mjs";
+import {libraryCatalog} from "./asset-library.mjs";
+
+const sha=b=>createHash("sha256").update(b).digest("hex");
+const digest=/^[a-f0-9]{64}$/;
+const key=/^(?:b:\d{1,7}\/\d{1,7}|m:[a-f0-9]{16}:(?:0|[1-9]\d{0,2}|10[01]\d|102[0-3]))$/;
+function check(ok,msg="Неверные данные материала"){if(!ok)throw Error(msg);}
+const folder=root=>path.join(process.env.L2_BSP_PROJECT_DIR||path.join(root,"content"),"material-editor");
+function file(root,id,ext){
+  check(digest.test(id));
+  return path.join(folder(root),id+ext);
+}
+function blob(root,bytes,ext){
+  const id=sha(bytes),dest=file(root,id,ext);
+  fs.mkdirSync(folder(root),{recursive:true});
+  if(!fs.existsSync(dest))fs.writeFileSync(dest,bytes,{flag:"wx"});
+  else check(sha(fs.readFileSync(dest))===id,"Повреждён ресурс материала");
+  return id;
+}
+const index=root=>path.join(folder(root),"library.json");
+export function library(root){
+  if(!fs.existsSync(index(root)))return {schema:1,revision:0,materials:[],bindings:{}};
+  const state=JSON.parse(fs.readFileSync(index(root),"utf8"));
+  check(state.schema===1&&Number.isSafeInteger(state.revision)&&Array.isArray(state.materials)&&state.bindings);
+  return state;
+}
+export function assignments(state){
+  const byId=new Map(state.materials.map(m=>[m.id,m]));
+  const result={};
+  for(const [target,id] of Object.entries(state.bindings)){
+    const m=byId.get(id);
+    check(key.test(target)&&m&&digest.test(m.digest));
+    result[target]={id,digest:m.digest,ref:m.ref,size:m.graph.size,alpha:m.alpha};
+  }
+  return result;
+}
+export function overrideImage(root,id){
+  const p=file(root,id,".ktx2");
+  if(!fs.existsSync(p))return;
+  const b=fs.readFileSync(p);
+  check(sha(b)===id,"Повреждена текстура материала");
+  return b;
+}
+export function overrideBsp(root,table,ref){
+  const m=Object.values(table).find(v=>v.ref===ref);
+  if(m)return overrideImage(root,m.digest);
+}
+
+const codes=["color","texture","checker","multiply","add","mix","channel","output"];
+function encode(root,graph,size){
+  const order=plan(graph),indices=new Map();
+  const header=Buffer.alloc(12);
+  header.write("MAT1");
+  header.writeUInt32LE(size,4);
+  header.writeUInt32LE(order.length,8);
+  const parts=[header];
+  let bytes=12;
+  for(const [i,n] of order.entries()){
+    const row=Buffer.alloc(32);
+    row[0]=codes.indexOf(n.type);
+    row.fill(255,1,4);
+    n.inputs.forEach((id,k)=>{if(id!==null)row[k+1]=indices.get(id);});
+    indices.set(n.id,i);
+    let p=4,c=24;
+    for(const val of n.values){
+      if(typeof val==="string"){
+        row.write(val.slice(1),c,3,"hex");
+        row[c+3]=255;c+=4;
+      }else{row.writeFloatLE(val,p);p+=4;}
+    }
+    if(n.type==="color")row[27]=Math.round(n.values[1]*255);
+    parts.push(row);
+    bytes+=32;
+    if(n.type==="texture"){
+      const fname=file(root,n.image,".rgba");
+      const len=fs.statSync(fname).size;
+      check(len<=8+2048*2048*4&&(bytes+=len)<=64*1024*1024,"Лимит текстур 64 МиБ");
+      const image=fs.readFileSync(fname);
+      check(sha(image)===n.image,"Изменилась текстура");
+      parts.push(image);
+    }
+  }
+  return Buffer.concat(parts);
+}
+async function input(req,limit){
+  let n=0;
+  const chunks=[];
+  for await(const b of req){
+    check((n+=b.length)<=limit,"Слишком большой запрос");
+    chunks.push(b);
+  }
+  return Buffer.concat(chunks);
+}
+export function materialApi(root,run){
+  let writing=false,rendering=0;
+  return async (req,reply)=>{
+    const route=req.url.slice("/asset-compiler/materials".length);
+    let locked=false,render=false;
+    try{
+      if(req.method==="GET"){
+        if(route)return reply(404);
+        const state=library(root);
+        return reply(200,{...state,targets:assignments(state)});
+      }
+      if(route==="/image"){
+        let bytes=await input(req,8+2048*2048*4);
+        if(req.headers["content-type"]==="application/json"){
+          check(bytes.length<=256);
+          const {asset}=JSON.parse(bytes);
+          const s=libraryCatalog(root,undefined,{textures:true}).registry.assets.find(a=>a.id===asset&&a.kind==="texture")?.surface;
+          check(s&&digest.test(s.digest)&&s.width<=2048&&s.height<=2048,"Сначала подготовьте эту текстуру");
+          const raw=fs.readFileSync(path.join(root,"content/textures",s.digest+".rgba"));
+          check(sha(raw)===s.digest);
+          bytes=Buffer.alloc(8+4*s.width*s.height);
+          bytes.writeUInt32LE(s.width);bytes.writeUInt32LE(s.height,4);
+          check(raw.copy(bytes,8)===bytes.length-8);
+        }
+        const w=bytes.readUInt32LE(),h=bytes.readUInt32LE(4);
+        check(w&&h&&w<=2048&&h<=2048&&bytes.length===8+w*h*4);
+        return reply(200,{image:blob(root,bytes,".rgba")});
+      }
+      if(!["/preview","/save","/assign"].includes(route))return reply(404);
+      const {revision,id,graph,target}=JSON.parse(await input(req,65536));
+      const state=library(root);
+      if(route!=="/preview"){
+        if(writing||revision!==state.revision)return reply(409,{error:"Библиотека изменилась. Обновите список перед сохранением."});
+        writing=locked=true;
+      }
+      if(route==="/assign"){
+        check(typeof target==="string"&&key.test(target),"Выберите грань или слот модели");
+        if(id===null)delete state.bindings[target];
+        else{
+          check(state.materials.some(m=>m.id===id));
+          state.bindings[target]=id;
+        }
+      }else{
+        check(rendering<3,"Дождитесь завершения расчёта");
+        rendering++;render=true;
+        const w=route==="/preview"?128:graph.size;
+        const pixels=await run(root,["--material-map"],encode(root,graph,w));
+        check(pixels.length===4*w*w);
+        if(route==="/preview")return reply(200,pixels);
+        const old=state.materials.find(m=>m.id===id);
+        check(old||id===null,"Материал не найден");
+        check(old||state.materials.length<512,"Лимит библиотеки");
+        graph.name=graph.name.trim();
+        check(!state.materials.some(m=>m!==old&&m.graph.name.toLowerCase()===graph.name.toLowerCase()),"Такое имя уже занято");
+        const hash=blob(root,texture2D([{w,h:w,pixels}]),".ktx2");
+        const ref=parseInt(hash.slice(0,7),16)+0x10000000;
+        check(!state.materials.some(m=>m.ref===ref&&m.digest!==hash),"Конфликт идентификаторов текстур");
+        const entry={id:id??randomUUID(),graph,digest:hash,ref,alpha:pixels.some((v,i)=>i%4===3&&v!==255)};
+        if(old)state.materials[state.materials.indexOf(old)]=entry;
+        else state.materials.unshift(entry);
+        state.selected=entry.id;
+      }
+      const targets=assignments(state);
+      state.revision++;
+      const temp=path.join(folder(root),randomUUID()+".tmp");
+      fs.mkdirSync(folder(root),{recursive:true});
+      fs.writeFileSync(temp,JSON.stringify(state,null,2),{flag:"wx"});
+      fs.renameSync(temp,index(root));
+      return reply(200,{...state,targets});
+    }catch(err){
+      return reply(422,{error:err.code||err instanceof SyntaxError?"Проверьте граф, локальные файлы и сборку импортёра":err.message});
+    }finally{
+      if(locked)writing=false;
+      if(render)rendering--;
+    }
+  };
+}

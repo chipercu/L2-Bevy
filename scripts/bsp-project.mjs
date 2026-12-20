@@ -4,6 +4,7 @@ import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
 import {loadScene,compileScene,revision,recordOffset} from "../web/bsp-scene.mjs";
 import {bspBase} from "./bsp-paths.mjs";
+import {assignments,library,overrideBsp} from "./material-store.mjs";
 import {materials} from "./bsp-materials.mjs";
 
 const hash=data=>createHash("sha256").update(data).digest("hex");
@@ -26,16 +27,23 @@ function u32(n){
 }
 
 // The edited f64 table in cells is the only copy of the positions.
-function pack(topology,cells,zones,textures){
+function pack(topology,cells,zones,textures,root,bindings){
   if(hash(zones)!=="eb74c1f5fba99dba8cf5228802f7cd82b1c8548e2b0f8786457a11485a34612f")
     throw Error("Другая версия зон Model400");
   const ids=new Set(),start=recordOffset(cells);
   for(let at=start;at<cells.length;at+=56){
-    if([4,6].includes(cells.readUInt32LE(at+12)))ids.add(cells.readInt32LE(at+4));
+    const draw=cells.readUInt32LE(at+12);
+    if(draw>=0x10000000&&draw<0x20000000)ids.add(draw);
+    else if([4,6].includes(draw))ids.add(cells.readInt32LE(at+4));
   }
   const blob=bytes=>[u32(bytes.length),bytes];
   const parts=[Buffer.from("L2BSP001"),...blob(topology),...blob(cells),...blob(zones),u32(ids.size)];
   for(const id of ids){
+    if(id>=0x10000000){
+      const bytes=overrideBsp(root,bindings,id);
+      if(!bytes)throw Error("Нет назначенного материала");
+      parts.push(u32(id),...blob(bytes));continue;
+    }
     const image=textures.get(id);
     if(!image)throw Error("Нет текстуры BSP "+id);
     parts.push(u32(id>>>0),...blob(image.game()));
@@ -50,8 +58,8 @@ function install(file,bytes){
   fs.renameSync(temp,file);
 }
 
-function compileFiles(mesh,draft){
-  const {header,cells,textured,shown}=compileScene(mesh,draft,{game:true});
+function compileFiles(mesh,draft,bindings){
+  const {header,cells,textured,shown}=compileScene(mesh,draft,{game:true,bindings});
   const files=new Map([["vertices.bin",header]]);
   for(const [cell,records] of cells)files.set(cell+".bin",Buffer.concat(records));
   return {files,textured,shown,chunks:cells.size};
@@ -103,16 +111,18 @@ export async function openProject(root,override){
     fs.renameSync(temp,scratch);
     return {token:hash(bytes)};
   }
-  function prepare(files){
-    return pack(topology,Buffer.concat([...files.values()]),fs.readFileSync(zones),textures);
+  const targets=()=>Object.fromEntries(Object.entries(assignments(library(root))).filter(([key])=>key.startsWith("b:")));
+  function prepare(files,bindings){
+    return pack(topology,Buffer.concat([...files.values()]),fs.readFileSync(zones),textures,root,bindings);
   }
   function save(draft,previous,token=null){
     if(recover().token!==token)throw Error("Черновик изменён. Загрузите проект.");
     if(previous!==get().version)throw Error("Проект изменился. Загрузите сохранённую версию");
-    const {files:compiled,textured,shown,chunks}=compileFiles(mesh,draft);
+    const bindings=targets();
+    const {files:compiled,textured,shown,chunks}=compileFiles(mesh,draft,bindings);
     const ready=fs.existsSync(zones)&&textures.size>0;
     if(!ready&&fs.existsSync(output))throw Error("Проверьте зоны и источник материалов BSP перед сборкой.");
-    const game=ready?prepare(compiled):null;
+    const game=ready?prepare(compiled,bindings):null;
     const json=JSON.stringify({base:revision,moves:draft.moves});
     const version=randomUUID(),data=path.join(dir,version);
     fs.mkdirSync(data,{recursive:true});
@@ -123,7 +133,7 @@ export async function openProject(root,override){
       fs.writeFileSync(path.join(folder,name),bytes,{flag:"wx"});
       files[name]=hash(bytes);
     }
-    const manifest={layout:2,edits:hash(json),files,shown,textured,chunks,game:game&&hash(game)};
+    const manifest={layout:2,bindings,edits:hash(json),files,shown,textured,chunks,game:game&&hash(game)};
     fs.writeFileSync(path.join(data,"manifest.json"),JSON.stringify(manifest,null,2));
     const temp=path.join(dir,version+".tmp");
     fs.writeFileSync(temp,JSON.stringify({version}));
@@ -145,7 +155,7 @@ export async function openProject(root,override){
       const file=path.join(folder,name);
       if(split&&!fs.existsSync(file)){
         if(!rebuilt){
-          rebuilt=compileFiles(mesh,state.draft).files;
+          rebuilt=compileFiles(mesh,state.draft,state.manifest.bindings).files;
           if(rebuilt.size!==entries.length||entries.some(([key,h])=>!rebuilt.has(key)||hash(rebuilt.get(key))!==h))
             throw Error("Исходные данные BSP изменились. Проверьте проект и сохраните новую версию.");
           fs.mkdirSync(folder,{recursive:true});
@@ -161,14 +171,18 @@ export async function openProject(root,override){
   function game(version){
     const state=get();
     if(version!==(state.version??"base"))throw Error("Другая версия BSP");
+    const bindings=targets();
+    // Never overwrite the saved package when only the editor bindings changed.
+    if(state.version&&JSON.stringify(bindings)!==JSON.stringify(state.manifest.bindings??{}))
+      return prepare(compileFiles(mesh,state.draft,bindings).files,bindings);
     const digest=state.manifest?.game;
     if(digest&&fs.existsSync(output)){
       const bytes=fs.readFileSync(output);
       if(hash(bytes)===digest)return bytes;
     }
     if(!textures.size)throw Error("Проверьте источник материалов BSP");
-    const bytes=state.version?pack(topology,build(version),fs.readFileSync(zones),textures):
-      prepare(compileFiles(mesh,state.draft).files);
+    const bytes=state.version?pack(topology,build(version),fs.readFileSync(zones),textures,root,bindings):
+      prepare(compileFiles(mesh,state.draft,bindings).files,bindings);
     if(digest&&hash(bytes)!==digest)throw Error("Изменились материалы BSP. Сохраните новую версию.");
     if(!fs.existsSync(output)||!fs.readFileSync(output).equals(bytes))install(output,bytes);
     return bytes;
@@ -206,6 +220,10 @@ export function localBsp(root,port,dir) {
       if(route==="/bsp-local/catalog")return reply(200,p.catalog);
       if(route==="/bsp-local/game")return reply(200,p.game(url.searchParams.get("version")),"application/octet-stream");
       const match=/^\/assets\/bsp-local\/(-?\d+)\.(png|ktx2)$/.exec(route);
+      if(match&&match[2]==="ktx2"&&+match[1]>=0x10000000){
+        const bytes=overrideBsp(root,assignments(library(root)),+match[1]);
+        return bytes?reply(200,bytes,"image/ktx2"):reply(404,{});
+      }
       if(match&&p.textures.has(+match[1])){
         const image=p.textures.get(+match[1]);
         return match[2]==="ktx2"?reply(200,image.game(),"image/ktx2"):reply(200,image.bytes,"image/png");

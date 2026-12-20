@@ -1,0 +1,174 @@
+//! Bounded editor graph evaluator. Inputs are topologically ordered. All file
+//! access and KTX2 packaging stay with the local asset service.
+use std::io::{self, Read, Write};
+type Pixel = [f32; 4];
+struct Op<'a> {
+    code: u8,
+    ports: [usize; 3],
+    v: [f32; 5],
+    a: Pixel,
+    b: Pixel,
+    tex: Option<(usize, usize, &'a [u8], f32, f32)>,
+}
+fn cut<'a>(data: &mut &'a [u8], n: usize) -> Result<&'a [u8], &'static str> {
+    let (head, tail) = data.split_at_checked(n).ok_or("short material input")?;
+    *data = tail;
+    Ok(head)
+}
+fn word(p: &[u8]) -> usize {
+    u32::from_le_bytes(p[..4].try_into().unwrap()) as usize
+}
+fn pixel(p: &[u8]) -> Pixel {
+    std::array::from_fn(|i| f32::from(p[i]) / 255.)
+}
+fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let header = cut(&mut data, 12)?;
+    let side = word(&header[4..]);
+    let count = word(&header[8..]);
+    if &header[..4] != b"MAT1"
+        || !matches!(side, 128 | 256 | 512 | 1024)
+        || !(2..=48).contains(&count)
+    {
+        return Err("material limits");
+    }
+    let mut ops = Vec::with_capacity(count);
+    for index in 0..count {
+        let row = cut(&mut data, 32)?;
+        let code = row[0];
+        let ports = std::array::from_fn(|i| usize::from(row[i + 1]));
+        let mut v: [f32; 5] =
+            std::array::from_fn(|i| f32::from_bits(word(&row[4 + i * 4..]) as u32));
+        if !v.iter().all(|x| x.is_finite() && x.abs() <= 360.)
+            || (code == 7) != (index + 1 == count)
+        {
+            return Err("invalid parameter");
+        }
+        let required = match code {
+            0..=2 => 0,
+            3..=5 => 2,
+            6 | 7 => 1,
+            _ => return Err("invalid operation"),
+        };
+        if ports
+            .iter()
+            .enumerate()
+            .any(|(i, p)| *p >= index && (i < required || *p != 255))
+        {
+            return Err("invalid link");
+        }
+        if code == 6 && (!(0.0..=3.0).contains(&v[0]) || v[0].fract() != 0.) {
+            return Err("invalid channel");
+        }
+        let tex = if code == 1 {
+            let size = cut(&mut data, 8)?;
+            let (w, h) = (word(size), word(&size[4..]));
+            if !(1..=2048).contains(&w) || !(1..=2048).contains(&h) {
+                return Err("texture size");
+            }
+            let (s, c) = v[4].to_radians().sin_cos();
+            let [u, wv, x, y, _] = v;
+            v = [u * c, -wv * s, u * s, wv * c, 0.];
+            Some((w, h, cut(&mut data, 4 * w * h)?, x, y))
+        } else {
+            None
+        };
+        ops.push(Op {
+            code,
+            ports,
+            v,
+            a: pixel(&row[24..]),
+            b: pixel(&row[28..]),
+            tex,
+        });
+    }
+    if !data.is_empty() {
+        return Err("trailing material bytes");
+    }
+    let mut rgba = Vec::with_capacity(4 * side * side);
+    let mut values = [[0.; 4]; 48];
+    for y in 0..side {
+        for x in 0..side {
+            let (u, v) = (
+                (x as f32 + 0.5) / side as f32,
+                (y as f32 + 0.5) / side as f32,
+            );
+            for (i, op) in ops.iter().enumerate() {
+                let [a, b, m] = op.ports;
+                let k = op.v[0];
+                let out = match op.code {
+                    0 => op.a,
+                    1 => {
+                        let (w, h, image, x, y) = op.tex.unwrap();
+                        let [r, s, t, q, _] = op.v;
+                        let wrap =
+                            |p: f32, n: usize| ((p.rem_euclid(1.) * n as f32) as usize).min(n - 1);
+                        let ix = wrap(r * (u - 0.5) + s * (v - 0.5) + 0.5 + x, w);
+                        let iy = wrap(t * (u - 0.5) + q * (v - 0.5) + 0.5 + y, h);
+                        pixel(&image[(ix + w * iy) * 4..])
+                    }
+                    2 => {
+                        if ((u * k).floor() as i32 + (v * k).floor() as i32) % 2 == 0 {
+                            op.a
+                        } else {
+                            op.b
+                        }
+                    }
+                    3 | 4 => std::array::from_fn(|c| {
+                        let (l, r) = (values[a][c], values[b][c]);
+                        if c == 3 {
+                            l * r
+                        } else if op.code == 3 {
+                            l * r * k
+                        } else {
+                            (l + r) * k
+                        }
+                    }),
+                    5 => {
+                        let f = if m == 255 { k } else { values[m][0] };
+                        std::array::from_fn(|c| values[a][c] * (1. - f) + values[b][c] * f)
+                    }
+                    6 => [values[a][k as usize]; 4],
+                    7 => {
+                        let mut p = values[a];
+                        if b != 255 {
+                            p[3] = values[b][0];
+                        }
+                        p
+                    }
+                    _ => unreachable!(),
+                };
+                values[i] = out.map(|n| n.clamp(0., 1.));
+            }
+            rgba.extend(values[count - 1].map(|n| (255. * n).round() as u8));
+        }
+    }
+    Ok(rgba)
+}
+pub fn export() -> io::Result<()> {
+    let mut data = Vec::new();
+    io::stdin()
+        .take(64 * 1024 * 1024 + 1)
+        .read_to_end(&mut data)?;
+    if data.len() > 64 * 1024 * 1024 {
+        return Err(io::Error::other("material size"));
+    }
+    io::stdout()
+        .lock()
+        .write_all(&render(&data).map_err(io::Error::other)?)
+}
+#[test]
+fn material_order_and_alpha() {
+    let mut buf = b"MAT1".to_vec();
+    buf.extend(128u32.to_le_bytes());
+    buf.extend(3u32.to_le_bytes());
+    for (code, src) in [(0, 255), (6, 0), (7, 0)] {
+        let mut row = [0u8; 32];
+        row[..4].copy_from_slice(&[code, src, if code == 7 { 1 } else { 255 }, 255]);
+        row[24..28].copy_from_slice(&[64, 32, 16, 255]);
+        buf.extend(row);
+    }
+    assert_eq!(&render(&buf).unwrap()[..4], &[64, 32, 16, 64]);
+    buf[45] = 1;
+    assert!(render(&buf).is_err());
+    assert!(render(&buf[..40]).is_err());
+}

@@ -64,6 +64,18 @@ test("compiled material table is shared across faces and preserves raw UVs",()=>
   assert.throws(()=>bake({...program,tint:[0,0,0,0]},true),/Конфликт/);
 });
 
+test("local BSP material changes only the render key and retains source UVs",()=>{
+  const face={...sample.faces[0],key:"352/4",material:-77,size:[128,256],origin:[-81984,147456,-128],axes:[[2,0,0],[0,0,-2]]};
+  const mesh={...sample,faces:[face]};
+  const bindings={"b:352/4":{ref:0x10000001,size:512,alpha:true}};
+  const {bytes}=compileScene(mesh,{base,moves:[]},{bindings});
+  const start=recordOffset(bytes),v=new DataView(bytes.buffer);
+  assert.equal(v.getInt32(start+4,true),-77);
+  assert.equal(v.getUint32(start+12,true),0x10000001);
+  assert.equal(v.getFloat32(start+28,true),1);
+  assert.equal(mesh.faces[0].material,-77);
+});
+
 test("pivot rotation, scale, old translation, undo and invalid edits",()=>{
   const turn=[0,[0,1,2],0,0,90,"rotate"];
   const scale=[0,[0,1,2],2,1,1,"scale"];

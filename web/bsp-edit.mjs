@@ -193,6 +193,7 @@ export function mountBspEdit(panel,tools,root) {
     },
     changed(next,pivot) {
       selected=next;center=pivot;
+      root.dispatchEvent(new CustomEvent("material-face",{detail:next?.face}));
       fields();refresh();
     }
   });
@@ -205,6 +206,11 @@ export function mountBspEdit(panel,tools,root) {
     if(!res.ok)throw Error((await res.json().catch(()=>({}))).error||"Недоступно · "+url);
     return binary?res.arrayBuffer():res.json();
   }
+  let bindings={};
+  root.addEventListener("material-bindings",e=>{
+    bindings=e.detail;
+    if(mesh&&!pending&&!running&&!busy)submit({base,moves},redo,view,"Материалы обновлены");
+  });
   async function loadMesh() {
     loading?.abort();
     mesh=null;project=null;busy=false;failure="";view=emptyView();
@@ -213,10 +219,11 @@ export function mountBspEdit(panel,tools,root) {
     const {signal}=loading=new AbortController();
     try {
       const asset=name=>api("./assets/world/bsp/visual-preview/"+name,{},true);
-      const [solid,sheets,catalog,saved]=await Promise.all([
+      const [solid,sheets,catalog,saved,custom]=await Promise.all([
         asset("diagnostic-collision.bci1"),asset("surface-triangles.bscsv"),
-        api("/bsp-local/catalog").catch(()=>({})),api("/bsp-project").catch(()=>null)
+        api("/bsp-local/catalog").catch(()=>({})),api("/bsp-project").catch(()=>null),api("/asset-compiler/materials").catch(()=>null)
       ]);
+      if(!signal.aborted)bindings=custom?.targets??{};
       const data=await loadScene(solid,sheets,catalog);
       if(signal.aborted)return;
       if(data.base!==base)throw Error("Другая версия BSP");
@@ -352,7 +359,7 @@ export function mountBspEdit(panel,tools,root) {
     if (pending || !mesh || !base || running || busy) return false;
     try {
       if (globalThis.l2EditorCommands.length >= 8) throw Error("Очередь занята, повторите");
-      const scene=packet?{points:mesh.points,shown:project.manifest?.shown??mesh.faces.filter((face,id)=>visible(face,id,next)).length}:compileScene(mesh,draft,next);
+      const scene=packet?{points:mesh.points,shown:project.manifest?.shown??mesh.faces.filter((face,id)=>visible(face,id,next)).length}:compileScene(mesh,draft,{...next,bindings});
       pending = {moves:draft.moves,redo:future,points:scene.points,view:next,message,shown:scene.shown,packet:!!packet};
       globalThis.l2BspPacket=packet||scene.bytes;
       globalThis.l2EditorCommands.push("bsp-edit:scene");

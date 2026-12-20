@@ -147,6 +147,12 @@ fn sections(
         if first != end || length == 0 || length % 3 != 0 || length > count - end {
             return Err("Invalid surface range");
         }
+        // Empty siblings of an assigned slot keep the untextured preview.
+        if word(8) == 65535 && record[12..].iter().all(|v| *v == 0) {
+            end += length;
+            result.push((first..end, None));
+            continue;
+        }
         let mode = match word(8) {
             0 => AlphaMode::Opaque,
             n @ 1..=256 => AlphaMode::Mask((n - 1) as f32 / 255.0),
@@ -438,6 +444,11 @@ fn sections_keep_opaque_and_masked_ranges() {
         sections(&records, 6).unwrap()[1].1,
         Some((_, AlphaMode::Add))
     ));
+    records[56..60].copy_from_slice(&65535u32.to_le_bytes());
+    records[60..92].fill(0);
+    assert!(sections(&records, 6).unwrap()[1].1.is_none());
+    records[60] = 1;
+    assert!(sections(&records, 6).is_err());
     records[56..60].copy_from_slice(&259u32.to_le_bytes());
     assert!(sections(&records, 6).is_err());
     records[56..60].copy_from_slice(&0u32.to_le_bytes());

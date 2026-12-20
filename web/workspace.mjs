@@ -1,4 +1,5 @@
 import {catalogSnapshot} from "./asset-compiler.mjs";
+import {materialStudio} from "./material-studio.mjs";
 import {showGraph} from "./material-graph.mjs";
 
 const paths={
@@ -63,7 +64,7 @@ export function dockHeader(){
 
 const categories=[
   ["all","folder","Все ресурсы"],["model","box","Модели GLB"],["material","material","Материалы"],
-  ["texture","texture","Текстуры BSP"],["animation","anim","Анимации"],
+  ["texture","texture","Текстуры"],["animation","anim","Анимации"],
   ["sound","sound","Звуки"],["source","archive","Исходники"]
 ];
 export function matchesAsset(asset,category,query,folder=""){
@@ -433,8 +434,17 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   const viewPackage=mountPackageViewer(root,()=>sources);
   inspect.onclick=()=>{if(selected?.catalogId)viewPackage(selected);};
   let materialNodes=[],registryNodes=new Map();
+  const studio=materialStudio({root,view,inspector,models:()=>models,registry:()=>registryNodes,
+    activate:()=>{selected=undefined;page="material";section("asset");chooseBottom("assets");category("material");},
+    refresh:library,category});
+  const create=textNode("button","+ Материал");
+  create.dataset.matNew="";
+  create.onclick=()=>studio.start();
+  browser.querySelector(".asset-list>div").append(create);
   function items(){
-    return [...models,...materials,...materialNodes,...materials.filter(m=>m.size).map(m=>({...m,group:"texture"})),...sources];
+    const imported=[...registryNodes.values()].filter(a=>a.kind==="texture"&&a.surface?.digest)
+      .map(a=>({name:a.path,imageAsset:a.id,group:"texture"}));
+    return [...studio.items(),...models,...materials,...materialNodes,...imported,...materials.filter(m=>m.size).map(m=>({...m,group:"texture"})),...sources];
   }
   function library(){
     for(const b of browser.querySelectorAll("[data-group]"))b.setAttribute("aria-selected",b.dataset.group===group);
@@ -454,10 +464,12 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
         b.title=a.name;
         b.dataset.kind=a.group;
         b.setAttribute("aria-selected",a.name===selected?.name&&a.group===selected.group);
+        if(a.entry)b.classList.add("mat-custom");
         if(a.size)b.append(thumb(a));
         else b.innerHTML=icon(categories.find(c=>c[0]===a.group)[1]);
         b.append(textNode("span",a.bytes!=null&&a.group!=="model"?a.name.split("/").at(-1):modelName(a.name)));
-        b.onclick=()=>openAsset(a,group==="source"?"source":a.group);
+        const texture=a.group==="texture"?studio.drag(b,a):null;
+        b.onclick=()=>texture&&studio.active()?studio.image(texture):openAsset(a,group==="source"?"source":a.group);
         if(a.catalogId&&canInspect(a.name))b.ondblclick=()=>viewPackage(a);
         grid.append(b);
       }
@@ -505,7 +517,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     library();
     if(["animation","sound"].includes(page))openAsset(sources.find(a=>a.group===page),page);
   }
-  browser.querySelector("[data-reload]").onclick=reload;
+  browser.querySelector("[data-reload]").onclick=()=>{reload();studio.ready();};
   window.addEventListener("l2-glb-update",reload);
   window.addEventListener("l2-source-change",()=>{
     if(selected?.kind)selected=undefined;
@@ -533,11 +545,12 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     tree.querySelector(".brushes summary").textContent="Кисти BSP · "+brushes.length;
     listBrushes();library();
     log("BSP · "+brushes.length+" кистей, "+materials.length+" материалов");
-    if(["texture","material"].includes(page))show(page);
+    if(!studio.active()&&["texture","material"].includes(page))show(page);
   });
   const note=bspPanel.querySelector(".edit-note");
   new MutationObserver(()=>{if(note.textContent)log(note.textContent);}).observe(note,{childList:true});
   function section(name){
+    if(name!=="asset"&&!studio.close())return;
     page=name==="light"?"light":name==="asset"?page:"world";
     view.hidden=name!=="asset";
     const result=select(name);
@@ -564,6 +577,8 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     openAsset(asset,id);
   }
   async function openAsset(a,id=a?.group){
+    if(a?.entry)return studio.start(a.entry);
+    if(!studio.close())return;
     selected=a;
     if(id==="model"){
       await section("static-mesh");
@@ -595,7 +610,21 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       view.append(textNode("h3",a.name),textNode("p","Исходный файл · только каталог. Редактирование и воспроизведение пока недоступны."));
       return;
     }
+    function editableTexture(item){
+      const copy=textNode("button",item.program?.tint?"Копия слоя с цветом":"Создать из текстуры");
+      copy.title="Скопировать доступный слой в новый материал";
+      copy.onclick=()=>studio.copySource(item);
+      inspector.append(copy);
+    }
+    if(a.imageAsset){
+      editableTexture({asset:a.imageAsset,name:a.name});
+      const texture=registryNodes.get(a.imageAsset);
+      showGraph(view,inspector,texture,registryNodes,sources[0]?.catalogId);
+      return;
+    }
     if(a.node){
+      const diffuse=registryNodes.get(a.node.links.find(l=>l.property==="Diffuse"||l.property==="Material")?.targetId);
+      if(diffuse?.kind==="texture"&&diffuse.surface)editableTexture({asset:diffuse.id,name:diffuse.path,source:a.node.path});
       inspector.append(textNode("p","Static Mesh · "+a.node.classPath));
       showGraph(view,inspector,a.node,registryNodes,sources[0]?.catalogId);
       return;
@@ -605,6 +634,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       const labels={wavePreview:"Вода · анимация UV, без ветки отражения",staticPanPreview:"Облака · неподвижны, нет PanDirection",tintAlpha:"Цвет и прозрачность по текстуре",panAlpha:"Движение UV и прозрачность по текстуре"};
       inspector.append(textNode("p",labels[a.program.kind]));
     }
+    if(a.size)editableTexture(a);
     if(a.size)inspector.append(textNode("p",a.size.join(" × ")+" пикс."));
     if(id==="material"){
       try{
@@ -675,5 +705,6 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     }
   });
   section("bsp-edit");
+  studio.ready();
   reload();
 }

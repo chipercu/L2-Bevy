@@ -1,0 +1,459 @@
+import {types,fresh,make,plan,connect,limit} from "./material-model.mjs";
+import {projection} from "./material-preview.mjs";
+const endpoint="/asset-compiler/materials";
+const dragType="application/x-l2-texture";
+const el=(tag,text,cls)=>{
+  const e=document.createElement(tag);
+  if(text!=null)e.textContent=text;
+  if(cls)e.className=cls;
+  return e;
+};
+function button(text,fn,title){
+  const b=el("button",text);
+  b.type="button";b.onclick=fn;b.title=title||text;
+  return b;
+}
+function options(rows,value){
+  const s=el("select");
+  for(const [v,label] of rows)s.add(new Option(label,v));
+  if(value!=null)s.value=value;
+  return s;
+}
+async function api(path="",data,signal){
+  const init={cache:"no-store",signal};
+  if(data){
+    const status=await fetch("/asset-compiler/status",init);
+    if(!status.ok)throw Error("Нужен локальный редактор");
+    const binary=data instanceof Uint8Array;
+    init.method="POST";
+    init.headers={"X-L2-Token":(await status.json()).token,"Content-Type":binary?"application/octet-stream":"application/json"};
+    init.body=binary?data:JSON.stringify(data);
+  }
+  const res=await fetch(endpoint+path,init);
+  if(!res.ok)throw Error((await res.json().catch(()=>null))?.error||"Библиотека недоступна");
+  if(path==="/preview"){
+    const bytes=new Uint8Array(await res.arrayBuffer());
+    if(bytes.length!==128*128*4)throw Error("Повреждён образец");
+    return bytes;
+  }
+  return res.json();
+}
+
+export function materialStudio({root,view,inspector,activate,refresh,category,models,registry}){
+  let state={materials:[],bindings:{},targets:{}},doc,id,nodeId,undo=[],redo=[],baseline;
+  let size,board,layer,detail,status,title,save,undoBtn,redoBtn,popup,preview,renderId=0,request,timer;
+  let active=false,pending=false,meshId,face,scale=1,pan=[0,0],gesture,session=0;
+  const current=()=>doc?.nodes.find(n=>n.id===nodeId);
+  const dirty=()=>doc&&JSON.stringify(doc)!==baseline;
+  const notify=(text,error=false)=>{
+    if(status){status.textContent=text;status.title=text;status.classList.toggle("error",error);}
+  };
+  const ready=async()=>{
+    try{state=await api();refresh();}
+    catch(e){notify(e.message,true);}
+  };
+  root.addEventListener("material-face",e=>{face=e.detail;});
+  window.addEventListener("material-mesh",e=>{meshId=e.detail;});
+  function confirmLeave(){return !pending&&(!dirty()||confirm("Закрыть материал без сохранения изменений?"));}
+  function close(){
+    if(!active)return true;
+    if(!confirmLeave())return false;
+    active=false;doc=null;session++;request?.abort();clearTimeout(timer);return true;
+  }
+  function snapshot(){return JSON.stringify(doc);}
+  function remember(before){
+    if(before===snapshot())return;
+    undo.push(before);if(undo.length>80)undo.shift();
+    redo.length=0;
+  }
+  function sync(){
+    undoBtn.disabled=!undo.length;redoBtn.disabled=!redo.length;
+    save.textContent=pending?"Запись…":dirty()?"Сохранить •":"Сохранить";
+    save.disabled=pending;
+  }
+  function change(fn,props=true){
+    const before=snapshot();
+    try{fn();}catch(e){notify(e.message,true);return;}
+    remember(before);draw();if(props)properties();schedule();
+  }
+  function history(from,to){
+    if(!from.length||pending)return;
+    to.push(snapshot());doc=JSON.parse(from.pop());
+    title.value=doc.name;size.value=doc.size;
+    if(!current())nodeId=doc.nodes.at(-1).id;
+    draw();properties();schedule();
+  }
+  function schedule(){
+    sync();clearTimeout(timer);request?.abort();
+    const seq=++renderId;
+    try{plan(doc);}catch(e){notify(e.message,true);return;}
+    timer=setTimeout(async()=>{
+      request=new AbortController();
+      try{
+        const rgba=await api("/preview",{graph:doc},request.signal);
+        if(active&&seq===renderId){
+          preview.update(rgba);
+          notify(dirty()?"Есть изменения":id?"Сохранено":"Новый материал");
+        }
+      }catch(e){if(seq===renderId&&e.name!=="AbortError")notify(e.message,true);}
+    },130);
+  }
+  function nextId(){return Math.max(...doc.nodes.map(n=>n.id))+1;}
+  function add(type,at,extra={}){
+    if(doc.nodes.length>=limit)return notify("Лимит 48 узлов",true);
+    const [x,y]=at??[(board.clientWidth*0.5-pan[0])/scale-80,(board.clientHeight*0.5-pan[1])/scale-45];
+    change(()=>{
+      const n=make(type,nextId(),x,y);
+      while(doc.nodes.some(a=>Math.abs(a.x-n.x)<16&&Math.abs(a.y-n.y)<16)){n.x+=24;n.y+=32;}
+      Object.assign(n,extra);doc.nodes.push(n);nodeId=n.id;
+    });
+  }
+  function remove(){
+    if(!current()||current().type==="output")return;
+    change(()=>{
+      doc.nodes=doc.nodes.filter(n=>n.id!==nodeId);
+      for(const n of doc.nodes)n.inputs=n.inputs.map(i=>i===nodeId?null:i);
+      nodeId=doc.nodes.at(-1).id;
+    });
+  }
+  async function ingest(item){
+    if(item.asset)return api("/image",{asset:item.asset});
+    const blob=item instanceof File?item:await fetch("/assets/bsp-local/"+item.material+".png").then(r=>r.blob());
+    const img=await createImageBitmap(blob);
+    try{
+      const {width:w,height:h}=img;
+      if(w>2048||h>2048)throw Error("Размер текстуры до 2048 × 2048");
+      const canvas=el("canvas");canvas.width=w;canvas.height=h;
+      const ctx=canvas.getContext("2d");ctx.drawImage(img,0,0);
+      const bytes=new Uint8Array(8+4*w*h),header=new DataView(bytes.buffer);
+      header.setUint32(0,w,true);header.setUint32(4,h,true);bytes.set(ctx.getImageData(0,0,w,h).data,8);
+      return await api("/image",bytes);
+    }finally{img.close();}
+  }
+  async function image(item,at,replace){
+    const s=session;
+    try{
+      const {image}=await ingest(item);
+      if(s!==session)return;
+      const fields={image,label:item.name.slice(0,180)};
+      if(replace&&doc.nodes.includes(replace))change(()=>Object.assign(replace,fields));
+      else add("texture",at,fields);
+    }catch(e){notify(e.message,true);}
+  }
+  function fileInput(replace){
+    const f=el("input");f.type="file";f.accept="image/png,image/jpeg,image/webp";
+    f.onchange=()=>{if(f.files[0])image(f.files[0],null,replace);};
+    f.click();
+  }
+  function drag(b,a){
+    const item=a.imageAsset?{name:a.name,asset:a.imageAsset}:{name:a.name,material:a.material};
+    b.draggable=true;
+    b.ondragstart=e=>{e.dataTransfer.setData(dragType,JSON.stringify(item));e.dataTransfer.effectAllowed="copy";};
+    b.querySelector("img")?.setAttribute("draggable","false");
+    return item;
+  }
+  function point(e){
+    const r=board.getBoundingClientRect();
+    return [(e.clientX-r.left-pan[0])/scale,(e.clientY-r.top-pan[1])/scale];
+  }
+  function transform(){layer.style.transform="translate("+pan[0]+"px,"+pan[1]+"px) scale("+scale+")";}
+  function fit(){
+    const left=Math.min(...doc.nodes.map(n=>n.x)),top=Math.min(...doc.nodes.map(n=>n.y));
+    const w=Math.max(...doc.nodes.map(n=>n.x+192))-left,h=Math.max(...doc.nodes.map(n=>n.y+160))-top;
+    scale=Math.max(0.25,Math.min(1.15,(board.clientWidth-36)/w,(board.clientHeight-32)/h));
+    pan=[(board.clientWidth-w*scale)/2-left*scale,(board.clientHeight-h*scale)/2-top*scale];transform();
+  }
+  function draw(){
+    layer.replaceChildren();
+    const wires=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    layer.append(wires);
+    const pin=(n,port)=>[n.x+(port<0?178:0),n.y+(port<0?49:53+port*28)];
+    function wire([x,y],[u,v]){
+      const path=document.createElementNS(wires.namespaceURI,"path"),r=Math.max(50,Math.abs(u-x)/2);
+      path.setAttribute("d","M"+x+","+y+" C"+(x+r)+","+y+" "+(u-r)+","+v+" "+u+","+v);
+      wires.append(path);
+    }
+    for(const n of doc.nodes){
+      const t=types[n.type],card=el("div",null,"mat-node"+(nodeId===n.id?" picked":""));
+      card.dataset.node=n.id;
+      card.style.left=n.x+"px";card.style.top=n.y+"px";
+      const head=el("strong",t.label);
+      card.append(head);
+      if(n.type!=="output"){
+        const b=button("",null,"Выход RGBA · перетащите к входу");
+        b.className="mat-out";b.dataset.out=n.id;
+        card.append(b);
+      }
+      if(!n.inputs.length){
+        const sample=el("span",n.type==="texture"?n.label||"Выберите файл":n.type==="checker"?n.values[2]+" × "+n.values[2]:n.values[0]);
+        if(n.type!=="texture")sample.style.borderLeft="22px solid "+n.values[0];
+        card.append(sample);
+      }
+      n.inputs.forEach((src,index)=>{
+        const b=button(t.ports[index],null,src===null?"Вход · перетащите сюда связь":"Нажмите для отключения");
+        b.className="mat-in";b.dataset.port=index;b.dataset.linked=src!==null;
+        card.append(b);
+        if(src!==null)wire(pin(doc.nodes.find(a=>a.id===src),-1),pin(n,index));
+      });
+      layer.append(card);
+    }
+    if(gesture?.out)wire(pin(gesture.out,-1),gesture.to);
+  }
+  function events(){
+    board.oncontextmenu=e=>{e.preventDefault();menu(point(e));};
+    board.onwheel=e=>{
+      e.preventDefault();
+      const p=point(e),old=scale;
+      scale=Math.min(2,Math.max(0.24,scale*Math.exp(-e.deltaY/800)));
+      pan=pan.map((x,i)=>x+p[i]*(old-scale));transform();
+    };
+    board.onpointerdown=e=>{
+      if(e.button>1||pending)return;
+      e.preventDefault();board.focus();popup.hidden=true;
+      const card=e.target.closest(".mat-node"),p=point(e);
+      const n=card&&doc.nodes.find(n=>n.id===Number(card.dataset.node));
+      if(!n||e.button===1)gesture={pan:[...pan],x:e.clientX,y:e.clientY};
+      else{
+        nodeId=n.id;
+        if(e.target.dataset.port!=null){
+          const i=Number(e.target.dataset.port);
+          if(n.inputs[i]!==null)change(()=>{n.inputs[i]=null;});
+          else{draw();properties();}
+          return;
+        }
+        gesture=e.target.dataset.out?{out:n,to:p}:{move:n,start:p,x:n.x,y:n.y,before:snapshot()};
+        draw();properties();
+      }
+      board.setPointerCapture(e.pointerId);
+    };
+    board.onpointermove=e=>{
+      if(!gesture)return;
+      const g=gesture,p=point(e);
+      if(g.pan){pan=[g.pan[0]+e.clientX-g.x,g.pan[1]+e.clientY-g.y];transform();return;}
+      if(g.out)g.to=p;
+      if(g.move){
+        g.move.x=Math.round(g.x+p[0]-g.start[0]);g.move.y=Math.round(g.y+p[1]-g.start[1]);
+      }
+      draw();
+    };
+    board.onlostpointercapture=()=>{if(gesture){gesture=null;draw();sync();}};
+    board.onpointerup=e=>{
+      const g=gesture;gesture=null;
+      if(!g)return;
+      if(g.move)remember(g.before);
+      if(g.out){
+        const port=document.elementFromPoint(e.clientX,e.clientY)?.closest(".mat-in");
+        if(port){
+          const id=Number(port.closest(".mat-node").dataset.node);
+          nodeId=id;
+          change(()=>connect(doc,g.out.id,id,Number(port.dataset.port)));
+        }
+      }
+      draw();sync();
+    };
+    board.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect="copy";};
+    board.ondrop=e=>{
+      e.preventDefault();
+      const raw=e.dataTransfer.getData(dragType);
+      try{
+        const item=raw?JSON.parse(raw):e.dataTransfer.files[0];
+        if(!item||(!item.asset&&!Number.isInteger(item.material)&&!(item instanceof File)))return;
+        const id=Number(e.target.closest(".mat-node")?.dataset.node);
+        image(item,point(e),doc.nodes.find(n=>n.type==="texture"&&n.id===id));
+      }catch{notify("Не удалось прочитать текстуру",true);}
+    };
+  }
+  function menu(at){
+    popup.replaceChildren();
+    for(const [type,t] of Object.entries(types)){
+      if(type==="output")continue;
+      popup.append(button(t.label,()=>{popup.hidden=true;add(type,at);}));
+    }
+    popup.hidden=false;
+    popup.style.left=(at?Math.max(0,Math.min(board.clientWidth-190,pan[0]+at[0]*scale)):12)+"px";
+    popup.style.top=(at?Math.max(46,Math.min(board.clientHeight-235,pan[1]+at[1]*scale+46)):46)+"px";
+  }
+  function properties(){
+    const n=current();
+    detail.replaceChildren();
+    if(!n)return;
+    detail.append(el("h3",types[n.type].label));
+    types[n.type].params.forEach(([label,d,min,max],index)=>{
+      const row=el("label",label),f=el("input");
+      if(typeof d==="string")f.type="color";
+      else if(n.type==="channel"){
+        const select=options(["R","G","B","A"].map((k,i)=>[i,k]),n.values[index]);
+        select.onchange=()=>change(()=>{n.values[index]=Number(select.value);},false);
+        row.append(select);detail.append(row);return;
+      }else{f.type="number";f.min=min;f.max=max;f.step=n.type==="checker"?"1":"any";}
+      f.value=n.values[index];
+      let before;
+      f.oninput=()=>{
+        if(!f.checkValidity()||!f.value)return;
+        before??=snapshot();
+        n.values[index]=f.type==="color"?f.value:f.valueAsNumber;draw();schedule();
+      };
+      f.onchange=()=>{f.value=n.values[index];if(before)remember(before);before=null;sync();};
+      row.append(f);detail.append(row);
+    });
+    if(n.type==="texture"){
+      detail.append(el("small",n.label||"Перетащите текстуру на узел"),button("Выбрать файл…",()=>fileInput(n)));
+    }
+    if(n.type==="output")detail.append(el("small","Альфа и маска используют красный канал. Для другого канала добавьте узел «Канал»."));
+    else detail.append(button("Удалить узел",remove));
+  }
+  function targets(container){
+    const kind=options([["b","Грань BSP · 17_22"],["m","Static Mesh · все экземпляры"]],face?"b":"m");
+    kind.dataset.matKind="";
+    const rows=el("div",null,"mat-rows"),note=el("small"),actions=el("div",null,"mat-actions");
+    const bind=button("Назначить",()=>apply(false)),reset=button("Снять",()=>apply(true));
+    let target;
+    function update(key){
+      target=key;
+      const mat=state.materials.find(m=>m.id===state.bindings[key]);
+      note.textContent=key?"Сейчас · "+(mat?.graph.name??"Исходный материал"):"Выберите поверхность в сцене";
+      bind.disabled=!target;reset.disabled=!mat;
+    }
+    async function apply(clear){
+      if(!target||pending)return;
+      if(!clear&&(!id||dirty()))return notify("Сначала сохраните материал",true);
+      await write("/assign",{target,id:clear?null:id});
+      update(target);
+    }
+    function choose(){
+      rows.replaceChildren();update();
+      if(kind.value==="b"){
+        if(!face?.key||!face.axes||["portal","anti","waterAnti"].includes(face.kind))return;
+        rows.append(el("small","Кисть / грань · "+face.key+" · "+(face.name??"BSP")));
+        update("b:"+face.key);return;
+      }
+      const list=models().filter(m=>m.game);
+      if(!list.length){note.textContent="Подготовьте модели в разделе импорта";return;}
+      const select=options([["","Выберите модель"],...list.map(m=>[m.assetId,m.path])],meshId??"");
+      const slots=el("select");
+      select.dataset.matModel="";slots.dataset.matSlot="";
+      rows.append(select,slots);
+      slots.onchange=()=>update(slots.value!==""?"m:"+select.value+":"+slots.value:undefined);
+      select.onchange=async()=>{
+        slots.replaceChildren();update();
+        const model=list.find(m=>m.assetId===select.value);
+        if(!model)return;
+        meshId=model.assetId;
+        try{
+          const res=await fetch("./assets/meshes/"+model.game.digest+".l2m");
+          if(!res.ok)throw Error();
+          const data=new DataView(await res.arrayBuffer());
+          if(!rows.contains(select)||model.assetId!==select.value)return;
+          const count=data.getUint32(20,true);
+          if(count>1024||data.getUint32(0,true)!==0x314d324c||data.getBigUint64(4,true)!==BigInt("0x"+model.assetId))throw Error();
+          for(let i=0;i<count;i++){
+            if(!data.getUint32(56+i*24,true))continue;
+            const dep=data.getBigUint64(64+i*24,true).toString(16).padStart(16,"0");
+            slots.add(new Option("Слот "+i+" · "+(registry().get(dep)?.path.split(".").at(-1)??"Без материала"),i));
+          }
+          slots.onchange();
+        }catch{note.textContent="Не удалось прочитать слоты модели";}
+      };
+      select.onchange();
+    }
+    kind.onchange=choose;
+    actions.append(bind,reset);
+    container.append(el("h3","Назначение"),kind,rows,note,actions);choose();
+  }
+  async function write(path,payload){
+    if(pending)return;
+    pending=true;sync();request?.abort();clearTimeout(timer);
+    const before=state.targets;
+    try{
+      const saved=snapshot();
+      state=await api(path,{revision:state.revision,...payload});
+      if(path==="/save"){id=state.selected;baseline=saved;}
+      refresh();
+      const changed=prefix=>Object.keys({...before,...state.targets}).some(key=>key.startsWith(prefix)&&before[key]?.digest!==state.targets[key]?.digest);
+      if(changed("b:"))root.dispatchEvent(new CustomEvent("material-bindings",{detail:state.targets}));
+      if(changed("m:"))window.dispatchEvent(new Event("l2-glb-update"));
+      notify(path==="/save"?"Сохранено на диске":payload.id?"Материал назначен":"Восстановлен исходный материал");
+    }catch(e){notify(e.message,true);}
+    finally{pending=false;sync();}
+  }
+  function start(entry){
+    if(active&&!close())return;
+    activate();
+    session++;active=true;gesture=null;
+    doc=structuredClone(entry?.graph??fresh());id=entry?.id??null;baseline=id?snapshot():"";
+    undo=[];redo=[];nodeId=doc.nodes[0].id;
+    inspector.replaceChildren();view.replaceChildren();
+    const pane=el("div",null,"mat-pane"),top=el("div",null,"mat-tools");
+    title=el("input");title.maxLength=80;title.value=doc.name;title.setAttribute("aria-label","Название материала");
+    let prior;
+    title.oninput=()=>{prior??=snapshot();doc.name=title.value;sync();};
+    title.onchange=()=>{if(prior)remember(prior);prior=null;sync();};
+    save=button("Сохранить",()=>write("/save",{graph:doc,id}),"Сохранить · Ctrl+S");save.dataset.matSave="";
+    undoBtn=button("↶",()=>history(undo,redo),"Отменить · Ctrl+Z");
+    redoBtn=button("↷",()=>history(redo,undo),"Повторить · Ctrl+Y");
+    const addBtn=button("+ Узел",()=>popup.hidden?menu():popup.hidden=true,"Добавить узел · Shift+A");
+    addBtn.dataset.matAdd="";
+    const copy=button("Копия",()=>{
+      if(pending)return;
+      id=null;doc.name=title.value=doc.name.slice(0,70)+" · копия";baseline="";sync();notify("Сохраните под новым именем");
+    },"Сохранить под другим именем");
+    top.append(title,addBtn,undoBtn,redoBtn,button("Вписать",fit),copy,save);
+    board=el("div",null,"mat-board");board.tabIndex=0;
+    layer=el("div",null,"mat-layer");board.append(layer);
+    status=el("span");popup=el("div",null,"mat-popup");popup.hidden=true;
+    const foot=el("div",null,"mat-foot");
+    foot.append(status,el("small","Shift+A · узел    /    Колесо · масштаб    /    Протяните связь от выхода ко входу"));
+    pane.append(top,board,foot,popup);view.append(pane);
+    const side=el("div",null,"mat-side");
+    inspector.append(side);
+    const shape=options([["sphere","Сфера"],["plane","Плоскость"],["cube","Куб"]]);
+    shape.dataset.matShape="";
+    const canvas=el("canvas");canvas.title="Перетащите для вращения";
+    preview=projection(canvas);shape.onchange=()=>preview.shape(shape.value);
+    size=options([256,512,1024].map(n=>[n,n+" × "+n]),doc.size);
+    size.onchange=()=>change(()=>{doc.size=Number(size.value);},false);
+    const row=el("div",null,"mat-actions");
+    row.append(shape,size);
+    detail=el("div",null,"mat-rows");
+    side.append(canvas,row,detail,button("Текстуры библиотеки",()=>category("texture")));
+    if(doc.origin)side.append(el("small","Исходный слой · "+doc.origin));
+    targets(side);
+    draw();properties();events();fit();schedule();board.focus();
+  }
+  function keys(e){
+    if(!active||root.classList.contains("game")||e.target.closest?.("dialog"))return;
+    const mod=e.ctrlKey||e.metaKey;
+    if(mod&&e.code==="KeyS"){e.preventDefault();e.stopImmediatePropagation();if(!pending)save.click();return;}
+    if(e.target.closest?.("input,select,textarea"))return;
+    if(mod&&e.code==="KeyZ")(e.shiftKey?redoBtn:undoBtn).click();
+    else if(mod&&e.code==="KeyY")redoBtn.click();
+    else if(e.shiftKey&&e.code==="KeyA")menu();
+    else if(e.code==="Escape")popup.hidden=true;
+    else if(e.code==="Delete"||e.code==="Backspace")remove();
+    else return;
+    e.preventDefault();e.stopImmediatePropagation();
+  }
+  window.addEventListener("keydown",keys,true);
+  window.addEventListener("beforeunload",e=>{if(active&&dirty()){e.preventDefault();e.returnValue=true;}});
+  async function copySource(a){
+    try{
+      const name=(a.source||a.name).split(".").at(-1);
+      const {image}=await ingest(a);
+      const graph=fresh((name+" · копия").slice(0,80));
+      graph.nodes[0]={...make("texture",1,48,96),image,label:a.name};
+      graph.origin=a.source||a.name;
+      if(a.program?.tint){
+        const [r,g,b,alpha]=a.program.tint;
+        const color=make("color",3,48,196);
+        color.values=["#"+[r,g,b].map(v=>Math.round(v*255).toString(16).padStart(2,"0")).join(""),alpha];
+        const mul=make("multiply",4,310,124,[1,3]);
+        const out=graph.nodes[1];
+        out.x=578;out.y=124;out.inputs[0]=mul.id;
+        graph.nodes.push(color,mul);
+      }
+      start({graph});
+    }catch(e){alert(e.message);}
+  }
+  return {ready,close,start,drag,image,copySource,active:()=>active,
+    items:()=>state.materials.map(entry=>({name:entry.graph.name,entry,group:"material"}))};
+}

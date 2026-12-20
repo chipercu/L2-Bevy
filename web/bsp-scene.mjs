@@ -89,7 +89,16 @@ export function recordOffset(cells){
 export function compileScene(mesh,draft,view={}) {
   if(draft?.base!==mesh.base)throw Error("Файл от другой версии BSP");
   const points=replay(mesh,draft.moves);
-  const effects=effectTable(mesh),end=12+points.length*24;
+  // Override only the draw key. Collision and picking keep the source material.
+  const faces=view.bindings?mesh.faces.map(face=>{
+    const binding=view.bindings["b:"+face.key];
+    if(!binding||service.has(face.kind)||!face.axes||!face.origin)return face;
+    const {ref,alpha,size}=binding;
+    if(!Number.isInteger(ref)||ref<0x10000000||ref>=0x20000000)throw Error("Неверная привязка BSP");
+    return {...face,material:ref,source:face.material,custom:true,size:face.size??[size,size],
+      program:alpha?{kind:"tintAlpha",tint:[1,1,1,1],motion:[0,0,0,0,0,0]}:undefined};
+  }):mesh.faces;
+  const effects=effectTable({faces}),end=12+points.length*24;
   const offset=end+(effects.size?4+48*effects.size:0);
   const bytes=new Uint8Array(offset+mesh.faces.length*56);
   const out=new DataView(bytes.buffer);
@@ -112,16 +121,16 @@ export function compileScene(mesh,draft,view={}) {
   }));
   const cells=new Map();
   let shown=0,textured=0;
-  mesh.faces.forEach((face,id)=>{
+  faces.forEach((face,id)=>{
     const corners=face.vertices.map(i=>points[i]);
     const n=normal(corners),split=normal(face.vertices.map(i=>decoded[i]));
     if(!(n.reduce((sum,v,k)=>sum+v*split[k],0)>0))throw Error("Вырождение треугольника "+id);
-    const style=!visible(face,id,view)?0:face.kind==="water"?(face.size?6:3):service.has(face.kind)?5:
+    const style=!visible(face,id,view)?0:face.custom?face.material:face.kind==="water"?(face.size?6:3):service.has(face.kind)?5:
       face.size?4:face.kind==="solid"?1:2;
     if(style)shown++;
-    if(style===4||style===6)textured++;
+    if(style===4||style===6||style>=0x10000000)textured++;
     const pos=offset+56*id;
-    [id,face.material??0,face.flags??0,style,...face.vertices].forEach((v,k)=>out.setUint32(pos+4*k,v,true));
+    [id,(face.custom?face.source:face.material)??0,face.flags??0,style,...face.vertices].forEach((v,k)=>out.setUint32(pos+4*k,v,true));
     face.vertices.forEach((i,j)=>uv(face,mesh.points[i]).forEach((v,k)=>{
       if(!Number.isFinite(Math.fround(v)))throw Error("Неверные UV грани "+face.key);
       out.setFloat32(pos+28+j*8+k*4,v,true);
