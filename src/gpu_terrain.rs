@@ -97,11 +97,12 @@ pub(super) fn sync(
                     grid,
                     vertical,
                 }));
-            } else if materials
-                .get(&cache[i])
-                .is_some_and(|m| m.params.debug != source.params.debug)
-            {
-                materials.get_mut(&cache[i]).unwrap().params = source.params;
+            } else if materials.get(&cache[i]).is_some_and(|m| {
+                m.params.debug != source.params.debug || m.diffuse != source.diffuse
+            }) {
+                let mut material = materials.get_mut(&cache[i]).unwrap();
+                material.params = source.params;
+                material.diffuse = source.diffuse.clone();
             }
         }
     }

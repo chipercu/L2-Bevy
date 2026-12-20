@@ -54,7 +54,7 @@ function render(root,bytes,size){
 const single=nodes=>nodes.length===2&&["texture","animated"].includes(nodes[0].type)&&
   nodes[1].inputs[1]===null&&[1,1,0,0,0].every((v,i)=>nodes[0].values[i]===v)?nodes[0]:null;
 
-async function compile(root,asset,byId,files,clips,edits){
+export async function compile(root,asset,byId,files,clips,edits,world=false){
   const inputs=new Map();
   function image(id){
     const t=byId.get(id),key=files.get(id)?.sha256;
@@ -72,7 +72,7 @@ async function compile(root,asset,byId,files,clips,edits){
   if(missingUV)return {reason:"uv"};
   if(normal)return {reason:"normal"};
   // Prefer existing verified simple profiles, including emissive and animated surfaces.
-  if(!edits&&!uvChannel&&asset.surface&&!layers&&!color.at(-1).inputs[1]&&!profile?.slice(0,4).some(Boolean)&&profile?.[26]!==4)
+  if(!world&&!edits&&!uvChannel&&asset.surface&&!layers&&!color.at(-1).inputs[1]&&!profile?.slice(0,4).some(Boolean)&&profile?.[26]!==4)
     return {legacy:true};
   // A single unmodified map needs no resampling and no additional KTX2.
   const direct=single(color);

@@ -1,3 +1,4 @@
+import {bspTargets} from "../scripts/material-store.mjs";
 import {brushFrame} from "../scripts/bsp-materials.mjs";
 import {bspBase,bspLocalFile} from "../scripts/bsp-paths.mjs";
 import {clientFile} from "../scripts/client-sources.mjs";
@@ -312,12 +313,33 @@ test("saved game build reloads exact edits, protects current revision and checks
   assert.equal(bytes.length,recordOffset(bytes)+count*56);
   if(p.textures.has(-316))assert.equal(bytes.subarray(0,8).toString(),"BSPED277");
   if(p.textures.has(-368)){
-    assert.equal(p.textures.get(-368).program.kind,"staticPanPreview");
-    assert.deepEqual(p.textures.get(-368).program.motion,[0,0,0,0,0,0]);
+    assert.equal(p.textures.get(-368).binding.profile[26],2);
+    const node=p.graphs.nodes.find(n=>n.id===p.graphs.roots[-49]);
+    const source={id:node.id,hash:node.packageHash,ref:node.ref};
+    const linked={id:node.id,source,ref:0x10000002,graph:{size:256},digest:"8".repeat(64)};
+    const other={...linked,id:"test",ref:0x10000003,source:null};
+    const state={materials:[linked,other],bindings:{}};
+    const keys=Object.keys(bspTargets(".",state));
+    assert.equal(keys.length,44);
+    state.bindings[keys[0]]=other.id;
+    const edited=bspTargets(".",state);
+    assert.equal(edited[keys[0]].id,other.id);
+    assert.equal(edited[keys[1]].id,linked.id);
+    source.hash="0".repeat(64);
+    assert.deepEqual(Object.keys(bspTargets(".",state)),[keys[0]]);
+    const tent=p.textures.get(-49).binding;
+    assert.equal(tent.profile[26],1);
+    assert.equal(tent.profile[27],0.5);
+    assert(Object.values(p.catalog).every(f=>f.content&&f.size));
+    const draw=[];
+    for(let at=recordOffset(bytes);at<bytes.length;at+=56)draw.push(bytes.readUInt32LE(at+12));
+    assert.equal(draw.filter(id=>id===tent.ref).length,220);
+    assert(!draw.includes(1));
   }
   if(manifest.game){
     const file=path.join(root,"runtime/scene.l2b");
     const game=p.game(version);
+    assert.deepEqual(p.release(),game);
     assert.equal(game.subarray(0,8).toString(),"L2BSP001");
     let pos=8;
     const section=()=>{

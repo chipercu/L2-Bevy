@@ -4,8 +4,9 @@ import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
 import {installWalls,loadScene,compileScene,revision,recordOffset} from "../web/bsp-scene.mjs";
 import {bspBase} from "./bsp-paths.mjs";
-import {assignments,library,overrideBsp,sceneImage} from "./material-store.mjs";
+import {bspTargets,library,overrideBsp,sceneImage} from "./material-store.mjs";
 import {materials} from "./bsp-materials.mjs";
+import {sourceCatalog} from "./world-content.mjs";
 
 const hash=data=>createHash("sha256").update(data).digest("hex");
 const read=file=>Uint8Array.from(fs.readFileSync(file)).buffer;
@@ -44,7 +45,7 @@ function pack(topology,cells,zones,textures,root,bindings){
   const parts=[Buffer.from("L2BSP001"),...blob(topology),...blob(cells),...blob(zones),u32(ids.size)];
   for(const id of ids){
     if(id>=0x10000000){
-      const bytes=overrideBsp(root,bindings,id);
+      const bytes=overrideBsp(root,bindings,id)??textures.get(id)?.game();
       if(!bytes)throw Error("Нет назначенного материала");
       parts.push(u32(id),...blob(bytes));continue;
     }
@@ -78,11 +79,18 @@ export async function openProject(root,override){
   const zones=path.join(source,"zones.bzp1");
   const mesh=await loadScene(Uint8Array.from(indexed).buffer,read(path.join(source,"surface-triangles.bscsv")));
   const topology=Buffer.concat([indexed.subarray(0,16),indexed.subarray(16+24*indexed.readUInt32LE(8))]);
-  let catalog={},textures=new Map(),graphs={nodes:[],roots:{}};
+  let catalog={},textures=new Map(),graphs={nodes:[],roots:{}},sourceRevision;
   try {
-    ({catalog,textures,graphs}=materials(root,mesh));
-    for(const face of mesh.faces)Object.assign(face,catalog[face.key],{flags:face.flags??catalog[face.key].flags});
-  }catch(err){console.warn("BSP materials unavailable",err.message);}
+    ({catalog,textures,graphs,revision:sourceRevision}=await materials(root,mesh));
+  }catch(err){
+    // Model400 wall cutouts must survive a missing texture library.
+    console.warn("BSP materials unavailable",err.message);
+    catalog=sourceCatalog(root)??{};
+  }
+  for(const face of mesh.faces){
+    const saved=catalog[face.key];
+    if(saved)Object.assign(face,saved,{flags:face.flags??saved.flags});
+  }
   installWalls(mesh,catalog);
   const current=path.join(dir,"current.json");
   function get(){
@@ -116,8 +124,13 @@ export async function openProject(root,override){
     fs.renameSync(temp,scratch);
     return {token:hash(bytes)};
   }
-  const targets=()=>Object.fromEntries(Object.entries(assignments(library(root))).filter(([key])=>key.startsWith("b:")));
+  const targets=()=>{
+    const values=bspTargets(root,library(root));
+    if(Object.values(values).some(v=>textures.has(v.ref)))throw Error("Конфликт ссылок материалов BSP");
+    return values;
+  };
   function prepare(files,bindings){
+    if(!textures.size)throw Error("Проверьте источник материалов BSP");
     return pack(topology,Buffer.concat([...files.values()]),fs.readFileSync(zones),textures,root,bindings);
   }
   function save(draft,previous,token=null){
@@ -138,7 +151,7 @@ export async function openProject(root,override){
       fs.writeFileSync(path.join(folder,name),bytes,{flag:"wx"});
       files[name]=hash(bytes);
     }
-    const manifest={layout:2,walls:!!mesh.walls,bindings,edits:hash(json),files,shown,textured,chunks,game:game&&hash(game)};
+    const manifest={layout:2,sourceRevision,walls:!!mesh.walls,bindings,edits:hash(json),files,shown,textured,chunks,game:game&&hash(game)};
     fs.writeFileSync(path.join(data,"manifest.json"),JSON.stringify(manifest,null,2));
     const temp=path.join(dir,version+".tmp");
     fs.writeFileSync(temp,JSON.stringify({version}));
@@ -149,7 +162,7 @@ export async function openProject(root,override){
   function build(version){
     const state=get();
     if(!version||version!==state.version)throw Error("Сначала сохраните актуальный проект");
-    if(mesh.walls&&!state.manifest.walls)
+    if(sourceRevision&&state.manifest.sourceRevision!==sourceRevision||mesh.walls&&!state.manifest.walls)
       return Buffer.concat([...compileFiles(mesh,state.draft,state.manifest.bindings??{}).files.values()]);
     const {files}=state.manifest;
     const entries=Object.entries(files);
@@ -180,7 +193,7 @@ export async function openProject(root,override){
     if(version!==(state.version??"base"))throw Error("Другая версия BSP");
     const bindings=targets();
     // Never overwrite the saved package when only the editor bindings changed.
-    if(state.version&&((mesh.walls&&!state.manifest.walls)||JSON.stringify(bindings)!==JSON.stringify(state.manifest.bindings??{})))
+    if(state.version&&((sourceRevision&&state.manifest.sourceRevision!==sourceRevision)||(mesh.walls&&!state.manifest.walls)||JSON.stringify(bindings)!==JSON.stringify(state.manifest.bindings??{})))
       return prepare(compileFiles(mesh,state.draft,bindings).files,bindings);
     const digest=state.manifest?.game;
     if(digest&&fs.existsSync(output)){
@@ -194,7 +207,12 @@ export async function openProject(root,override){
     if(!fs.existsSync(output)||!fs.readFileSync(output).equals(bytes))install(output,bytes);
     return bytes;
   }
-  return {catalog,textures,graphs,get,save,build,game,autosave,recover};
+  function release(){
+    if(!textures.size)throw Error("Не удалось собрать материалы BSP из Content");
+    const bindings=targets();
+    return prepare(compileFiles(mesh,get().draft,bindings).files,bindings);
+  }
+  return {catalog,textures,graphs,get,save,build,game,release,autosave,recover};
 }
 
 export function localBsp(root,port,dir) {
@@ -228,7 +246,7 @@ export function localBsp(root,port,dir) {
       if(route==="/bsp-local/game")return reply(200,p.game(url.searchParams.get("version")),"application/octet-stream");
       const match=/^\/assets\/bsp-local\/(-?\d+)\.(png|ktx2)$/.exec(route);
       if(match&&match[2]==="ktx2"&&+match[1]>=0x10000000){
-        const bytes=overrideBsp(root,assignments(library(root)),+match[1])??sceneImage(root,+match[1]);
+        const bytes=overrideBsp(root,bspTargets(root,library(root)),+match[1])??sceneImage(root,+match[1])??p.textures.get(+match[1])?.game();
         return bytes?reply(200,bytes,"image/ktx2"):reply(404,{});
       }
       if(match&&p.textures.has(+match[1])){

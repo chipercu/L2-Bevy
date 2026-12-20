@@ -126,7 +126,28 @@ if(process.argv.includes('--release')) {
 }
 const assets = [];
 async function* inventory(){
-  for await(const file of walk(root))yield [path.relative(root,file).split(path.sep).join('/'),await fs.readFile(file)];
+  // Compile from the local library before packaging. A staging directory
+  // with only assets remains publishable without any editor dependencies.
+  const project=path.dirname(root);
+  const content=await fs.stat(path.join(project,"content/.registry/registry.json")).then(s=>s.isFile(),e=>{
+    if(e.code==="ENOENT")return false;
+    throw e;
+  });
+  let overrides;
+  if(content&&process.argv.includes("--release")){
+    const {terrainAssets}=await import("./material-store.mjs");
+    overrides=new Map(terrainAssets(project));
+    if(hasBsp){
+      const {openProject}=await import("./bsp-project.mjs");
+      overrides.set(bspPath,(await openProject(project)).release());
+    }
+  }
+  for await(const file of walk(root)){
+    const name=path.relative(root,file).split(path.sep).join("/");
+    yield [name,overrides?.get(name)??await fs.readFile(file)];
+    overrides?.delete(name);
+  }
+  if(overrides?.size)throw Error("Missing world assets: "+[...overrides.keys()].join(", "));
   if(hasStatic){
     const {staticAssets}=await import("./publish-static.mjs");
     yield* staticAssets(path.dirname(root));

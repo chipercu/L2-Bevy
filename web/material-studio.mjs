@@ -106,13 +106,26 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       hideExample();notify(detail.value,true);
     }
   });
+  let terrainRequest=0;
+  async function updateTerrain(slot,ref){
+    const request=++terrainRequest;
+    const url="/bsp-local/terrain"+(slot?"?"+new URLSearchParams({slot,draft:ref}):"");
+    const result=await fetch(url,{cache:"no-store"});
+    if(!result.ok)throw Error(await result.text());
+    const packet=new Uint8Array(await result.arrayBuffer());
+    if(request===terrainRequest)globalThis.l2TerrainPacket=packet;
+  }
+  window.addEventListener("l2-editor",({detail})=>{
+    if(detail.channel==="terrain-material"&&detail.value==="error")notify("Слой не обновлён. Проверьте сборку террейна.",true);
+  });
   function restoreScene(){
     hideExample();
     clearTimeout(draftTimer);draftSerial++;
     if(!liveTarget)return;
     const old=liveTarget;liveTarget=null;
     liveButton.textContent="Примерить в сцене";view.hidden=false;
-    if(old.startsWith("b:"))root.dispatchEvent(new CustomEvent("material-bindings",{detail:state.targets}));
+    if(old.startsWith("t:"))updateTerrain().catch(e=>notify(e.message,true));
+    else if(old.startsWith("b:"))root.dispatchEvent(new CustomEvent("material-bindings",{detail:state.targets}));
     else window.dispatchEvent(new Event("l2-glb-update"));
   }
   function updateScene(){
@@ -124,8 +137,10 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
         const binding=await api("/draft",{graph:doc});
         if(serial!==draftSerial)return;
         const target=liveTarget;
-        if((binding.uvChannel||binding.secondaryUV!=null)&&target.startsWith("b:"))throw Error("BSP поддерживает только UV0");
-        if(target.startsWith("b:"))root.dispatchEvent(new CustomEvent("material-bindings",{detail:{...state.targets,[target]:binding}}));
+        if((binding.uvChannel||binding.secondaryUV!=null||binding.maskUV!=null)&&!target.startsWith("m:"))
+          throw Error("BSP и террейн поддерживают только UV0");
+        if(target.startsWith("t:"))await updateTerrain(target,binding.ref);
+        else if(target.startsWith("b:"))root.dispatchEvent(new CustomEvent("material-bindings",{detail:{...state.targets,[target]:binding}}));
         else window.dispatchEvent(new CustomEvent("l2-glb-update",{detail:{draft:{target,binding}}}));
       }catch(e){if(serial===draftSerial){restoreScene();notify(e.message,true);}}
     },350);
@@ -481,10 +496,11 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     card.append(detail);
   }
   function targets(container){
-    const kind=options([["b","Грань BSP · 17_22"],["m","Static Mesh · все экземпляры"]],face?"b":"m");
+    const kind=options([["b","Грань BSP · 17_22"],["t","Террейн · слой"],["m","Static Mesh · все экземпляры"]],face?"b":"m");
     kind.dataset.matKind="";
     const rows=el("div",null,"mat-rows"),note=el("small"),actions=el("div",null,"mat-actions");
     const bind=button("Назначить",()=>apply(false)),reset=button("Снять",()=>apply(true));
+    bind.dataset.matAssign="";reset.dataset.matUnassign="";
     let target;
     liveButton=button("Примерить в сцене",()=>{
       if(liveTarget){restoreScene();return;}
@@ -497,17 +513,38 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       liveButton.disabled=!key;
       target=key;
       const mat=state.materials.find(m=>m.id===state.bindings[key]);
-      note.textContent=key?"Сейчас · "+(mat?.graph.name??"Исходный материал"):"Выберите поверхность в сцене";
+      const auto=state.materials.find(m=>m.id===state.targets[key]?.id);
+      note.textContent=key?"Сейчас · "+(mat?.graph.name??auto?.graph.name??"Исходный материал"):"Выберите поверхность в сцене";
       bind.disabled=!target;reset.disabled=!mat;
     }
     async function apply(clear){
       if(!target||pending)return;
-      if(!clear&&(!id||dirty()))return notify("Сначала сохраните материал",true);
+      if(!clear&&(!id||dirty()||!state.materials.some(m=>m.id===id)))return notify("Сначала сохраните материал",true);
       await write("/assign",{target,id:clear?null:id});
       update(target);
     }
     function choose(){
       rows.replaceChildren();update();
+      if(kind.value==="t"){
+        const slots=state.terrainSlots??[];
+        if(!slots.length){note.textContent="Слои террейна недоступны";return;}
+        const regions=[...new Set(slots.map(s=>s.region))];
+        const region=options(regions.map(id=>[id,id]),regions[0]),layer=el("select");
+        region.dataset.matRegion="";layer.dataset.matLayer="";
+        const source=el("small");
+        rows.append(el("small","Регион и слой"),region,layer,source);
+        layer.onchange=()=>{
+          const current=slots.find(s=>s.key===layer.value);
+          source.textContent="Исходная текстура · "+current.ref+" · Маска · "+current.mask;
+          update(current.key);
+        };
+        region.onchange=()=>{
+          const list=slots.filter(s=>s.region===region.value);
+          layer.replaceChildren(...list.map(s=>new Option((s.slot+1)+" · "+s.ref,s.key)));
+          layer.onchange();
+        };
+        region.onchange();return;
+      }
       if(kind.value==="b"){
         if(!face?.key||!face.axes||["portal","anti","waterAnti"].includes(face.kind))return;
         rows.append(el("small","Кисть / грань · "+face.key+" · "+(face.name??"BSP")));
@@ -551,7 +588,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       usage.replaceChildren(el("h3","Используется · "+list.length));
       for(const key of list){
         const [kind,asset,slot]=key.split(":");
-        const label=kind==="b"?"BSP · "+asset:(models().find(m=>m.assetId===asset)?.path??asset)+" · слот "+slot;
+        const label=kind==="t"?asset+" · слой "+(Number(slot)+1):kind==="b"?"BSP · "+asset:(models().find(m=>m.assetId===asset)?.path??asset)+" · слот "+slot;
         usage.append(button("Снять · "+label,()=>write("/assign",{target:key,id:null}),"Вернуть исходный материал · "+label));
       }
       update(target);
@@ -570,6 +607,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       if(path==="/revert")baseline=snapshot();
       refresh();usageRefresh();
       const changed=prefix=>Object.keys({...before,...state.targets}).some(key=>key.startsWith(prefix)&&before[key]?.ref!==state.targets[key]?.ref);
+      if(changed("t:"))await updateTerrain();
       if(changed("b:"))root.dispatchEvent(new CustomEvent("material-bindings",{detail:state.targets}));
       if(editing||changed("m:"))window.dispatchEvent(new Event("l2-glb-update"));
       notify(path==="/save"?(editing?"Сохранено в Content":"Сохранено на диске"):path==="/assign"&&payload.id?"Материал назначен":"Восстановлен исходный материал");
@@ -631,7 +669,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     if(editing){
       const {original}=editing;
       const reset=button("Вернуть исходный материал",async()=>{
-        if(pending||!confirm("Убрать сохранённую правку этого материала во всех связанных слотах?"))return;
+        if(pending||!confirm("Вернуть исходный граф и снять его явные назначения на моделях, BSP и террейне?"))return;
         if(await write("/revert",{id}))original();
       });
       reset.dataset.matRevert="";
@@ -651,6 +689,10 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
           usage.append(show);
         }
       };
+      const linked=usageRefresh;
+      targets(side);
+      const assigned=usageRefresh;
+      usageRefresh=()=>{assigned();linked();};
       side.append(button("Исходный граф",original),reset,back,usage);
       usageRefresh();
     }else targets(side);

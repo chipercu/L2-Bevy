@@ -7,6 +7,8 @@ import {lower,timeline,sampleUV} from "../web/material-model.mjs";
 import {texture2D,animationArray} from "./terrain-mips.mjs";
 import {applyAttributes} from "./material-attributes.mjs";
 import {syncTree,treeInfo} from "./content-tree.mjs";
+import {sourceCatalog,terrainSlots,validTerrainKey,worldIndex} from "./world-content.mjs";
+import {terrainBuild,terrainPacket} from "./terrain-world.mjs";
 import {libraryCatalog} from "./asset-library.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
@@ -38,7 +40,7 @@ export function assignments(state){
   const result={};
   for(const [target,id] of Object.entries(state.bindings)){
     const m=byId.get(id);
-    check(key.test(target)&&m&&digest.test(m.digest));
+    check((key.test(target)||validTerrainKey(target))&&m&&digest.test(m.digest));
     result[target]={id,digest:m.digest,ref:m.ref,size:m.graph.size,alpha:m.alpha,...(m.maskUV!=null?{maskUV:m.maskUV}:{}),...(m.secondaryUV!=null?{secondaryUV:m.secondaryUV}:{}),...(m.uvChannel?{uvChannel:m.uvChannel}:{}),...(m.layers?{layers:m.layers}:{}),...(m.animation?{animation:m.animation}:{}),...(m.profile?{profile:m.profile,normal:m.normal}:{})};
   }
   return result;
@@ -66,10 +68,41 @@ function checkSource(root,source){
   check(matchesSource(node,source),"Исходный материал изменился. Обновите каталог.");
   return {id:node.id,hash:node.packageHash,ref:node.ref};
 }
+// A Content edit follows every matching source. Explicit assignments
+// always win, including when a user later edits the original graph.
+export function bspTargets(root,state){
+  const edits=new Map(state.materials.filter(m=>m.source).map(m=>[m.id,m.source]));
+  const bindings={};
+  if(edits.size){
+    const catalog=sourceCatalog(root);
+    const world=catalog&&worldIndex(root,catalog);
+    if(world)for(const [key,f] of Object.entries(catalog)){
+      const a=world.names.get(f.name.toLowerCase());
+      if(a&&edits.has(a.id)&&matchesSource(a,edits.get(a.id))&&
+        ![-118,-93,-261,-129].includes(f.material)&&f.wall?.length!==0)bindings["b:"+key]=a.id;
+    }
+  }
+  for(const [k,id] of Object.entries(state.bindings))if(k.startsWith("b:"))bindings[k]=id;
+  return assignments({...state,bindings});
+}
+
+export function terrainAssets(root,state=library(root)){
+  return terrainBuild(root,assignments(state),id=>overrideImage(root,id));
+}
+export function liveTerrain(root,slot,ref){
+  const targets=assignments(library(root));
+  if(slot){
+    const draft=drafts.get(ref);
+    check(validTerrainKey(slot)&&draft?.root===root,"Обновите предпросмотр слоя");
+    targets[slot]=draft.entry;
+  }
+  return terrainPacket(terrainBuild(root,targets,id=>overrideImage(root,id)??sceneImage(root,id)));
+}
+
 function projectTargets(root,state,assets){
   if(!state.materials.some(m=>m.source))return assignments(state);
   const automatic=linkedMaterials(state,assets??libraryCatalog(root).registry?.assets??[]);
-  return assignments({...state,bindings:{...automatic,...state.bindings}});
+  return {...bspTargets(root,state),...assignments({...state,bindings:{...automatic,...state.bindings}})};
 }
 
 // Only the material slots actually selected by the model compiler consume
@@ -139,15 +172,15 @@ function compileColor(w,frames){
   const layers=frames.map(pixels=>[{w,h:w,pixels}]);
   return layers.length>1?animationArray(layers):texture2D(layers[0]);
 }
-function cacheSample(root,w,frames,map,profile,animation,layers){
+function cacheSample(root,w,frames,map,profile,animation,layers,channels){
   const alpha=(layers?frames.slice(0,1):frames).some(pixels=>pixels.some((v,i)=>i%4===3&&v!==255));
   if(profile?.[26]===-1)profile[26]=alpha?2:0;
   const bake=pixels=>texture2D([{w,h:w,pixels}]);
   const color=compileColor(w,frames),detail=map?bake(map):null;
   const digest=sha(color),normal=detail?sha(detail):null;
-  const ref=0x10000000+parseInt(sha(JSON.stringify(["sample",digest,normal,profile,animation??layers])).slice(0,7),16);
-  const entry={digest,normal,profile,ref,size:w,alpha,animation,layers};
-  drafts.delete(ref);drafts.set(ref,{root,...entry,color,detail});
+  const ref=0x10000000+parseInt(sha(JSON.stringify(["sample",digest,normal,profile,animation??layers,channels])).slice(0,7),16);
+  const entry={digest,normal,profile,ref,size:w,alpha,animation,layers,...channels};
+  drafts.delete(ref);drafts.set(ref,{root,...entry,entry,color,detail});
   if(drafts.size>32)drafts.delete(drafts.keys().next().value);
   return entry;
 }
@@ -235,7 +268,7 @@ export function materialApi(root,run,lookup){
       if(req.method==="GET"){
         if(route)return reply(404);
         const state=library(root);
-        return reply(200,{...state,targets:projectTargets(root,state)});
+        return reply(200,{...state,terrainSlots,targets:projectTargets(root,state)});
       }
       if(route==="/image"){
         let bytes=await input(req,8+2048*2048*4);
@@ -288,19 +321,20 @@ export function materialApi(root,run,lookup){
         if(old)clips[clips.indexOf(old)]=entry;else clips.push(entry);
         state.revision++;
         syncTree(root,null,state,true);
-        return reply(200,{...state,targets:projectTargets(root,state),clipId:entry.id});
+        return reply(200,{...state,terrainSlots,targets:projectTargets(root,state),clipId:entry.id});
       }
       if(route==="/revert"){
         const old=state.materials.find(m=>m.id===id);
         check(old?.source&&source?.id===id&&old.source.hash===source.hash&&old.source.ref===source.ref,"Нет правки этого материала");
         checkSource(root,source);
         state.materials=state.materials.filter(m=>m!==old);
+        for(const [k,v] of Object.entries(state.bindings))if(v===id)delete state.bindings[k];
         if(state.selected===id)delete state.selected;
       }else if(route==="/assign"){
-        check(typeof target==="string"&&key.test(target),"Выберите грань или слот модели");
+        check(typeof target==="string"&&(key.test(target)||validTerrainKey(target)),"Выберите грань, слой или слот модели");
         if(id===null)delete state.bindings[target];
         else{
-          check(state.materials.some(m=>m.id===id&&!m.source),"Для отдельного назначения создайте копию");
+          check(state.materials.some(m=>m.id===id&&(!m.source||m.source.id===id)),"Сначала сохраните материал");
           check(!target.startsWith("b:")||![-4,-7,-10,-15,-16,-17].includes(state.materials.find(m=>m.id===id).layers?.[0]),"VertexColor требует модель с цветом вершин");
           state.bindings[target]=id;
         }
@@ -321,7 +355,7 @@ export function materialApi(root,run,lookup){
         const frames=[];
         for(let i=0;i<count;i++)frames.push(await bake(color,i));
         if(extra)for(const nodes of extra)frames.push(await bake(nodes));
-        if(route==="/draft")return reply(200,{...cacheSample(root,w,frames,map,profile,animation,layers),uvChannel,secondaryUV,maskUV});
+        if(route==="/draft")return reply(200,cacheSample(root,w,frames,map,profile,animation,layers,{uvChannel,secondaryUV,maskUV}));
         if(route==="/preview")return reply(200,Buffer.concat(map?(layers?[...frames,map]:frames.flatMap(f=>[f,map])):frames));
         const old=state.materials.find(m=>m.id===id);
         const pin=source?checkSource(root,source):null;
@@ -347,7 +381,10 @@ export function materialApi(root,run,lookup){
         state.selected=entry.id;
       }
       const targets=projectTargets(root,state);
-      const uv=Object.entries(targets).filter(([,b])=>b.uvChannel||b.secondaryUV!=null);
+      if(Object.keys(state.bindings).some(validTerrainKey)){
+        check(terrainAssets(root,state),"Террейн не импортирован в Content");
+      }
+      const uv=Object.entries(targets).filter(([,b])=>b.uvChannel||b.secondaryUV!=null||b.maskUV!=null);
       if(uv.length){
         const models=new Map(libraryCatalog(root).models.map(m=>[m.assetId,m]));
         for(const [key,b] of uv){
@@ -372,7 +409,7 @@ export function materialApi(root,run,lookup){
         fs.writeFileSync(temp,JSON.stringify(state,null,2),{flag:"wx"});
         fs.renameSync(temp,index(root));
       }
-      return reply(200,{...state,targets});
+      return reply(200,{...state,terrainSlots,targets});
     }catch(err){
       return reply(422,{error:err.code||err instanceof SyntaxError?"Проверьте граф, локальные файлы и сборку импортёра":err.message});
     }finally{

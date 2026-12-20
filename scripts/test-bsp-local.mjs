@@ -180,6 +180,11 @@ test("local graph saves, previews, reloads, assigns and clears a material", {tim
   assert.deepEqual(two.layers,[-10,0,2,0]);
   assert.equal(two.uvChannel,2);
   assert.equal(two.secondaryUV,0);
+  const uv=structuredClone(vertex);
+  uv.nodes[1].inputs[0]=3;
+  const alternate=await (await post("/draft",{graph:uv})).json();
+  assert.equal(alternate.uvChannel,2);
+  assert.equal((await fetch(address+"bsp-local/terrain?slot=t:17_22:0&draft="+alternate.ref)).status,422);
   vertex.nodes[2].values[0]=4;
   assert.equal((await post("/draft",{graph:vertex})).status,422);
   const seq=structuredClone(doc);
@@ -239,6 +244,23 @@ test("local graph saves, previews, reloads, assigns and clears a material", {tim
   assert.equal(ktx.readUInt32LE(32),3);
   const preview=await post("/preview",{graph:doc});
   assert.equal((await preview.arrayBuffer()).byteLength,4*65536);
+  if(existsSync("content/.registry/registry.json")){
+    const terrain="t:17_22:0";
+    const before=await (await fetch(url)).json();
+    assert.equal(before.terrainSlots.length,14);
+    assert.equal((await post("/assign",{revision:4,id:material.id,target:terrain})).status,422);
+    const saved=await (await post("/save",{revision:4,id:material.id,graph:seq})).json();
+    assert.equal(saved.revision,5);
+    const bound=await (await post("/assign",{revision:5,id:material.id,target:terrain})).json();
+    assert.equal(bound.targets[terrain].animation.count,3);
+    const packet=async()=>Buffer.from(await (await fetch(address+"bsp-local/terrain")).arrayBuffer());
+    const data=await packet();
+    assert.equal(data.toString("ascii",0,4),"L2TP");
+    assert.equal(data.toString("ascii",8,12),"L2T2");
+    assert.equal(data.readFloatLE(56),3);
+    assert.equal((await post("/assign",{revision:6,id:null,target:terrain})).status,200);
+    assert.equal((await packet()).toString("ascii",8,12),"L2T1");
+  }
 });
 
 test('release preview excludes editor modules, source assets and local APIs', {timeout:15000}, async t=>{

@@ -195,6 +195,8 @@ fn main() {
                 #[cfg(not(feature = "game-client"))]
                 editor_input,
                 #[cfg(not(feature = "game-client"))]
+                terrain_material::update_layers,
+                #[cfg(not(feature = "game-client"))]
                 benchmark::update,
                 #[cfg(not(feature = "game-client"))]
                 controls.run_if(benchmark::idle).run_if(world_camera),

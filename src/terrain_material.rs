@@ -20,6 +20,26 @@ pub struct Params {
     seam: Vec4,
     mapping: [Vec4; 16],
     slices: [UVec4; 4],
+    effects: [[Vec4; 8]; 16],
+}
+
+fn palette_sampler() -> ImageSampler {
+    ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        anisotropy_clamp: ANISOTROPY,
+        ..ImageSamplerDescriptor::linear()
+    })
+}
+impl Params {
+    fn apply(&mut self, i: usize, layers: &Layers) {
+        self.counts[i] = layers.entries.len() as u32;
+        for (j, layer) in layers.entries.iter().enumerate() {
+            self.mapping[i * 8 + j] = Vec4::from_array(layer.uv);
+            self.slices[i * 2 + j / 4][j % 4] = layer.slice;
+            self.effects[i * 8 + j] = layer.effect.map(Vec4::from_array);
+        }
+    }
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
@@ -86,12 +106,7 @@ impl Inputs {
                 .load_builder()
                 .with_settings(|s: &mut ImageLoaderSettings| {
                     s.is_srgb = true;
-                    s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                        address_mode_u: ImageAddressMode::Repeat,
-                        address_mode_v: ImageAddressMode::Repeat,
-                        anisotropy_clamp: ANISOTROPY,
-                        ..ImageSamplerDescriptor::linear()
-                    });
+                    s.sampler = palette_sampler();
                 })
                 .load("textures/terrain/diffuse.ktx2"),
             weights: paths.map(|base| {
@@ -121,6 +136,7 @@ impl Inputs {
             debug: Vec4::W,
             mapping: [Vec4::ZERO; 16],
             slices: [UVec4::ZERO; 4],
+            effects: [[Vec4::ZERO; 8]; 16],
             masks: [Vec4::ZERO; 2],
             counts: UVec4::ZERO,
             seam: Vec4::ZERO,
@@ -138,11 +154,7 @@ impl Inputs {
             {
                 return Err("Region or texture array does not match terrain layers");
             }
-            params.counts[i] = layers.entries.len() as u32;
-            for (j, layer) in layers.entries.iter().enumerate() {
-                params.mapping[i * 8 + j] = Vec4::from_array(layer.uv);
-                params.slices[i * 2 + j / 4][j % 4] = layer.slice;
-            }
+            params.apply(i, layers);
             let h = field.header();
             let extent = Vec2::new(
                 field.width() as f32 * h.scale[0],
@@ -173,4 +185,84 @@ impl Inputs {
             adjacent_weights: self.weights[1].clone(),
         }
     }
+}
+
+// The local editor sends both layer tables and a shared palette together.
+// A failed preview must leave all terrain patches and the seam untouched.
+#[cfg(not(feature = "game-client"))]
+fn preview(mut bytes: &[u8]) -> Option<([Layers; 2], Image)> {
+    use bevy::{
+        asset::RenderAssetUsages,
+        image::{CompressedImageFormats, ImageType},
+    };
+    fn section<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
+        let (n, rest) = bytes.split_at_checked(4)?;
+        let (section, tail) =
+            rest.split_at_checked(u32::from_le_bytes(n.try_into().ok()?) as usize)?;
+        *bytes = tail;
+        Some(section)
+    }
+    bytes = bytes.strip_prefix(b"L2TP")?;
+    let sets = [
+        Layers::decode(section(&mut bytes)?).ok()?,
+        Layers::decode(section(&mut bytes)?).ok()?,
+    ];
+    let data = section(&mut bytes)?;
+    let depth = sets[0].diffuse_depth;
+    if !bytes.is_empty()
+        || !(2..=128).contains(&depth)
+        || sets
+            .iter()
+            .enumerate()
+            .any(|(i, l)| l.region != START_REGIONS[i] || l.diffuse_depth != depth)
+        || data.get(12..48)?
+            != [43u32, 1, 256, 256, 0, depth, 1, 9, 2]
+                .map(u32::to_le_bytes)
+                .as_flattened()
+    {
+        return None;
+    }
+    for i in 0..9 {
+        let at = 80 + 24 * i;
+        let size = (256u64 >> i).pow(2) * 4 * u64::from(depth);
+        if data.get(at + 16..at + 24)? != size.to_le_bytes() {
+            return None;
+        }
+    }
+    let img = Image::from_buffer(
+        data,
+        ImageType::Extension("ktx2"),
+        CompressedImageFormats::NONE,
+        true,
+        palette_sampler(),
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .ok()?;
+    Some((sets, img))
+}
+
+#[cfg(not(feature = "game-client"))]
+pub(super) fn update_layers(
+    handles: Res<super::PatchMaterials>,
+    mut materials: ResMut<Assets<TerrainMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let data = super::editor::terrain_packet();
+    if data.is_empty() {
+        return;
+    }
+    let Some((sets, image)) = preview(&data) else {
+        super::editor::publish("terrain-material", "error");
+        return;
+    };
+    let diffuse = images.add(image);
+    for handle in handles.0.iter().chain([&handles.1]) {
+        if let Some(mut m) = materials.get_mut(handle) {
+            m.diffuse = diffuse.clone();
+            for (i, table) in sets.iter().enumerate() {
+                m.params.apply(i, table);
+            }
+        }
+    }
+    super::editor::publish("terrain-material", "ready");
 }

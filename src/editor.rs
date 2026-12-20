@@ -3,12 +3,13 @@
 mod browser {
     use wasm_bindgen::prelude::*;
     #[wasm_bindgen(
-        inline_js = "export function editor_publish(channel, value) { globalThis.dispatchEvent(new CustomEvent('l2-editor', {detail:{channel,value}})); } export function editor_command() { return (globalThis.l2EditorCommands || []).shift() || ''; } export function editor_packet(){const packet=globalThis.l2BspPacket; globalThis.l2BspPacket=null; return packet || new Uint8Array();} export function static_packet(){const data=globalThis.l2StaticPreview; globalThis.l2StaticPreview=null; return data || new Uint8Array();} export function world_packet(){return globalThis.l2WorldPackets?.shift() || new Uint8Array();}"
+        inline_js = "export function editor_publish(channel, value) { globalThis.dispatchEvent(new CustomEvent('l2-editor', {detail:{channel,value}})); } export function editor_command() { return (globalThis.l2EditorCommands || []).shift() || ''; } export function editor_packet(){const packet=globalThis.l2BspPacket; globalThis.l2BspPacket=null; return packet || new Uint8Array();} export function static_packet(){const data=globalThis.l2StaticPreview; globalThis.l2StaticPreview=null; return data || new Uint8Array();} export function terrain_packet(){const p=globalThis.l2TerrainPacket;globalThis.l2TerrainPacket=null;return p || new Uint8Array();} export function world_packet(){return globalThis.l2WorldPackets?.shift() || new Uint8Array();}"
     )]
     extern "C" {
         pub fn editor_publish(channel: &str, value: &str);
         pub fn editor_command() -> String;
         pub fn editor_packet() -> Vec<u8>;
+        pub fn terrain_packet() -> Vec<u8>;
         pub fn world_packet() -> Vec<u8>;
         pub fn static_packet() -> Vec<u8>;
     }
@@ -16,6 +17,12 @@ mod browser {
 pub fn static_packet() -> Vec<u8> {
     #[cfg(target_arch = "wasm32")]
     return browser::static_packet();
+    #[cfg(not(target_arch = "wasm32"))]
+    Vec::new()
+}
+pub fn terrain_packet() -> Vec<u8> {
+    #[cfg(target_arch = "wasm32")]
+    return browser::terrain_packet();
     #[cfg(not(target_arch = "wasm32"))]
     Vec::new()
 }

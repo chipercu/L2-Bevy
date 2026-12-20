@@ -102,6 +102,22 @@ async function send(req, res) {
     return;
   }
   for(const [name,value] of Object.entries(isolationHeaders)) res.setHeader(name,value);
+  if(local&&req.method==="GET"&&(req.url.startsWith("/bsp-local/terrain")||
+      /^\/assets\/(?:textures\/terrain\/diffuse\.ktx2|world\/regions\/17_2[23]\/terrain\/layers\.l2t)$/.test(req.url))){
+    try{
+      const url=new URL(req.url,"http://127.0.0.1");
+      const bytes=url.pathname==="/bsp-local/terrain"?
+        custom.liveTerrain(project,url.searchParams.get("slot"),Number(url.searchParams.get("draft"))):
+        custom.terrainAssets(project)?.get(url.pathname.slice(8));
+      if(bytes){
+        res.writeHead(200,{"Content-Type":"application/octet-stream","Cache-Control":"no-store"});
+        res.end(bytes);return;
+      }
+    }catch(err){
+      console.warn("Terrain",err.message);
+      res.writeHead(422,{"Cache-Control":"no-store"});res.end(err.code?"Content":err.message);return;
+    }
+  }
   const material=local&&/^\/assets\/textures\/([0-9a-f]{64})\.ktx2$/.exec(req.url);
   if(material){
     try{

@@ -328,6 +328,11 @@ export async function fillTextures(root,client,revision,progress=()=>{},verify=(
   return {current,added:missing.length,packages};
 }
 
+export function worldSources(root,revision){
+  check(digest.test(revision));
+  return snapshot(root,revision).assets;
+}
+
 export function meshInputs(root,revision){
   const {assets,build}=snapshot(root,revision);
   const files=new Map(JSON.parse(verified(buildFile(root,build),build)).assets.map(a=>[a.id,a]));

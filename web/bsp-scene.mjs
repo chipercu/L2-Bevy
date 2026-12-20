@@ -165,14 +165,14 @@ export function compileScene(mesh,draft,view={}) {
   const offsets=new Map();
   const points=replay(mesh,draft.moves,offsets);
   // Override only the draw key. Collision and picking keep the source material.
-  const faces=view.bindings?mesh.faces.map(face=>{
-    const binding=view.bindings["b:"+face.key];
+  const faces=mesh.faces.map(face=>{
+    const binding=view.bindings?.["b:"+face.key]??face.defaultBinding;
     if(face.retired||!binding||service.has(face.kind)||!face.axes||!face.origin)return face;
     const {ref,alpha,size}=binding;
     if(!Number.isInteger(ref)||ref<0x10000000||ref>=0x20000000)throw Error("Неверная привязка BSP");
     return {...face,material:ref,source:face.material,custom:true,size:face.size??[size,size],
       program:binding.profile?{profile:binding.profile,animation:binding.animation,layers:binding.layers}:alpha?{kind:"tintAlpha",tint:[1,1,1,1],motion:[0,0,0,0,0,0]}:undefined};
-  }):mesh.faces;
+  });
   const effects=effectTable({faces}),end=12+points.length*24;
   const stride=mesh.walls||[...effects.values()].some(row=>row[0]===5)?160:48;
   const offset=end+(mesh.walls||effects.size?4+stride*effects.size:0);
