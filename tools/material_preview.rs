@@ -101,7 +101,10 @@ impl Compiler<'_> {
         }
         let mut count = 1;
         let step = if class == "Engine.Texture" {
-            let fmt = texture_format(p.format)?;
+            let fmt = texture_format(&p)?;
+            let table = palette(fmt, self.pkg, self.stem, |start, n| {
+                Ok(Cow::Borrowed(&self.data[start..start + n]))
+            })?;
             let levels = mips(r, self.pkg.version, end, p, fmt)?;
             let mip = levels
                 .iter()
@@ -111,7 +114,7 @@ impl Compiler<'_> {
                 .budget
                 .checked_sub(mip.w * mip.h * 4)
                 .ok_or("swatch memory")?;
-            Step::Image(mip.w, mip.h, mip.rgba(fmt)?)
+            Step::Image(mip.w, mip.h, mip.rgba(fmt, table.as_ref())?)
         } else {
             let t = self.seconds;
             let input = |key: &str| {

@@ -1,11 +1,10 @@
 //! Stream a batch through one native worker. The plan and package bytes arrive via stdin.
-//! A package and a single decoded surface are live at the same time.
+//! Read bounded table ranges and one selected object at a time.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Id = u64;
 const PLAN_LIMIT: usize = 16 * 1024 * 1024;
-const PACKAGE_LIMIT: usize = 64 * 1024 * 1024;
 const MAX_RECORDS: usize = 100_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +71,8 @@ impl<'a> Plan<'a> {
                 };
                 if path.len() > 2048
                     || !path.contains('.')
-                    || registry::asset_id(path) != key
+                    || (registry::asset_id(path) != key
+                        && registry::qualified_id(path, hash, reference) != key)
                     || hash.len() != 64
                     || !hash.bytes().all(|v| v.is_ascii_hexdigit())
                     || reference <= 0
@@ -188,8 +188,10 @@ fn run(mut input: impl Read, mut out: impl Write) -> io::Result<()> {
     for (hash, keys) in &groups {
         writeln!(out, r#"{{"package":"{hash}","total":{}}}"#, groups.len())?;
         out.flush()?;
-        let bytes = frame(&mut input, PACKAGE_LIMIT)?;
-        let package = parse(&bytes).map_err(io::Error::other)?;
+        let mut size = [0; 4];
+        input.read_exact(&mut size)?;
+        let package = streamed(&mut input, &mut out, u32::from_le_bytes(size) as usize)
+            .map_err(io::Error::other)?;
         for &key in keys {
             let entry = &plan.assets[&key];
             let stem = entry.path.split_once('.').unwrap().0;
@@ -199,13 +201,22 @@ fn run(mut input: impl Read, mut out: impl Write) -> io::Result<()> {
             if path != entry.path {
                 return Err(io::Error::other("source identity mismatch"));
             }
-            let record = match extract(&bytes, &package, stem, entry.reference) {
-                Ok(record) => record,
-                Err(message) => {
-                    errors.insert(key, message);
-                    continue;
-                }
-            };
+            let e = package
+                .exports
+                .get(entry.reference as usize - 1)
+                .ok_or_else(|| io::Error::other("invalid export"))?;
+            let object = request(&mut input, &mut out, e.offset as usize, e.size as usize)
+                .map_err(io::Error::other)?;
+            let record =
+                match extract_object(&object, &package, stem, entry.reference, |offset, n| {
+                    request(&mut input, &mut out, offset, n).map(Cow::Owned)
+                }) {
+                    Ok(record) => record,
+                    Err(message) => {
+                        errors.insert(key, message);
+                        continue;
+                    }
+                };
             match (entry.kind, record.input) {
                 (Kind::Texture, None) => {
                     if record.pixels.chunks_exact(4).any(|p| p[3] != 255) {

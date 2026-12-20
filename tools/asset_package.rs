@@ -114,11 +114,25 @@ struct Package {
     imports: Vec<Import>,
     exports: Vec<Export>,
 }
+use std::borrow::Cow;
+
+// Buffered tools and the ranged reader share all table/extent validation.
 fn parse(bytes: &[u8]) -> Result<Package> {
-    if bytes.len() > LIMIT {
+    parse_with(bytes.len(), |start, n| {
+        Ok(Cow::Borrowed(&bytes[start..start + n]))
+    })
+}
+
+fn parse_with<'a>(
+    size: usize,
+    mut read: impl FnMut(usize, usize) -> Result<Cow<'a, [u8]>>,
+) -> Result<Package> {
+    if !(HEADER..=LIMIT).contains(&size) {
         return Err("package size limit");
     }
-    let mut header = Reader { data: bytes };
+    let package_size = size;
+    let raw = read(0, HEADER)?;
+    let mut header = Reader { data: &raw };
     if header.word()? != 0x9e2a83c1 {
         return Err("invalid package magic");
     }
@@ -135,16 +149,16 @@ fn parse(bytes: &[u8]) -> Result<Package> {
     ]) {
         t.count = header.word()? as usize;
         t.start = header.word()? as usize;
-        if t.count > 1_000_000 || t.count != 0 && !(HEADER..bytes.len()).contains(&t.start) {
+        if t.count > 1_000_000 || t.count != 0 && !(HEADER..size).contains(&t.start) {
             return Err(error);
         }
     }
-    let table = |idx: usize| -> Result<Reader<'_>> {
+    let mut table = |idx: usize| -> Result<Cow<'a, [u8]>> {
         let t = tables[idx];
         if t.count == 0 {
-            return Ok(Reader { data: &[] });
+            return Ok(Cow::Borrowed(&[]));
         }
-        let mut end = bytes.len();
+        let mut end = size;
         for (i, other) in tables.iter().enumerate() {
             if i == idx || other.count == 0 {
                 continue;
@@ -156,17 +170,17 @@ fn parse(bytes: &[u8]) -> Result<Package> {
                 end = end.min(other.start);
             }
         }
-        Ok(Reader {
-            data: &bytes[t.start..end],
-        })
+        read(t.start, end - t.start)
     };
     let mut names = Vec::new();
-    let mut r = table(0)?;
+    let block = table(0)?;
+    let mut r = Reader { data: &block };
     for _ in 0..tables[0].count {
         names.push(r.name()?);
     }
     let mut imports = Vec::new();
-    let mut r = table(2)?;
+    let block = table(2)?;
+    let mut r = Reader { data: &block };
     for _ in 0..tables[2].count {
         let package = r.id(names.len())?;
         let class = r.id(names.len())?;
@@ -181,7 +195,8 @@ fn parse(bytes: &[u8]) -> Result<Package> {
         });
     }
     let mut exports = Vec::new();
-    let mut r = table(1)?;
+    let block = table(1)?;
+    let mut r = Reader { data: &block };
     for _ in 0..tables[1].count {
         let class = r.compact()?;
         let base = r.compact()?;
@@ -194,7 +209,7 @@ fn parse(bytes: &[u8]) -> Result<Package> {
         let offset = if size > 0 { r.compact()? } else { 0 };
         if size < 0
             || size > 0
-                && (offset < HEADER as i32 || (offset as usize) + (size as usize) > bytes.len())
+                && (offset < HEADER as i32 || (offset as usize) + (size as usize) > package_size)
         {
             return Err("invalid export extent");
         }
@@ -214,6 +229,34 @@ fn parse(bytes: &[u8]) -> Result<Package> {
         imports,
         exports,
     })
+}
+
+// The parent holds the verified file. No source path or file handle comes
+// from the browser. Each request consumes exactly the announced byte count.
+fn request(input: &mut impl Read, out: &mut impl Write, start: usize, n: usize) -> Result<Vec<u8>> {
+    if n > 32 * 1024 * 1024 || start.checked_add(n).is_none_or(|v| v > LIMIT) {
+        return Err("range limit");
+    }
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    writeln!(out, r#"{{"range":[{start},{n}]}}"#)
+        .and_then(|_| out.flush())
+        .map_err(|_| "range request")?;
+    let mut data = vec![0; n];
+    input.read_exact(&mut data).map_err(|_| "short range")?;
+    Ok(data)
+}
+
+fn streamed(input: &mut impl Read, out: &mut impl Write, size: usize) -> Result<Package> {
+    parse_with(size, |offset, n| {
+        request(input, out, offset, n.min(4 * 1024 * 1024)).map(Cow::Owned)
+    })
+}
+#[test]
+fn ranges_reject_short_and_oversized_frames() {
+    assert!(request(&mut &[0u8; 4][..], &mut Vec::new(), 0, 5).is_err());
+    assert!(request(&mut io::empty(), &mut Vec::new(), 0, 33 * 1024 * 1024).is_err());
 }
 
 impl Package {
@@ -341,28 +384,31 @@ impl Package {
     // Only resolve exact class matches. An inheritance claim requires the class registry.
     fn lookup(&self, stem: &str, path: &str, class: &str) -> Result<String> {
         let path = path.to_lowercase();
+        let class = class.to_lowercase();
         let mut found = None;
+        let mut matching_name = false;
         for (i, e) in self.exports.iter().enumerate() {
             let id = i as i32 + 1;
             if self.path(stem, id)?.to_lowercase() != path {
                 continue;
             }
-            if found.is_some() {
+            matching_name = true;
+            let actual = if e.class == 0 {
+                "Core.Class".to_owned()
+            } else {
+                self.path(stem, e.class)?
+            };
+            if actual.to_lowercase() == class && found.replace(id).is_some() {
                 return Ok(quoted("ambiguous-object"));
             }
-            found = Some((id, e));
         }
-        let Some((id, e)) = found else {
-            return Ok(quoted("missing-object"));
+        let Some(id) = found else {
+            return Ok(quoted(if matching_name {
+                "unverified-class"
+            } else {
+                "missing-object"
+            }));
         };
-        let actual = if e.class == 0 {
-            "Core.Class".to_owned()
-        } else {
-            self.path(stem, e.class)?
-        };
-        if actual.to_lowercase() != class.to_lowercase() {
-            return Ok(quoted("unverified-class"));
-        }
         Ok(id.to_string())
     }
 }
@@ -472,6 +518,9 @@ mod tests {
             pkg.lookup("P", "p.д", "AB").unwrap(),
             quoted("ambiguous-object")
         );
+        pkg.exports[1].class = 0;
+        assert_eq!(pkg.lookup("P", "P.Д", "AB").unwrap(), "1");
+        assert_eq!(pkg.lookup("P", "P.Д", "Core.Class").unwrap(), "2");
     }
     #[test]
     fn compact_limits() {

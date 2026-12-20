@@ -7,6 +7,7 @@ import {spawnSync} from "node:child_process";
 import {texture2D} from "./terrain-mips.mjs";
 import {runBatch,verifySources} from "./asset-batch.mjs";
 import {readSurfaces,shaderSurface,unassigned,directMode,maskThreshold} from "./mesh-surfaces.mjs";
+import {readLevels,storeLevels,promoteLevels,textureDir} from "./texture-levels.mjs";
 import {glbProfile} from "../web/static-glb.mjs";
 
 const hash=b=>createHash("sha256").update(b).digest("hex");
@@ -149,14 +150,18 @@ export function planLibrary(root){
     }
     return checked.get(file);
   }
+  function texture(id){
+    if(!digest.test(id))return false;
+    try{readLevels(textureDir(root),id);return true;}catch{return false;}
+  }
   for(const a of assets){
     if(!["mesh","material","texture"].includes(a.kind))continue;
     const out=outputs.get(a.id);
     const id=a.kind==="mesh"?a.working?.digest:a.surface?.digest;
     const working=a.kind==="material"?!!a.surface:a.kind==="mesh"?
-      intact("content","meshes/"+id+".glb",id):intact("content","textures/"+id+".rgba",id);
+      intact("content","meshes/"+id+".glb",id):texture(id);
     const built=!!out?.file&&/^[a-z]+\/[a-f0-9]{64}\.[a-z0-9]+$/.test(out.file)&&intact("assets",out.file,out.sha256);
-    entries.set(a.path.toLowerCase(),{file:a.file,ref:a.ref,classPath:a.classPath,hash:a.packageHash,
+    entries.set(a.qualified?'@'+a.id:a.path.toLowerCase(),{file:a.file,ref:a.ref,classPath:a.classPath,hash:a.packageHash,
       state:working&&built?"verified":a.surface||a.working?"repair":"registered"});
   }
   return {revision,entries};
@@ -221,7 +226,8 @@ function compile(root,workspace,models,byId){
       return [s.first,s.faces*3,link.targetId??""].join(",");
     });
     check(primitive===mesh.primitives.length);
-    frame(Buffer.from([m.path,m.assetId,m.vertices,m.triangles*3,...slots].join("\t")));
+    const identity=asset.qualified?[m.path,asset.packageHash,asset.ref].join("\0"):m.path;
+    frame(Buffer.from([identity,m.assetId,m.vertices,m.triangles*3,...slots].join("\t")));
     frame(b.subarray(bin));
     const {game,...working}=m;
     asset.working=working;
@@ -255,7 +261,7 @@ function writeSurfaces(root,assets,outputs,byId=new Map(assets.map(a=>[a.id,a]))
     let bytes,folder,ext;
     if(s.type==="texture"){
       check(digest.test(s.digest));
-      const pixels=verified(path.join(root,"content/textures",s.digest+".rgba"),s.digest);
+      const pixels=readLevels(textureDir(root),s.digest);
       let w=s.width,h=s.height,offset=0;
       const levels=[];
       check(w<=2048&&h<=2048&&s.levels>0&&s.levels<=16);
@@ -327,7 +333,7 @@ export function importSurfaces(root,workspace,client,revision,id){
       delete surface.hasAlpha;
       surface.digest=hash(pixels);
       if(alpha)surface.hasAlpha=true;
-      store(path.join(workspace,"content/textures",surface.digest+".rgba"),pixels,surface.digest);
+      storeLevels(textureDir(workspace),surface.digest,pixels);
     }
     byId.get(key).surface=surface;
   }
@@ -365,7 +371,7 @@ function carrySurfaces(root,assets){
     if(ok)for(const id of keep){
       const next=current.get(id),entry=matching.get(id);
       if(!next.surface&&entry.type==="texture"&&next.ir&&!entry.hasAlpha){
-        const pixels=verified(path.join(root,"content/textures",entry.digest+".rgba"),entry.digest);
+        const pixels=readLevels(textureDir(root),entry.digest);
         if(pixels.some((v,i)=>i%4===3&&v!==255))entry.hasAlpha=true;
       }
       next.surface=entry;
@@ -424,7 +430,7 @@ export function migrateLibrary(root,workspace=root){
 
 // The negative cache belongs to one immutable snapshot and one decoder profile.
 // Missing or unreadable reports trigger a fresh attempt, never a library change.
-const profile="mesh-materials-4";
+const profile="mesh-materials-5";
 function previousFailures(file,revision,missing){
   try{
     const data=JSON.parse(fs.readFileSync(file));
@@ -454,7 +460,7 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
       let alpha=false;
       if(a.kind==="texture"){
         check(digest.test(a.surface.digest));
-        const raw=verified(path.join(workspace,"content/textures",a.surface.digest+".rgba"),a.surface.digest);
+        const raw=readLevels(textureDir(workspace),a.surface.digest);
         alpha=raw.some((v,i)=>i%4===3&&v!==255);
         if(alpha)a.surface.hasAlpha=true;
       }
@@ -485,8 +491,7 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
         pending.set(id,mesh.primitives.map(p=>p.extras.sourceSlot));
       }
       result=await runBatch(root,client,byId,pending,cached,(digest,pixels)=>{
-        const file=path.join(stage,digest);
-        if(!fs.existsSync(file))fs.writeFileSync(file,pixels,{flag:"wx"});
+        storeLevels(stage,digest,pixels);
       },progress);
     }
     verifySources(client,byId,models,result.requested);
@@ -515,8 +520,7 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
       const s=result.results.get(key);
       check(s,"Неполный набор материалов");
       if(s.type==="texture"){
-        const bytes=verified(path.join(stage,s.digest),s.digest);
-        store(path.join(workspace,"content/textures",s.digest+".rgba"),bytes,s.digest);
+        promoteLevels(stage,textureDir(workspace),s.digest);
       }
       a.surface=s;
     }

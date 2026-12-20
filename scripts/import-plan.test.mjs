@@ -13,6 +13,65 @@ const a=pack("Textures/A.utx",texture);
 const b=pack("StaticMeshes/B.usx",{kind:"mesh",path:"B.Log",ref:1,classPath:"Engine.StaticMesh"},
   [["a.WOOD","Engine.Texture"]]);
 
+import {createHash} from "node:crypto";
+import {openRanges} from "./package-ranges.mjs";
+import {readLevels,storeLevels,promoteLevels} from "./texture-levels.mjs";
+
+const sha=data=>createHash("sha256").update(data).digest("hex");
+function temporary(t){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"l2-stream-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  return dir;
+}
+
+test("ranged reads validate block boundaries, sizes and changed data",t=>{
+  const file=path.join(temporary(t),"sample.utx");
+  const block=1024*1024,data=Buffer.alloc(block*2+33);
+  data.writeUInt32LE(0x9e2a83c1);
+  data.fill(32,block-4,block+7);
+  fs.writeFileSync(file,data);
+  const source=openRanges(file,"sample.utx",data.length);
+  try{
+    assert.equal(source.hash,sha(data));
+    assert.deepEqual(source.read(block-7,16),data.subarray(block-7,block+9));
+    assert.throws(()=>source.read(-1,1));
+    assert.throws(()=>source.read(data.length,1));
+    const fd=fs.openSync(file,"r+");
+    try{fs.writeSync(fd,Buffer.from([1]),0,1,block*2);}
+    finally{fs.closeSync(fd);}
+    assert.throws(()=>source.read(block*2,1),/Изменился/);
+  }finally{source.close();}
+});
+
+test("scoped IDs separate duplicate names without choosing an ambiguous typed import",()=>{
+  const d={...texture,id:"01",scoped:"02"};
+  const e={...d,ref:2,scoped:"03"};
+  const report=analyze([{...a,objects:[d,e]},b],library,1024);
+  assert.equal(report.total.qualified,2);
+  assert.equal(report.total.conflict,0);
+  assert.equal(report.packages[1].issues[0].reason,"ambiguous");
+  const bad=analyze([{...a,objects:[d,d]}],library,1024);
+  assert.equal(bad.total.conflict,2);
+});
+
+test("lossless working levels support staging, duplicate inputs, corruption and legacy RGBA",t=>{
+  const dir=temporary(t),stage=path.join(dir,"stage"),dest=path.join(dir,"dest");
+  const data=Buffer.alloc(65536,147),id=sha(data);
+  storeLevels(stage,id,data);
+  promoteLevels(stage,dest,id);
+  const file=path.join(dest,id+".rgba.zst");
+  assert.ok(fs.statSync(file).size<data.length);
+  assert.deepEqual(readLevels(dest,id),data);
+  promoteLevels(stage,dest,id);
+  fs.writeFileSync(file,Buffer.alloc(5));
+  assert.throws(()=>readLevels(dest,id));
+  fs.writeFileSync(path.join(stage,id+".rgba"),data);
+  storeLevels(stage,id,data);
+  assert.deepEqual(readLevels(stage,id),data);
+  assert.deepEqual(fs.readdirSync(stage),[id+".rgba"]);
+  assert.throws(()=>storeLevels(stage,id,Buffer.alloc(12)));
+});
+
 test("inventory counts each export once and propagates unresolved typed dependencies through cycles",()=>{
   const bad={...a,imports:[["B.Log","Engine.StaticMesh"],["C.Bad","Engine.Texture"]]};
   const result=analyze([bad,b],library,10);
@@ -68,16 +127,16 @@ test("USX estimate includes transitive dependencies once, even with cycles and o
   assert.equal(report.packages[3].meshScope,undefined);
 });
 
-test("inventory cache keys include package name and digest and detect corrupt metadata",t=>{
+test("inventory cache keys include package name and digest and detect corrupt metadata",async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"l2-plan-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   let reads=0;
   const read=()=>({count:++reads});
-  assert.equal(metadata(dir,"P","a",read).cached,false);
-  assert.equal(metadata(dir,"P","a",read).cached,true);
+  assert.equal((await metadata(dir,"P","a",read)).cached,false);
+  assert.equal((await metadata(dir,"P","a",read)).cached,true);
   fs.writeFileSync(path.join(dir,fs.readdirSync(dir)[0]),"{}");
-  assert.equal(metadata(dir,"P","a",read).cached,false);
-  assert.equal(metadata(dir,"P","b",read).cached,false);
-  assert.equal(metadata(dir,"Q","b",read).cached,false);
+  assert.equal((await metadata(dir,"P","a",read)).cached,false);
+  assert.equal((await metadata(dir,"P","b",read)).cached,false);
+  assert.equal((await metadata(dir,"Q","b",read)).cached,false);
   assert.equal(reads,4);
 });

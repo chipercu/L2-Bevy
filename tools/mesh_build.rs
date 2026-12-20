@@ -1,6 +1,6 @@
 //! Build L2M1 from the verified, tightly packed GLB render stream.
 //! Frames arrive over stdin. No source filename is opened by this command.
-use crate::asset_package::registry::asset_id;
+use crate::asset_package::registry::{asset_id, qualified_id};
 use std::io::{self, Error, Read, Write};
 
 fn word(input: &mut impl Read) -> io::Result<u32> {
@@ -12,7 +12,17 @@ fn word(input: &mut impl Read) -> io::Result<u32> {
 fn compile(meta: &str, bin: &[u8]) -> io::Result<Vec<u8>> {
     let invalid = || Error::other("Invalid mesh record");
     let mut fields = meta.split('\t');
-    let id = asset_id(fields.next().ok_or_else(invalid)?);
+    let name = fields.next().ok_or_else(invalid)?;
+    let id = if let Some((path, qualifier)) = name.split_once('\0') {
+        let (sha, n) = qualifier.split_once('\0').ok_or_else(invalid)?;
+        let reference: i32 = n.parse().map_err(|_| invalid())?;
+        if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) || reference < 1 {
+            return Err(invalid());
+        }
+        qualified_id(path, sha, reference)
+    } else {
+        asset_id(name)
+    };
     let read_id = |s: &str| u64::from_str_radix(s, 16).map_err(|_| invalid());
     let number = |s: &str| s.parse::<u32>().map_err(|_| invalid());
     if read_id(fields.next().ok_or_else(invalid)?)? != id {

@@ -20,6 +20,12 @@ pub(crate) fn asset_id(path: &str) -> u64 {
         })
 }
 
+// Only repeated paths use an export-scoped key. Index alone is unstable
+// across package revisions, so include the verified source digest as well.
+pub(crate) fn qualified_id(path: &str, sha: &str, reference: i32) -> u64 {
+    asset_id(&format!("{path}\0{sha}\0{reference}"))
+}
+
 struct Source {
     file: String,
     sha: String,
@@ -165,16 +171,18 @@ struct Input {
 }
 struct Registry<'a> {
     sources: &'a [Source],
-    objects: BTreeMap<String, Option<Key>>,
+    objects: BTreeMap<String, Vec<Key>>,
     packages: BTreeSet<String>,
 }
 impl<'a> Registry<'a> {
     fn new(sources: &'a [Source]) -> GraphResult<Self> {
-        let mut objects = BTreeMap::new();
+        let mut objects: BTreeMap<String, Vec<Key>> = BTreeMap::new();
+        let mut files = BTreeSet::new();
         let mut packages = BTreeSet::new();
         let mut path_bytes = 0usize;
         for (i, s) in sources.iter().enumerate() {
-            if !packages.insert(s.stem.to_lowercase()) {
+            packages.insert(s.stem.to_lowercase());
+            if !files.insert(s.file.to_lowercase()) {
                 return Err(format!("ambiguous package {}", s.stem));
             }
             for n in 1..=s.package.exports.len() as i32 {
@@ -183,10 +191,7 @@ impl<'a> Registry<'a> {
                 if path_bytes > OUTPUT_LIMIT || objects.len() >= 1_000_000 {
                     return Err("object index limit".into());
                 }
-                objects
-                    .entry(path)
-                    .and_modify(|k| *k = None)
-                    .or_insert(Some((i, n)));
+                objects.entry(path).or_default().push((i, n));
             }
         }
         Ok(Self {
@@ -196,32 +201,37 @@ impl<'a> Registry<'a> {
         })
     }
     fn resolve(&self, i: usize, id: i32, path: &str) -> Result<Key> {
-        let lower = path.to_lowercase();
-        let key = self
-            .objects
-            .get(&lower)
-            .ok_or(
-                if self.packages.contains(lower.split('.').next().unwrap()) {
-                    "missing-object"
-                } else {
-                    "missing-package"
-                },
-            )?
-            .ok_or("ambiguous-object")?;
+        // Positive references already identify the exact local export.
         if id > 0 {
-            if key != (i, id) {
-                return Err("wrong-owner");
-            }
-        } else {
-            let p = &self.sources[i].package;
-            let imp = &p.imports[id.unsigned_abs() as usize - 1];
-            let expected = format!("{}.{}", p.names[imp.package], p.names[imp.class]);
-            let actual = self.sources[key.0].class(key.1)?;
-            if actual.to_lowercase() != expected.to_lowercase() {
-                return Err("class-mismatch");
+            return Ok((i, id));
+        }
+        let lower = path.to_lowercase();
+        let candidates = self.objects.get(&lower).ok_or(
+            if self.packages.contains(lower.split('.').next().unwrap()) {
+                "missing-object"
+            } else {
+                "missing-package"
+            },
+        )?;
+        let p = &self.sources[i].package;
+        let imp = &p.imports[id.unsigned_abs() as usize - 1];
+        let expected = format!("{}.{}", p.names[imp.package], p.names[imp.class]).to_lowercase();
+        let mut found = None;
+        for &(j, r) in candidates {
+            if self.sources[j].class(r)?.to_lowercase() == expected
+                && found.replace((j, r)).is_some()
+            {
+                return Err("ambiguous-object");
             }
         }
-        Ok(key)
+        found.ok_or("class-mismatch")
+    }
+    fn identity(&self, (i, id): Key, path: &str) -> u64 {
+        if self.objects[&path.to_lowercase()].len() == 1 {
+            asset_id(path)
+        } else {
+            qualified_id(path, &self.sources[i].sha, id)
+        }
     }
 
     fn build(&self) -> GraphResult<String> {
@@ -276,7 +286,7 @@ impl<'a> Registry<'a> {
                         write!(link, ",\"ref\":{r},\"path\":{}", quoted(&target)).unwrap();
                         match self.resolve(i, r, &target) {
                             Ok(key) => {
-                                let dep = asset_id(&target);
+                                let dep = self.identity(key, &target);
                                 if seen.insert(key) {
                                     queue.push_back(key);
                                 }
@@ -305,11 +315,11 @@ impl<'a> Registry<'a> {
                 .map(|x| format!("\"{x:016x}\""))
                 .collect::<Vec<_>>()
                 .join(",");
-            let key = asset_id(&path);
+            let key = self.identity((i, id), &path);
             if kind != "mesh" {
                 graph.insert(key, node);
             }
-            let record = format!(
+            let mut record = format!(
                 concat!(
                     r#"{{"id":"{:016x}","kind":"{}","path":{},"classPath":{},"file":{},"packageHash":"{}","ref":{},"#,
                     r#""dependencies":[{}],"links":[{}]}}"#
@@ -324,6 +334,10 @@ impl<'a> Registry<'a> {
                 deps,
                 links.join(",")
             );
+            if key != asset_id(&path) {
+                record.pop();
+                record.push_str(",\"qualified\":true}");
+            }
             size += record.len() - links.iter().map(String::len).sum::<usize>();
             if size > OUTPUT_LIMIT {
                 return Err("asset report limit".into());
@@ -475,13 +489,52 @@ mod tests {
         assert_eq!(json.matches("\"targetId\"").count(), 1);
     }
     #[test]
+    fn typed_imports_require_a_unique_class_even_when_stems_match() {
+        let a = fixture();
+        let mut b = fixture();
+        b.file = "Textures/Forest.utx".into();
+        b.package.names[3] = "Tree".into();
+        let mut c = fixture();
+        c.package.names[0] = "Engine".into();
+        c.package.names[1] = "Texture".into();
+        c.package.names[4] = "Forest.Tree".into();
+        c.file = "StaticMeshes/Other.usx".into();
+        c.stem = "Other".into();
+        let mut inputs = [a, b, c];
+        assert_eq!(
+            Registry::new(&inputs)
+                .unwrap()
+                .resolve(2, -3, "Forest.Tree"),
+            Ok((1, 2))
+        );
+        inputs[0].package.names[3] = "Tree".into();
+        assert_eq!(
+            Registry::new(&inputs)
+                .unwrap()
+                .resolve(2, -3, "Forest.Tree"),
+            Err("ambiguous-object")
+        );
+    }
+    #[test]
     fn conflicts_and_truncated_frames_fail_closed() {
         let mut other = fixture();
         other.stem = "FOREST".into();
         assert!(Registry::new(&[fixture(), other]).is_err());
         let mut duplicate = fixture();
         duplicate.package.names[3] = "tree".into();
-        assert!(Registry::new(&[duplicate]).unwrap().build().is_err());
+        let report = Registry::new(&[duplicate]).unwrap().build().unwrap();
+        assert!(report.contains(&format!(
+            "{:016x}",
+            qualified_id("Forest.Tree", &"1".repeat(64), 1)
+        )));
+        assert!(report.contains(&format!(
+            "{:016x}",
+            qualified_id("Forest.Tree", &"1".repeat(64), 2)
+        )));
+        assert_ne!(
+            qualified_id("Forest.Tree", &"1".repeat(64), 1),
+            qualified_id("Forest.Tree", &"2".repeat(64), 1)
+        );
         assert!(load(&[1, 0, 0, 0, 0, 3, 0, 0, 0, 1][..]).is_err());
     }
 }

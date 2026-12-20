@@ -34,10 +34,20 @@ fn payloads(levels: &[Mip<'_>]) -> Result<(usize, usize)> {
 }
 
 fn summary(bytes: &[u8], stem: &str) -> Result<String> {
+    describe(parse(bytes)?, stem, "", |offset, n| {
+        Ok(Cow::Borrowed(&bytes[offset..offset + n]))
+    })
+}
+
+fn describe<'a>(
+    p: Package,
+    stem: &str,
+    sha: &str,
+    mut read: impl FnMut(usize, usize) -> Result<Cow<'a, [u8]>>,
+) -> Result<String> {
     if stem.is_empty() || stem.len() > 512 {
         return Err("invalid package name");
     }
-    let p = parse(bytes)?;
     let mut out = String::from(r#"{"objects":["#);
     let mut first = true;
     let mut other = 0;
@@ -65,12 +75,23 @@ fn summary(bytes: &[u8], stem: &str) -> Result<String> {
             e.size
         )
         .unwrap();
+        if !sha.is_empty() {
+            write!(
+                out,
+                r#","id":"{:016x}","scoped":"{:016x}""#,
+                registry::asset_id(&path),
+                registry::qualified_id(&path, sha, id)
+            )
+            .unwrap();
+        }
         if kind == "texture" {
             let end = e.offset as usize + e.size as usize;
-            let r = Reader {
-                data: &bytes[e.offset as usize..end],
-            };
-            match source_levels(r, &p, end).and_then(|(_, m)| payloads(&m)) {
+            let object = read(e.offset as usize, e.size as usize)?;
+            let r = Reader { data: &object };
+            match source_levels(r, &p, end).and_then(|(fmt, m)| {
+                palette(fmt, &p, stem, &mut read)?;
+                payloads(&m)
+            }) {
                 Ok((working, runtime)) => {
                     write!(out, r#","working":{working},"runtime":{runtime}"#).unwrap()
                 }
@@ -103,6 +124,26 @@ fn summary(bytes: &[u8], stem: &str) -> Result<String> {
     Ok(out)
 }
 
+pub fn inspect_stream(stem: &str, size: &str, sha: &str) -> io::Result<()> {
+    let n = size.parse().map_err(|_| io::Error::other("invalid size"))?;
+    let mut input = io::stdin().lock();
+    let mut out = io::stdout().lock();
+    let p = streamed(&mut input, &mut out, n).map_err(io::Error::other)?;
+    let result = describe(p, stem, sha, |start, n| {
+        request(&mut input, &mut out, start, n).map(Cow::Owned)
+    })
+    .map_err(io::Error::other)?;
+    writeln!(out, "{result}")
+}
+pub fn inspect_hashed(stem: &str, sha: &str) -> io::Result<()> {
+    let data = read_input()?;
+    let p = parse(&data).map_err(io::Error::other)?;
+    let report = describe(p, stem, sha, |offset, n| {
+        Ok(Cow::Borrowed(&data[offset..offset + n]))
+    })
+    .map_err(io::Error::other)?;
+    io::stdout().lock().write_all(report.as_bytes())
+}
 pub fn inspect(stem: &str) -> io::Result<()> {
     let report = summary(&read_input()?, stem).map_err(io::Error::other)?;
     io::stdout().lock().write_all(report.as_bytes())

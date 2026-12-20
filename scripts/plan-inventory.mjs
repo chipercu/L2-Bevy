@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
+import {openRanges,streamInventory} from "./package-ranges.mjs";
 import {spawnSync} from "node:child_process";
 import {clientFile,clientRoot} from "./client-sources.mjs";
 import {packageName,scanPackage} from "../tools/l2-world-extractor/materials/package-tables.mjs";
@@ -33,8 +34,8 @@ function native(project,args,input){
   return r.stdout;
 }
 
-export function metadata(folder,stem,hash,read){
-  const key=sha(JSON.stringify([1,stem,hash]));
+export async function metadata(folder,stem,hash,read){
+  const key=sha(JSON.stringify([2,stem,hash]));
   const cache=path.join(folder,key+".json");
   if(fs.lstatSync(cache,{throwIfNoEntry:false})?.isFile()){
     try{
@@ -42,12 +43,12 @@ export function metadata(folder,stem,hash,read){
       if(doc.key===key&&doc.check===sha(JSON.stringify(doc.data)))return {...doc.data,cached:true};
     }catch{/* A corrupt cache entry is rebuilt below. */}
   }
-  const data=read();
+  const data=await read();
   save(cache,{key,check:sha(JSON.stringify(data)),data});
   return {...data,cached:false};
 }
 
-export function inventory(project,root,progress){
+export async function inventory(project,root,progress){
   const folder=planFolder(project);
   const entries=native(project,[]).split(/\r?\n/).filter(l=>/\.(usx|utx)$/i.test(l));
   if(!entries.length)throw Error("В источнике нет USX или UTX");
@@ -61,13 +62,22 @@ export function inventory(project,root,progress){
       const stat=name&&fs.lstatSync(name);
       if(!stat?.isFile()||stat.size!==record.bytes)throw Error("Файл изменился");
       if(stat.size>256*MiB)throw Error("Пакет больше 256 МиБ");
-      const bytes=fs.readFileSync(name);
-      if(bytes.length!==stat.size)throw Error("Файл изменился");
-      record.hash=sha(bytes);
       const stem=packageName(file);
-      Object.assign(record,metadata(folder,stem,record.hash,()=>scanPackage(bytes,file,{
-        tableReader:raw=>JSON.parse(native(project,["--plan-package",stem],raw))
-      })));
+      if(stat.size>64*MiB){
+        const source=openRanges(name,file,stat.size);
+        try{
+          record.hash=source.hash;
+          Object.assign(record,await metadata(folder,stem,record.hash,()=>
+            streamInventory(path.resolve(project,"data/editor-tools/asset-index.exe"),stem,source)));
+        }finally{source.close();}
+      }else{
+        const bytes=fs.readFileSync(name);
+        if(bytes.length!==stat.size)throw Error("Файл изменился");
+        record.hash=sha(bytes);
+        Object.assign(record,await metadata(folder,stem,record.hash,()=>scanPackage(bytes,file,{
+          tableReader:raw=>JSON.parse(native(project,["--plan-package",stem,record.hash],raw))
+        })));
+      }
     }catch(e){
       if(["ENOSPC","EACCES","EPERM","EIO","ENOMEM","ENOBUFS"].includes(e.code)||e.syscall?.startsWith("spawn"))throw e;
       record.error=e.code||"Не удалось прочитать пакет";

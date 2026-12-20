@@ -212,6 +212,16 @@ fn main() -> io::Result<()> {
         {
             return asset_package::texture::plan::inspect(stem);
         }
+        if let [flag, stem, sha] = args.as_slice()
+            && flag == "--plan-package"
+        {
+            return asset_package::texture::plan::inspect_hashed(stem, sha);
+        }
+        if let [flag, stem, size, sha] = args.as_slice()
+            && flag == "--plan-stream"
+        {
+            return asset_package::texture::plan::inspect_stream(stem, size, sha);
+        }
         if args == ["--batch-materials"] {
             return asset_package::texture::batch::export();
         }

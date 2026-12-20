@@ -26,6 +26,7 @@ struct Properties {
     two_sided: Option<bool>,
     profile_ok: bool,
     format: Option<u8>,
+    palette: Option<i32>,
     width: Option<u32>,
     height: Option<u32>,
     fields: Vec<String>,
@@ -134,6 +135,15 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
             if duplicate {
                 return Err("duplicate texture scalar");
             }
+        } else if !material && name == "Palette" {
+            let mut value = Reader { data };
+            if ty != 5
+                || flag
+                || props.palette.replace(value.compact()?).is_some()
+                || !value.data.is_empty()
+            {
+                return Err("invalid palette reference");
+            }
         } else if material && ty == 5 && !flag {
             let mut value = Reader { data };
             let id = value.compact()?;
@@ -163,6 +173,7 @@ pub(super) fn node(
 
 #[derive(Clone, Copy)]
 enum Format {
+    Indexed(i32),
     Bgra8,
     Dxt1,
     Dxt3,
@@ -171,6 +182,7 @@ enum Format {
 impl Format {
     fn name(self) -> &'static str {
         match self {
+            Self::Indexed(_) => "P8",
             Self::Bgra8 => "BGRA8",
             Self::Dxt1 => "DXT1",
             Self::Dxt3 => "DXT3",
@@ -179,6 +191,7 @@ impl Format {
     }
     fn size(self, w: usize, h: usize) -> usize {
         match self {
+            Self::Indexed(_) => w * h,
             Self::Bgra8 => w * h * 4,
             Self::Dxt1 => w.div_ceil(4) * h.div_ceil(4) * 8,
             _ => w.div_ceil(4) * h.div_ceil(4) * 16,
@@ -197,20 +210,23 @@ fn mips<'a>(
     props: Properties,
     fmt: Format,
 ) -> Result<Vec<Mip<'a>>> {
-    // Embedded BGRA exports in 123/33 have a distinct fixed prefix. Only
+    // Embedded BGRA and DXT1 exports in 123/33 have a distinct fixed prefix. Only
     // accept the measured shape and validate the complete chain below.
     let embedded = version == (33 << 16 | 123)
-        && matches!(fmt, Format::Bgra8)
+        && matches!(fmt, Format::Bgra8 | Format::Dxt1)
         && r.data
             .get(4..1088)
             .is_some_and(|padding| padding.iter().all(|b| *b == 0))
         && r.data.get(1088).is_some_and(|v| (1..=16).contains(v));
     if embedded {
         r.take(1088)?;
-    } else if version >> 16 != 0 {
-        let skip = match version & 65535 {
-            123 | 125 => 36,
-            131 | 132 => 92,
+    } else if matches!(version, 0x0013_007b | 0x0017_007b) {
+        // 123/19 and 123/23 carry one opaque word. 123/12 has no prefix.
+        r.word()?;
+    } else if version >> 16 != 0 && version != (12 << 16 | 123) {
+        let skip = match (version & 65535, version >> 16) {
+            (123 | 125, _) | (126..=128, 39) => 36,
+            (131 | 132, _) | (129, 39) | (130, 40) => 92,
             _ => return Err("unknown texture layout"),
         };
         r.take(skip)?;
@@ -263,12 +279,94 @@ fn mips<'a>(
         }
         levels.push(Mip { w, h, data });
     }
-    if !r.data.is_empty() || embedded && levels.last().is_none_or(|m| m.w != 1 || m.h != 1) {
+    // Embedded rectangular DXT1 chains stop when the shorter side reaches
+    // one. The regular KTX2 writer generates the remaining levels.
+    let incomplete = embedded
+        && levels.last().is_none_or(|m| match fmt {
+            Format::Dxt1 => m.w.min(m.h) != 1,
+            _ => m.w != 1 || m.h != 1,
+        });
+    if !r.data.is_empty() || incomplete {
         return Err("unexpected texture tail");
     }
     Ok(levels)
 }
 
+#[test]
+fn indexed_pixels_preserve_rgba_and_require_palette() {
+    let m = Mip {
+        w: 2,
+        h: 1,
+        data: &[255, 1],
+    };
+    let mut table = [0; 1024];
+    table[1020..].copy_from_slice(&[10, 20, 30, 100]);
+    assert_eq!(
+        m.rgba(Format::Indexed(1), Some(&table)).unwrap(),
+        [10, 20, 30, 100, 0, 0, 0, 0]
+    );
+    assert!(m.rgba(Format::Indexed(1), None).is_err());
+    assert!(texture_format(&Properties::default()).is_err());
+}
+#[test]
+fn additional_versions_require_exact_mip_extents() {
+    for (v, license, skip) in [
+        (123, 12, 0),
+        (123, 19, 4),
+        (123, 23, 4),
+        (126, 39, 42),
+        (127, 39, 42),
+        (128, 39, 42),
+        (129, 39, 98),
+        (130, 40, 98),
+    ] {
+        let mut b = vec![0; skip];
+        b.push(1);
+        b.extend(((skip + 10) as u32).to_le_bytes());
+        b.extend([4, 0, 1, 2, 255]);
+        b.extend(1u32.to_le_bytes());
+        b.extend(1u32.to_le_bytes());
+        b.extend([0, 0]);
+        let valid = |d: &[u8]| {
+            mips(
+                Reader { data: d },
+                (license << 16) | v,
+                d.len(),
+                Properties::default(),
+                Format::Bgra8,
+            )
+            .is_ok()
+        };
+        assert!(valid(&b));
+        b[skip + 1] += 1;
+        assert!(!valid(&b));
+    }
+}
+#[test]
+fn embedded_dxt1_allows_the_measured_rectangular_end_only() {
+    let mut bytes = vec![0; 1088];
+    bytes.push(1);
+    bytes.extend(1102u32.to_le_bytes());
+    bytes.push(8);
+    bytes.extend([0; 8]);
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(4u32.to_le_bytes());
+    bytes.extend([0, 2]);
+    let valid = |d: &[u8]| {
+        mips(
+            Reader { data: d },
+            (33 << 16) | 123,
+            d.len(),
+            Properties::default(),
+            Format::Dxt1,
+        )
+        .is_ok()
+    };
+    assert!(valid(&bytes));
+    bytes[1102] = 2;
+    bytes[1110] = 1;
+    assert!(!valid(&bytes));
+}
 #[test]
 fn embedded_mips_require_the_full_extent_and_dimensions() {
     let mut bytes = vec![0u8; 1088];
@@ -349,10 +447,19 @@ fn decode_block(block: &[u8], fmt: Format) -> [[u8; 4]; 16] {
     })
 }
 impl Mip<'_> {
-    fn rgba(&self, fmt: Format) -> Result<Vec<u8>> {
+    fn rgba(&self, fmt: Format, palette: Option<&[u8; 1024]>) -> Result<Vec<u8>> {
         let Self { w, h, data } = *self;
         if w * h > 4096 * 4096 {
             return Err("preview pixel limit");
+        }
+        if matches!(fmt, Format::Indexed(_)) {
+            let table = palette.ok_or("missing palette")?;
+            let mut out = Vec::with_capacity(w * h * 4);
+            for &index in data {
+                let base = index as usize * 4;
+                out.extend_from_slice(&table[base..base + 4]);
+            }
+            return Ok(out);
         }
         if matches!(fmt, Format::Bgra8) {
             let mut pixels = data.to_vec();
@@ -377,8 +484,33 @@ impl Mip<'_> {
     }
 }
 
-fn texture_format(format: Option<u8>) -> Result<Format> {
-    Ok(match format {
+// The reference importer treats an absent Format as indexed only with a
+// local Engine.Palette. Do not infer a format from dimensions or byte length.
+fn palette<'a>(
+    fmt: Format,
+    p: &Package,
+    stem: &str,
+    mut read: impl FnMut(usize, usize) -> Result<Cow<'a, [u8]>>,
+) -> Result<Option<[u8; 1024]>> {
+    let Format::Indexed(id) = fmt else {
+        return Ok(None);
+    };
+    let e = p.exports.get(id as usize - 1).ok_or("unknown palette")?;
+    if p.path(stem, e.class)? != "Engine.Palette" || e.size != 1027 {
+        return Err("unsupported palette");
+    }
+    let data = read(e.offset as usize, e.size as usize)?;
+    let mut r = Reader { data: &data };
+    if p.names[r.id(p.names.len())?] != "None" || r.compact()? != 256 {
+        return Err("palette layout");
+    }
+    Ok(Some(r.data.try_into().map_err(|_| "palette length")?))
+}
+fn texture_format(props: &Properties) -> Result<Format> {
+    Ok(match props.format {
+        None | Some(0) if props.palette.is_some_and(|id| id > 0) => {
+            Format::Indexed(props.palette.unwrap())
+        }
         Some(3) => Format::Dxt1,
         Some(5) => Format::Bgra8,
         Some(7) => Format::Dxt3,
@@ -620,7 +752,7 @@ pub mod plan;
 
 fn source_levels<'a>(mut r: Reader<'a>, p: &Package, end: usize) -> Result<(Format, Vec<Mip<'a>>)> {
     let props = properties(&mut r, p, false)?;
-    let fmt = texture_format(props.format)?;
+    let fmt = texture_format(&props)?;
     let levels = mips(r, p.version, end, props, fmt)?;
     let top = &levels[0];
     if top.w.max(top.h) > 2048 || !top.w.is_power_of_two() || !top.h.is_power_of_two() {
@@ -630,6 +762,25 @@ fn source_levels<'a>(mut r: Reader<'a>, p: &Package, end: usize) -> Result<(Form
 }
 
 fn extract(bytes: &[u8], p: &Package, stem: &str, id: i32) -> Result<SurfaceRecord> {
+    let e = p
+        .exports
+        .get(id.checked_sub(1).ok_or("invalid surface ref")? as usize)
+        .ok_or("unknown surface")?;
+    extract_object(
+        &bytes[e.offset as usize..e.offset as usize + e.size as usize],
+        p,
+        stem,
+        id,
+        |start, n| Ok(Cow::Borrowed(&bytes[start..start + n])),
+    )
+}
+fn extract_object<'a>(
+    bytes: &[u8],
+    p: &Package,
+    stem: &str,
+    id: i32,
+    read: impl FnMut(usize, usize) -> Result<Cow<'a, [u8]>>,
+) -> Result<SurfaceRecord> {
     if id <= 0 {
         return Err("invalid surface ref");
     }
@@ -637,9 +788,10 @@ fn extract(bytes: &[u8], p: &Package, stem: &str, id: i32) -> Result<SurfaceReco
     let class = p.path(stem, e.class)?;
     let path = quoted(&p.path(stem, id)?);
     let end = e.offset as usize + e.size as usize;
-    let mut r = Reader {
-        data: &bytes[e.offset as usize..end],
-    };
+    if bytes.len() != e.size as usize {
+        return Err("object size mismatch");
+    }
+    let mut r = Reader { data: bytes };
     match class.as_str() {
         "Engine.Shader" | "Engine.FinalBlend" => {
             let props = properties(&mut r, p, true)?;
@@ -658,11 +810,12 @@ fn extract(bytes: &[u8], p: &Package, stem: &str, id: i32) -> Result<SurfaceReco
         }
         "Engine.Texture" => {
             let (fmt, levels) = source_levels(r, p, end)?;
+            let table = palette(fmt, p, stem, read)?;
             let top = &levels[0];
             let size = levels.iter().map(|m| m.w * m.h * 4).sum::<usize>();
             let mut pixels = Vec::with_capacity(size);
             for mip in &levels {
-                pixels.extend_from_slice(&mip.rgba(fmt)?);
+                pixels.extend_from_slice(&mip.rgba(fmt, table.as_ref())?);
             }
             Ok(SurfaceRecord {
                 header: format!(
@@ -752,7 +905,10 @@ fn preview(bytes: &[u8], stem: &str, id: usize, level: usize) -> Result<(String,
             Vec::new(),
         ));
     }
-    let fmt = texture_format(props.format)?;
+    let fmt = texture_format(&props)?;
+    let table = palette(fmt, &p, stem, |start, n| {
+        Ok(Cow::Borrowed(&bytes[start..start + n]))
+    })?;
     let levels = mips(r, p.version, end, props, fmt)?;
     let mip = levels.get(level).ok_or("invalid mip level")?;
     let header = format!(
@@ -762,7 +918,7 @@ fn preview(bytes: &[u8], stem: &str, id: usize, level: usize) -> Result<(String,
         mip.h,
         levels.len()
     );
-    Ok((header, mip.rgba(fmt)?))
+    Ok((header, mip.rgba(fmt, table.as_ref())?))
 }
 
 // A single JSON line, followed by tightly packed RGBA8 pixels only for textures.
@@ -811,7 +967,7 @@ mod tests {
             )
         }
         assert_eq!(
-            parse(&buf).unwrap()[0].rgba(Format::Bgra8).unwrap(),
+            parse(&buf).unwrap()[0].rgba(Format::Bgra8, None).unwrap(),
             [1, 2, 3, 255]
         );
         for n in 0..buf.len() {

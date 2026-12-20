@@ -1,4 +1,5 @@
 // Local editor only. The browser supplies IDs, never paths or shader text.
+import {readLevels,textureDir} from "./texture-levels.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
@@ -145,8 +146,7 @@ export function materialApi(root,run){
           const {asset}=JSON.parse(bytes);
           const s=libraryCatalog(root,undefined,{textures:true}).registry.assets.find(a=>a.id===asset&&a.kind==="texture")?.surface;
           check(s&&digest.test(s.digest)&&s.width<=2048&&s.height<=2048,"Сначала подготовьте эту текстуру");
-          const raw=fs.readFileSync(path.join(root,"content/textures",s.digest+".rgba"));
-          check(sha(raw)===s.digest);
+          const raw=readLevels(textureDir(root),s.digest);
           bytes=Buffer.alloc(8+4*s.width*s.height);
           bytes.writeUInt32LE(s.width);bytes.writeUInt32LE(s.height,4);
           check(raw.copy(bytes,8)===bytes.length-8);

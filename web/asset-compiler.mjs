@@ -94,7 +94,7 @@ function planViewer(root){
           <option value="unsupported">Текстуры без оценки</option>
         </select><span data-count></span></div>
       <div class="plan-list"></div>
-      <small>Размеры в строках указаны для рабочих текстур. Нажмите на пакет, чтобы посмотреть связи и замечания.</small>
+      <small>Объём рабочих текстур показан до сжатия. Нажмите на пакет, чтобы посмотреть связи и замечания.</small>
     </section>`;
   root.append(dialog);
   const get=s=>dialog.querySelector(s),input=get("input"),filter=get("select"),list=get(".plan-list");
@@ -116,8 +116,9 @@ function planViewer(root){
         const data=document.createElement("div");
         const lines=["Новые "+row.new+" · файлы проверены "+row.verified+" · только в реестре "+row.registered+" · изменены "+row.changed+" · восстановить "+row.repair,
           "Зависимости · "+(row.dependencies.join(", ")||"нет в таблице")];
-        if(row.large)lines.push("Пакет превышает лимит импортёра материалов 64 МиБ");
-        if(row.review&&!row.large&&!row.issues.length&&!row.unsupported)lines.push("Проверьте связанные пакеты");
+        if(row.large)lines.push("Пакет свыше 64 МиБ · чтение по частям");
+        if(row.qualified)lines.push("Разделены по ID · "+row.qualified);
+        if(row.review&&!row.issues.length&&!row.unsupported)lines.push("Проверьте связанные пакеты");
         if(row.recheck&&!row.revisit.length)lines.push("Изменились зависимости");
         const notes=[...row.issues,...row.revisit];
         if(notes.length>100)lines.push("Первые 100 замечаний из "+notes.length+". Полный список в отчёте.");

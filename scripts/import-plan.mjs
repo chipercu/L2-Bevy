@@ -3,7 +3,7 @@
 import {packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
 
 const totals=()=>({mesh:0,material:0,texture:0,other:0,new:0,changed:0,verified:0,
-  registered:0,repair:0,conflict:0,unsupported:0,working:0,runtime:0});
+  registered:0,repair:0,qualified:0,conflict:0,unsupported:0,working:0,runtime:0});
 const lower=s=>s.toLowerCase();
 function add(map,key,value){
   if(!map.has(key))map.set(key,[]);
@@ -20,6 +20,11 @@ export function analyze(packages,library,free){
     for(const o of p.objects??[])add(exports,lower(o.path),{row,o});
     return row;
   });
+  const identities=new Map(),present=new Set();
+  for(const candidates of exports.values())for(const {o} of candidates){
+    const id=candidates.length>1?o.scoped:o.id;
+    if(id)identities.set(id,(identities.get(id)??0)+1);
+  }
   const total=totals();
   const blocked=new Set(),dirty=new Set();
   for(const [i,p] of packages.entries()){
@@ -28,12 +33,18 @@ export function analyze(packages,library,free){
     if(ambiguous)row.issues.push({reason:"duplicate-package"});
     for(const o of p.objects??[]){
       row[o.kind]++;
-      const key=lower(o.path),prev=library.entries.get(key);
-      const state=ambiguous||exports.get(key).length!==1?"conflict":!prev?"new":
+      const key=lower(o.path),repeat=exports.get(key).length>1;
+      const id=repeat?o.scoped:o.id;
+      const conflict=id?identities.get(id)!==1:repeat;
+      const lookup=repeat?"@"+id:key;
+      present.add(lookup);
+      const prev=library.entries.get(lookup);
+      const state=conflict?"conflict":!prev?"new":
         prev.hash!==p.hash||prev.ref!==o.ref||prev.classPath!==o.classPath||
         lower(prev.file)!==lower(p.file)?"changed":prev.state;
       row[state]++;
-      if(exports.get(key).length!==1){
+      if(repeat&&!conflict)row.qualified++;
+      if(conflict){
         const group=duplicates.get(key)??{reason:"duplicate-object",path:o.path,count:0};
         group.count++;
         duplicates.set(key,group);
@@ -60,7 +71,7 @@ export function analyze(packages,library,free){
     }
     row.dependencies=[...deps].sort();
     for(const file of deps)add(reverse,file,row.file);
-    if(row.issues.length||row.large||row.unsupported)blocked.add(row.file);
+    if(row.issues.some(x=>x.reason!=="duplicate-package")||row.unsupported)blocked.add(row.file);
     if(row.revisit.length)dirty.add(row.file);
     for(const key of Object.keys(total))total[key]+=row[key];
   }
@@ -85,7 +96,7 @@ export function analyze(packages,library,free){
     meshes.large+=Number(p.large);
     meshes.review+=Number(p.review);
   }
-  const absent=[...library.entries.keys()].filter(key=>!exports.has(key));
+  const absent=[...library.entries.keys()].filter(key=>!present.has(key));
   return {schema:1,revision:library.revision,free,total,packages:rows,meshes,absent,
     source:rows.reduce((n,r)=>n+r.bytes,0),unreadable:packages.filter(p=>p.error).length,
     cached:packages.filter(p=>p.cached).length,large:rows.filter(r=>r.large).length,
@@ -99,16 +110,16 @@ export function summary(doc){
   const lines=[
     "План импорта · "+doc.packages.length+" пакетов ("+gib(doc.source)+") · таблиц из кэша "+doc.cached,
     "Текстуры "+t.texture+" · материалы "+t.material+" · модели "+t.mesh+" · прочие объекты "+t.other,
-    "Новые "+t.new+" · изменены "+t.changed+" · проверены файлы "+t.verified+" · только в реестре "+t.registered+" · восстановить "+t.repair+" · конфликты "+t.conflict,
+    "Новые "+t.new+" · изменены "+t.changed+" · проверены файлы "+t.verified+" · только в реестре "+t.registered+" · восстановить "+t.repair+" · конфликты ID "+t.conflict,
     "Нет среди прочитанных объектов текущего источника "+doc.absent.length+" · старые записи сохранены",
-    "Ссылки USX/UTX "+doc.imports+" · замечания "+doc.issues+" · пакетов для проверки с зависимостями "+doc.review+" · перепроверить после изменений "+doc.recheck,
-    "Не прочитано пакетов "+doc.unreadable+" · сверх лимита 64 МиБ "+doc.large+" · текстур без оценки "+t.unsupported,
-    "Свободно "+gib(doc.free)+" · рабочие RGBA "+gib(t.working)+" · KTX2 до сжатия "+gib(t.runtime),
+    "Разделены по ID "+t.qualified+" · ссылки USX/UTX "+doc.imports+" · замечания "+doc.issues+" · пакетов для проверки с зависимостями "+doc.review+" · перепроверить после изменений "+doc.recheck,
+    "Не прочитано пакетов "+doc.unreadable+" · потоковое чтение свыше 64 МиБ "+doc.large+" · текстур без оценки "+t.unsupported,
+    "Свободно "+gib(doc.free)+" · рабочие RGBA до сжатия "+gib(t.working)+" · KTX2 до сжатия "+gib(t.runtime),
     "USX со связями · "+m.count+" пакетов · RGBA "+gib(m.working)+" · KTX2 до сжатия "+gib(m.runtime)+" · без оценки "+m.unsupported+" текстур",
     "Оценка новых данных текстур без дедупликации, геометрии и временных файлов. Итог зависит от сжатия.",
     "Библиотека не изменена. Отчёт по пакетам сохранён в data/cache/import-plan/report.json"
   ];
-  if(t.working>doc.free)lines.push("Рабочие текстуры превышают свободное место. Требуется выборочная подготовка.");
+  if(t.working>doc.free)lines.push("Рабочие текстуры до сжатия превышают свободное место. Требуется выборочная подготовка.");
   else if(t.working+t.runtime>doc.free)lines.push("Без сжатия текстуры превышают свободное место. Рекомендуется выборочная подготовка.");
   return lines.join("\n");
 }

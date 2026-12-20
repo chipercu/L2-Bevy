@@ -5,11 +5,11 @@ import {planLibrary} from "./asset-library.mjs";
 import {planFolder,inventory,save} from "./plan-inventory.mjs";
 import {analyze,summary} from "./import-plan.mjs";
 
-function run(){
+async function run(){
   const project=process.cwd();
   const root=clientRoot(project);
   if(!root||process.env.L2_EDITOR_IMPORT_ROOT!==root)throw Error("Источник изменился. Обновите настройки.");
-  const packages=inventory(project,root,(i,n,file)=>console.log(i+" / "+n+" · "+file));
+  const packages=await inventory(project,root,(i,n,file)=>console.log(i+" / "+n+" · "+file));
   const library=planLibrary(project);
   const disk=fs.statfsSync(project);
   const doc=analyze(packages,library,disk.bavail*disk.bsize);
@@ -18,5 +18,5 @@ function run(){
   console.log(summary(doc));
 }
 
-try{run();}
+try{await run();}
 catch(e){console.error("Расчёт не завершён · "+e.message);process.exitCode=1;}

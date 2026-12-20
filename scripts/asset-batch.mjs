@@ -6,7 +6,7 @@ import {createHash} from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {clientFile} from "./client-sources.mjs";
-import {scanPackage} from "../tools/l2-world-extractor/materials/package-tables.mjs";
+import {openRanges,supply} from "./package-ranges.mjs";
 
 const MiB=1024*1024;
 const sha=b=>createHash("sha256").update(b).digest("hex");
@@ -14,24 +14,16 @@ function check(ok,message="Неверный ответ пакетного имп
   if(!ok)throw Error(message);
 }
 
-function sourceBytes(client,asset,decode){
+function openSource(client,asset){
   const file=clientFile(asset.file,client);
   const stat=file&&fs.lstatSync(file,{throwIfNoEntry:false});
-  check(stat?.isFile()&&stat.size<=64*MiB,"Проверьте исходный пакет (до 64 МиБ) "+asset.file);
-  const bytes=decode?fs.readFileSync(file):null;
-  let hash;
-  if(bytes)hash=sha(bytes);
-  else{
-    const fd=fs.openSync(file,"r");
-    const h=createHash("sha256"),block=Buffer.alloc(256*1024);
-    try{
-      let n;
-      while((n=fs.readSync(fd,block))>0)h.update(block.subarray(0,n));
-      hash=h.digest("hex");
-    }finally{fs.closeSync(fd);}
+  check(stat?.isFile(),"Проверьте исходный пакет "+asset.file);
+  const source=openRanges(file,asset.file,stat.size);
+  if(source.hash!==asset.packageHash){
+    source.close();
+    throw Error("Изменился пакет "+asset.file+". Повторите экспорт GLB.");
   }
-  check(hash===asset.packageHash,"Изменился пакет "+asset.file+". Повторите экспорт GLB.");
-  return bytes&&scanPackage(bytes,asset.file,{tableReader:raw=>raw});
+  return source;
 }
 
 function row(a,cached,byId){
@@ -104,7 +96,7 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
   check(plan.length>0&&plan.length<=16*MiB,"Превышен размер списка моделей");
   const child=spawn(path.resolve(root,"data/editor-tools/asset-index.exe"),["--batch-materials"],
     {windowsHide:true,timeout:300000});
-  let failure="",active;
+  let failure="",active,source;
   child.stderr.on("data",b=>failure=(failure+b).slice(-1000));
   child.stdin.on("error",()=>{}); // The worker reports frame errors on stderr.
   const done=new Promise(resolve=>{
@@ -120,7 +112,14 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
         check(active&&!requested.has(meta.package));
         requested.add(meta.package);
         progress("Пакет "+requested.size+" из "+meta.total+" · "+active.file);
-        await send(child.stdin,sourceBytes(client,active,true));
+        source?.close();
+        source=null;
+        source=openSource(client,active);
+        const word=Buffer.alloc(4);
+        word.writeUInt32LE(source.size);
+        child.stdin.write(word);
+      }else if(meta.range){
+        await supply(child.stdin,source,meta.range);
       }else if(meta.model){
         check(pending.delete(meta.model));
         if(meta.error)rejected.push({id:meta.model,asset:meta.asset,reason:meta.error});
@@ -146,6 +145,7 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
     check(!pending.size);
     return {accepted,rejected,results,packages:requested.size,requested};
   }finally{
+    source?.close();
     child.stdin.end();
     if(child.exitCode===null)child.kill();
     await done;
@@ -167,5 +167,5 @@ export function verifySources(client,byId,models,requested){
       }
     }
   }
-  for(const a of packages.values())if(!requested.has(a.packageHash))sourceBytes(client,a,false);
+  for(const a of packages.values())if(!requested.has(a.packageHash))openSource(client,a).close();
 }
