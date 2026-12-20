@@ -1,3 +1,4 @@
+import {colors} from "./material-attributes.mjs";
 import {initialTree,textureReader,syncTree,treeInfo,reveal,swatch,texturePixels} from "./content-tree.mjs";
 import {materialApi,withBindings} from "./material-store.mjs";
 import {placementSnapshot} from "./mesh-placements.mjs";
@@ -143,7 +144,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
   function start(kind,source,selection){
     const mesh=kind!=="terrain";
     const options=kind==="rebuild"?["--rebuild"]:selection??[];
-    const args=kind==="animations"?["scripts/import-animations.mjs",selection[1]]:kind==="trial"?["scripts/import-trial.mjs",...selection]:kind==="plan"?["scripts/plan-import.mjs"]:mesh?["tools/l2-world-extractor/static-glb.mjs",...options]:
+    const args=kind==="attributes"?["scripts/import-attributes.mjs",selection[1]]:kind==="animations"?["scripts/import-animations.mjs",selection[1]]:kind==="trial"?["scripts/import-trial.mjs",...selection]:kind==="plan"?["scripts/plan-import.mjs"]:mesh?["tools/l2-world-extractor/static-glb.mjs",...options]:
       ["-NoProfile","-ExecutionPolicy","Bypass","-File","scripts/prepare-chunks.ps1"];
     const command=mesh?process.execPath:"powershell.exe";
     const job=spawn(command,args,{cwd:project,windowsHide:true,shell:false,env:{...process.env,L2_EDITOR_IMPORT_ROOT:source??""}});
@@ -181,6 +182,8 @@ export function assetCompiler(project,port,onExport=()=>{}){
       return reply(403);
     if(req.method==="GET"){
       if(req.url==="/asset-compiler/content.json")return reply(problem?409:200,problem?{error:problem}:tree);
+      const attribute=/^\/asset-compiler\/colors\/([a-f0-9]{64})$/.exec(req.url);
+      if(attribute){try{return reply(200,colors(project,attribute[1]));}catch{return reply(404);}}
       const image=/^\/asset-compiler\/texture\/([a-f0-9]{16})\/([a-f0-9]{64})$/.exec(req.url);
       if(image){
         const row=tiles?.get(image[1]);
@@ -272,11 +275,11 @@ export function assetCompiler(project,port,onExport=()=>{}){
       try{return await settings(req,reply);}
       catch{return reply(503,{error:"Не удалось прочитать параметры источника. Проверьте сборку каталога Rust."});}
     }
-    const kind=/^\/asset-compiler\/(terrain|glb|rebuild|surfaces|batch|textures|animations|placements|plan|trial)$/.exec(req.url)?.[1];
+    const kind=/^\/asset-compiler\/(terrain|glb|rebuild|surfaces|batch|textures|animations|attributes|placements|plan|trial)$/.exec(req.url)?.[1];
     if(!kind)return reply(404);
     if(child||changing)return reply(409);
     let source;
-    if(["glb","surfaces","batch","textures","animations","placements","plan","trial"].includes(kind)){
+    if(["glb","surfaces","batch","textures","animations","attributes","placements","plan","trial"].includes(kind)){
       try{source=handle.activeRoot();}catch{return reply(503);}
       if(!source)return reply(422,{error:"Выберите источник в настройках редактора"});
       if(req.headers["x-l2-source"]!==encodeURIComponent(source))
@@ -291,7 +294,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
       if(selection.length!==new Set(selection).size)return reply(400,{error:"Повтор пакета"});
       if(plannedSource!==source||!["done","partial"].includes(task.state))
         return reply(409,{error:"Повторите расчёт для активного источника"});
-    }else if(kind==="animations"||kind==="batch"||kind==="textures"||kind==="placements"){
+    }else if(kind==="attributes"||kind==="animations"||kind==="batch"||kind==="textures"||kind==="placements"){
       const revision=req.headers["x-l2-revision"];
       if(!/^[a-f0-9]{64}$/.test(revision))return reply(400,{error:"Выберите текущую версию библиотеки"});
       selection=["--"+kind,revision];

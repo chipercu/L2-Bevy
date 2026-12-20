@@ -19,8 +19,11 @@ impl Reader<'_> {
 #[path = "asset_animation.rs"]
 pub mod animation;
 
+#[path = "asset_attributes.rs"]
+pub mod attributes;
 #[derive(Default)]
 struct Properties {
+    faces: [i32; 6],
     animation: animation::Animation,
     tags: material_ir::Tags,
     alpha_ref: Option<u8>,
@@ -97,10 +100,20 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
         if size > 1024 * 1024 {
             return Err("property size limit");
         }
-        if flag && (scalar || r.byte()? >= 128) {
+        let index = if flag { r.byte()? } else { 0 };
+        if flag && (scalar || index >= 128) {
             return Err("unsupported property index");
         }
         let data = r.take(size)?;
+        if !material && name == "Faces" && ty == 5 {
+            let mut value = Reader { data };
+            let face = props.faces.get_mut(index as usize).ok_or("face index")?;
+            let id = value.compact()?;
+            if *face != 0 || !value.data.is_empty() {
+                return Err("duplicate or invalid face");
+            }
+            *face = id;
+        }
         if !material {
             props.animation.field(name, ty, data, flag)?;
         }

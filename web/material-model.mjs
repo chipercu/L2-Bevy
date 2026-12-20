@@ -24,6 +24,10 @@ export const types={
   pan:{label:"TexPanner",ports:["Цвет"],params:[["U / с",0.1,-64,64],["V / с",0,-64,64]]},
   rotate:{label:"TexRotator",ports:["Цвет"],params:[["Оборотов / с",0.1,-16,16]]},
   oscillate:{label:"TexOscillator",ports:["Цвет"],params:[["Частота U",0.1,-64,64],["Частота V",0.1,-64,64],["Амплитуда U",0.05,-64,64],["Амплитуда V",0.05,-64,64],["Фаза U",0,-64,64],["Фаза V",0,-64,64]]},
+  cube:{label:"Cubemap",ports:["+X","−X","+Y","−Y","+Z","−Z"],params:[]},
+  coordinates:{label:"TexCoordSource",ports:["Цвет"],params:[["Канал UV",0,0,2,["UV0","UV1","UV2"]]]},
+  vertex:{label:"VertexColor",ports:[],params:[]},
+  vertexMix:{label:"Combiner · VertexColor",ports:["A","B","VertexColor"],params:[["Инверсия α",0,0,1,["Нет","Да"]]]},
   environment:{label:"TexEnvMap · 2D",ports:["Цвет"],params:[["Отражение",1,0,1]]},
   fade:{label:"FadeColor",ports:["Цвет"],params:[["Цвет A","#ffffff"],["Цвет B","#ffa455"],["Период, с",2,0.02,360],["Фаза",0,-64,64]]},
   shader:{label:"Shader",ports:["Цвет"],params:[["Roughness",0.8,0,1],["Metallic",0,0,1]]},
@@ -107,9 +111,17 @@ export function connect(doc,source,target,index){
 // UV order is explicit, so moving a node never silently changes its meaning.
 export const stages=["scale","rotate","oscillate","pan","environment","overlay","specular","fade","normal","shader","emissive","blend"];
 export function lower(doc){
+  const active=plan(doc);
+  const aliases=new Map(),missingUV=new Set();
+  const resolve=id=>aliases.get(id)??id;
+  for(const n of active)if(n.type==="coordinates"){
+    if(n.values[0])missingUV.add(n.values[0]);
+    aliases.set(n.id,resolve(n.inputs[0]));
+  }
+  if(aliases.size)doc={...doc,nodes:active.filter(n=>!aliases.has(n.id)).map(n=>({...n,inputs:n.inputs.map(resolve)}))};
   const order=plan(doc),out=order.at(-1),by=new Map(order.map(n=>[n.id,n]));
   let id=out.inputs[0],normal=null,stage=stages.length;
-  let layers,second,mask;
+  let layers,second,mask,reflection;
   const p=[0,0,0,0, 1,1,0,0, 0,0,0,0, 1,1,1,0, 1,1,1,0, 0.8,0,0,0, 0,0,-1,0.5];
   const rgb=s=>s.slice(1).match(/../g).map(x=>parseInt(x,16)/255);
   while(stages.includes(by.get(id).type)){
@@ -124,7 +136,10 @@ export function lower(doc){
       case "environment":p[3]=v[0];break;
       case "specular":
       case "overlay":{
-        if(layers)throw Error("Поддерживается один дополнительный слой");
+        if(layers){
+          if(n.type!=="overlay"||layers[0]!==-1)throw Error("Недопустимая комбинация слоёв");
+          reflection={second,mask,strength:layers[1]};
+        }
         const src=by.get(n.inputs[1]);
         if(n.type==="specular"){
           if(src.type!=="environment")throw Error("Для отражения подключите TexEnvMap");
@@ -143,10 +158,30 @@ export function lower(doc){
     }
     id=n.inputs[0];
   }
+  if(reflection){
+    if(p[3])throw Error("Для двух слоёв нужны исходные UV основной карты");
+    p[3]=reflection.strength/16;
+    layers=[layers[0]===-2?-5:-6,layers[1],5,layers[3]];
+  }
+  const base=by.get(id);
+  if(base.type==="vertexMix"||base.type==="vertex"){
+    if(layers)throw Error("VertexColor требует отдельного профиля");
+    if(base.type==="vertexMix"){
+      if(by.get(base.inputs[2]).type!=="vertex")throw Error("Подключите VertexColor");
+      layers=[-4,base.values[0],2,0];
+      [id,second]=base.inputs;
+    }else{
+      if(out.inputs[1])throw Error("VertexColor уже содержит альфу");
+      layers=[-7,0,1,0];
+    }
+  }
   function bake(color,alpha){
     const nodes=plan({...doc,nodes:doc.nodes.map(n=>n===out?{...out,inputs:[color,alpha]}:n)});
     return nodes.map(n=>{
       if(stages.includes(n.type))throw Error(types[n.type].label+" · подключите после смешивания, перед выходом");
+      if(n.type==="vertex"&&layers?.[0]===-7&&n.id===id)return {...n,type:"color",values:["#ffffff",1]};
+      if(n.type==="vertex"||n.type==="vertexMix")throw Error("Используйте VertexColor как маску Combiner или цвет поверхности");
+      if(n.type==="cube"&&n.inputs.some(i=>!["texture","animated"].includes(by.get(i).type)))throw Error("Для каждой грани Cubemap подключите текстуру");
       if(n.type!=="combiner")return n;
       const [op,k]=n.values;
       if(op!==2&&n.inputs[2]!=null)throw Error("Маска доступна в режиме смешивания");
@@ -165,9 +200,11 @@ export function lower(doc){
   let extra;
   if(layers){
     // Put the scalar red channel into linear alpha, independent of sRGB decoding.
-    extra=[bake(second,null),bake(mask,mask)];
+    extra=second==null?[]:[bake(second,null)];
+    if(mask!=null)extra.push(bake(mask,mask));
+    if(reflection)extra.push(bake(reflection.second,null),bake(reflection.mask,reflection.mask));
     if(animation||extra.some(nodes=>nodes.some(n=>n.type==="animated")))
       throw Error("Второй слой и Animated Texture требуют разных массивов");
   }
-  return {color,normal:map,...(layers?{layers,extra}:{}),profile:stage===stages.length&&!animation?null:p,...(animation?{animation}:{})};
+  return {color,normal:map,...(missingUV.size?{missingUV:[...missingUV]}:{}),...(layers?{layers,extra}:{}),profile:stage===stages.length&&!animation&&!layers?null:p,...(animation?{animation}:{})};
 }

@@ -1,5 +1,6 @@
 // Local release builds consume only the validated snapshot and referenced blobs.
 // The runtime reads flat section packets, never the editor registry or graphs.
+import {colors as vertexColors} from "./material-attributes.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {createHash} from "node:crypto";
@@ -23,7 +24,8 @@ export async function* staticAssets(project){
     const bytes=fs.readFileSync(path.join(project,"assets",file));
     return bytes;
   };
-  const descriptor=url=>new Response(read(url.replace(/^\.\/assets\//,"")));
+  const descriptor=url=>url.startsWith("/asset-compiler/colors/")?
+    new Response(vertexColors(project,url.split("/").at(-1))):new Response(read(url.replace(/^\.\/assets\//,"")));
   for(const m of snapshot.models){
     if(!ids.delete(m.assetId))continue;
     const data=read("meshes/"+m.game.digest+".l2m");

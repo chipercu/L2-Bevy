@@ -1,5 +1,6 @@
 // Storage for immutable editor snapshots and their generated files.
 // A single atomic pointer selects all resource types and the matching build.
+import {applyAttributes} from "./material-attributes.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
@@ -182,6 +183,7 @@ export function libraryCatalog(root,revision,{textures=false}={}){
   revision??=index.current;
   check(index.versions.includes(revision),"Нет такой версии");
   const {assets,imports,build}=snapshot(root,revision);
+  const colors=applyAttributes(root,revision,assets);
   const runtime=fs.existsSync(buildFile(root,build))?JSON.parse(verified(buildFile(root,build),build)):null;
   const files=new Map(runtime?.assets.map(a=>[a.id,a]));
   const {issues=0,models:order=[],ids,...report}=imports.staticMesh??{};
@@ -192,6 +194,7 @@ export function libraryCatalog(root,revision,{textures=false}={}){
     if(!runtime)return mesh.working;
     check(digest.test(file?.sha256));
     const game={digest:file.sha256,bytes:file.bytes};
+    if(colors[id])game.colors=colors[id];
     if(mesh.surface)game.surfaces=bindings(mesh,byId,files);
     return {...mesh.working,game};
   });

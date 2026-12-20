@@ -72,26 +72,38 @@ export function projection(canvas){
     for(let i=0;i<lookup.length;i++){
       let j=lookup[i],light=shade[i],spec=0;
       if(j<0){image.data[4*i+3]=0;continue;}
-      let j2=0,weight=0;
+      let j2=0,weight=0,j3=0,strength=0;
+      const dual=layers?.[2]===5;
+      const gradient=(i%side)/(side-1);
       if(fx){
         const u=(coords[2*i]-0.5)*fx[4]+fx[6],v=(coords[2*i+1]-0.5)*fx[5]+fx[7];
         const x=sphere[2*i],y=sphere[2*i+1];
-        const r=fx[3];
+        const r=dual?0:fx[3];
         j=4*(wrap((s*u+c*v+dv)*(1-r)+y*r)*128+wrap((c*u-s*v+du)*(1-r)+x*r));
         if(layers){
-          const pan=layers[0]===-2;
+          const pan=layers[0]===-2||layers[0]===-5;
           const su=pan?c*u-s*v+du+layers[1]*t:x,sv=pan?s*u+c*v+dv+layers[3]*t:y;
           j2=65536+4*(wrap(sv)*128+wrap(su));
           weight=map[131072+j+3]/255;
+          if(layers[0]===-4){
+            j2=65536+j;
+            weight=layers[1]?1-gradient:gradient;
+          }
+          if(dual){
+            j3=196608+4*(wrap(y)*128+wrap(x));
+            strength=fx[3]*16*map[262144+j+3]/255;
+          }
         }
-        const normal=(layers?3:1)*65536;
+        const normal=(layers?.[2]??1)*65536;
         if(map.length>normal)light+=fx[23]*0.002*(map[normal+j+1]-map[normal+j]);
         spec=Math.pow(Math.max(0,light-0.12),3+24*(1-fx[20]))*(1-fx[20])*60;
         light=Math.max(0,light*(1-0.5*fx[21])+fx[22]);
       }
       for(let k=0;k<3;k++){
         let value=map[j+k];
-        if(layers)value=layers[0]===-1?value+map[j2+k]*weight*layers[1]:value*(1-weight)+map[j2+k]*weight;
+        if(layers?.[0]===-7)value=255*gradient;
+        else if(layers)value=layers[0]===-1?value+map[j2+k]*weight*layers[1]:value*(1-weight)+map[j2+k]*weight;
+        if(dual)value+=map[j3+k]*strength;
         image.data[4*i+k]=value*light*tint[k]+spec;
       }
       const alpha=map[j+3];
@@ -108,6 +120,6 @@ export function projection(canvas){
     layers=stack;
     sequence=clip;frames=bytes;
     cancelAnimationFrame(frame);map=bytes;fx=profile;startTime=performance.now();paint();
-    if(sequence||layers?.[0]===-2||fx&&[0,1,2,8,9,15].some(i=>fx[i]))frame=requestAnimationFrame(animate);
+    if(sequence||layers?.[0]===-2||layers?.[0]===-5||fx&&[0,1,2,8,9,15].some(i=>fx[i]))frame=requestAnimationFrame(animate);
   }};
 }

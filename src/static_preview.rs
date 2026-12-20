@@ -149,8 +149,8 @@ impl Preview<'_, '_> {
                     None
                 };
                 return SectionMaterial::Custom(self.custom.add(MeshFx {
-                    texture: (clip.x == 0.).then(|| texture.clone()),
-                    frames: (clip.z > 0.).then_some(texture),
+                    texture: (clip.z <= 1.).then(|| texture.clone()),
+                    frames: (clip.z > 1.).then_some(texture),
                     clip,
                     profile,
                     normals,
@@ -422,10 +422,14 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
     {
         return Err("Invalid GLB preview size");
     }
-    let bindings = sections(
-        &bytes[20 + n * 32 + (count * 2).next_multiple_of(4)..],
-        count,
-    )?;
+    let tail = &bytes[20 + n * 32 + (count * 2).next_multiple_of(4)..];
+    let (colors, records) = if let Some(body) = tail.strip_prefix(b"VC01") {
+        let (color, rest) = body.split_at_checked(4 * n).ok_or("short vertex colors")?;
+        (Some(color), rest)
+    } else {
+        (None, tail)
+    };
+    let bindings = sections(records, count)?;
     let float = |at| f32::from_bits(word(at));
     let xyz = |at| [float(at), float(at + 4), float(at + 8)];
     let offset = Vec3::from_array(xyz(8));
@@ -475,6 +479,12 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
         let mut vertices = Vec::new();
         let mut directions = Vec::new();
         let mut coords = Vec::new();
+        let mut rgba: Vec<[f32; 4]> = Vec::new();
+        let needs_colors =
+            matches!(&surface,Some((_,_,Some((_,_,clip)))) if matches!(clip.x,-4.|-7.));
+        if needs_colors && colors.is_none() {
+            return Err("missing vertex colors");
+        }
         let mut local = Vec::with_capacity(range.len());
         for &i in &indices[range] {
             local.push(*remap.entry(i).or_insert_with(|| {
@@ -482,6 +492,10 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
                 vertices.push(pos[i as usize]);
                 directions.push(normals[i as usize]);
                 coords.push(uv[i as usize]);
+                if needs_colors && let Some(bgra) = colors {
+                    let at = i as usize * 4;
+                    rgba.push([2, 1, 0, 3].map(|k| f32::from(bgra[at + k]) / 255.));
+                }
                 index
             }));
         }
@@ -492,6 +506,9 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vertices);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, directions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, coords);
+        if needs_colors {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, rgba);
+        }
         mesh.insert_indices(Indices::U16(local));
         parts.push((mesh, surface));
     }
@@ -586,6 +603,9 @@ fn preview_checks_size_indices_and_coordinates() {
             .count_vertices(),
         3
     );
+    let mut short = bytes.clone();
+    short.extend(b"VC01");
+    assert!(decode(&short, ActorPlacement::default()).is_err());
     assert!(decode(&bytes[..123], ActorPlacement::default()).is_err());
     let mirror = ActorPlacement {
         draw_scale_3d: Some([-1., 1., 1.]),

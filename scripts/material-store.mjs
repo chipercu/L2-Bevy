@@ -5,6 +5,7 @@ import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
 import {lower} from "../web/material-model.mjs";
 import {texture2D,animationArray} from "./terrain-mips.mjs";
+import {applyAttributes} from "./material-attributes.mjs";
 import {syncTree,treeInfo} from "./content-tree.mjs";
 import {libraryCatalog} from "./asset-library.mjs";
 
@@ -163,7 +164,7 @@ export function overrideBsp(root,table,ref){
   if(key)return overrideImage(root,key);
 }
 
-const codes=["color","texture","checker","multiply","add","mix","channel","output","subtract","combine"];
+const codes=["color","texture","checker","multiply","add","mix","channel","output","subtract","combine","cube"];
 function encode(root,order,size,frame){
   const indices=new Map();
   const header=Buffer.alloc(12);
@@ -177,7 +178,7 @@ function encode(root,order,size,frame){
     const row=Buffer.alloc(32);
     check(codes.includes(n.type));row[0]=codes.indexOf(n.type);
     row.fill(255,1,4);
-    n.inputs.forEach((id,k)=>{if(id!==null)row[k+1]=indices.get(id);});
+    n.inputs.forEach((id,k)=>{if(id!==null)row[k+(n.type==="cube"?24:1)]=indices.get(id);});
     indices.set(n.id,i);
     let p=4,c=24;
     for(const val of n.values){
@@ -292,20 +293,22 @@ export function materialApi(root,run,lookup){
         if(id===null)delete state.bindings[target];
         else{
           check(state.materials.some(m=>m.id===id&&!m.source),"Для отдельного назначения создайте копию");
+          check(!target.startsWith("b:")||![-4,-7].includes(state.materials.find(m=>m.id===id).layers?.[0]),"VertexColor требует модель с цветом вершин");
           state.bindings[target]=id;
         }
       }else{
         check(rendering<3,"Дождитесь завершения расчёта");
         rendering++;render=true;
         const w=route==="/save"?graph.size:128;
-        const {color,normal,profile,animation,layers,extra}=lower(graph);
+        const {color,normal,profile,animation,layers,extra,missingUV}=lower(graph);
+        check(!missingUV,"Требуется дополнительный канал UV. Проверьте TexCoordSource.");
         async function bake(nodes,frame=0){
           const result=await run(root,["--material-map"],encode(root,nodes,w,frame));
           check(result.length===4*w*w);
           return result;
         }
         const count=animation?.count??1;
-        check(count*w*w*4<=64*1024*1024,"Массив больше 64 МиБ. Уменьшите размер материала");
+        check((count+(extra?.length??0))*w*w*4<=64*1024*1024,"Массив больше 64 МиБ. Уменьшите размер материала");
         const map=normal?await bake(normal):null;
         const frames=[];
         for(let i=0;i<count;i++)frames.push(await bake(color,i));
@@ -321,6 +324,7 @@ export function materialApi(root,run,lookup){
         check(old||state.materials.length<512,"Лимит библиотеки");
         graph.name=graph.name.trim();
         check(pin||!state.materials.some(m=>!m.source&&m!==old&&m.graph.name.toLowerCase()===graph.name.toLowerCase()),"Такое имя уже занято");
+        check(![-4,-7].includes(layers?.[0])||!Object.entries(state.bindings).some(([k,v])=>k.startsWith("b:")&&v===id),"Сначала отвяжите материал от BSP");
         const hash=blob(root,compileColor(w,frames),".ktx2");
         const alpha=(layers?frames.slice(0,1):frames).some(pixels=>pixels.some((v,i)=>i%4===3&&v!==255));
         const detail=map?blob(root,texture2D([{w,h:w,pixels:map}]),".ktx2"):null;
@@ -335,6 +339,13 @@ export function materialApi(root,run,lookup){
         state.selected=entry.id;
       }
       const targets=projectTargets(root,state);
+      const vertices=Object.entries(targets).filter(([,b])=>[-4,-7].includes(b.layers?.[0]));
+      if(vertices.length){
+        const revision=treeInfo(root).current;
+        const colors=revision?applyAttributes(root,revision,[]):{};
+        check(vertices.every(([key])=>key.startsWith("m:")&&colors[key.split(":")[1]]),
+          "Для одного из слотов нет цвета вершин. Проверьте импорт USX");
+      }
       state.revision++;
       fs.mkdirSync(folder(root),{recursive:true});
       if(!process.env.L2_BSP_PROJECT_DIR&&route!=="/assign"){

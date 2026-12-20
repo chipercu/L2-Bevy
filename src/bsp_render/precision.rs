@@ -45,7 +45,14 @@ pub fn read_clip(bytes: &[u8]) -> Result<Vec4, &'static str> {
     if bytes.iter().all(|&v| v == 0) {
         return Ok(Vec4::ZERO);
     }
-    // Three static layers. The fourth component holds pan V, never a clock.
+    // Static arrays use a mode instead of FPS. The fourth component is never a clock.
+    if (fps == -4. && count == 2. && matches!(start, 0. | 1.) && pad == 0.)
+        || (fps == -5. && count == 5. && start.abs() <= 64. && pad.abs() <= 64.)
+        || (fps == -6. && count == 5. && start == 0. && pad == 0.)
+        || (fps == -7. && count == 1. && start == 0. && pad == 0.)
+    {
+        return Ok(Vec4::new(fps, start, count, pad));
+    }
     if count == 3.
         && ((fps == -1. && (0.0..=16.).contains(&start) && pad == 0.)
             || (fps == -2. && start.abs() <= 64. && pad.abs() <= 64.)
@@ -71,6 +78,11 @@ fn clip_timing_is_bounded() {
     assert_eq!(parse([-2., 1., 3., -0.25]).unwrap().w, -0.25);
     assert!(parse([-1., 0.5, 3., 0.]).is_ok());
     assert!(parse([-3., 0., 3., 0.]).is_ok());
+    assert!(parse([-4., 1., 2., 0.]).is_ok());
+    assert!(parse([-4., 0., 3., 0.]).is_err());
+    assert!(parse([-5., 1., 5., -2.]).is_ok());
+    assert!(parse([-6., 1., 5., 0.]).is_err());
+    assert!(parse([-7., 0., 1., 0.]).is_ok());
     assert!(parse([-1., 1., 2., 0.]).is_err());
     assert!(parse([-2., 0., 3., f32::NAN]).is_err());
     assert_eq!(parse([20., 1., 10., 0.]).unwrap().z, 10.);
@@ -240,7 +252,7 @@ impl SplitMaterial {
         let clip = effect
             .filter(|p| p.motion[1].z == 5.)
             .map_or(Vec4::ZERO, |p| p.motion[0]);
-        let (texture, frames) = if clip.z > 0. {
+        let (texture, frames) = if clip.z > 1. {
             (None, texture)
         } else {
             (texture, None)

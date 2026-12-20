@@ -72,8 +72,42 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
   root.addEventListener("material-face",e=>{face=e.detail;});
   window.addEventListener("material-mesh",e=>{meshId=e.detail;});
   function confirmLeave(){return !pending&&(!dirty()||confirm("Закрыть материал без сохранения изменений?"));}
-  let liveTarget,liveButton,draftSerial=0,draftTimer;
+  let liveTarget,liveButton,draftSerial=0,draftTimer,example;
+  function hideExample(){
+    if(!example)return;
+    const {back,shown}=example;
+    example=null;back.hidden=true;view.hidden=false;
+    if(shown)window.l2EditorCommands.push("static-preview:hide");
+  }
+  async function showExample(asset,slot,back){
+    hideExample();
+    const item=example={back,shown:false};
+    try{
+      const model=models().find(m=>m.assetId===asset);
+      if(!model?.game)throw Error("Сначала подготовьте модель");
+      const {loadPreview,placementCommand}=await import("./static-glb.mjs");
+      if(example!==item)return;
+      notify("Готовлю образец на модели…");
+      const binding=await api("/draft",{graph:doc});
+      if(example!==item)return;
+      const copy={...model,overrides:{...model.overrides,[slot]:binding}};
+      // This is a temporary preview entity, independent of map placements.
+      const preview=await loadPreview(copy,[0,65,0],url=>fetch(url));
+      if(example!==item)return;
+      if(window.l2StaticPreview||!window.l2EditorCommands)throw Error("Дождитесь загрузки сцены");
+      window.l2StaticPreview=preview.bytes;
+      window.l2EditorCommands.push(placementCommand({}));
+      item.shown=true;view.hidden=true;back.hidden=false;
+      back.scrollIntoView({block:"nearest"});notify("Образец на модели · "+model.path);
+    }catch(e){if(example===item){hideExample();notify(e.message,true);}}
+  }
+  window.addEventListener("l2-editor",({detail})=>{
+    if(example?.shown&&detail.channel==="static-preview"&&detail.value!=="ok"){
+      hideExample();notify(detail.value,true);
+    }
+  });
   function restoreScene(){
+    hideExample();
     clearTimeout(draftTimer);draftSerial++;
     if(!liveTarget)return;
     const old=liveTarget;liveTarget=null;
@@ -127,16 +161,17 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     draw();schedule();
   }
   function schedule(){
+    if(example)hideExample();
     sync();clearTimeout(timer);request?.abort();clearTimeout(draftTimer);draftSerial++;
     const seq=++renderId;
     let compiled;
-    try{compiled=lower(doc);}catch(e){notify(e.message,true);return;}
+    try{compiled=lower(doc);if(compiled.missingUV)throw Error("Нужен дополнительный канал UV. Проверьте TexCoordSource.");}catch(e){notify(e.message,true);return;}
     timer=setTimeout(async()=>{
       request=new AbortController();
       try{
         const rgba=await api("/preview",{graph:doc},request.signal);
         if(active&&seq===renderId){
-          if(rgba.length!==65536*((compiled.normal?2:1)*(compiled.animation?.count??1)+(compiled.layers?2:0)))throw Error("Размер образца изменился");
+          if(rgba.length!==65536*((compiled.normal?2:1)*(compiled.animation?.count??1)+(compiled.extra?.length??0)))throw Error("Размер образца изменился");
           preview.update(rgba,compiled.profile,compiled.animation,compiled.layers);updateScene();
           notify(dirty()?"Есть изменения":editing&&!state.materials.some(m=>m.id===id)?"Материал Content":id?"Сохранено":"Новый материал");
         }
@@ -587,17 +622,23 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
         if(await write("/revert",{id}))original();
       });
       reset.dataset.matRevert="";
+      const back=button("Вернуться к графу · Esc",hideExample);
+      back.hidden=true;back.dataset.matBack="";
       const usage=el("div",null,"mat-rows");
       usageRefresh=()=>{
         const targets=[];
         for(const m of registry().values())if(m.kind==="mesh")for(const l of m.links){
-          if(l.targetId===id&&!state.bindings["m:"+m.id+":"+l.slot])targets.push(m.path+" · слот "+l.slot);
+          if(l.targetId===id&&!state.bindings["m:"+m.id+":"+l.slot])targets.push({asset:m.id,slot:l.slot,label:m.path+" · слот "+l.slot});
         }
         reset.hidden=!state.materials.some(m=>m.source&&m.id===id);
         usage.replaceChildren(el("small","Изменятся слоты моделей · "+targets.length));
-        for(const label of targets)usage.append(el("small",label));
+        for(const {asset,slot,label} of targets){
+          const show=button("▶ "+label,()=>showExample(asset,slot,back),"Показать текущий граф без сохранения · "+label);
+          show.dataset.matExample=asset;
+          usage.append(show);
+        }
       };
-      side.append(button("Исходный граф",original),reset,usage);
+      side.append(button("Исходный граф",original),reset,back,usage);
       usageRefresh();
     }else targets(side);
     draw();events();fit();schedule();board.focus();
@@ -613,7 +654,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     if(mod&&e.code==="KeyZ")(e.shiftKey?redoBtn:undoBtn).click();
     else if(mod&&e.code==="KeyY")redoBtn.click();
     else if(e.shiftKey&&e.code==="KeyA")menu();
-    else if(e.code==="Escape")popup.hidden=true;
+    else if(e.code==="Escape"){if(example)hideExample();else popup.hidden=true;}
     else if(e.code==="Delete"||e.code==="Backspace")remove();
     else return;
     e.preventDefault();e.stopImmediatePropagation();

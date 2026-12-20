@@ -12,7 +12,7 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(8) var<uniform> clip: vec4f;
 
 fn sample_color(uv: vec2f) -> vec4f {
-    if clip.x < 0.0 {
+    if clip.x < 0.0 && clip.z > 1.0 {
         return textureSample(frames, frame_sampler, uv, 0);
     }
     if clip.x > 0.0 {
@@ -34,7 +34,7 @@ fn fx_linear(rgb:vec3f) -> vec3f {
     return select(pow((rgb + 0.055) / 1.055, vec3f(2.4)), rgb / 12.92, rgb <= vec3f(0.04045));
 }
 
-fn surface(relative:vec3f, original:vec2f, normal:vec3f) -> vec4f {
+fn surface(relative:vec3f, original:vec2f, normal:vec3f, vertex_color:vec4f) -> vec4f {
     let t = globals.time;
     let tau = 6.28318530718;
     let a = tau * fx[0].z * t;
@@ -45,16 +45,27 @@ fn surface(relative:vec3f, original:vec2f, normal:vec3f) -> vec4f {
     let eye = normalize(-relative);
     let r = reflect(-eye, normal);
     let sphere = vec2f(atan2(r.x,r.z) / tau, -asin(clamp(r.y,-1.,1.)) / 3.14159265) + 0.5;
-    let uv = mix(animated,sphere,fx[0].w);
+    let dual = clip.x == -5.0 || clip.x == -6.0;
+    let uv = mix(animated,sphere,select(fx[0].w,0.0,dual));
     var tex = sample_color(uv);
-    // Three static layers: base (incl. opacity), second colour and scalar mask.
-    if clip.x < 0.0 {
+    if clip.x == -7.0 {
+        tex = vertex_color;
+    } else if clip.x == -4.0 {
+        let amount = select(vertex_color.a, 1.0 - vertex_color.a, clip.y == 1.0);
+        let other = textureSample(frames, frame_sampler, uv, 1);
+        tex = vec4f(mix(tex.rgb, other.rgb, amount),tex.a);
+    } else if clip.x < 0.0 {
         let amount = textureSample(frames, frame_sampler, uv, 2).a;
         let pan = uv + t * clip.yw;
-        let other_uv = select(sphere, pan, clip.x == -2.0);
+        let other_uv = select(sphere, pan, clip.x == -2.0 || clip.x == -5.0);
         let other = textureSample(frames, frame_sampler, other_uv, 1).rgb;
-        let rgb = select(mix(tex.rgb, other, amount), tex.rgb + other * amount * clip.y, clip.x == -1.0);
-        tex = vec4f(rgb, tex.a);
+        var combined = select(mix(tex.rgb, other, amount), tex.rgb + other * amount * clip.y, clip.x == -1.0);
+        if dual {
+            let reflection = textureSample(frames,frame_sampler,sphere,3).rgb;
+            let mask = textureSample(frames,frame_sampler,uv,4).a;
+            combined += reflection * (mask * fx[0].w * 16.0);
+        }
+        tex = vec4f(combined, tex.a);
     }
     var n = normal;
     let dx = dpdx(relative);
@@ -93,8 +104,12 @@ fn surface(relative:vec3f, original:vec2f, normal:vec3f) -> vec4f {
 #import bevy_pbr::forward_io::VertexOutput
 @fragment
 fn fragment(input:VertexOutput,@builtin(front_facing) front:bool) -> @location(0) vec4f {
+    var vertex_color = vec4f(1.0);
+#ifdef VERTEX_COLORS
+    vertex_color = input.color;
+#endif
     return surface(input.world_position.xyz-view.world_position,input.uv,
-        normalize(select(-input.world_normal,input.world_normal,front)));
+        normalize(select(-input.world_normal,input.world_normal,front)),vertex_color);
 }
 #else
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> color: vec4f;
@@ -145,7 +160,7 @@ fn fragment(input: VertexOut) -> @location(0) vec4f {
     // Flat diagnostic shading without splitting vertices at face boundaries.
     let n = cross(dpdx(input.relative), dpdy(input.relative));
     if motion[1].z == 5.0 {
-        return surface(input.relative,input.uv,normalize(n)*select(-1.,1.,dot(n,input.relative)<0.));
+        return surface(input.relative,input.uv,normalize(n)*select(-1.,1.,dot(n,input.relative)<0.),vec4f(1.0));
     }
     let light = abs(dot(n, normalize(vec3f(0.35, 1.0, 0.6)))) / max(length(n), 1e-20);
     let texel = textureSample(diffuse, tex_sampler, input.uv);

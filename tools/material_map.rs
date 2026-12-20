@@ -5,6 +5,7 @@ type Pixel = [f32; 4];
 struct Op<'a> {
     code: u8,
     ports: [usize; 3],
+    faces: [u8; 6],
     v: [f32; 5],
     a: Pixel,
     b: Pixel,
@@ -21,6 +22,52 @@ fn word(p: &[u8]) -> usize {
 fn pixel(p: &[u8]) -> Pixel {
     std::array::from_fn(|i| f32::from(p[i]) / 255.)
 }
+fn sample(op: &Op<'_>, u: f32, v: f32) -> Pixel {
+    let (w, h, image, x, y) = op.tex.unwrap();
+    let [r, s, t, q, _] = op.v;
+    let wrap = |p: f32, n: usize| ((p.rem_euclid(1.) * n as f32) as usize).min(n - 1);
+    let ix = wrap(r * (u - 0.5) + s * (v - 0.5) + 0.5 + x, w);
+    let iy = wrap(t * (u - 0.5) + q * (v - 0.5) + 0.5 + y, h);
+    pixel(&image[(ix + w * iy) * 4..])
+}
+
+// Match the longitude and latitude used by bsp_split.wgsl.
+fn cube_uv(x: f32, y: f32, z: f32) -> (usize, f32, f32) {
+    let (a, b, c) = (x.abs(), y.abs(), z.abs());
+    let (face, u, v, major) = if a >= b && a >= c {
+        if x > 0. {
+            (0, -z, -y, a)
+        } else {
+            (1, z, -y, a)
+        }
+    } else if b >= c {
+        if y > 0. { (2, x, z, b) } else { (3, x, -z, b) }
+    } else if z > 0. {
+        (4, x, -y, c)
+    } else {
+        (5, -x, -y, c)
+    };
+    let project = |t: f32| (0.5 + 0.5 * t / major).clamp(0., 1. - f32::EPSILON);
+    (face, project(u), project(v))
+}
+
+#[test]
+fn cube_centers_and_edges() {
+    for (i, [x, y, z]) in [
+        [1., 0., 0.],
+        [-1., 0., 0.],
+        [0., 1., 0.],
+        [0., -1., 0.],
+        [0., 0., 1.],
+        [0., 0., -1.],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(cube_uv(x, y, z), (i, 0.5, 0.5));
+    }
+    assert!(cube_uv(1., -1., 0.).2 < 1.);
+}
 fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
     let header = cut(&mut data, 12)?;
     let side = word(&header[4..]);
@@ -31,7 +78,7 @@ fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
     {
         return Err("material limits");
     }
-    let mut ops = Vec::with_capacity(count);
+    let mut ops: Vec<Op> = Vec::with_capacity(count);
     for index in 0..count {
         let row = cut(&mut data, 32)?;
         let code = row[0];
@@ -44,7 +91,7 @@ fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
             return Err("invalid parameter");
         }
         let required = match code {
-            0..=2 => 0,
+            0..=2 | 10 => 0,
             3..=5 | 8 | 9 => 2,
             6 | 7 => 1,
             _ => return Err("invalid operation"),
@@ -85,7 +132,16 @@ fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
         } else {
             None
         };
+        let faces: [u8; 6] = row[24..30].try_into().unwrap();
+        if code == 10
+            && faces
+                .iter()
+                .any(|&i| ops.get(i as usize).is_none_or(|source| source.code != 1))
+        {
+            return Err("invalid cube face");
+        }
         ops.push(Op {
+            faces,
             code,
             ports,
             v,
@@ -110,14 +166,12 @@ fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
                 let k = op.v[0];
                 let out = match op.code {
                     0 => op.a,
-                    1 => {
-                        let (w, h, image, x, y) = op.tex.unwrap();
-                        let [r, s, t, q, _] = op.v;
-                        let wrap =
-                            |p: f32, n: usize| ((p.rem_euclid(1.) * n as f32) as usize).min(n - 1);
-                        let ix = wrap(r * (u - 0.5) + s * (v - 0.5) + 0.5 + x, w);
-                        let iy = wrap(t * (u - 0.5) + q * (v - 0.5) + 0.5 + y, h);
-                        pixel(&image[(ix + w * iy) * 4..])
+                    1 => sample(op, u, v),
+                    10 => {
+                        let (sin, cos) = ((u - 0.5) * std::f32::consts::TAU).sin_cos();
+                        let (y, r) = ((0.5 - v) * std::f32::consts::PI).sin_cos();
+                        let (face, s, t) = cube_uv(sin * r, y, cos * r);
+                        sample(&ops[op.faces[face] as usize], s, t)
                     }
                     2 => {
                         if ((u * k).floor() as i32 + (v * k).floor() as i32) % 2 == 0 {

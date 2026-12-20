@@ -67,6 +67,18 @@ export async function preparedPacket(buffer,model,position,fetcher=globalThis.fe
   check(min.every((v,i)=>Number.isFinite(v)&&Number.isFinite(max[i])&&v<=max[i]));
   const preview=packet(buffer,model,position,bin,min,max);
   if(!model.overrides)return model.game.surfaces?attachSurfaces(preview,view,slots,model.game.surfaces,fetcher,check):preview;
+  if(Object.values(model.overrides).some(s=>[-4,-7].includes(s?.layers?.[0]))){
+    const digest=model.game.colors;
+    if(!/^[a-f0-9]{64}$/.test(digest))throw Error("Импортируйте цвет вершин для выбранной модели");
+    const response=await fetcher("/asset-compiler/colors/"+digest);
+    check(response.ok);
+    const bgra=await response.arrayBuffer();
+    check(bgra.byteLength===4*n);
+    await checkDigest(bgra,digest);
+    const offset=preview.bytes.length,packet=new Uint8Array(offset+4+bgra.byteLength);
+    packet.set(preview.bytes);packet.set([86,67,48,49],offset);packet.set(new Uint8Array(bgra),offset+4);
+    preview.bytes=packet;
+  }
   const saved=new Map(model.game.surfaces?.map(s=>[s.slot,s]));
   const surfaces=[];
   for(let slot=0;slot<slots;slot++){

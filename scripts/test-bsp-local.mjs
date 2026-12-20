@@ -49,7 +49,7 @@ import {fresh,make,connect,plan,lower,stages} from "../web/material-model.mjs";
 
 test("dynamic stages are bounded, ordered and never flattened in one input",async()=>{
   const doc=fresh();
-  // Test both mutually exclusive second-layer stages with their own UV input.
+  // Test both second-layer stages with their own UV input.
   for(const type of ["overlay","specular"]){
     const layered=fresh();
     layered.nodes.push(make("environment",3,0,0,[1]),make(type,4,0,0,[1,3,1]));
@@ -57,7 +57,8 @@ test("dynamic stages are bounded, ordered and never flattened in one input",asyn
     assert.equal(lower(layered).layers[0],type==="overlay"?-3:-1);
     layered.nodes.push(make(type==="overlay"?"specular":"overlay",5,0,0,[4,3,1]));
     layered.nodes[1].inputs[0]=5;
-    assert.throws(()=>lower(layered),/Порядок|дополнительный слой/);
+    if(type==="overlay")assert.deepEqual(lower(layered).layers,[-6,0,5,0]);
+    else assert.throws(()=>lower(layered),/Порядок/);
   }
   for(const [i,type] of stages.entries()){
     if(type==="overlay"||type==="specular")continue;
@@ -157,6 +158,27 @@ test("local graph saves, previews, reloads, assigns and clears a material", {tim
   const sample=await post("/preview",{graph:doc});
   assert.equal(sample.status,200);
   assert.deepEqual([...new Uint8Array(await sample.arrayBuffer()).slice(0,4)],[254,170,64,128]);
+  const cube=structuredClone(doc);
+  cube.nodes.push(make("cube",3,0,0,[1,1,1,1,1,1]),make("environment",4,0,0,[3]));
+  cube.nodes[1].inputs[0]=4;
+  const cubePixels=await post("/preview",{graph:cube});
+  assert.equal(cubePixels.status,200);
+  assert.deepEqual([...new Uint8Array(await cubePixels.arrayBuffer()).slice(0,4)],[254,170,64,128]);
+  const vertex=structuredClone(doc);
+  vertex.nodes.push(make("coordinates",3,0,0,[1]),make("vertex",4,0,0),make("vertexMix",5,0,0,[3,1,4]));
+  vertex.nodes[1].inputs[0]=5;
+  const mask=await (await post("/draft",{graph:vertex})).json();
+  assert.deepEqual(mask.layers,[-4,0,2,0]);
+  vertex.nodes[2].values[0]=2;
+  assert.deepEqual(lower(vertex).missingUV,[2]);
+  assert.equal((await post("/draft",{graph:vertex})).status,422);
+  const dual=structuredClone(doc);
+  dual.nodes.push(make("pan",3,0,0,[1]),make("overlay",4,0,0,[1,3,1]),
+    make("environment",5,0,0,[1]),make("specular",6,0,0,[4,5,1]));
+  dual.nodes[1].inputs[0]=6;
+  const spec=await (await post("/draft",{graph:dual})).json();
+  assert.deepEqual(spec.layers,[-5,0.1,5,0]);
+  assert.equal(spec.profile[3],1/16);
   const save=await post("/save",{revision:0,id:null,graph:doc});
   assert.equal(save.status,200);
   const {materials:[material]}=await save.json();
@@ -234,7 +256,7 @@ test('local BSP server needs no certificates and only accepts its own loopback h
   assert.equal(state,'idle');
   const origin=address.slice(0,-1);
   const post=async (route,headers)=> (await fetch(address+'asset-compiler/'+route,{method:'POST',headers})).status;
-  for(const route of ['glb','rebuild','surfaces','batch','placements','plan','trial','terrain','content','source-root','tables','preview']){
+  for(const route of ['glb','rebuild','surfaces','batch','attributes','placements','plan','trial','terrain','content','source-root','tables','preview']){
     assert.equal(await status('asset-compiler/'+route),404);
     assert.equal(await post(route,{origin}),403);
     assert.equal(await post(route,{'x-l2-token':token}),403);

@@ -52,10 +52,34 @@ export async function importGraph(root,registry,load,source){
       result=t.id;
     }else if(n.kind==="material"&&n.ir?.status&&!["linked","unsupported"].includes(n.ir.status)){
       throw Error("Проверьте исходные связи "+n.path+" · "+n.ir.status);
-    }else switch(n.classPath==="Engine.TexEnvMap"?"environment":n.ir?.op){
+    }else switch(({"Engine.TexEnvMap":"environment","Engine.VertexColor":"vertex","Engine.Cubemap":"cube"})[n.classPath]??n.ir?.op){
+      case "coordinates":{
+        const channel=read("SourceChannel")??read("TexCoordSource")??0;
+        if(read("TexCoordSource")!=null&&channel!==read("TexCoordSource"))throw Error("Конфликт UV");
+        result=add("coordinates",[await walk(take("Material"))],[channel]).id;
+        if(!channel&&read("SourceChannel")==null)note(n,"канал не задан, выбран UV0");
+        break;
+      }
+      case "vertex":{
+        result=add("vertex").id;
+        note(n,"на образце показан градиент, на модели используется цвет вершин");
+        break;
+      }
+      case "cube":{
+        const ids=[];
+        for(let i=0;i<6;i++){
+          const face=take("Face"+i);
+          if(face?.kind!=="texture")throw Error("Нет грани Cubemap "+i+" · проверьте импорт");
+          ids.push(await walk(face));
+        }
+        result=add("cube",ids).id;
+        note(n,"проверьте ориентацию граней ±X, ±Y, ±Z");
+        if(n===root)result=add("environment",[result]).id;
+        break;
+      }
       case "environment":{
         const image=take("Material");
-        if(image?.kind!=="texture")throw Error("TexEnvMap требует плоскую текстуру");
+        if(image?.kind!=="texture"&&image?.classPath!=="Engine.Cubemap")throw Error("TexEnvMap требует плоскую текстуру");
         result=add("environment",[await walk(image)]).id;
         note(n,"сферическая проекция 2D, проверьте TexCoordSource и EnvMapType");
         break;
@@ -129,7 +153,10 @@ export async function importGraph(root,registry,load,source){
           result=add("combiner",[a,white.id],[0,gain]).id;
         }else{
           const second=await walk(b),m=mask?await walk(mask):null;
-          if(rgb===5&&m&&["pan","environment"].includes(graph.nodes[second-1].type)){
+          if(rgb===5&&mask?.classPath==="Engine.VertexColor"){
+            if(gain!==1||alpha!==-1&&alpha!==3)throw Error("Особый режим VertexColor");
+            result=add("vertexMix",[a,second,m],[+invert]).id;
+          }else if(rgb===5&&m&&["pan","environment"].includes(graph.nodes[second-1].type)){
             if(invert||gain!==1||alpha!==-1&&alpha!==3)throw Error("Особый режим динамического Combiner");
             result=add("overlay",[a,second,add("channel",[m],[3]).id]).id;
           }else result=add("combine",[a,second,m],[rgb,alpha<0?3:alpha,gain,+invert]).id;
@@ -172,6 +199,7 @@ export async function importGraph(root,registry,load,source){
     levels[column]=(levels[column]??0)+1;
   }
   graph.notes=[...notes];
-  lower(graph);
+  const {missingUV}=lower(graph);
+  if(missingUV)graph.notes.push("В модели нужен "+missingUV.map(k=>"UV"+k).join(", ")+". В текущем формате доступен UV0.");
   return graph;
 }

@@ -1,6 +1,7 @@
 // Human-readable working files for the active editor revision. Keep archived
 // blobs isolated from external edits. Never accept an absolute path from HTTP.
 import path from "node:path";
+import {applyAttributes} from "./material-attributes.mjs";
 import fs from "node:fs";
 import {createHash,randomUUID} from "node:crypto";
 import {spawn} from "node:child_process";
@@ -143,6 +144,7 @@ export function syncTree(root,change=null,pending=null,animationsOnly=false){
     const bytes=fs.readFileSync(file);
     check(sha(bytes)===current);
     assets=JSON.parse(bytes).assets;
+    applyAttributes(root,current,assets);
   }
   const used=new Set(),rows=[],changes=[],remove=[];
   const edits=new Map(custom.materials.filter(m=>m.source).map(m=>[m.id,m]));

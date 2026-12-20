@@ -66,6 +66,10 @@ export async function supply(stream,source,range){
   await new Promise((resolve,reject)=>stream.write(bytes,e=>e?reject(e):resolve()));
 }
 
+export function streamAttributes(exe,stem,source,rows){
+  return exchange(exe,["--attribute-stream",stem,String(source.size),rows.map(a=>a.ref+":"+(a.working?.vertices??0)).join(",")],[source]);
+}
+
 export function streamAnimations(exe,stem,source){
   return exchange(exe,["--animations-stream",stem,String(source.size)],[source]);
 }

@@ -204,6 +204,11 @@ fn main() -> io::Result<()> {
         {
             return asset_package::texture::export_surfaces(stem, ids);
         }
+        if let [flag, stem, size, selection] = args.as_slice()
+            && flag == "--attribute-stream"
+        {
+            return asset_package::texture::attributes::inspect(stem, size, selection);
+        }
         if args == ["--material-map"] {
             return material_map::export();
         }
