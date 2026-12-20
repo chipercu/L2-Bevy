@@ -166,6 +166,10 @@ fn main() {
     static_world::runtime::register(&mut app);
     app.add_plugins(MaterialPlugin::<l2_bevy::bsp_render::precision::MeshFx>::default());
     l2_bevy::bsp_render::precision::register_clip_clocks(&mut app);
+    app.add_systems(
+        PostUpdate,
+        static_preview::orient_billboards.before(TransformSystems::Propagate),
+    );
     app.init_asset::<HeightAsset>()
         .init_asset_loader::<HeightLoader>()
         .init_asset::<terrain_material::LayerAsset>()

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {clientRoot,clientFile} from "./client-sources.mjs";
-import {openRanges,streamAttributes} from "./package-ranges.mjs";
+import {openRanges,streamAttributes,streamGraph} from "./package-ranges.mjs";
 
 const hash=b=>createHash("sha256").update(b).digest("hex");
 const folder=root=>path.join(root,"content/.registry/attributes");
@@ -16,6 +16,18 @@ export function colors(root,digest){
 }
 export function applyAttributes(root,revision,assets){
   check(/^[a-f0-9]{64}$/.test(revision));
+  const flags=path.join(folder(root),revision+".billboards.json");
+  if(assets.length&&fs.existsSync(flags)){
+    const doc=JSON.parse(fs.readFileSync(flags));
+    check(doc.schema===1&&doc.revision===revision&&Array.isArray(doc.ids));
+    const ids=new Set(doc.ids);
+    check(ids.size===doc.ids.length);
+    for(const a of assets)if(a.kind==="mesh"&&ids.delete(a.id)){
+      check(a.billboard!==false);
+      a.billboard=true;
+    }
+    check(!ids.size);
+  }
   const file=path.join(folder(root),revision+".json");
   if(!fs.existsSync(file))return {};
   const doc=JSON.parse(fs.readFileSync(file));
@@ -29,6 +41,45 @@ export function applyAttributes(root,revision,assets){
     a.ir={...a.ir,op:"cube",status:"linked",order:[...a.dependencies,a.id]};
   }
   return doc.meshes;
+}
+
+// Snapshots created before billboard import keep their original IDs, geometry
+// and placements. Ask the same Rust graph reader for just the mesh roots.
+async function recoverBillboards(root,revision,client,assets,verify,progress){
+  const targets=assets.filter(a=>a.kind==="mesh"&&a.working&&a.billboard===undefined);
+  const file=path.join(folder(root),revision+".billboards.json");
+  if(!targets.length)return;
+  const groups=Object.entries(Object.groupBy(targets,a=>a.file));
+  const ids=[];
+  for(let i=0;i<groups.length;i+=16){
+    const files=[],expected=new Map();
+    try{
+      for(const [file,list] of groups.slice(i,i+16)){
+        const name=clientFile(file,client);
+        const source=openRanges(name,file,fs.statSync(name).size);
+        files.push({source,file,roots:list.map(a=>a.ref+":@").join(";")});
+        for(const a of list){
+          check(a.packageHash===source.hash);
+          expected.set(a.packageHash+":"+a.ref,a);
+        }
+      }
+      const report=await streamGraph(path.join(root,"data/editor-tools/asset-index.exe"),files);
+      for(const row of report.assets){
+        const key=row.packageHash+":"+row.ref;
+        const a=expected.get(key);
+        check(a&&a.path===row.path&&row.kind==="mesh"&&typeof row.billboard==="boolean");
+        if(row.billboard)ids.push(a.id);
+        expected.delete(key);
+      }
+      check(!expected.size);
+    }finally{for(const {source} of files)source.close();}
+    progress("Билборды USX · пакетов "+Math.min(i+16,groups.length)+" / "+groups.length);
+  }
+  verify();
+  const tmp=file+"."+randomUUID()+".tmp";
+  fs.writeFileSync(tmp,JSON.stringify({schema:1,revision,ids}),{flag:"wx"});
+  fs.renameSync(tmp,file);
+  return ids.length;
 }
 
 export async function importAttributes(root,revision,client,progress=()=>{}){
@@ -49,6 +100,8 @@ export async function importAttributes(root,revision,client,progress=()=>{}){
   const textures=new Map(assets.filter(a=>a.kind==="texture"&&a.surface?.digest).map(a=>[a.packageHash+":"+a.ref,a]));
   const cubes={},meshes={},missing=[];
   fs.mkdirSync(dir,{recursive:true});
+  const recovered=await recoverBillboards(root,revision,client,assets,verify,progress);
+  const billboards=assets.filter(a=>a.kind==="mesh"&&a.billboard===true).length+(recovered??0);
   let done=0;
   for(const [file,list] of Object.entries(Object.groupBy(targets,a=>a.file))){
     const name=clientFile(file,client),stat=name&&fs.statSync(name);
@@ -84,5 +137,5 @@ export async function importAttributes(root,revision,client,progress=()=>{}){
   const tmp=path.join(dir,randomUUID()+".tmp");
   fs.writeFileSync(tmp,JSON.stringify({schema:1,revision,cubes,meshes,missing}),{flag:"wx"});
   fs.renameSync(tmp,path.join(dir,revision+".json"));
-  return {cubes:Object.keys(cubes).length,meshes:Object.keys(meshes).length,missing};
+  return {billboards,cubes:Object.keys(cubes).length,meshes:Object.keys(meshes).length,missing};
 }

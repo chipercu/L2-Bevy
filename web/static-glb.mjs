@@ -207,11 +207,14 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
 
 function packet(buffer,model,position,bin,min,max){
   const n=model.vertices,count=3*model.triangles;
-  const bytes=new Uint8Array(20+buffer.byteLength-bin),header=new DataView(bytes.buffer);
+  const billboard=(model.game??model).billboard===true;
+  const bytes=new Uint8Array(20+buffer.byteLength-bin+(billboard?4:0)),header=new DataView(bytes.buffer);
 
   header.setUint32(0,n,true);header.setUint32(4,count,true);
   position.forEach((v,i)=>header.setFloat32(8+4*i,v,true));
   bytes.set(new Uint8Array(buffer,bin),20);
+  // Optional BB01 precedes vertex colors and section records in preview and release.
+  if(billboard)bytes.set([66,66,48,49],bytes.length-4);
   const center=position.map((v,i)=>v+(min[i]+max[i])/2);
   const radius=Math.hypot(...max.map((v,i)=>v-min[i]))/2;
   return {bytes,center,radius};

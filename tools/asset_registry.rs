@@ -119,7 +119,7 @@ impl Source {
         mut read: impl FnMut(usize, usize) -> GraphResult<Vec<u8>>,
     ) -> GraphResult<(&'static str, Vec<Input>)> {
         if let Some(slots) = self.roots.get(&id)
-            && !slots.is_empty()
+            && (!slots.is_empty() || class == "Engine.StaticMesh")
         {
             if class != "Engine.StaticMesh" {
                 return Err("unexpected mesh class".into());
@@ -344,6 +344,18 @@ impl<'a> Registry<'a> {
                 deps,
                 links.join(",")
             );
+            if kind == "mesh" {
+                // Only USX files that name this property can contain a true tag.
+                let billboard = if source.package.names.iter().any(|s| s.eq_ignore_ascii_case("bUseBillBoard")) {
+                    let e = &source.package.exports[id as usize - 1];
+                    let bytes = read(i, e.offset as usize, e.size as usize)?;
+                    texture::billboard(&bytes, &source.package)?
+                } else {
+                    false
+                };
+                record.pop();
+                write!(record, ",\"billboard\":{billboard}}}").unwrap();
+            }
             if key != asset_id(&path) {
                 record.pop();
                 record.push_str(",\"qualified\":true}");
@@ -520,6 +532,23 @@ mod tests {
             package,
             bytes: vec![],
             roots: BTreeMap::from([(1, vec![Some(2), Some(2), Some(0), None, Some(-3)])]),
+        }
+    }
+    #[test]
+    fn camera_facing_requires_an_explicit_boolean_on_the_mesh() {
+        let mut s = fixture();
+        s.package.names.extend(["None".into(), "bUseBillBoard".into()]);
+        s.roots.insert(1, vec![]);
+        s.package.exports[0].size = 3;
+        for (tag, expected) in [(0x83, "true"), (3, "false")] {
+            s.bytes = vec![6, tag, 5];
+            let sources = std::slice::from_ref(&s);
+            let json = Registry::new(sources).unwrap().build().unwrap();
+            assert!(json.contains(&format!("\"billboard\":{expected}")));
+        }
+        assert!(!texture::billboard(&[5], &s.package).unwrap());
+        for bytes in [&[6, 0x83, 6, 3, 5][..], &[6, 1, 1, 5], &[6, 0x83]] {
+            assert!(texture::billboard(bytes, &s.package).is_err());
         }
     }
     #[test]

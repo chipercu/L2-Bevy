@@ -219,9 +219,7 @@ impl Stream {
                         Visibility::Inherited,
                     ))
                     .id();
-                for (mesh, material) in parts {
-                    material.attach(commands, actor, mesh.clone());
-                }
+                parts.attach(commands, actor, chunk.origin);
             }
             waiting += chunk.waiting.len() + chunk.errors;
         }
@@ -364,7 +362,7 @@ mod tests {
         }
         s.reconcile(vec![(0., a), (5., b)]);
         assert_eq!(s.queue.len(), 1);
-        s.ready.insert((9, false), vec![]);
+        s.ready.insert((9, false), SharedParts::default());
         s.reconcile(vec![(0., b)]);
         assert!(s.queue.is_empty() && s.ready.len() == 1);
         s.reconcile(vec![]);

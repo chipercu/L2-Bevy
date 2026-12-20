@@ -191,9 +191,10 @@ export function libraryCatalog(root,revision,{textures=false}={}){
   const models=order.map(id=>{
     const mesh=byId.get(id),file=files.get(id);
     check(mesh?.kind==="mesh"&&mesh.working?.assetId===id);
-    if(!runtime)return mesh.working;
+    if(!runtime)return mesh.billboard===true?{...mesh.working,billboard:true}:mesh.working;
     check(digest.test(file?.sha256));
     const game={digest:file.sha256,bytes:file.bytes};
+    if(mesh.billboard===true)game.billboard=true;
     if(colors[id])game.colors=colors[id];
     if(mesh.surface)game.surfaces=bindings(mesh,byId,files);
     return {...mesh.working,game};

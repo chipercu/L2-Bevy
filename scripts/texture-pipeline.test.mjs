@@ -228,6 +228,25 @@ import {withMeshMaterials,meshSlots} from "./mesh-materials.mjs";
 import {preparedPacket} from "../web/static-glb.mjs";
 import {mappedSlots} from "../web/asset-compiler.mjs";
 
+import {applyAttributes} from "./material-attributes.mjs";
+
+test("legacy billboard metadata is separate from vertex-only requests and requires a matching snapshot",t=>{
+  const root=temp(t),dir=path.join(root,"content/.registry/attributes");
+  fs.mkdirSync(dir,{recursive:true});
+  const revision="a".repeat(64),id="f".repeat(16),meshes={[id]:"b".repeat(64)};
+  fs.writeFileSync(path.join(dir,revision+".json"),JSON.stringify({schema:1,revision,meshes,cubes:{}}));
+  const file=path.join(dir,revision+".billboards.json");
+  fs.writeFileSync(file,JSON.stringify({schema:1,revision,ids:[id]}));
+  const models=[{kind:"mesh",id},{kind:"mesh",id:"c".repeat(16)}];
+  assert.deepEqual(applyAttributes(root,revision,[]),meshes);
+  assert.deepEqual(applyAttributes(root,revision,models),meshes);
+  assert.equal(models[0].billboard,true);
+  assert.equal(models[1].billboard,undefined);
+  assert.deepEqual(applyAttributes(root,revision,models),meshes);
+  fs.writeFileSync(file,JSON.stringify({schema:1,revision:"d".repeat(64),ids:[id]}));
+  assert.throws(()=>applyAttributes(root,revision,models));
+});
+
 test("mesh materials recover independent slots, reuse KTX2 and keep edits above automatic defaults",async t=>{
   const root=temp(t),tex="1".repeat(16),mat="2".repeat(16),id="3".repeat(16);
   const image=texture2D([{w:1,h:1,pixels:Buffer.from([23,45,67,255])}]),map=sha(image);

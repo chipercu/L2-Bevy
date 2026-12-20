@@ -28,7 +28,54 @@ impl SectionMaterial {
 
 #[derive(Component)]
 pub(super) struct Isolated;
-pub(super) type SharedParts = Vec<(Handle<Mesh>, SectionMaterial)>;
+#[derive(Default)]
+pub(super) struct SharedParts {
+    sections: Vec<(Handle<Mesh>, SectionMaterial)>,
+    billboard: bool,
+}
+
+impl SharedParts {
+    pub(super) fn attach(&self, commands: &mut Commands, actor: Entity, origin: Vec3) {
+        if self.billboard {
+            commands.entity(actor).insert(Billboard { origin });
+        }
+        for (mesh, material) in &self.sections {
+            material.attach(commands, actor, mesh.clone());
+        }
+    }
+}
+
+// Preview roots are identity. World roots only translate by the chunk origin.
+// Rotate both flame layers together around the source pivot. Local -Z faces
+// the camera, keeping the glow in front of the flame and the base upright.
+#[derive(Component)]
+pub(super) struct Billboard {
+    origin: Vec3,
+}
+
+fn face_camera(pose: &mut Transform, origin: Vec3, eye: Vec3) {
+    let delta = eye - (origin + pose.translation);
+    if delta.xz().length_squared() < 1e-8 {
+        return;
+    }
+    let sign = pose.scale.z.signum();
+    let yaw = (-delta.x * sign).atan2(-delta.z * sign);
+    pose.rotation = Quat::from_rotation_y(yaw);
+}
+
+pub(super) fn orient_billboards(
+    camera: Query<&Transform, With<Camera3d>>,
+    mut models: Query<(&Billboard, &mut Transform), Without<Camera3d>>,
+) {
+    let Ok(camera) = camera.single() else { return };
+    for (billboard, mut pose) in &mut models {
+        let mut next = *pose;
+        face_camera(&mut next, billboard.origin, camera.translation);
+        if next.rotation != pose.rotation {
+            pose.rotation = next.rotation;
+        }
+    }
+}
 
 #[derive(SystemParam)]
 pub struct Preview<'w, 's> {
@@ -63,26 +110,28 @@ impl Preview<'_, '_> {
             .id();
         *self.current = Some(root);
         for batch in scene.batches {
-            let parts = self.upload(batch.model.parts);
+            let parts = self.upload(batch.model);
             for transform in batch.transforms {
                 let parent = self
                     .commands
                     .spawn((ChildOf(root), transform, Visibility::Inherited))
                     .id();
-                for (mesh, material) in &parts {
-                    material.attach(&mut self.commands, parent, mesh.clone());
-                }
+                parts.attach(&mut self.commands, parent, Vec3::ZERO);
             }
         }
         super::editor::publish("static-preview", "ok");
         Some(scene.focus)
     }
 
-    fn upload(&mut self, parts: Parts) -> SharedParts {
-        parts
-            .into_iter()
-            .map(|(mesh, surface)| (self.meshes.add(mesh), self.preview_material(surface)))
-            .collect()
+    fn upload(&mut self, model: Placed) -> SharedParts {
+        SharedParts {
+            billboard: model.billboard,
+            sections: model
+                .parts
+                .into_iter()
+                .map(|(mesh, surface)| (self.meshes.add(mesh), self.preview_material(surface)))
+                .collect(),
+        }
     }
 
     pub(super) fn shared(
@@ -95,7 +144,7 @@ impl Preview<'_, '_> {
             draw_scale_3d: mirrored.then_some([-1., 1., 1.]),
             ..default()
         };
-        Ok(self.upload(decode(bytes, actor)?.parts))
+        Ok(self.upload(decode(bytes, actor)?))
     }
 
     #[cfg(not(feature = "game-client"))]
@@ -280,6 +329,7 @@ fn actor_fields(action: &str) -> Option<ActorPlacement> {
 
 #[cfg_attr(feature = "game-client", allow(dead_code))]
 struct Placed {
+    billboard: bool,
     transform: Transform,
     min: Vec3,
     max: Vec3,
@@ -423,6 +473,8 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
         return Err("Invalid GLB preview size");
     }
     let tail = &bytes[20 + n * 32 + (count * 2).next_multiple_of(4)..];
+    let billboard = tail.starts_with(b"BB01");
+    let tail = tail.strip_prefix(b"BB01").unwrap_or(tail);
     let (colors, records) = if let Some(body) = tail.strip_prefix(b"VC01") {
         let (color, rest) = body.split_at_checked(4 * n).ok_or("short vertex colors")?;
         (Some(color), rest)
@@ -513,11 +565,38 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
         parts.push((mesh, surface));
     }
     Ok(Placed {
+        billboard,
         transform,
         min,
         max,
         parts,
     })
+}
+
+#[test]
+fn billboard_tracks_each_eye_position_around_the_chunk_pivot() {
+    let origin = Vec3::new(81.92, 0., -163.84);
+    let mut pose = Transform::from_xyz(25., -32., 4.).with_scale(Vec3::new(2., 3., 0.5));
+    let pivot = origin + pose.translation;
+    for dir in [
+        Vec3::X,
+        -Vec3::X,
+        Vec3::Z,
+        -Vec3::Z,
+        Vec3::new(0.6, 0., 0.8),
+    ] {
+        face_camera(&mut pose, origin, pivot + dir * 12. + Vec3::Y * 8.);
+        assert!(pose.forward().as_vec3().abs_diff_eq(dir, 1e-5));
+        assert!(pose.up().as_vec3().abs_diff_eq(Vec3::Y, 1e-5));
+        assert_eq!(origin + pose.translation, pivot);
+        assert_eq!(pose.scale, Vec3::new(2., 3., 0.5));
+    }
+    let saved = pose.rotation;
+    face_camera(&mut pose, origin, pivot + Vec3::Y);
+    assert_eq!(pose.rotation, saved);
+    pose.scale.z *= -1.;
+    face_camera(&mut pose, origin, pivot + Vec3::X);
+    assert!(pose.transform_point(Vec3::NEG_Z).x > pose.translation.x);
 }
 
 #[test]
@@ -603,6 +682,16 @@ fn preview_checks_size_indices_and_coordinates() {
             .count_vertices(),
         3
     );
+    assert!(!decode(&bytes, ActorPlacement::default()).unwrap().billboard);
+    let mut flagged = bytes.clone();
+    flagged.extend_from_slice(b"BB01");
+    assert!(
+        decode(&flagged, ActorPlacement::default())
+            .unwrap()
+            .billboard
+    );
+    flagged.extend_from_slice(b"BB01");
+    assert!(decode(&flagged, ActorPlacement::default()).is_err());
     let mut short = bytes.clone();
     short.extend(b"VC01");
     assert!(decode(&short, ActorPlacement::default()).is_err());

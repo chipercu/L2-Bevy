@@ -38,6 +38,9 @@ test("GLB sections share attributes, preserve winding and convert to local metre
   assert.deepEqual(doc.accessors[0].max,[1,2,0]);
   const m={...source,bytes:b.length,vertices:4,triangles:2,digest:createHash("sha256").update(b).digest("hex")};
   const {bytes,center}=await packet(b,m);
+  const billboard=await packet(b,{...m,billboard:true});
+  assert.deepEqual(billboard.bytes.slice(0,-4),bytes);
+  assert.equal(Buffer.from(billboard.bytes.slice(-4)).toString(),"BB01");
   assert.deepEqual(center,[10.5,21,30]);
   assert.equal(Buffer.from(bytes).readFloatLE(20+48+8),1);
   assert.deepEqual(Buffer.from(bytes.slice(20+96)),Buffer.concat([uv,g.indices]));
@@ -94,6 +97,14 @@ test("offline catalog reuses files and all shipped render streams round-trip",{s
     for(const l of a.links)if(l.targetId)assert.equal(byId.get(l.targetId).path.toLowerCase(),l.path.toLowerCase());
   }
   const tree=catalog.models.find(m=>m.path==="gludio_tree_S.General.Gludio_ge_tree05");
+  assert(!tree.game.billboard);
+  const flame=catalog.models.find(m=>m.path==="FX_E_S.Flameset.Default_Flame01");
+  if(fs.existsSync(clientFile("StaticMeshes/FX_E_S.usx"))){
+    assert.equal(flame.game.billboard,true);
+    const data=fs.readFileSync(path.join(runtime,flame.game.digest+".l2m"));
+    const p=await preparedPacket(Uint8Array.from(data).buffer,flame,[0,0,0]);
+    assert.equal(Buffer.from(p.bytes.slice(-4)).toString(),"BB01");
+  }
   const plan={groups:[{model:tree,instances:[
     {actor:{rotation:[0,16384,0]},point:[1,2,3]},
     {actor:{drawScale3D:[-1,1,1]},point:[4,5,6]}]}]};

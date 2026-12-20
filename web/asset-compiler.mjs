@@ -19,7 +19,8 @@ export function materialSummary(model){
   const count=mappedSlots(model),bindings=Object.values(model.overrides??{});
   const auto=bindings.filter(b=>b.sourceId).length;
   const missing=model.game?.missing?.filter(i=>!model.overrides?.[i]).length;
-  return (count?"Секции с текстурами · "+count:"Без материала")+
+  return ((model.game??model).billboard?"Билборд · поворот к камере · ":"")+
+    (count?"Секции с текстурами · "+count:"Без материала")+
     (auto?" · Из графа · "+auto:"")+(missing?" · Не восстановлено · "+missing:"");
 }
 
@@ -208,7 +209,7 @@ export function mountCompiler(panel,root){
       <button data-compile="plan" title="Проверить пакеты, связи и объём текстур без импорта">Рассчитать импорт</button>
       <button data-show-plan hidden>Открыть план</button>
       <button data-compile="glb">Экспорт USX → GLB</button>
-      <button data-compile="attributes" title="Получить цвет вершин USX и грани Cubemap из источника">Цвет вершин и Cubemap</button>
+      <button data-compile="attributes" title="Получить цвет вершин, флаги bUseBillBoard из USX и грани Cubemap">Цвет вершин, билборды и Cubemap</button>
       <button data-compile="animations" title="Восстановить цепочки AnimNext, сохранив правки">Анимации текстур</button>
       <button data-compile="textures" title="Загрузить из активного источника только текстуры текущей библиотеки без пикселей">Дозагрузить текстуры</button>
       <button data-compile="batch" title="Обработать непустые секции текущего каталога. Готовые материалы будут сохранены.">Материалы всех моделей</button>

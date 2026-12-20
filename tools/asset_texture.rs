@@ -23,6 +23,7 @@ pub mod animation;
 pub mod attributes;
 #[derive(Default)]
 struct Properties {
+    billboard: Option<bool>,
     faces: [i32; 6],
     animation: animation::Animation,
     tags: material_ir::Tags,
@@ -39,6 +40,10 @@ struct Properties {
     fields: Vec<String>,
     links: Vec<(String, i32)>,
 }
+pub(super) fn billboard(data: &[u8], p: &Package) -> Result<bool> {
+    Ok(properties(&mut Reader { data }, p, false)?.billboard == Some(true))
+}
+
 fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Properties> {
     let mut props = Properties {
         profile_ok: true,
@@ -65,6 +70,11 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
         let scalar = !material && matches!(name.as_str(), "Format" | "USize" | "VSize");
         if material && name.len() > 256 {
             return Err("property name limit");
+        }
+        if !material && name.eq_ignore_ascii_case("bUseBillBoard")
+            && (ty != 3 || props.billboard.replace(flag).is_some())
+        {
+            return Err("invalid or repeated bUseBillBoard");
         }
         if ty == 3 {
             if scalar || code > 5 || (code == 5 && r.byte()? != 0) {
