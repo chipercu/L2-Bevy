@@ -150,7 +150,7 @@ impl Preview<'_, '_> {
                 };
                 return SectionMaterial::Custom(self.custom.add(MeshFx {
                     texture: (clip.x == 0.).then(|| texture.clone()),
-                    frames: (clip.x > 0.).then_some(texture),
+                    frames: (clip.z > 0.).then_some(texture),
                     clip,
                     profile,
                     normals,

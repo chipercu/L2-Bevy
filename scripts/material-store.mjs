@@ -37,7 +37,7 @@ export function assignments(state){
   for(const [target,id] of Object.entries(state.bindings)){
     const m=byId.get(id);
     check(key.test(target)&&m&&digest.test(m.digest));
-    result[target]={id,digest:m.digest,ref:m.ref,size:m.graph.size,alpha:m.alpha,...(m.animation?{animation:m.animation}:{}),...(m.profile?{profile:m.profile,normal:m.normal}:{})};
+    result[target]={id,digest:m.digest,ref:m.ref,size:m.graph.size,alpha:m.alpha,...(m.layers?{layers:m.layers}:{}),...(m.animation?{animation:m.animation}:{}),...(m.profile?{profile:m.profile,normal:m.normal}:{})};
   }
   return result;
 }
@@ -137,14 +137,14 @@ function compileColor(w,frames){
   const layers=frames.map(pixels=>[{w,h:w,pixels}]);
   return layers.length>1?animationArray(layers):texture2D(layers[0]);
 }
-function cacheSample(root,w,frames,map,profile,animation){
-  const alpha=frames.some(pixels=>pixels.some((v,i)=>i%4===3&&v!==255));
+function cacheSample(root,w,frames,map,profile,animation,layers){
+  const alpha=(layers?frames.slice(0,1):frames).some(pixels=>pixels.some((v,i)=>i%4===3&&v!==255));
   if(profile?.[26]===-1)profile[26]=alpha?2:0;
   const bake=pixels=>texture2D([{w,h:w,pixels}]);
   const color=compileColor(w,frames),detail=map?bake(map):null;
   const digest=sha(color),normal=detail?sha(detail):null;
-  const ref=0x10000000+parseInt(sha(JSON.stringify(["sample",digest,normal,profile,animation])).slice(0,7),16);
-  const entry={digest,normal,profile,ref,size:w,alpha,animation};
+  const ref=0x10000000+parseInt(sha(JSON.stringify(["sample",digest,normal,profile,animation??layers])).slice(0,7),16);
+  const entry={digest,normal,profile,ref,size:w,alpha,animation,layers};
   drafts.delete(ref);drafts.set(ref,{root,...entry,color,detail});
   if(drafts.size>32)drafts.delete(drafts.keys().next().value);
   return entry;
@@ -163,7 +163,7 @@ export function overrideBsp(root,table,ref){
   if(key)return overrideImage(root,key);
 }
 
-const codes=["color","texture","checker","multiply","add","mix","channel","output","subtract"];
+const codes=["color","texture","checker","multiply","add","mix","channel","output","subtract","combine"];
 function encode(root,order,size,frame){
   const indices=new Map();
   const header=Buffer.alloc(12);
@@ -217,7 +217,7 @@ function clipRows(root,clip){
   return images;
 }
 
-export function materialApi(root,run){
+export function materialApi(root,run,lookup){
   let writing=false,rendering=0;
   return async (req,reply)=>{
     const route=req.url.slice("/asset-compiler/materials".length);
@@ -244,7 +244,8 @@ export function materialApi(root,run){
             });
             return reply(200,{frames,fps:clip.fps,loop:clip.loop,loopStart:clip.loopStart});
           }
-          const s=libraryCatalog(root,undefined,{textures:true}).registry.assets.find(a=>a.id===asset&&a.kind==="texture")?.surface;
+          const row=lookup?.(asset);
+          const s=row?.ext===".ktx2"&&row.digest?row:libraryCatalog(root,undefined,{textures:true}).registry.assets.find(a=>a.id===asset&&a.kind==="texture")?.surface;
           check(s?.format!=="G16","Карта G16 не подходит для цветового входа");
           check(s&&digest.test(s.digest)&&validSize(s.width,s.height),"Сначала подготовьте эту текстуру");
           const raw=firstLevel(textureDir(root),s);
@@ -297,7 +298,7 @@ export function materialApi(root,run){
         check(rendering<3,"Дождитесь завершения расчёта");
         rendering++;render=true;
         const w=route==="/save"?graph.size:128;
-        const {color,normal,profile,animation}=lower(graph);
+        const {color,normal,profile,animation,layers,extra}=lower(graph);
         async function bake(nodes,frame=0){
           const result=await run(root,["--material-map"],encode(root,nodes,w,frame));
           check(result.length===4*w*w);
@@ -308,8 +309,9 @@ export function materialApi(root,run){
         const map=normal?await bake(normal):null;
         const frames=[];
         for(let i=0;i<count;i++)frames.push(await bake(color,i));
-        if(route==="/draft")return reply(200,cacheSample(root,w,frames,map,profile,animation));
-        if(route==="/preview")return reply(200,Buffer.concat(map?frames.flatMap(f=>[f,map]):frames));
+        if(extra)for(const nodes of extra)frames.push(await bake(nodes));
+        if(route==="/draft")return reply(200,cacheSample(root,w,frames,map,profile,animation,layers));
+        if(route==="/preview")return reply(200,Buffer.concat(map?(layers?[...frames,map]:frames.flatMap(f=>[f,map])):frames));
         const old=state.materials.find(m=>m.id===id);
         const pin=source?checkSource(root,source):null;
         check(!old?.source||pin&&old.source.hash===pin.hash&&old.source.ref===pin.ref,"Исходный пакет изменился");
@@ -320,14 +322,14 @@ export function materialApi(root,run){
         graph.name=graph.name.trim();
         check(pin||!state.materials.some(m=>!m.source&&m!==old&&m.graph.name.toLowerCase()===graph.name.toLowerCase()),"Такое имя уже занято");
         const hash=blob(root,compileColor(w,frames),".ktx2");
-        const alpha=frames.some(pixels=>pixels.some((v,i)=>i%4===3&&v!==255));
+        const alpha=(layers?frames.slice(0,1):frames).some(pixels=>pixels.some((v,i)=>i%4===3&&v!==255));
         const detail=map?blob(root,texture2D([{w,h:w,pixels:map}]),".ktx2"):null;
         if(profile?.[26]===-1)profile[26]=alpha?2:0;
         const signature=(digest,fx,n,clip)=>fx?sha(JSON.stringify(clip?[digest,fx,n,clip]:[digest,fx,n])):digest;
-        const key=signature(hash,profile,detail,animation);
+        const key=signature(hash,profile,detail,animation??layers);
         const ref=parseInt(key.slice(0,7),16)+0x10000000;
-        check(!state.materials.some(m=>m.ref===ref&&signature(m.digest,m.profile,m.normal,m.animation)!==key),"Конфликт идентификаторов текстур");
-        const entry={id:id??randomUUID(),...(pin?{source:pin}:{}),graph,digest:hash,ref,alpha,...(animation?{animation}:{}),...(profile?{profile,normal:detail}:{})};
+        check(!state.materials.some(m=>m.ref===ref&&signature(m.digest,m.profile,m.normal,m.animation??m.layers)!==key),"Конфликт идентификаторов текстур");
+        const entry={id:id??randomUUID(),...(pin?{source:pin}:{}),graph,digest:hash,ref,alpha,...(layers?{layers}:{}),...(animation?{animation}:{}),...(profile?{profile,normal:detail}:{})};
         if(old)state.materials[state.materials.indexOf(old)]=entry;
         else state.materials.unshift(entry);
         state.selected=entry.id;

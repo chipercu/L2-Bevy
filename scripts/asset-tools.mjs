@@ -164,7 +164,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
       child=null;
     });
   }
-  const materials=materialApi(project,runIndex);
+  const materials=materialApi(project,runIndex,id=>tiles?.get(id));
 
   const handle=async (req,res)=>{
     const reply=(status,body={})=>{

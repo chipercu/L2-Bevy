@@ -136,8 +136,8 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       try{
         const rgba=await api("/preview",{graph:doc},request.signal);
         if(active&&seq===renderId){
-          if(rgba.length!==65536*(compiled.normal?2:1)*(compiled.animation?.count??1))throw Error("Размер образца изменился");
-          preview.update(rgba,compiled.profile,compiled.animation);updateScene();
+          if(rgba.length!==65536*((compiled.normal?2:1)*(compiled.animation?.count??1)+(compiled.layers?2:0)))throw Error("Размер образца изменился");
+          preview.update(rgba,compiled.profile,compiled.animation,compiled.layers);updateScene();
           notify(dirty()?"Есть изменения":editing&&!state.materials.some(m=>m.id===id)?"Материал Content":id?"Сохранено":"Новый материал");
         }
       }catch(e){if(seq===renderId&&e.name!=="AbortError")notify(e.message,true);}

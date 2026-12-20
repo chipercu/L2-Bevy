@@ -45,7 +45,7 @@ fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
         }
         let required = match code {
             0..=2 => 0,
-            3..=5 | 8 => 2,
+            3..=5 | 8 | 9 => 2,
             6 | 7 => 1,
             _ => return Err("invalid operation"),
         };
@@ -58,6 +58,19 @@ fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
         }
         if code == 6 && (!(0.0..=3.0).contains(&v[0]) || v[0].fract() != 0.) {
             return Err("invalid channel");
+        }
+        if code == 9 {
+            let [rgb, alpha, gain, invert, _] = v;
+            if !(0.0..=7.).contains(&rgb)
+                || rgb.fract() != 0.
+                || !(0.0..=4.).contains(&alpha)
+                || alpha.fract() != 0.
+                || !(0.0..=4.).contains(&gain)
+                || !matches!(invert, 0. | 1.)
+                || ((rgb >= 5. || alpha == 0.) && ports[2] == 255)
+            {
+                return Err("invalid combiner");
+            }
         }
         let tex = if code == 1 {
             let size = cut(&mut data, 8)?;
@@ -137,6 +150,35 @@ fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
                         }
                         p
                     }
+                    9 => {
+                        let [rgb, alpha, gain, invert, _] = op.v;
+                        let (left, right) = (values[a], values[b]);
+                        let mask = if m == 255 { [1.; 4] } else { values[m] };
+                        let f = if invert == 1. { 1. - mask[3] } else { mask[3] };
+                        std::array::from_fn(|c| {
+                            let (l, r) = (left[c], right[c]);
+                            if c == 3 {
+                                return match alpha as u8 {
+                                    0 => f,
+                                    1 => l * r,
+                                    2 => l + r,
+                                    3 => l,
+                                    _ => r,
+                                };
+                            }
+                            let value = match rgb as u8 {
+                                0 => l,
+                                1 => r,
+                                2 => l * r,
+                                3 => l + r,
+                                4 => l - r,
+                                5 => l * (1. - f) + r * f,
+                                6 => l + r * f,
+                                _ => mask[c],
+                            };
+                            value * gain
+                        })
+                    }
                     _ => unreachable!(),
                 };
                 values[i] = out.map(|n| n.clamp(0., 1.));
@@ -157,6 +199,29 @@ pub fn export() -> io::Result<()> {
     io::stdout()
         .lock()
         .write_all(&render(&data).map_err(io::Error::other)?)
+}
+#[test]
+fn independent_combiner_channels() {
+    let mut buf = b"MAT1".to_vec();
+    buf.extend(128u32.to_le_bytes());
+    buf.extend(5u32.to_le_bytes());
+    for rgba in [[255, 0, 0, 64], [0, 0, 255, 128], [0, 255, 0, 51]] {
+        let mut row = [0u8; 32];
+        row[1..4].fill(255);
+        row[24..28].copy_from_slice(&rgba);
+        buf.extend(row);
+    }
+    let offset = buf.len();
+    let mut row = [0u8; 32];
+    row[..4].copy_from_slice(&[9, 0, 1, 2]);
+    row[4..20].copy_from_slice([5f32, 1., 1., 1.].map(f32::to_le_bytes).as_flattened());
+    buf.extend(row);
+    let mut end = [0u8; 32];
+    end[..4].copy_from_slice(&[7, 3, 255, 255]);
+    buf.extend(end);
+    assert_eq!(&render(&buf).unwrap()[..4], &[51, 0, 204, 32]);
+    buf[offset + 3] = 255;
+    assert!(render(&buf).is_err());
 }
 #[test]
 fn material_order_and_alpha() {

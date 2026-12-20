@@ -15,6 +15,11 @@ export const types={
   mix:{label:"Смешивание",ports:["A","B","Маска"],params:[["Доля B",0.5,0,1]]},
   channel:{label:"Канал",ports:["Цвет"],params:[["Канал RGBA",3,0,3]]},
   combiner:{label:"Combiner",ports:["A","B","Маска"],params:[["Операция",0,0,3,["Умножить","Сложить","Смешать","Вычесть"]],["Усиление / доля",1,0,4]]},
+  combine:{label:"Combiner · RGBA",ports:["A","B","Маска"],params:[
+    ["Цвет",5,0,7,["A","B","A × B","A + B","A − B","Смешать по α","A + B × α","RGB маски"]],
+    ["Альфа",0,0,4,["Маска","A × B","A + B","A","B"]],["Усиление RGB",1,0,4],["Инверсия α",0,0,1,["Нет","Да"]]]},
+  specular:{label:"Shader · Specular",ports:["Цвет","TexEnvMap","Маска"],params:[["Сила",1,0,16]]},
+  overlay:{label:"Combiner · слой",ports:["Цвет","TexPanner / TexEnvMap","Маска"],params:[]},
   scale:{label:"TexScaler",ports:["Цвет"],params:[["Масштаб U",1,-64,64],["Масштаб V",1,-64,64],["Сдвиг U",0,-64,64],["Сдвиг V",0,-64,64]]},
   pan:{label:"TexPanner",ports:["Цвет"],params:[["U / с",0.1,-64,64],["V / с",0,-64,64]]},
   rotate:{label:"TexRotator",ports:["Цвет"],params:[["Оборотов / с",0.1,-16,16]]},
@@ -24,7 +29,7 @@ export const types={
   shader:{label:"Shader",ports:["Цвет"],params:[["Roughness",0.8,0,1],["Metallic",0,0,1]]},
   normal:{label:"Normal Map",ports:["Цвет","Нормали RGB"],params:[["Сила",1,0,4]]},
   emissive:{label:"Emissive",ports:["Цвет"],params:[["Свечение",1,0,16]]},
-  blend:{label:"FinalBlend",ports:["Цвет"],params:[["Режим",2,0,3,["Непрозрачный","Вырез","Прозрачность","Сложение"]],["Порог",0.5,0,1]]},
+  blend:{label:"FinalBlend",ports:["Цвет"],params:[["Режим",2,0,4,["Непрозрачный","Вырез","Прозрачность","Сложение","Прозрачность + порог"]],["Порог",0.5,0,1]]},
   output:{label:"Выход",ports:["Цвет","Альфа"],params:[]}
 };
 export const limit=48;
@@ -67,7 +72,7 @@ export function plan(doc){
     active.add(n.id);
     n.inputs.forEach((id,i)=>{
       if(id===null){
-        check(!used||(["mix","combiner"].includes(n.type)&&i===2)||(n.type==="output"&&i===1),
+        check(!used||(n.type==="combine"&&i===2&&n.values[0]<5&&n.values[1]!==0)||(["mix","combiner"].includes(n.type)&&i===2)||(n.type==="output"&&i===1),
           types[n.type].label+" · подключите вход «"+types[n.type].ports[i]+"»");
       }else{
         const child=nodes.get(id);
@@ -100,10 +105,11 @@ export function connect(doc,source,target,index){
 
 // Dynamic nodes describe one surface, after the static colour and alpha DAG.
 // UV order is explicit, so moving a node never silently changes its meaning.
-export const stages=["scale","rotate","oscillate","pan","environment","fade","normal","shader","emissive","blend"];
+export const stages=["scale","rotate","oscillate","pan","environment","overlay","specular","fade","normal","shader","emissive","blend"];
 export function lower(doc){
   const order=plan(doc),out=order.at(-1),by=new Map(order.map(n=>[n.id,n]));
   let id=out.inputs[0],normal=null,stage=stages.length;
+  let layers,second,mask;
   const p=[0,0,0,0, 1,1,0,0, 0,0,0,0, 1,1,1,0, 1,1,1,0, 0.8,0,0,0, 0,0,-1,0.5];
   const rgb=s=>s.slice(1).match(/../g).map(x=>parseInt(x,16)/255);
   while(stages.includes(by.get(id).type)){
@@ -116,6 +122,19 @@ export function lower(doc){
       case "rotate":p[2]=v[0];break;
       case "oscillate":p.splice(8,4,...v.slice(0,4));p.splice(24,2,...v.slice(4));break;
       case "environment":p[3]=v[0];break;
+      case "specular":
+      case "overlay":{
+        if(layers)throw Error("Поддерживается один дополнительный слой");
+        const src=by.get(n.inputs[1]);
+        if(n.type==="specular"){
+          if(src.type!=="environment")throw Error("Для отражения подключите TexEnvMap");
+          layers=[-1,v[0],3,0];
+        }else if(src.type==="pan")layers=[-2,src.values[0],3,src.values[1]];
+        else if(src.type==="environment")layers=[-3,0,3,0];
+        else throw Error("Для второго слоя подключите TexPanner или TexEnvMap");
+        if(src.type==="environment"&&src.values[0]!==1)throw Error("Для отдельного слоя TexEnvMap установите отражение 1");
+        second=src.inputs[0];mask=n.inputs[2];break;
+      }
       case "fade":p.splice(12,8,...rgb(v[0]),1/v[2],...rgb(v[1]),v[3]);break;
       case "normal":normal=n.inputs[1];p[23]=v[0];break;
       case "shader":p.splice(20,2,...v);break;
@@ -143,5 +162,12 @@ export function lower(doc){
     if(animation&&JSON.stringify(animation)!==JSON.stringify(clip))throw Error("Синхронизируйте количество кадров, скорость и повтор");
     animation=clip;
   }
-  return {color,normal:map,profile:stage===stages.length&&!animation?null:p,...(animation?{animation}:{})};
+  let extra;
+  if(layers){
+    // Put the scalar red channel into linear alpha, independent of sRGB decoding.
+    extra=[bake(second,null),bake(mask,mask)];
+    if(animation||extra.some(nodes=>nodes.some(n=>n.type==="animated")))
+      throw Error("Второй слой и Animated Texture требуют разных массивов");
+  }
+  return {color,normal:map,...(layers?{layers,extra}:{}),profile:stage===stages.length&&!animation?null:p,...(animation?{animation}:{})};
 }

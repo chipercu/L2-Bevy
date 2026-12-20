@@ -83,7 +83,7 @@ export function showGraph(view,inspector,root,graph,catalogId){
     fields.replaceChildren();
     const title=element("h3",label(node)),path=element("strong",node.path);
     const state=element("small",node.ir?.status==="unsupported"&&node.ir.op!=="unsupported"?
-      "Есть неподдержанная ветка":statuses[node.ir?.status]??"Нет данных");
+      "Исходный импорт не обработал все ветки":statuses[node.ir?.status]??"Нет данных");
     detail.append(title,path,state);
     const inputs=element("div",null,"ir-inputs");
     detail.append(inputs);

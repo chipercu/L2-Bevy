@@ -12,6 +12,9 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(8) var<uniform> clip: vec4f;
 
 fn sample_color(uv: vec2f) -> vec4f {
+    if clip.x < 0.0 {
+        return textureSample(frames, frame_sampler, uv, 0);
+    }
     if clip.x > 0.0 {
         // Bevy's default wrapped time resets each hour.
         let elapsed = globals.time - clip.w;
@@ -43,7 +46,16 @@ fn surface(relative:vec3f, original:vec2f, normal:vec3f) -> vec4f {
     let r = reflect(-eye, normal);
     let sphere = vec2f(atan2(r.x,r.z) / tau, -asin(clamp(r.y,-1.,1.)) / 3.14159265) + 0.5;
     let uv = mix(animated,sphere,fx[0].w);
-    let tex = sample_color(uv);
+    var tex = sample_color(uv);
+    // Three static layers: base (incl. opacity), second colour and scalar mask.
+    if clip.x < 0.0 {
+        let amount = textureSample(frames, frame_sampler, uv, 2).a;
+        let pan = uv + t * clip.yw;
+        let other_uv = select(sphere, pan, clip.x == -2.0);
+        let other = textureSample(frames, frame_sampler, other_uv, 1).rgb;
+        let rgb = select(mix(tex.rgb, other, amount), tex.rgb + other * amount * clip.y, clip.x == -1.0);
+        tex = vec4f(rgb, tex.a);
+    }
     var n = normal;
     let dx = dpdx(relative);
     let dy = dpdy(relative);
@@ -73,7 +85,7 @@ fn surface(relative:vec3f, original:vec2f, normal:vec3f) -> vec4f {
     let spec = mix(vec3f(0.04),base,metal)*pow(nh,mix(128.,3.,rough))*(1.-rough*0.8);
     let rgb = base*(0.25 + 0.75*nl*(1.-metal) + fx[5].z) + spec*nl;
     let mode = fx[6].z;
-    if mode==1.0 && tex.a<fx[6].w {discard;}
+    if (mode==1.0 || mode==4.0) && tex.a<fx[6].w {discard;}
     return vec4f(rgb,select(1.0,tex.a,mode>=2.0));
 }
 

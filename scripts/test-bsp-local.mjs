@@ -49,7 +49,18 @@ import {fresh,make,connect,plan,lower,stages} from "../web/material-model.mjs";
 
 test("dynamic stages are bounded, ordered and never flattened in one input",async()=>{
   const doc=fresh();
+  // Test both mutually exclusive second-layer stages with their own UV input.
+  for(const type of ["overlay","specular"]){
+    const layered=fresh();
+    layered.nodes.push(make("environment",3,0,0,[1]),make(type,4,0,0,[1,3,1]));
+    layered.nodes[1].inputs[0]=4;
+    assert.equal(lower(layered).layers[0],type==="overlay"?-3:-1);
+    layered.nodes.push(make(type==="overlay"?"specular":"overlay",5,0,0,[4,3,1]));
+    layered.nodes[1].inputs[0]=5;
+    assert.throws(()=>lower(layered),/Порядок|дополнительный слой/);
+  }
   for(const [i,type] of stages.entries()){
+    if(type==="overlay"||type==="specular")continue;
     const input=doc.nodes[1].inputs[0];
     const n=make(type,i+3,12,160,[input,1]);
     doc.nodes.push(n);
@@ -81,6 +92,41 @@ test("dynamic stages are bounded, ordered and never flattened in one input",asyn
   assert.deepEqual(explicit.notes,[]);
   root.links[0].targetId="missing";
   await assert.rejects(importGraph(root,nodes),/вход/);
+});
+
+test("import old TexEnvMap snapshot, keep reflection, mask and alpha cut with blending",async()=>{
+  const nodes=new Map();
+  function source(id,op,inputs={},values={}){
+    const n={id,path:"Test."+id,classPath:"Engine."+id,kind:op?"material":"texture",
+      links:Object.entries(inputs).map(([property,targetId])=>({property,targetId})),
+      ir:{op,status:"unsupported",tags:Object.entries(values).map(([name,value])=>({name,value}))}};
+    nodes.set(id,n);
+    return n;
+  }
+  source("A");source("B");
+  const env=source("TexEnvMap","unsupported",{Material:"B"});
+  source("Shader","shader",{Diffuse:"A",Specular:"TexEnvMap",SpecularityMask:"A",Opacity:"A"});
+  const root=source("FinalBlend","blend",{Material:"Shader"},{AlphaTest:true,AlphaRef:160,FrameBufferBlending:2});
+  const image=async n=>({image:n.id.toLowerCase().repeat(64)});
+  const graph=await importGraph(root,nodes,image),plan=lower(graph);
+  assert.deepEqual(plan.layers,[-1,1,3,0]);
+  assert.deepEqual(plan.profile.slice(-2),[4,160/255]);
+  assert.equal(graph.nodes.filter(n=>n.type==="texture").length,2);
+  assert.equal(plan.extra[1].at(-2).type,"channel");
+  assert.equal(plan.extra[0][0].image,"b".repeat(64));
+  const shader=nodes.get("Shader");
+  shader.links=shader.links.filter(l=>l.property!=="Opacity");
+  assert.equal(lower(await importGraph(shader,nodes,image)).profile[26],0);
+  const pan=source("TexPanner","pan",{Material:"B"},{PanRate:0.25,PanDirection:[1024,0,256]});
+  const combo=source("Combiner","combine",{Material1:"A",Material2:pan.id,Mask:"A"});
+  combo.ir.tags=[{name:"CombineOperation",symbol:"CO_AlphaBlend_With_Mask",value:5}];
+  assert.deepEqual(lower(await importGraph(combo,nodes,image)).layers,[-2,0.25,3,0]);
+  combo.links[1].targetId="B";
+  assert.equal(lower(await importGraph(combo,nodes,image)).color.at(-2).type,"combine");
+  env.links[0].targetId="Shader";
+  await assert.rejects(importGraph(root,nodes,image),/плоскую/);
+  env.links.length=0;
+  await assert.rejects(importGraph(root,nodes,image),/плоскую/);
 });
 
 test("material editor blocks cycles, invalid inputs and out-of-range parameters",()=>{
@@ -142,6 +188,15 @@ test("local graph saves, previews, reloads, assigns and clears a material", {tim
   assert.equal(fx.profile[26],2);
   assert.equal(fx.profile[22],1);
   assert.equal(fx.normal.length,64);
+  const env=make("environment",6,0,0,[3]),layer=make("specular",7,0,0,[1,6,3]);
+  doc.nodes.push(env,layer);
+  doc.nodes.find(n=>n.type==="normal").inputs[0]=7;
+  const layered=await (await post("/draft",{graph:doc})).json();
+  assert.deepEqual(layered.layers,[-1,1,3,0]);
+  const ktx=Buffer.from(await (await fetch(address+"assets/bsp-local/"+layered.ref+".ktx2")).arrayBuffer());
+  assert.equal(ktx.readUInt32LE(32),3);
+  const preview=await post("/preview",{graph:doc});
+  assert.equal((await preview.arrayBuffer()).byteLength,4*65536);
 });
 
 test('release preview excludes editor modules, source assets and local APIs', {timeout:15000}, async t=>{

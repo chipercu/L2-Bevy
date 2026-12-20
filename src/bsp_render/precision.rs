@@ -26,7 +26,7 @@ pub fn read_profile(bytes: &[u8]) -> Result<Profile, &'static str> {
         || p[15] < 0.
         || !(0.0..=16.).contains(&p[22])
         || !(0.0..=4.).contains(&p[23])
-        || !(0.0..=3.).contains(&p[26])
+        || !(0.0..=4.).contains(&p[26])
         || p[26].fract() != 0.
     {
         return Err("Invalid surface profile");
@@ -45,6 +45,14 @@ pub fn read_clip(bytes: &[u8]) -> Result<Vec4, &'static str> {
     if bytes.iter().all(|&v| v == 0) {
         return Ok(Vec4::ZERO);
     }
+    // Three static layers. The fourth component holds pan V, never a clock.
+    if count == 3.
+        && ((fps == -1. && (0.0..=16.).contains(&start) && pad == 0.)
+            || (fps == -2. && start.abs() <= 64. && pad.abs() <= 64.)
+            || (fps == -3. && start == 0. && pad == 0.))
+    {
+        return Ok(Vec4::new(fps, start, count, pad));
+    }
     if !(0.01..=240.).contains(&fps)
         || !(2.0..=256.).contains(&count)
         || count.fract() != 0.
@@ -60,6 +68,11 @@ pub fn read_clip(bytes: &[u8]) -> Result<Vec4, &'static str> {
 #[test]
 fn clip_timing_is_bounded() {
     let parse = |a: [f32; 4]| read_clip(a.map(f32::to_le_bytes).as_flattened());
+    assert_eq!(parse([-2., 1., 3., -0.25]).unwrap().w, -0.25);
+    assert!(parse([-1., 0.5, 3., 0.]).is_ok());
+    assert!(parse([-3., 0., 3., 0.]).is_ok());
+    assert!(parse([-1., 1., 2., 0.]).is_err());
+    assert!(parse([-2., 0., 3., f32::NAN]).is_err());
     assert_eq!(parse([20., 1., 10., 0.]).unwrap().z, 10.);
     assert!(parse([20., 10., 10., 0.]).is_err());
     assert!(parse([f32::NAN, 0., 10., 0.]).is_err());
@@ -69,7 +82,7 @@ fn clip_timing_is_bounded() {
 pub fn blend(p: &Profile) -> AlphaMode {
     match p[6].z as i32 {
         1 => AlphaMode::Mask(p[6].w),
-        2 => AlphaMode::Blend,
+        2 | 4 => AlphaMode::Blend,
         3 => AlphaMode::Add,
         _ => AlphaMode::Opaque,
     }
@@ -81,7 +94,12 @@ fn bounded_profile() {
     p[104..108].copy_from_slice(&3f32.to_le_bytes());
     assert!(matches!(blend(&read_profile(&p).unwrap()), AlphaMode::Add));
     assert!(read_profile(&p[..111]).is_err());
-    for invalid in [0.5, 4., f32::NAN] {
+    p[104..108].copy_from_slice(&4f32.to_le_bytes());
+    assert!(matches!(
+        blend(&read_profile(&p).unwrap()),
+        AlphaMode::Blend
+    ));
+    for invalid in [0.5, 5., f32::NAN] {
         p[104..108].copy_from_slice(&invalid.to_le_bytes());
         assert!(read_profile(&p).is_err());
     }
@@ -160,7 +178,7 @@ trait ClipSource: Material {
 }
 impl ClipSource for MeshFx {
     fn frames(&self) -> Option<&Handle<Image>> {
-        self.frames.as_ref()
+        self.frames.as_ref().filter(|_| self.clip.x > 0.)
     }
     fn timing(&mut self) -> &mut Vec4 {
         &mut self.clip
@@ -168,7 +186,7 @@ impl ClipSource for MeshFx {
 }
 impl ClipSource for SplitMaterial {
     fn frames(&self) -> Option<&Handle<Image>> {
-        self.frames.as_ref()
+        self.frames.as_ref().filter(|_| self.clip.x > 0.)
     }
     fn timing(&mut self) -> &mut Vec4 {
         &mut self.clip
@@ -222,7 +240,7 @@ impl SplitMaterial {
         let clip = effect
             .filter(|p| p.motion[1].z == 5.)
             .map_or(Vec4::ZERO, |p| p.motion[0]);
-        let (texture, frames) = if clip.x > 0. {
+        let (texture, frames) = if clip.z > 0. {
             (None, texture)
         } else {
             (texture, None)

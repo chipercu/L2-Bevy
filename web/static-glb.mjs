@@ -84,7 +84,7 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
   const bindings=new Map(surfaces.map(s=>[s.slot,s]));
   check(bindings.size===surfaces.length&&bindings.size>0&&bindings.size<=slots);
   const base=preview.bytes.length;
-  const stride=surfaces.some(s=>s.animation||s.local?.animation)?204:surfaces.some(s=>s.local?.profile||s.mode==="glow")?188:44;
+  const stride=surfaces.some(s=>s.animation||s.local?.animation||s.local?.layers)?204:surfaces.some(s=>s.local?.profile||s.mode==="glow")?188:44;
   const data=new Uint8Array(base+4+stride*bindings.size);
   data.set(preview.bytes);
   data.set([83,85,82,stride===44?49:stride===188?50:51],base);
@@ -109,7 +109,10 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
         check(fx.length===28&&fx.every(Number.isFinite));
         fx.forEach((v,i)=>out.setFloat32(offset+44+i*4,v,true));
         const clip=surface.local?.animation;
-        if(clip){
+        if(surface.local.layers){
+          check(surface.local.layers.length===4&&surface.local.layers.every(Number.isFinite));
+          surface.local.layers.forEach((v,i)=>out.setFloat32(offset+188+4*i,v,true));
+        }else if(clip){
           out.setFloat32(offset+188,clip.fps,true);
           out.setFloat32(offset+192,clip.loopStart,true);
           out.setFloat32(offset+196,clip.count,true);

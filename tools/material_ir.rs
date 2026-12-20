@@ -294,6 +294,7 @@ impl Node {
             "Engine.Shader" => "shader",
             "Engine.Combiner" => "combine",
             "Engine.FinalBlend" => "blend",
+            "Engine.TexEnvMap" => "environment",
             "Engine.TexPanner" => "pan",
             "Engine.TexScaler" => "scale",
             "Engine.TexRotator" => "rotate",
@@ -315,8 +316,8 @@ impl Node {
         }
         let ports: &[&str] = match self.op() {
             "combine" => &["Material1", "Material2"],
-            "pan" | "scale" | "rotate" | "oscillate" | "coordinates" | "blend" | "color"
-            | "opacity" => &["Material"],
+            "environment" | "pan" | "scale" | "rotate" | "oscillate" | "coordinates" | "blend"
+            | "color" | "opacity" => &["Material"],
             "shader" => &["Diffuse"],
             "unsupported" => return Err("unsupported"),
             _ => &[],
@@ -510,6 +511,10 @@ mod tests {
         let mut order = vec![];
         visit(3, &g, &mut BTreeSet::new(), &mut order).unwrap();
         assert_eq!(order, [1, 2, 3]);
+        g.insert(2, node("TexEnvMap", &[("Material", 1)]));
+        assert!(compile(3, &g).contains("\"linked\""));
+        g.insert(2, node("TexEnvMap", &[]));
+        assert!(compile(3, &g).contains("\"input\""));
         g.insert(2, node("TexScaler", &[("Material", 3)]));
         assert!(compile(3, &g).contains("\"cycle\""));
         g.insert(2, node("TexRotator", &[("Other", 1)]));
