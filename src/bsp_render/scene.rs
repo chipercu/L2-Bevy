@@ -1,5 +1,6 @@
 //! V228 editor and local game chunks share an indexed f64 vertex table.
-//! Records may arrive in cell order. Only the immutable solid prefix blocks K.
+//! Records may arrive in cell order. V277 substitutes compiled Gludin walls
+//! in rendering, picking and collision without renumbering existing edits.
 use super::precision;
 use crate::bsp::{
     collision::{CollisionMesh, Triangle},
@@ -35,11 +36,14 @@ fn effects(
         .filter(|d| d.len() >= 4)
         .ok_or("Missing BSP effects")?;
     let n = word(data, 0) as usize;
-    let stride = if bytes.starts_with(b"BSPED254") {
+    let stride = if bytes.starts_with(b"BSPED254") || bytes.starts_with(b"BSPED277") {
         160
     } else {
         48
     };
+    if n == 0 && bytes.starts_with(b"BSPED277") {
+        return Ok((start + 4, table));
+    }
     if !(1..=256).contains(&n) || data.len() < 4 + stride * n {
         return Err("Invalid BSP effects");
     }
@@ -151,14 +155,20 @@ pub fn decode_game(base: &[u8], bytes: &[u8]) -> Result<Scene, &'static str> {
 }
 
 fn decode_inner(base: &[u8], bytes: &[u8], picking: bool) -> Result<Scene, &'static str> {
-    let modern = bytes.starts_with(b"BSPED252") || bytes.starts_with(b"BSPED254");
+    let walls = bytes.starts_with(b"BSPED277");
+    let modern = walls || bytes.starts_with(b"BSPED252") || bytes.starts_with(b"BSPED254");
     if bytes.len() < 12 || (!modern && !bytes.starts_with(b"BSPED228")) {
         return Err("Invalid scene header");
     }
     let (original, indices) = decode_indexed(base, 1_000_000, 250_000)?;
     let n = word(bytes, 8) as usize;
-    let count = indices.len() + 266;
-    if n < original.len() || n > original.len() + 798 {
+    let sheet_end = indices.len() + 266;
+    let count = sheet_end + if walls { 381 } else { 0 };
+    let wall_start = original.len() + 289;
+    if walls && (indices.len() != 9540 || original.len() != 4818 || n != wall_start + 453) {
+        return Err("Invalid Gludin wall table");
+    }
+    if !walls && (n < original.len() || n > original.len() + 798) {
         return Err("Invalid vertex count");
     }
     let (offset, effects) = effects(bytes, 12 + n * 24, modern)?;
@@ -180,6 +190,7 @@ fn decode_inner(base: &[u8], bytes: &[u8], picking: bool) -> Result<Scene, &'sta
     }
     let mut seen = vec![false; count];
     let mut batches = BTreeMap::new();
+    let mut corrected = if walls { vec![None; count] } else { Vec::new() };
     let mut visible = Vec::new();
     let mut ids = Vec::new();
     let mut surfaces =
@@ -200,14 +211,29 @@ fn decode_inner(base: &[u8], bytes: &[u8], picking: bool) -> Result<Scene, &'sta
             if indices[id] != corners {
                 return Err("Changed solid topology");
             }
-        } else if corners.iter().any(|i| *i < original.len() || *i >= n) {
+        } else if id >= sheet_end {
+            if corners.iter().any(|i| *i < wall_start || *i >= n) {
+                return Err("Invalid Gludin wall index");
+            }
+        } else if corners
+            .iter()
+            .any(|i| *i < original.len() || *i >= if walls { wall_start } else { n })
+        {
             return Err("Invalid sheet index");
         }
         let tri = Triangle {
             vertices: corners.map(|i| vertices[i]),
             material,
         };
-        if picking && id >= indices.len() {
+        // Style 7 retires an original solid, unlike hiding a triangle in
+        // the editor (style 0), which must never disable its collision.
+        if walls && style == 7 && id < indices.len() {
+            continue;
+        }
+        if walls && (id < indices.len() || id >= sheet_end) {
+            corrected[id] = Some(tri);
+        }
+        if picking && (indices.len()..sheet_end).contains(&id) {
             // U consumes only material, flags and positions. No synthetic brush ownership.
             write!(surfaces, ",,{material},{flags:08x}").unwrap();
             for v in tri.vertices.iter().flatten() {
@@ -253,7 +279,18 @@ fn decode_inner(base: &[u8], bytes: &[u8], picking: bool) -> Result<Scene, &'sta
         }
     }
     let solid_bytes = encode_indexed(&vertices[..original.len()], &indices)?;
-    let solids = Arc::new(CollisionMesh::from_canonical_bytes(&solid_bytes, 250_000)?);
+    // Keep validation of the original closed topology even when the
+    // replacement walls are a separate, open set of compiled triangles.
+    let canonical = CollisionMesh::from_canonical_bytes(&solid_bytes, 250_000)?;
+    let solids = Arc::new(if walls {
+        let corrected: Vec<_> = corrected.into_iter().flatten().collect();
+        if corrected.len() != 9540 - 1760 + 381 {
+            return Err("Invalid Gludin wall replacement count");
+        }
+        CollisionMesh::from_open_triangles(corrected, count)?
+    } else {
+        canonical
+    });
     let picker = if picking {
         Some(Picker {
             mesh: CollisionMesh::from_open_triangles(visible, count)?,

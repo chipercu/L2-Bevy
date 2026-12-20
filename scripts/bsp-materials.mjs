@@ -1,3 +1,4 @@
+import {gludinWalls} from "./bsp-walls.mjs";
 import {texture2D} from "./terrain-mips.mjs";
 import {clientFile,clientRoot} from "./client-sources.mjs";
 import fs from "node:fs";
@@ -99,17 +100,18 @@ function diffuse(project,root,names) {
 // The compiled model stores the final world-space base and two texture
 // axes. Some vectors were shared during compilation, so prefer this frame
 // whenever the pinned map has an exact brush/polygon/material match.
-function compiledFrames(pkg,brushes){
+function compiledFrames(pkg,brushes,mesh){
   const {data,positions,vectors}=coordinateTables(pkg);
   const matches=(ref,face,id)=>brushes.get(ref)?.polygons[face]?.materialRef===id;
-  const {surfaces}=readModelTables(data,positions,"Model400",matches);
+  const model=readModelTables(data,positions,"Model400",matches);
+  const {surfaces}=model;
   const frames=new Map();
-  for(const {ref,face,base,vectors:[,u,v]} of surfaces){
+  for(const {ref,face,base,word:compiledFlags,vectors:[,u,v]} of surfaces){
     const key=ref+"/"+face;
     if(frames.has(key))throw Error("Неоднозначная поверхность "+key);
-    frames.set(key,{origin:positions[base],axes:[vectors[u],vectors[v]]});
+    frames.set(key,{compiledFlags,origin:positions[base],axes:[vectors[u],vectors[v]]});
   }
-  return frames;
+  return {frames,walls:gludinWalls(mesh,model)};
 }
 
 // The pinned 17_22 brush replay uses translations only. Uncompiled polygons
@@ -129,7 +131,7 @@ export function materials(root,mesh) {
     throw Error("Другая версия 17_22.unr");
   const pkg=openPackage(file);
   const brushes=new Map(buildEditableBsp(pkg,hash).brushes.map(b=>[b.ref,b]));
-  const compiled=compiledFrames(pkg,brushes);
+  const {frames:compiled,walls}=compiledFrames(pkg,brushes,mesh);
   const catalog={},names=new Map();
   for(const [key,ids] of mesh.polygons){
     const face=mesh.faces[ids[0]];
@@ -144,7 +146,7 @@ export function materials(root,mesh) {
     if(face.material!==undefined&&material!==face.material)throw Error("Другая поверхность "+key);
     const name=pkg.objectName(material);
     const frame=compiled.get(key)??brushFrame(b.sourceProperties,polygon);
-    catalog[key]={material,name,flags,...frame};
+    catalog[key]={material,name,flags,...frame,wall:walls.get(key)};
     names.set(name.toLowerCase(),material);
   }
   const {textures,graphs}=diffuse(root,client,names);

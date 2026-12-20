@@ -561,6 +561,29 @@ fn editor_input(
         keys.release(key);
     }
     let command = editor::command();
+    // Reproduce inspections from either side of a doorway. Unlike focus,
+    // this editor-only command sets an exact world position and direction.
+    if let Some(args) = command.strip_prefix("bsp-view:") {
+        if model.saved.is_none()
+            && let Ok((_, mut pose)) = cameras.single_mut()
+            && let Ok((mut state, _)) = controller.single_mut()
+            && let Some([x, y, z, dx, dy, dz]) = args
+                .split(',')
+                .map(str::parse::<f32>)
+                .collect::<Result<Vec<_>, _>>()
+                .ok()
+                .and_then(|v| <[f32; 6]>::try_from(v).ok())
+            && [x, y, z, dx, dy, dz]
+                .iter()
+                .all(|v| v.is_finite() && v.abs() < 100_000.)
+            && dx.hypot(dz) > 0.0001
+        {
+            *pose = Transform::from_xyz(x, y, z).looking_to(Vec3::new(dx, dy, dz), Vec3::Y);
+            (state.yaw, state.pitch, _) = pose.rotation.to_euler(EulerRot::YXZ);
+            state.velocity = Vec3::ZERO;
+        }
+        return;
+    }
     if let Some(change) = command.strip_prefix("light:") {
         if let Some((name, value)) = change.split_once(':')
             && let Ok(lux) = value.parse::<f32>()

@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
-import {loadScene,compileScene,revision,recordOffset} from "../web/bsp-scene.mjs";
+import {installWalls,loadScene,compileScene,revision,recordOffset} from "../web/bsp-scene.mjs";
 import {bspBase} from "./bsp-paths.mjs";
 import {assignments,library,overrideBsp,sceneImage} from "./material-store.mjs";
 import {materials} from "./bsp-materials.mjs";
@@ -83,6 +83,7 @@ export async function openProject(root,override){
     ({catalog,textures,graphs}=materials(root,mesh));
     for(const face of mesh.faces)Object.assign(face,catalog[face.key],{flags:face.flags??catalog[face.key].flags});
   }catch(err){console.warn("BSP materials unavailable",err.message);}
+  installWalls(mesh,catalog);
   const current=path.join(dir,"current.json");
   function get(){
     const folder=activeDir(),pointer=path.join(folder,"current.json");
@@ -137,7 +138,7 @@ export async function openProject(root,override){
       fs.writeFileSync(path.join(folder,name),bytes,{flag:"wx"});
       files[name]=hash(bytes);
     }
-    const manifest={layout:2,bindings,edits:hash(json),files,shown,textured,chunks,game:game&&hash(game)};
+    const manifest={layout:2,walls:!!mesh.walls,bindings,edits:hash(json),files,shown,textured,chunks,game:game&&hash(game)};
     fs.writeFileSync(path.join(data,"manifest.json"),JSON.stringify(manifest,null,2));
     const temp=path.join(dir,version+".tmp");
     fs.writeFileSync(temp,JSON.stringify({version}));
@@ -148,6 +149,8 @@ export async function openProject(root,override){
   function build(version){
     const state=get();
     if(!version||version!==state.version)throw Error("Сначала сохраните актуальный проект");
+    if(mesh.walls&&!state.manifest.walls)
+      return Buffer.concat([...compileFiles(mesh,state.draft,state.manifest.bindings??{}).files.values()]);
     const {files}=state.manifest;
     const entries=Object.entries(files);
     if(entries[0]?.[0]!=="vertices.bin")throw Error("Нет таблицы вершин");
@@ -177,7 +180,7 @@ export async function openProject(root,override){
     if(version!==(state.version??"base"))throw Error("Другая версия BSP");
     const bindings=targets();
     // Never overwrite the saved package when only the editor bindings changed.
-    if(state.version&&JSON.stringify(bindings)!==JSON.stringify(state.manifest.bindings??{}))
+    if(state.version&&((mesh.walls&&!state.manifest.walls)||JSON.stringify(bindings)!==JSON.stringify(state.manifest.bindings??{})))
       return prepare(compileFiles(mesh,state.draft,bindings).files,bindings);
     const digest=state.manifest?.game;
     if(digest&&fs.existsSync(output)){

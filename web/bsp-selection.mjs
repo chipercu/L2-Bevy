@@ -61,7 +61,7 @@ export function replay(mesh,moves,offsets=new Map()) {
     if(Array.isArray(row)&&row[0]==="uv"){
       const [,key,u,v]=row;
       const ids=mesh.polygons?.get(key);
-      const face=mesh.faces[ids?.[0]];
+      const face=mesh.faces[ids?.[0]]??mesh.faces.find(f=>f.retired&&f.key===key);
       if(row.length!==4||typeof key!=="string"||!face?.size||face.kind!=="solid"||
          ![u,v].every(n=>Number.isFinite(n)&&Math.abs(n)<=16384))
         throw Error("Проверьте грань и смещение UV до 16 384 текселей");
@@ -115,7 +115,7 @@ export function pointDistance(p,a,b=a) {
 
 export function selectGeometry(mesh,hit,mode,mouse,project) {
   const face=mesh.faces[hit];
-  if (!face) return null;
+  if (!face||face.retired) return null;
   const triangles=mode==="brush"?mesh.brushes.get(face.brush):
     mode==="triangle"?[hit]:mesh.polygons.get(face.key);
   const edges=boundary(mesh,triangles);

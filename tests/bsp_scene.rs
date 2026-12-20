@@ -7,6 +7,49 @@ use l2_bevy::{
     bsp_render::scene::decode,
 };
 
+fn records(bytes: &[u8]) -> usize {
+    let end = 12 + 24 * u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    if bytes.starts_with(b"BSPED228") {
+        return end;
+    }
+    let effects = u32::from_le_bytes(bytes[end..end + 4].try_into().unwrap()) as usize;
+    end + 4
+        + effects
+            * if bytes.starts_with(b"BSPED252") {
+                48
+            } else {
+                160
+            }
+}
+
+// Compare retained triangles with the original indexed mesh, including
+// their order. Check all new triangles against the shared position table.
+fn verify_walls(bytes: &[u8], canonical: &CollisionMesh, mesh: &CollisionMesh) {
+    let mut faces: Vec<_> = bytes[records(bytes)..].chunks_exact(56).collect();
+    let word = |r: &[u8], k: usize| u32::from_le_bytes(r[k..k + 4].try_into().unwrap()) as usize;
+    faces.sort_by_key(|r| word(r, 0));
+    let mut i = 0;
+    for r in faces {
+        let id = word(r, 0);
+        if word(r, 12) == 7 || (9540..9806).contains(&id) {
+            continue;
+        }
+        let expected = if id < 9540 {
+            canonical.triangle(id).unwrap().vertices
+        } else {
+            [16, 20, 24].map(|offset| {
+                let start = 12 + word(r, offset) * 24;
+                std::array::from_fn(|k| {
+                    f64::from_le_bytes(bytes[start + k * 8..start + k * 8 + 8].try_into().unwrap())
+                })
+            })
+        };
+        assert_eq!(mesh.triangle(i).unwrap().vertices, expected);
+        i += 1;
+    }
+    assert_eq!((i, mesh.len()), (8161, 8161));
+}
+
 #[test]
 fn rejects_truncated_scene() {
     for len in 0..12 {
@@ -20,6 +63,12 @@ fn installed_game_scene() {
     let base = std::fs::read(std::env::var("L2_EDIT_BCI1").unwrap()).unwrap();
     let mut bytes = std::fs::read(std::env::var("L2_GAME_BSP").unwrap()).unwrap();
     let scene = decode(&base, &bytes).unwrap();
+    if bytes.starts_with(b"BSPED277") {
+        let before = CollisionMesh::from_canonical_bytes(&base, 9540).unwrap();
+        verify_walls(&bytes, &before, &scene.solids);
+        assert_eq!(scene.picker.as_ref().unwrap().mesh.len(), 8173);
+        return;
+    }
     assert_eq!(scene.solids.len(), 9540);
     let before = CollisionMesh::from_canonical_bytes(&base, 9540).unwrap();
     // The fixture moves a portal only. Every solid and its ordering must survive
@@ -59,7 +108,10 @@ fn installed_game_scene() {
             }
         }
     }
-    assert_eq!(scene.picker.as_ref().unwrap().mesh.len(), 9558);
+    assert!(matches!(
+        scene.picker.as_ref().unwrap().mesh.len(),
+        9558 | 9552
+    ));
     assert_eq!(
         CollisionMesh::from_surface_csv(&scene.picker.as_ref().unwrap().surfaces, |_| true, 266)
             .unwrap()
@@ -86,7 +138,7 @@ fn installed_game_scene() {
         "{:?}",
         walker.center
     );
-    let offset = 12 + 24 * u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let offset = records(&bytes);
     bytes.copy_within(offset..offset + 56, offset + 56);
     assert!(decode(&base, &bytes).is_err());
 }
@@ -112,8 +164,46 @@ fn game_collision_follows_edited_cells_when_installed() {
     let solid_count = u32::from_le_bytes(topology[8..12].try_into().unwrap()) as usize;
     let end = 12 + solid_count * 24;
     let base = [&topology[..16], &cells[12..end], &topology[16..]].concat();
-    let before = CollisionMesh::from_canonical_bytes(&base, 9540).unwrap();
-    for p in cells[12..end].chunks_exact_mut(24) {
+    let original = CollisionMesh::from_canonical_bytes(&base, 9540).unwrap();
+    let before = if cells.starts_with(b"BSPED277") {
+        let scene = decode(&base, &cells).unwrap();
+        verify_walls(&cells, &original, &scene.solids);
+        let picker = scene.picker.unwrap();
+        assert_eq!(picker.mesh.len(), 8173);
+        assert_eq!(picker.surfaces.lines().count(), 267);
+        assert!(matches!(
+            scene
+                .solids
+                .sweep_capsule(
+                    [11.5, -29.62, 33.74],
+                    Walker::HALF,
+                    Walker::RADIUS,
+                    [1.4, 0., 0.],
+                    100_000
+                )
+                .unwrap(),
+            l2_bevy::bsp::collision::Sweep::Clear
+        ));
+        // The sloping ceiling above the guild seam must also be open.
+        assert!(matches!(
+            scene
+                .solids
+                .sweep_capsule(
+                    [-26.7, -30.66, 24.02],
+                    Walker::HALF,
+                    Walker::RADIUS,
+                    [0., 0., 1.2],
+                    100_000
+                )
+                .unwrap(),
+            l2_bevy::bsp::collision::Sweep::Clear
+        ));
+        scene.solids
+    } else {
+        std::sync::Arc::new(original)
+    };
+    let n = u32::from_le_bytes(cells[8..12].try_into().unwrap()) as usize;
+    for p in cells[12..12 + n * 24].chunks_exact_mut(24) {
         let x = f64::from_le_bytes(p[..8].try_into().unwrap());
         p[..8].copy_from_slice(&(x + 1.).to_le_bytes());
     }
@@ -127,8 +217,16 @@ fn game_collision_follows_edited_cells_when_installed() {
             .map(|[x, y, z]| [x + 1., y, z]);
         assert_eq!(expected, after.solids.triangle(i).unwrap().vertices);
     }
-    let n = u32::from_le_bytes(cells[8..12].try_into().unwrap()) as usize;
-    let first = 12 + n * 24;
+    let first = records(&cells);
+    if cells.starts_with(b"BSPED277") {
+        let mut invalid = cells.clone();
+        let retired = invalid[first..]
+            .chunks_exact_mut(56)
+            .find(|r| r[12..16] == 7u32.to_le_bytes())
+            .unwrap();
+        retired[12..16].fill(0);
+        assert!(decode(&base, &invalid).is_err());
+    }
     cells.copy_within(first..first + 56, first + 56);
     assert!(l2_bevy::bsp_render::scene::decode_game(&base, &cells).is_err());
 }

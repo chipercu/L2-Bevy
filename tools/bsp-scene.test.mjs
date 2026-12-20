@@ -139,22 +139,90 @@ test("installed sheet index, source faces, f64 replay, move isolated water",{ski
   assert.equal(water.triangles.length,4);
   assert(water.ids.every(i=>i>=4818));
   const scene=compileScene(m,{base,moves:[[hit,water.ids,0,250,0]]},{game:true});
-  assert.equal(scene.shown,9558);
+  assert.equal(scene.shown,9552);
+  assert.equal(m.faces.find(f=>f.key==="392/0").kind,"portal");
   assert.equal(scene.cells.size,21);
   assert.deepEqual(scene.points.slice(0,4818),m.points.slice(0,4818));
   for(const i of water.ids)assert.equal(scene.points[i][1],m.points[i][1]+0.25);
   new Uint8Array(sheets)[21]^=1;
   await assert.rejects(()=>loadScene(read(bci),sheets));
 });
+
+// Compare actual game records (after cell sorting) against native node
+// loops. Use both sides of the portal plane, including the room beyond.
+function checkPassages(mesh,packet,{polygons,positions,nodes,surfaces}){
+  const sub=(a,b)=>a.map((x,i)=>x-b[i]);
+  const cross=([x,y,z],[u,v,w])=>[y*w-z*v,z*u-x*w,x*v-y*u];
+  const dot=(a,b)=>a.reduce((n,x,i)=>n+x*b[i],0);
+  function blocks(points,p,d){
+    const t=sub(p,points[0]);
+    for(let i=2;i<points.length;i++){
+      const e=sub(points[i-1],points[0]),f=sub(points[i],points[0]);
+      const h=cross(d,f),det=dot(e,h);
+      if(Math.abs(det)<1e-7)continue;
+      const q=cross(t,e),u=dot(t,h)/det,v=dot(d,q)/det;
+      if(u>=-1e-6&&v>=-1e-6&&u+v<=1.000001&&Math.abs(dot(f,q)/det)<175)return true;
+    }
+    return false;
+  }
+  const ue=([x,y,z])=>[x*100-81920,z*100+147456,y*100];
+  const reference=polygons.filter(({ids},i)=>ids.length>=3&&!(surfaces[nodes[i].surface].word&1))
+    .map(({ids})=>ids.map(i=>positions[i]));
+  const drawn=[];
+  let retired=0;
+  for(let at=recordOffset(packet);at<packet.length;at+=56){
+    const id=packet.readUInt32LE(at),style=packet.readUInt32LE(at+12);
+    if(style===7){
+      assert(mesh.faces[id].retired);
+      retired++;
+    }else if(style){
+      drawn.push([16,20,24].map(k=>{
+        const v=packet.readUInt32LE(at+k);
+        return ue([0,1,2].map(j=>packet.readDoubleLE(12+24*v+8*j)));
+      }));
+    }
+  }
+  assert.equal(retired,1760);
+  assert.equal(drawn.length,8173);
+  let tested=0;
+  for(const ids of mesh.polygons.values()){
+    if(mesh.faces[ids[0]]?.kind!=="portal")continue;
+    const points=ids.flatMap(i=>mesh.faces[i].vertices.map(v=>ue(mesh.points[v])));
+    const center=[0,1,2].map(k=>points.reduce((s,p)=>s+p[k],0)/points.length);
+    const n=cross(sub(points[1],points[0]),sub(points[2],points[0]));
+    const d=n.map(x=>x/Math.hypot(...n)),side=[d[1],-d[0],0];
+    const width=Math.max(...points.map(p=>Math.abs(dot(side,sub(p,center)))));
+    const height=Math.max(...points.map(p=>Math.abs(p[2]-center[2])));
+    const nearby=faces=>faces.filter(loop=>[0,1].every(k=>
+      loop.some(p=>p[k]<center[k]+300)&&loop.some(p=>p[k]>center[k]-300)));
+    const expected=nearby(reference),actual=nearby(drawn);
+    for(const x of [-.6,-.3,0,.3,.6])for(const y of [-.6,-.3,0,.3,.6]){
+      const p=center.map((v,k)=>v+x*width*side[k]+(k===2?y*height:0));
+      const blocked=expected.some(loop=>blocks(loop,p,d));
+      if(!x&&!y)assert(!blocked);
+      assert.equal(actual.some(loop=>blocks(loop,p,d)),blocked,mesh.faces[ids[0]].key+" "+p);
+      tested++;
+    }
+  }
+  assert.equal(tested,500);
+  const [id]=mesh.polygons.get("172/0");
+  assert(id>=9806);
+  assert(selectGeometry(mesh,id,"face").triangles.every(i=>i>=9806));
+  assert.deepEqual(mesh.polygons.get("193/2"),[]);
+  assert.deepEqual(mesh.polygons.get("241/1"),[]);
+}
+
 // Compare the emitted packet (including cell reordering) with the Model400
 // table, independent of the editor's UV helper and keyed by triangle ID.
 async function checkPaving(catalog,packet){
   const {openPackage}=await import("./l2-world-extractor/legacy/unreal-package.mjs");
   const {coordinateTables,readModelTables}=await import("./l2-world-extractor/legacy/bsp-model400.mjs");
   const {data,positions,vectors}=coordinateTables(openPackage(clientFile("Maps/17_22.unr")));
-  const {surfaces}=readModelTables(data,positions,"Model400",()=>true);
+  const model=readModelTables(data,positions,"Model400",()=>true);
+  const {surfaces}=model;
   const byFace=new Map(surfaces.map(s=>[s.ref+"/"+s.face,s]));
   const mesh=await loadScene(read(bci),read(csv),catalog);
+  checkPassages(mesh,packet,model);
   if(catalog["352/4"].size&&catalog["323/4"].size){
     const face=mesh.faces[mesh.polygons.get("352/4")[0]];
     const match=uvNeighbors(mesh,face,new Map()).find(m=>m.key==="323/4");
@@ -240,8 +308,9 @@ test("saved game build reloads exact edits, protects current revision and checks
   assert.equal(p.get().version,version);
   const bytes=p.build(version);
   if(p.textures.has(-220)&&fs.existsSync(clientFile("Maps/17_22.unr")))await checkPaving(p.catalog,bytes);
-  assert.equal(bytes.length,recordOffset(bytes)+9806*56);
-  if(p.textures.has(-316))assert.equal(bytes.subarray(0,8).toString(),"BSPED252");
+  const count=p.catalog["172/0"]?.wall?10187:9806;
+  assert.equal(bytes.length,recordOffset(bytes)+count*56);
+  if(p.textures.has(-316))assert.equal(bytes.subarray(0,8).toString(),"BSPED277");
   if(p.textures.has(-368)){
     assert.equal(p.textures.get(-368).program.kind,"staticPanPreview");
     assert.deepEqual(p.textures.get(-368).program.motion,[0,0,0,0,0,0]);
@@ -277,8 +346,8 @@ test("saved game build reloads exact edits, protects current revision and checks
     assert.deepEqual(fs.readFileSync(file),game);
   }
   const start=recordOffset(bytes);
-  assert.deepEqual(Array.from({length:9806},(_,i)=>bytes.readUInt32LE(start+56*i)).sort((a,b)=>a-b),
-    Array.from({length:9806},(_,i)=>i));
+  assert.deepEqual(Array.from({length:count},(_,i)=>bytes.readUInt32LE(start+56*i)).sort((a,b)=>a-b),
+    Array.from({length:count},(_,i)=>i));
   assert.deepEqual(fs.readdirSync(path.join(root,version)).sort(),["edits.json","manifest.json"]);
   const cache=path.join(root,"cache",version);
   const file=path.join(cache,Object.keys(manifest.files)[1]);

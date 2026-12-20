@@ -16,7 +16,11 @@ export async function loadScene(buffer,sheets,catalog={}) {
   const verticesByBrush=new Map();
   for(const row of new TextDecoder().decode(sheets).trim().split(/\r?\n/).slice(1)){
     const [b,p,m,f,...xyz]=row.split(",");
-    const brush=+b,polygon=+p,material=+m,key=b+"/"+p,kind=surfaceKinds[m];
+    const brush=+b,polygon=+p,material=+m,key=b+"/"+p;
+    // Model400 marks 392/0 as an invisible portal (0x04000109) even
+    // though its uncompiled sheet has a wall texture and flags 0x108.
+    const compiled=catalog[key]?.compiledFlags??(key==="392/0"?0x04000109:parseInt(f,16));
+    const kind=(compiled&0x04000001)===0x04000001?"portal":surfaceKinds[m];
     if(!kind)throw Error("Неизвестный тип поверхности");
     const vertices=[0,3,6].map(i=>{
       const point=xyz.slice(i,i+3).map(Number);
@@ -30,10 +34,41 @@ export async function loadScene(buffer,sheets,catalog={}) {
     polygons.get(key).push(faces.length);
     faces.push({...catalog[key],brush,polygon,key,kind,vertices,material,flags:parseInt(f,16)});
   }
+  installWalls(mesh,catalog);
   return mesh;
 }
 
+// Append compiled walls after the immutable solid and sheet IDs. Old drafts
+// still address exactly the same triangles and vertices. Keep retired records
+// for replay, but exclude them from selection, rendering and collision.
+export function installWalls(mesh,catalog){
+  const {faces,points,polygons,brushes}=mesh;
+  const added=new Map();
+  for(const [key,ids] of polygons){
+    const wall=catalog[key]?.wall;
+    if(!wall)continue;
+    const source=faces[ids[0]];
+    for(const id of ids)faces[id].retired=true;
+    const replacements=[];
+    for(const triangle of wall){
+      const vertices=triangle.map(point=>{
+        const k=point.join(",");
+        if(!added.has(k))added.set(k,points.push(point)-1);
+        return added.get(k);
+      });
+      replacements.push(faces.push({...source,vertices,retired:false})-1);
+    }
+    polygons.set(key,replacements);
+    brushes.get(source.brush).push(...replacements);
+  }
+  if(added.size){
+    mesh.walls=true;
+    for(const [brush,ids] of brushes)brushes.set(brush,ids.filter(i=>!faces[i].retired));
+  }
+}
+
 export function visible(face,id,{game=false,disabled,hidden,only}={}) {
+  if(face.retired)return false;
   if(game)return !service.has(face.kind);
   return !disabled?.has(face.kind)&&!hidden?.has(id)&&(!only||only.has(id));
 }
@@ -54,7 +89,7 @@ export function uvNeighbors(mesh,face,offsets,bindings={}){
   const current=offsets.get(face.key)??[0,0];
   const seen=new Set();
   for(const other of mesh.faces){
-    if(other.key===face.key||seen.has(other.key)||other.kind!=="solid"||
+    if(other.retired||other.key===face.key||seen.has(other.key)||other.kind!=="solid"||
        other.material!==face.material||!other.size||
        bindings["b:"+other.key]?.ref!==bindings["b:"+face.key]?.ref||
        !edges.some(([a,b])=>other.vertices.includes(a)&&other.vertices.includes(b)))continue;
@@ -116,10 +151,10 @@ export function recordOffset(cells){
   const end=12+view.getUint32(8,true)*24;
   const magic=new TextDecoder().decode(cells.subarray(0,8));
   if(magic==="BSPED228")return end;
-  if(magic!=="BSPED252"&&magic!=="BSPED254")throw Error("Неизвестная версия BSP");
+  if(magic!=="BSPED252"&&magic!=="BSPED254"&&magic!=="BSPED277")throw Error("Неизвестная версия BSP");
   const count=view.getUint32(end,true);
-  const offset=end+4+(magic==="BSPED254"?160:48)*count;
-  if(!count||count>256||offset>cells.length||(cells.length-offset)%56)throw Error("Размер таблицы BSP");
+  const offset=end+4+(magic==="BSPED252"?48:160)*count;
+  if((!count&&magic!=="BSPED277")||count>256||offset>cells.length||(cells.length-offset)%56)throw Error("Размер таблицы BSP");
   return offset;
 }
 
@@ -132,18 +167,18 @@ export function compileScene(mesh,draft,view={}) {
   // Override only the draw key. Collision and picking keep the source material.
   const faces=view.bindings?mesh.faces.map(face=>{
     const binding=view.bindings["b:"+face.key];
-    if(!binding||service.has(face.kind)||!face.axes||!face.origin)return face;
+    if(face.retired||!binding||service.has(face.kind)||!face.axes||!face.origin)return face;
     const {ref,alpha,size}=binding;
     if(!Number.isInteger(ref)||ref<0x10000000||ref>=0x20000000)throw Error("Неверная привязка BSP");
     return {...face,material:ref,source:face.material,custom:true,size:face.size??[size,size],
       program:binding.profile?{profile:binding.profile,animation:binding.animation,layers:binding.layers}:alpha?{kind:"tintAlpha",tint:[1,1,1,1],motion:[0,0,0,0,0,0]}:undefined};
   }):mesh.faces;
   const effects=effectTable({faces}),end=12+points.length*24;
-  const stride=[...effects.values()].some(row=>row[0]===5)?160:48;
-  const offset=end+(effects.size?4+stride*effects.size:0);
+  const stride=mesh.walls||[...effects.values()].some(row=>row[0]===5)?160:48;
+  const offset=end+(mesh.walls||effects.size?4+stride*effects.size:0);
   const bytes=new Uint8Array(offset+mesh.faces.length*56);
   const out=new DataView(bytes.buffer);
-  bytes.set(new TextEncoder().encode(stride===160?"BSPED254":effects.size?"BSPED252":"BSPED228"));
+  bytes.set(new TextEncoder().encode(mesh.walls?"BSPED277":stride===160?"BSPED254":effects.size?"BSPED252":"BSPED228"));
   if(effects.size){
     out.setUint32(end,effects.size,true);
     let cursor=end+4;
@@ -171,7 +206,7 @@ export function compileScene(mesh,draft,view={}) {
     if(style)shown++;
     if(style===4||style===6||style>=0x10000000)textured++;
     const pos=offset+56*id;
-    [id,(face.custom?face.source:face.material)??0,face.flags??0,style,...face.vertices].forEach((v,k)=>out.setUint32(pos+4*k,v,true));
+    [id,(face.custom?face.source:face.material)??0,face.flags??0,face.retired?7:style,...face.vertices].forEach((v,k)=>out.setUint32(pos+4*k,v,true));
     face.vertices.forEach((i,j)=>uv(face,mesh.points[i],offsets.get(face.key)).forEach((v,k)=>{
       if(!Number.isFinite(Math.fround(v)))throw Error("Неверные UV грани "+face.key);
       out.setFloat32(pos+28+j*8+k*4,v,true);

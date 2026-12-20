@@ -292,7 +292,37 @@ mod tests {
         }
         let mut data = std::fs::read(path).unwrap();
         let region = decode(&data).unwrap();
-        assert_eq!(region.scene.solids.len(), 9540);
+        let mesh = &region.scene.solids;
+        let mut rest = &data[8..];
+        section(&mut rest).unwrap();
+        if section(&mut rest).unwrap().starts_with(b"BSPED277") {
+            assert_eq!(mesh.len(), 8161);
+            // Both directions through the entrance, with neighboring walls
+            // and the church lintel as positive collision controls.
+            for (p, dir, blocked) in [
+                ([-80700., 150830., -2980.], [1., 0., 0.], false),
+                ([-80700., 150748., -2980.], [1., 0., 0.], true),
+                ([-80700., 150830., -2800.], [1., 0., 0.], true),
+                ([-84604., 150228., -3100.], [0., 0., 1.], false),
+                ([-84590., 149918., -3100.], [0., 0., 1.], false),
+                ([-84410., 149918., -3100.], [0., 0., 1.], true),
+                ([-84060., 149764., -3101.], [1., 0., 0.], false),
+            ] {
+                let [x, y, z] = p;
+                let center = [(x + 81920.) / 100., z / 100., (y - 147456.) / 100.];
+                for sign in [-1., 1.] {
+                    let d = dir.map(|v| v * sign);
+                    let start = std::array::from_fn(|i| center[i] - 0.3 * d[i]);
+                    assert_eq!(
+                        mesh.raycast(start, d, 0.6, 100_000).unwrap().is_some(),
+                        blocked,
+                        "{p:?}"
+                    );
+                }
+            }
+        } else {
+            assert_eq!(mesh.len(), 9540);
+        }
         assert!(region.zones.location([0.; 3]).is_some());
         assert!(!region.scene.batches.is_empty());
         assert!(region.scene.picker.is_none());
