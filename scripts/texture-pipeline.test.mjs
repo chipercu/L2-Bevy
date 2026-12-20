@@ -396,3 +396,128 @@ test("a versioned child edit is inlined once and retains the parent's blend mode
   entry.source.ref++;
   assert.deepEqual((await open()).nodes[0].values,["#ff0000",128/255]);
 });
+
+
+import {sampleUV} from "../web/material-model.mjs";
+import {encodeMap} from "./material-store.mjs";
+import {readRamp} from "./material-procedural.mjs";
+
+test("masked FadeColor, independent reflection, vertex opacity and gain",()=>{
+  const doc=fresh(),nodes=doc.nodes;
+  const append=(type,inputs,values)=>{
+    const n=make(type,nodes.length+1,0,0,inputs);
+    if(values)n.values=values;
+    nodes.push(n);return n.id;
+  };
+  const b=append("fadeLinear",[1]),tex=append("texture",[]);
+  nodes.at(-1).image="f".repeat(64);
+  const combo=append("combine",[tex,b,tex],[5,3,1,1]);
+  const env=append("environment",[tex]),reflect=append("specular",[combo,env,1],[2]);
+  nodes[1].inputs=[reflect,null];
+  const plan=lower(doc);
+  assert.deepEqual(plan.layers,[-14,1,5,2]);
+  assert.equal(plan.extra.length,4);
+  assert.equal(plan.profile[15],-0.5);
+  const vertex=append("vertex",[]),alpha=append("channel",[vertex],[3]);
+  nodes[1].inputs=[tex,alpha];
+  assert.deepEqual(lower(doc).layers,[-15,0,1,0]);
+  const second=append("coordinates",[tex],[1]);
+  nodes[1].inputs=[append("combine",[tex,tex,second],[5,3,2,1]),null];
+  const masked=lower(doc);
+  assert.deepEqual(masked.layers,[-9,9,3,2]);
+  assert.deepEqual([masked.secondaryUV,masked.maskUV],[0,1]);
+  const multi=append("combine",[tex,second,null],[2,3,2,0]);
+  nodes[1].inputs=[append("specular",[multi,env,1]),null];
+  assert.deepEqual(lower(doc).layers,[-18,2,4,1]);
+});
+
+test("a texture shared by distinct UV branches retains its original sample",()=>{
+  const doc=fresh(),tex=make("texture",1,0,0);
+  tex.image="2".repeat(64);
+  const scale=make("scale",2,0,0,[1]);scale.values=[2,3,0,0];
+  const pan=make("pan",3,0,0,[2]);pan.values=[0.25,0];
+  doc.nodes=[tex,scale,pan,make("multiply",4,0,0,[1,3]),make("output",5,0,0,[4])];
+  const plan=lower(doc);
+  assert.equal(plan.animation.count/plan.animation.fps,4);
+  assert.deepEqual(plan.color.map(n=>n.type),["texture","sampleUV","multiply","output"]);
+  assert.deepEqual(sampleUV(plan.color[1],1).values,[2,3,0.5,0,0]);
+  assert.deepEqual(tex.values,[1,1,0,0,0]);
+  pan.values=[0.25,Math.SQRT2];
+  assert.throws(()=>lower(doc),/периода/);
+});
+
+test("source palette, generated frame and static reflection share a bounded array",()=>{
+  const ramp=Buffer.alloc(1024,211);
+  const raw=Buffer.concat([Buffer.from([0,64,4]),ramp]);
+  const obj={offset:0,size:raw.length,classPath:"Engine.Palette"};
+  assert.equal(readRamp(raw,["None"],obj),ramp.toString("hex"));
+  assert.equal(readRamp(raw,["None"],{...obj,size:raw.length-1}),undefined);
+  const doc=fresh(),fire=make("fire",3,0,0);
+  fire.ramp=ramp.toString("hex");
+  doc.nodes.push(fire,make("environment",4,0,0,[1]),make("specular",5,0,0,[3,4,1]));
+  doc.nodes[1].inputs=[5,null];
+  const plan=lower(doc);
+  assert.deepEqual(plan.layers,[-23,16,18,1]);
+  assert.equal(plan.extra.length,17);
+  assert.equal(encodeMap(plan.extra[7],128,0)[12],11);
+  assert.equal(encodeMap(plan.extra[7],128,0).readFloatLE(16),0.5);
+  assert.equal(plan.extra[15][0].type,"color");
+  fire.ramp="00";assert.throws(()=>lower(doc),/палитра/);
+});
+
+test("selecting an event or user texture only compiles the selected branch",async()=>{
+  for(const type of ["step","userTexture","trigger"]){
+    const doc=fresh(),choice=make(type,4,0,0,[1,3]);
+    doc.nodes.push(make("color",3,0,0),choice);
+    doc.nodes[1].inputs=[4,null];
+    assert.equal(lower(doc).color[0].id,1);
+    choice.values=[1];assert.equal(lower(doc).color[0].id,3);
+    if(type!=="trigger"){choice.values=[2];assert.throws(()=>lower(doc),/подключите/);}
+  }
+  const root={id:"m",classPath:"Engine.TexEnvMap",path:"M.NoImage",kind:"material",links:[],ir:{status:"unsupported",tags:[]}};
+  await assert.rejects(importGraph(root,new Map()),/текстуру/);
+  const doc=await importGraph(root,new Map(),null,null,null,{repair:true});
+  assert.throws(()=>lower(doc),/подключите/);
+  doc.nodes.push(make("color",3,0,0));doc.nodes[0].inputs=[3];
+  assert.equal(lower(doc).profile[3],1);
+});
+
+test("independent oscillation axes use the same bounds as the packet reader",()=>{
+  const doc=fresh(),wave=make("wave",3,0,0,[1]);
+  doc.nodes.push(wave);doc.nodes[1].inputs=[3,null];
+  wave.values=[1,3,0.2,1,0.3,0.2,0,0.5,0.75,0.25];
+  const plan=lower(doc);
+  assert.deepEqual(plan.layers,[-12,13,1,0]);
+  assert.deepEqual(plan.profile.slice(0,2),[0.75,0.25]);
+  assert.deepEqual(plan.profile.slice(8,12),[0.2,1,0.3,0.2]);
+  wave.values[1]=4;assert.throws(()=>lower(doc));
+  doc.nodes[2]=make("spin",3,0,0,[1]);doc.nodes[2].values[0]=2;
+  assert.deepEqual(lower(doc).layers,[-13,2,1,0]);
+});
+
+test("a triggered wave follows the existing AnimNext clock and loop start",()=>{
+  const doc=fresh(),clip=make("animated",1,0,0);
+  clip.frames=["a".repeat(64),"b".repeat(64)];clip.values[7]=2;
+  const wave=make("wave",2,0,0,[1]),pick=make("trigger",3,0,0,[1,2]);
+  doc.nodes=[clip,wave,pick,make("output",4,0,0,[3])];
+  const idle=lower(doc);pick.values[0]=1;
+  const active=lower(doc);
+  assert.deepEqual(active.animation,idle.animation);
+  assert.equal(active.layers,undefined);
+  assert.notDeepEqual(active.color[0].uvFrames[0],active.color[0].uvFrames[1]);
+  assert.equal(encodeMap(active.color,128,1,id=>{
+    assert.equal(id,clip.frames[1]);return Buffer.alloc(12);
+  })[12],1);
+});
+
+test("unknown Combiner operations require an explicit choice before saving",async()=>{
+  const n={id:"m",kind:"material",classPath:"Engine.Combiner",path:"Broken.C",
+    ir:{op:"combine",status:"linked",tags:[]},links:["Material1","Material2"].map(property=>({property,targetId:"x"}))};
+  const registry=new Map([["x",{id:"x",kind:"texture",path:"Base",links:[]}]]);
+  const image=async()=>({image:"a".repeat(64)});
+  await assert.rejects(importGraph(n,registry,image),/операция/);
+  const doc=await importGraph(n,registry,image,null,null,{repair:true});
+  assert.throws(()=>lower(doc),/Выберите операции/);
+  doc.nodes.find(n=>n.type==="combine").values[0]=2;
+  assert.equal(lower(doc).color.at(-2).type,"combine");
+});

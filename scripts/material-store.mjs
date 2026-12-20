@@ -3,7 +3,7 @@ import {decodeLevels,levelFile,validSize,firstLevel,textureDir,readInputImage,st
 import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
-import {lower,timeline} from "../web/material-model.mjs";
+import {lower,timeline,sampleUV} from "../web/material-model.mjs";
 import {texture2D,animationArray} from "./terrain-mips.mjs";
 import {applyAttributes} from "./material-attributes.mjs";
 import {syncTree,treeInfo} from "./content-tree.mjs";
@@ -166,7 +166,7 @@ export function overrideBsp(root,table,ref){
   if(key)return overrideImage(root,key);
 }
 
-const codes=["color","texture","checker","multiply","add","mix","channel","output","subtract","combine","cube"];
+const codes=["color","texture","checker","multiply","add","mix","channel","output","subtract","combine","cube","fire"];
 export function encodeMap(order,size,frame,readImage){
   const indices=new Map();
   const header=Buffer.alloc(12);
@@ -176,7 +176,8 @@ export function encodeMap(order,size,frame,readImage){
   const parts=[header];
   let bytes=12;
   for(const [i,node] of order.entries()){
-    const n=node.type==="sequence"?{...node,...timeline(node,frame)}:node.type==="animated"?{...node,type:"texture",image:node.frames[frame],values:node.values.slice(0,5)}:node;
+    const n=node.type==="waveFrames"?{...node,type:"texture",image:node.frames[frame],values:node.uvFrames[frame]}:
+      node.type==="sampleUV"?sampleUV(node,frame/node.fps):node.type==="fire"?{...node,values:[node.phase??frame/16,...node.values]}:node.type==="sequence"?{...node,...timeline(node,frame)}:node.type==="animated"?{...node,type:"texture",image:node.frames[frame],values:node.values.slice(0,5)}:node;
     const row=Buffer.alloc(32);
     check(codes.includes(n.type));row[0]=codes.indexOf(n.type);
     row.fill(255,1,4);
@@ -192,6 +193,11 @@ export function encodeMap(order,size,frame,readImage){
     if(n.type==="color")row[27]=Math.round(n.values[1]*255);
     parts.push(row);
     bytes+=32;
+    if(n.type==="fire"){
+      const ramp=n.ramp?Buffer.from(n.ramp,"hex"):Buffer.from(Array.from({length:256},(_,i)=>[Math.min(255,i*3),Math.max(0,2*i-160),Math.max(0,4*i-768),255]).flat().map(v=>Math.min(255,v)));
+      check(ramp.length===1024&&(bytes+=1024)<=64*1024*1024,"Проверьте палитру");
+      parts.push(ramp);
+    }
     if(n.type==="texture"){
       const image=readImage(n.image);
       check((bytes+=image.length)<=64*1024*1024,"Лимит текстур 64 МиБ");
@@ -295,7 +301,7 @@ export function materialApi(root,run,lookup){
         if(id===null)delete state.bindings[target];
         else{
           check(state.materials.some(m=>m.id===id&&!m.source),"Для отдельного назначения создайте копию");
-          check(!target.startsWith("b:")||![-4,-7,-10].includes(state.materials.find(m=>m.id===id).layers?.[0]),"VertexColor требует модель с цветом вершин");
+          check(!target.startsWith("b:")||![-4,-7,-10,-15,-16,-17].includes(state.materials.find(m=>m.id===id).layers?.[0]),"VertexColor требует модель с цветом вершин");
           state.bindings[target]=id;
         }
       }else{
@@ -326,7 +332,7 @@ export function materialApi(root,run,lookup){
         check(old||state.materials.length<512,"Лимит библиотеки");
         graph.name=graph.name.trim();
         check(pin||!state.materials.some(m=>!m.source&&m!==old&&m.graph.name.toLowerCase()===graph.name.toLowerCase()),"Такое имя уже занято");
-        check(![-4,-7,-10].includes(layers?.[0])||!Object.entries(state.bindings).some(([k,v])=>k.startsWith("b:")&&v===id),"Сначала отвяжите материал от BSP");
+        check(![-4,-7,-10,-15,-16,-17].includes(layers?.[0])||!Object.entries(state.bindings).some(([k,v])=>k.startsWith("b:")&&v===id),"Сначала отвяжите материал от BSP");
         const hash=blob(root,compileColor(w,frames),".ktx2");
         const alpha=(layers?frames.slice(0,1):frames).some(pixels=>pixels.some((v,i)=>i%4===3&&v!==255));
         const detail=map?blob(root,texture2D([{w,h:w,pixels:map}]),".ktx2"):null;
@@ -350,7 +356,7 @@ export function materialApi(root,run,lookup){
           check(kind==="m"&&channel<(models.get(id)?.uvSets??1),"Для назначения нужен UV"+channel+" на модели");
         }
       }
-      const vertices=Object.entries(targets).filter(([,b])=>[-4,-7,-10].includes(b.layers?.[0]));
+      const vertices=Object.entries(targets).filter(([,b])=>[-4,-7,-10,-15,-16,-17].includes(b.layers?.[0]));
       if(vertices.length){
         const revision=treeInfo(root).current;
         const colors=revision?applyAttributes(root,revision,[]):{};

@@ -584,7 +584,7 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
     // keep their original attributes. Empty slots create no draw calls.
     for (slot, (range, surface)) in bindings.into_iter().enumerate() {
         let code = channels.map_or(0, |list| list[slot]);
-        let pair = matches!(&surface,Some((_,_,Some((_,_,clip)))) if matches!(clip.x,-8.|-9.|-10.));
+        let pair = matches!(&surface,Some((_,_,Some((_,_,clip)))) if matches!(clip.x,-8.|-9.|-10.|-17.|-18.|-22.));
         // A texture mask and VertexColor are mutually exclusive. Reuse the
         // float color attribute for a third UV without a separate vertex shader.
         let mask_uv =
@@ -610,8 +610,7 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
         let mut directions = Vec::new();
         let mut coords = Vec::new();
         let mut rgba: Vec<[f32; 4]> = Vec::new();
-        let needs_colors =
-            matches!(&surface,Some((_,_,Some((_,_,clip)))) if matches!(clip.x,-4.|-7.|-10.));
+        let needs_colors = matches!(&surface,Some((_,_,Some((_,_,clip)))) if matches!(clip.x,-4.|-7.|-10.|-15.|-16.|-17.));
         if needs_colors && colors.is_none() {
             return Err("missing vertex colors");
         }

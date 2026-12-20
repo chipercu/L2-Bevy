@@ -79,7 +79,7 @@ async function compile(root,asset,byId,files,clips,edits){
   const base=direct&&inputs.get(direct.image??direct.frames[0]);
   let alpha=!!base?.hasAlpha,hash=base&&direct?.image;
   if(!hash||layers||animation){
-    const sequence=color.some(n=>n.type==="sequence");
+    const sequence=layers?.[0]===-23||color.some(n=>["sequence","fire","sampleUV"].includes(n.type));
     const side=Math.min(sequence?256:1024,Math.max(edits?graph.size:128,...[...inputs.values()].flatMap(s=>[s.width,s.height])));
     const count=animation?.count??layers?.[2]??1;
     if(count*side*side*4>64*1024*1024)return {reason:"budget"};
@@ -157,7 +157,7 @@ async function build(root,snapshot,animations,key){
   for(const {a,m,slot,t} of needed){
     const entry=meshes[a.id]??={slots:{},surfaces:[],missing:[]};
     const r=results.get(t?.id);
-    const vertex=[-4,-7,-10].includes(r?.binding?.layers?.[0]);
+    const vertex=[-4,-7,-10,-15,-16,-17].includes(r?.binding?.layers?.[0]);
     const channel=Math.max(r?.binding?.uvChannel??0,r?.binding?.secondaryUV??0,r?.binding?.maskUV??0);
     const missingUV=channel>=(m.uvSets??1);
     if(missingUV)issues[a.id+":"+slot]={id:t.id,reason:"uv",channel};
@@ -201,8 +201,11 @@ export function applyMeshDefaults(snapshot,index){
       m.game.missing=row.missing;
       for(const slot of row.missing){
         const issue=index.issues?.[m.assetId+":"+slot];
-        if(issue?.message||issue?.reason==="uv"||issue?.reason==="vertex")
-          (m.game.materialIssues??={})[slot]=issue.message??(issue.reason==="uv"?"Нет подходящих UV":"Нет цвета вершин");
+        if(issue){
+          const label={uv:"Нет подходящих UV",vertex:"Нет цвета вершин","missing-package":"Не найден пакет",
+            "missing-object":"Не найден объект","class-mismatch":"Не совпадает класс объекта",budget:"Превышен лимит карты"};
+          (m.game.materialIssues??={})[slot]=issue.message??label[issue.reason]??issue.reason;
+        }
       }
     }
     for(const [slot,id] of Object.entries(row.slots)){
@@ -245,7 +248,7 @@ async function applyNested(root,snapshot,entries,animations){
       if(r.reason==="unused")continue;
       const problem=!r.binding?r.message??r.reason:
         Math.max(r.binding.uvChannel??0,r.binding.secondaryUV??0,r.binding.maskUV??0)>=(m.uvSets??1)?"Нет подходящих UV":
-        [-4,-7,-10].includes(r.binding.layers?.[0])&&!m.game.colors?"Нет цвета вершин":null;
+        [-4,-7,-10,-15,-16,-17].includes(r.binding.layers?.[0])&&!m.game.colors?"Нет цвета вершин":null;
       if(problem){
         skipped[id]=problem;
         (m.game.materialIssues??={})[slot]="Вложенная правка не применена · "+problem;
@@ -267,7 +270,7 @@ export async function withMeshMaterials(root,snapshot){
   check(digest.test(revision));
   const attributes=path.join(root,"content/.registry/attributes",revision+".json");
   const animations=(library(root).animations??[]).filter(c=>c.source?.length);
-  const key=sha(JSON.stringify([4,revision,fs.existsSync(attributes)?sha(fs.readFileSync(attributes)):null,animations]));
+  const key=sha(JSON.stringify([6,revision,fs.existsSync(attributes)?sha(fs.readFileSync(attributes)):null,animations]));
   const dir=cache(root),file=path.join(dir,key+".index");
   async function ensure(){
     fs.mkdirSync(dir,{recursive:true});

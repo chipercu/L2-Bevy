@@ -12,6 +12,10 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(8) var<uniform> clip: vec4f;
 
 fn sample_color(uv: vec2f) -> vec4f {
+    if clip.x == -23. {
+        let index = floor(globals.time * clip.y) % max(1.,clip.z-2.);
+        return textureSample(frames,frame_sampler,uv,i32(index));
+    }
     if clip.x < 0.0 && clip.z > 1.0 {
         return textureSample(frames, frame_sampler, uv, 0);
     }
@@ -34,27 +38,113 @@ fn fx_linear(rgb:vec3f) -> vec3f {
     return select(pow((rgb + 0.055) / 1.055, vec3f(2.4)), rgb / 12.92, rgb <= vec3f(0.04045));
 }
 
+fn wave_axis(x:f32, pivot:f32, mode:f32, cycle:f32, amplitude:f32) -> f32 {
+    let delta = amplitude * sin(6.28318530718 * cycle);
+    if mode == 1.0 { return x + (x-pivot)*delta; }
+    if mode == 2.0 { return x + (x-pivot)*abs(delta); }
+    if mode == 3.0 {
+        let random = fract(sin(floor(cycle)*12.9898)*43758.5453);
+        return x + amplitude*(2.0*random-1.0);
+    }
+    return x + delta;
+}
+
+fn rotate_pair(v:vec2f, angle:f32) -> vec2f {
+    let c = cos(angle);
+    let s = sin(angle);
+    return vec2f(c*v.x-s*v.y,s*v.x+c*v.y);
+}
+
 fn surface(relative:vec3f, original:vec2f, normal:vec3f, vertex_color:vec4f, secondary:vec2f) -> vec4f {
     let t = globals.time;
     let tau = 6.28318530718;
     var scaled = (original - 0.5) * fx[1].xy + fx[1].zw;
-    if fx[0].z != 0.0 {
-        let a = tau * fx[0].z * t;
-        scaled = mat2x2f(vec2f(cos(a),sin(a)),vec2f(-sin(a),cos(a))) * scaled;
-    }
-    var animated = scaled + 0.5 + t * fx[0].xy;
-    if any(fx[2].zw != vec2f(0.0)) {
-        animated += fx[2].zw * sin(tau * (t * fx[2].xy + fx[6].xy));
+    let axes = clip.x == -12.0;
+    let spin = clip.x == -13.0;
+    let moving_layer = clip.x == -20.0 || clip.x == -21.0;
+    let dual = clip.x == -5.0 || clip.x == -6.0 || (moving_layer && clip.z == 4.);
+    var animated = scaled + 0.5;
+    var rotation = vec3f(0.);
+    if axes {
+        let cycle = t * fx[2].xy + fx[6].xy;
+        animated = vec2f(wave_axis(animated.x,fx[0].x,clip.y%4.,cycle.x,fx[2].z),
+                         wave_axis(animated.y,fx[0].y,floor(clip.y/4.),cycle.y,fx[2].w));
+    } else if spin {
+        rotation = tau * vec3f(fx[0].z,fx[2].xy);
+        if clip.y == 1. { rotation *= t; }
+        if clip.y == 2. { rotation.x += tau * fx[2].w * sin(tau*(t*fx[2].z+fx[6].x)); }
+        animated = rotate_pair(animated-fx[0].xy,rotation.x)+fx[0].xy;
+    } else {
+        if fx[0].z != 0.0 { scaled = rotate_pair(scaled, tau * fx[0].z * t); }
+        animated = scaled + 0.5 + t * fx[0].xy;
+        if any(fx[2].zw != vec2f(0.0)) {
+            animated += fx[2].zw * sin(tau * (t * fx[2].xy + fx[6].xy));
+        }
     }
     var sphere = vec2f(0.);
-    if fx[0].w != 0.0 || clip.x == -1.0 || clip.x == -3.0 || clip.x == -6.0 || clip.x == -11.0 {
-        let r = reflect(normalize(relative), normal);
+    if fx[0].w != 0.0 || clip.x == -1.0 || clip.x == -3.0 || clip.x == -6.0 || clip.x == -11.0 || (clip.x <= -12. && clip.z >= 3.) {
+        var r = reflect(normalize(relative), normal);
+        if spin && fx[0].w != 0. {
+            let yz = rotate_pair(r.yz,rotation.y);
+            let xz = rotate_pair(vec2f(r.x,yz.y),rotation.x);
+            r = vec3f(rotate_pair(vec2f(xz.x,yz.x),rotation.z),xz.y);
+        }
         sphere = vec2f(atan2(r.x,r.z) / tau, -asin(clamp(r.y,-1.,1.)) / 3.14159265) + 0.5;
     }
-    let dual = clip.x == -5.0 || clip.x == -6.0;
+    if axes && fx[0].w != 0. {
+        let cycle = t * fx[2].xy + fx[6].xy;
+        sphere = vec2f(wave_axis(sphere.x,fx[0].x,clip.y%4.,cycle.x,fx[2].z),
+                       wave_axis(sphere.y,fx[0].y,floor(clip.y/4.),cycle.y,fx[2].w));
+    }
     let uv = mix(animated,sphere,select(fx[0].w,0.0,dual));
+    var tint = vec3f(1.);
+    if fx[3].w != 0.0 || fx[4].w != 0.0 || any(fx[3].rgb != vec3f(1.)) {
+        let phase = fract(t*abs(fx[3].w)+fx[4].w);
+        let f = select(0.5-0.5*cos(tau*phase),1.-abs(2.*phase-1.),fx[3].w < 0.);
+        tint = fx_linear(mix(fx[3].rgb,fx[4].rgb,f));
+    }
     var tex = sample_color(uv);
-    if clip.x == -7.0 {
+    if clip.x == -23. {
+        let reflected = textureSample(frames,frame_sampler,sphere,i32(clip.z)-2).rgb;
+        let mask = textureSample(frames,frame_sampler,uv,i32(clip.z)-1).a;
+        tex = vec4f(tex.rgb+reflected*mask*clip.w,tex.a);
+    } else if axes || spin || clip.x == -22. {
+        if clip.z == 3. {
+            let reflected = textureSample(frames,frame_sampler,sphere,1).rgb;
+            let mask = textureSample(frames,frame_sampler,select(uv,secondary,clip.x == -22.),2).a;
+            tex = vec4f(tex.rgb + reflected*mask*select(clip.w,clip.y,clip.x == -22.), tex.a);
+        }
+    } else if clip.x == -14. {
+        let other = textureSample(frames,frame_sampler,uv,1).rgb * tint;
+        let mask = textureSample(frames,frame_sampler,uv,2).a;
+        var combined = mix(tex.rgb,other,select(mask,1.-mask,clip.y == 1.));
+        if clip.z == 5. {
+            let reflected = textureSample(frames,frame_sampler,sphere,3).rgb;
+            combined += reflected*clip.w*textureSample(frames,frame_sampler,uv,4).a;
+        }
+        tex = vec4f(combined,tex.a);
+        tint = vec3f(1.);
+    } else if clip.x == -15. {
+        tex.a = vertex_color.a;
+    } else if clip.x == -19. {
+        let reflected = textureSample(frames,frame_sampler,sphere,1).rgb;
+        let mask = textureSample(frames,frame_sampler,uv,2).a;
+        tex = vec4f(tex.rgb + reflected*mask*clip.y,textureSample(frames,frame_sampler,sphere,3).a);
+    } else if moving_layer || clip.x == -16. || clip.x == -17. || clip.x == -18. {
+        var uv2 = select(secondary,uv,clip.x == -16.);
+        if moving_layer { uv2 = uv + clip.yw*t; }
+        let other = textureSample(frames,frame_sampler,uv2,1).rgb;
+        let mask = select(vertex_color.a,1.-vertex_color.a,clip.y == 1.);
+        var combined = mix(tex.rgb,other,mask);
+        if moving_layer { combined = select(tex.rgb*other,tex.rgb+other,clip.x == -21.); }
+        if clip.x == -18. { combined = tex.rgb*other*clip.y; }
+        if clip.z == 4. {
+            let reflected = textureSample(frames,frame_sampler,sphere,2).rgb;
+            let strength = select(clip.w,fx[0].w*16.,moving_layer);
+            combined += reflected*strength*textureSample(frames,frame_sampler,uv,3).a;
+        }
+        tex = vec4f(combined,tex.a);
+    } else if clip.x == -7.0 {
         tex = vertex_color;
     } else if clip.x == -11.0 {
         tex.a = textureSample(frames,frame_sampler,sphere,1).a;
@@ -67,7 +157,8 @@ fn surface(relative:vec3f, original:vec2f, normal:vec3f, vertex_color:vec4f, sec
             mask = textureSample(frames,frame_sampler,mask_uv,2).a;
         }
         let other = textureSample(frames,frame_sampler,secondary,1);
-        tex = vec4f(mix(tex.rgb,other.rgb,select(mask,1.-mask,clip.y==1.)),tex.a);
+        let gain = select(1.,(clip.y-2.)%5.,clip.y>=2.);
+        tex = vec4f(gain*mix(tex.rgb,other.rgb,select(mask,1.-mask,clip.y==1. || clip.y>=7.)),tex.a);
     } else if clip.x == -4.0 {
         let amount = select(vertex_color.a, 1.0 - vertex_color.a, clip.y == 1.0);
         let other = textureSample(frames, frame_sampler, uv, 1);
@@ -104,11 +195,7 @@ fn surface(relative:vec3f, original:vec2f, normal:vec3f, vertex_color:vec4f, sec
             n = normalize(normal*max(m.z,0.01) + abs(fx[5].w)*(tangent*m.x+bitangent*m.y));
         }
     }
-    var base = tex.rgb;
-    if fx[3].w != 0.0 || fx[4].w != 0.0 || any(fx[3].rgb != vec3f(1.)) {
-        let f = 0.5 - 0.5*cos(tau*(t*fx[3].w+fx[4].w));
-        base *= fx_linear(mix(fx[3].rgb,fx[4].rgb,f));
-    }
+    let base = tex.rgb * tint;
     let light = normalize(vec3f(0.35,1.0,0.6));
     let nl = max(dot(n,light),0.);
     let metal = fx[5].y;

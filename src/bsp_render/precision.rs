@@ -23,7 +23,6 @@ pub fn read_profile(bytes: &[u8]) -> Result<Profile, &'static str> {
         || ![3, 12, 13, 14, 16, 17, 18, 20, 21, 27]
             .into_iter()
             .all(|i| (0.0..=1.).contains(&p[i]))
-        || p[15] < 0.
         || !(0.0..=16.).contains(&p[22])
         || !(0.0..=4.).contains(&p[23])
         || !(0.0..=4.).contains(&p[26])
@@ -46,14 +45,40 @@ pub fn read_clip(bytes: &[u8]) -> Result<Vec4, &'static str> {
         return Ok(Vec4::ZERO);
     }
     // Static arrays use a mode instead of FPS. The fourth component is never a clock.
-    if (fps == -4. && count == 2. && matches!(start, 0. | 1.) && pad == 0.)
+    let flag = matches!(start, 0. | 1.);
+    let strength = (0.0..=16.).contains(&pad);
+    let gain = (0.0..=4.).contains(&start);
+    let axes = start.fract() == 0. && (0.0..=15.).contains(&start);
+    if (fps == -23.
+        && count.fract() == 0.
+        && (4.0..=66.).contains(&count)
+        && (0.01..=240.).contains(&start)
+        && strength)
+        || (fps == -4. && count == 2. && matches!(start, 0. | 1.) && pad == 0.)
         || (fps == -5. && count == 5. && start.abs() <= 64. && pad.abs() <= 64.)
         || (fps == -6. && count == 5. && start == 0. && pad == 0.)
         || (fps == -7. && count == 1. && start == 0. && pad == 0.)
         || (fps == -8. && count == 2. && (0.0..=4.0).contains(&start) && pad == 0.)
-        || (fps == -9. && count == 3. && matches!(start, 0. | 1.) && matches!(pad, 0. | 1. | 2.))
+        || (fps == -9.
+            && count == 3.
+            && (flag || (2.0..=6.).contains(&start) || (7.0..=11.).contains(&start))
+            && matches!(pad, 0. | 1. | 2.))
         || (fps == -10. && count == 2. && matches!(start, 0. | 1.) && pad == 0.)
         || (fps == -11. && count == 2. && start == 0. && pad == 0.)
+        || (matches!(fps, -12. | -13.)
+            && axes
+            && (fps == -12. || start <= 2.)
+            && ((count == 1. && pad == 0.) || (count == 3. && strength)))
+        || (fps == -14. && flag && ((count == 3. && pad == 0.) || (count == 5. && strength)))
+        || (fps == -15. && count == 1. && start == 0. && pad == 0.)
+        || (matches!(fps, -16. | -17.) && count == 4. && flag && strength)
+        || (fps == -18. && count == 4. && gain && strength)
+        || (fps == -19. && count == 4. && (0.0..=16.).contains(&start) && pad == 0.)
+        || (matches!(fps, -20. | -21.)
+            && matches!(count, 2. | 4.)
+            && start.abs() <= 64.
+            && pad.abs() <= 64.)
+        || (fps == -22. && count == 3. && (0.0..=16.).contains(&start) && pad == 0.)
     {
         return Ok(Vec4::new(fps, start, count, pad));
     }
@@ -93,6 +118,28 @@ fn clip_timing_is_bounded() {
     assert!(parse([-9., 0., 3., 3.]).is_err());
     assert!(parse([-10., 1., 2., 0.]).is_ok());
     assert!(parse([-11., 0., 2., 0.]).is_ok());
+    for clip in [
+        [-9., 9., 3., 1.],
+        [-12., 15., 1., 0.],
+        [-13., 2., 3., 1.],
+        [-14., 1., 5., 1.],
+        [-15., 0., 1., 0.],
+        [-16., 0., 4., 1.],
+        [-17., 1., 4., 1.],
+        [-18., 4., 4., 1.],
+        [-19., 1., 4., 0.],
+        [-20., -2., 2., 0.5],
+        [-21., 0., 4., 1.],
+        [-22., 1., 3., 0.],
+    ] {
+        assert!(parse(clip).is_ok());
+        assert!(parse([clip[0], clip[1], 6., clip[3]]).is_err());
+    }
+    assert!(parse([-23., 16., 18., 1.]).is_ok());
+    assert!(parse([-23., 16., 3., 1.]).is_err());
+    assert!(parse([-13., 3., 1., 0.]).is_err());
+    assert!(parse([-12., 2.5, 1., 0.]).is_err());
+    assert!(parse([-18., 1., 4., f32::NAN]).is_err());
     assert!(parse([-1., 1., 2., 0.]).is_err());
     assert!(parse([-2., 0., 3., f32::NAN]).is_err());
     assert_eq!(parse([20., 1., 10., 0.]).unwrap().z, 10.);

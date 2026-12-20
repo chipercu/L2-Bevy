@@ -3,7 +3,8 @@ import {fresh,make,lower,limit,plan} from "./material-model.mjs";
 export const columnStep=272;
 
 // Copy supported links into an independent document. Never mutate the registry.
-export async function importGraph(root,registry,load,source,edits){
+export async function importGraph(root,registry,load,source,edits,{repair=false,ancestors=new Set()}={}){
+  if(ancestors.has(root.id)||ancestors.size>1)throw Error("MaterialSequence · цикл или вложенный шаг");
   const graph=fresh((root.path.split(".").at(-1)+" · копия").slice(0,80));
   graph.origin=root.path;
   graph.sourceId=root.id;
@@ -20,7 +21,20 @@ export async function importGraph(root,registry,load,source,edits){
   const child=(n,k)=>registry.get(n.links.find(l=>l.property===k)?.targetId);
   const hex=([b,g,r])=>"#"+[r,g,b].map(c=>c.toString(16).padStart(2,"0")).join("");
   const note=(n,msg)=>notes.add(n.path.split(".").at(-1)+" · "+msg);
-  let blend=null,opacity=null,shader=false,fade;
+  let blend=null,opacity=null,shader=false;
+  function pivot(image,read){
+    const seen=new Set();
+    while(image&&!seen.has(image.id)&&image.kind!=="texture"){
+      seen.add(image.id);
+      image=child(image,({"Engine.Cubemap":"Face0","Engine.Shader":"Diffuse","Engine.Combiner":"Material1"})[image.classPath]??"Material");
+    }
+    return ["U","V"].map((k,i)=>{
+      const size=image?.surface?.[i?"height":"width"]??(image&&tag(image,k+"Size")?.value);
+      const pixels=read(k+"Offset");
+      if(pixels&&!size)throw Error("Для оси "+k+" нужны размеры текстуры");
+      return pixels==null?0.5:pixels/(size||1);
+    });
+  }
   let shaderValues,emission,envOpacity;
   // An edited Content document is a snapshot. Keep parent UV transforms and
   // blend precedence, and remap only nodes reachable from the saved output.
@@ -42,6 +56,7 @@ export async function importGraph(root,registry,load,source,edits){
       if(node.image)copy.image=node.image;
       if(node.frames)copy.frames=[...node.frames];
       if(node.label)copy.label=node.label;
+      if(node.ramp)copy.ramp=node.ramp;
       ids.set(node.id,copy.id);
     }
     if(out.inputs[1]!=null){
@@ -78,6 +93,12 @@ export async function importGraph(root,registry,load,source,edits){
     let result;
     const used=new Set();
     const take=k=>{used.add(k);return link(k);};
+    const partial=repair&&["input","unresolved"].includes(n.ir?.status)&&
+      ["shader","combine","environment"].includes(n.ir.op);
+    const emissiveOnly=n.ir?.status==="input"&&n.ir.op==="shader"&&!link("Diffuse")&&link("SelfIllumination")?.kind==="texture";
+    if(partial&&n.ir.status==="unresolved")for(const item of n.links){
+      if(!link(item.property))note(n,"нет связи "+item.property+" · "+(item.path??item.status));
+    }
     if(n.kind==="texture"){
       const sample=await load(n);
       const t=add(sample.frames?"animated":"texture");
@@ -85,12 +106,63 @@ export async function importGraph(root,registry,load,source,edits){
       if(sample.frames){t.frames=sample.frames;t.values.splice(5,3,sample.fps,+sample.loop,sample.loopStart+1);}
       else t.image=sample.image;
       result=t.id;
-    }else if(n.kind==="material"&&n.ir?.status&&!["linked","unsupported"].includes(n.ir.status)){
+    }else if(repair&&n.ir?.status==="input"&&n.ir.op==="blend"&&!link("Material")){
+      result=add("blend",[null]).id;
+      note(n,"в источнике нет Material. Подключите цвет вручную и проверьте режим смешивания");
+    }else if(n.kind==="material"&&!partial&&!emissiveOnly&&n.ir?.status&&!["linked","unsupported"].includes(n.ir.status)){
       throw Error("Проверьте исходные связи "+n.path+" · "+n.ir.status);
-    }else switch(({"Engine.TexEnvMap":"environment","Engine.VertexColor":"vertex","Engine.Cubemap":"cube","Engine.GlowModifier":"glow","Engine.MaterialSequence":"sequence"})[n.classPath]??n.ir?.op){
+    }else switch(({"Fire.FireTexture":"fire","Fire.WetTexture":"wet","Engine.TexPannerTriggered":"pan","Engine.TexOscillatorTriggered":"oscillate","Engine.UserDefinableMaterial":"user","Engine.TexEnvMap":"environment","Engine.VertexColor":"vertex","Engine.Cubemap":"cube","Engine.GlowModifier":"glow","Engine.MaterialSequence":"sequence"})[n.classPath]??n.ir?.op){
+      case "fire":{
+        const fx=n.procedural;
+        if(!fx?.ramp)throw Error("FireTexture · импортируйте палитру из пакета");
+        const {RenderHeat,FX_Heat,FX_Area,FX_Frequency,FX_Phase}=fx.params;
+        const fire=add("fire",[],[(RenderHeat??FX_Heat??230)/255,(FX_Area??64)/255,(FX_Frequency??51)/255,(FX_Phase??0)/255]);
+        fire.ramp=fx.ramp;
+        graph.size=256;result=fire.id;
+        note(n,"приближённое движение огня, 16 кадров. Палитра взята из пакета, симуляция искр отличается");
+        break;
+      }
+      case "wet":{
+        const image=take("SourceTexture");
+        if(!image)throw Error("WetTexture · нет исходной карты воды");
+        result=add("oscillate",[await walk(image)],[0.32,0.48,0.006,0.009,0,0.25]).id;
+        note(n,"исходная карта воды с небольшим сдвигом UV для просмотра. Капли не моделируются");
+        break;
+      }
+      case "user":{
+        const background=await walk(take("BackGroundTexture"));
+        const test=take("OnlyTestTexture"),fallback=take("FallbackMaterial");
+        result=add("userTexture",[background,test?await walk(test):null,fallback?await walk(fallback):null]).id;
+        note(n,"показан фон, тестовую или запасную текстуру можно выбрать в узле. Подстановка эмблемы сервером не выполняется");
+        break;
+      }
       case "sequence":{
         if(!n.links.length)throw Error("MaterialSequence · проверьте импорт атрибутов и ссылки шагов");
-        if(read("Paused"))throw Error("MaterialSequence · ожидание события");
+        if(read("Paused")||n.links.every(step=>step.seconds===0)){
+          const steps=[];
+          // Preserve the blend and alpha of each step separately.
+          for(const [i] of n.links.entries()){
+            const item=take("Step"+i);
+            if(!item||visiting.has(item.id)||n!==root)throw Error("MaterialSequence · вложенный ручной шаг");
+            const graphStep=await importGraph(item,registry,load,undefined,edits,{ancestors:new Set([...ancestors,n.id])});
+            const ids=new Map(),remap=id=>id==null?null:ids.get(id);
+            for(const node of plan(graphStep)){
+              if(node.type==="output"){
+                const color=remap(node.inputs[0]),alpha=remap(node.inputs[1]);
+                if(alpha)throw Error("MaterialSequence · отдельная альфа шага");
+                steps.push(color);
+              }else{
+                const copy=add(node.type,node.inputs.map(remap),[...node.values]);
+                Object.assign(copy,Object.fromEntries(["image","label","frames","ramp"].filter(k=>node[k]!=null).map(k=>[k,node[k]])));
+                ids.set(node.id,copy.id);
+              }
+            }
+            graphStep.notes.forEach(s=>notes.add(s));
+          }
+          result=add("step",steps).id;
+          note(n,"нет автоматического запуска, выберите шаг в узле. События игрового мира не подключены");
+          break;
+        }
         const sequence=make("sequence",1,0,0);
         sequence.values[0]=+(read("Loop")!==false);
         for(const [i,step] of n.links.entries()){
@@ -121,8 +193,12 @@ export async function importGraph(root,registry,load,source,edits){
         break;
       }
       case "glow":{
+        if(repair&&!link("Material")){
+          result=add("emissive",[null]).id;
+          note(n,"нет входа GlowModifier, подключите карту свечения");break;
+        }
         const input=await walk(take("Material")),rgba=read("GlowColor");
-        if(!rgba)throw Error("Нет GlowColor");
+        if(!rgba){result=input;note(n,"GlowColor отсутствует. Сохранён вход без дополнительного свечения");break;}
         const tint=add("color",[],[hex(rgba),1]);
         result=add("add",[input,add("multiply",[input,tint.id]).id]).id;
         note(n,"приближение GlowColor через добавочный цвет, без ореола");
@@ -132,8 +208,10 @@ export async function importGraph(root,registry,load,source,edits){
         const a=read("Color1")??[0,0,0,0],b=read("Color2")??[0,0,0,0];
         const period=read("FadePeriod");
         if(!(period>0))throw Error("FadeColor · не задан период");
-        result=add("fade",[add("color",[],["#ffffff",1]).id],
-          [hex(a),hex(b),period,read("FadePhase")??0]).id;
+        const curve=read("ColorFadeType")===0?"fadeLinear":"fade";
+        result=add(curve,[add("color",[],["#ffffff",1]).id],
+          [hex(a),hex(b),period,(read("FadePhase")??0)%1]).id;
+        if(read("ColorFadeType")==null)note(n,"тип кривой не задан, в редакторе используется плавный переход");
         note(n,"плавная смена RGB, проверьте фазу, кривую и альфа-канал");
         break;
       }
@@ -151,25 +229,36 @@ export async function importGraph(root,registry,load,source,edits){
         break;
       }
       case "rotate":{
-        const input=await walk(take("Material")),rotation=read("Rotation")??[0,0,0];
+        const image=take("Material"),input=await walk(image),rotation=read("Rotation")??[0,0,0];
         const mode=read("TexRotationType")??0;
-        if(rotation[0]||rotation[2]||mode===2)throw Error("TexRotator · требуется другой режим вращения");
-        if(mode===1)result=add("rotate",[input],[rotation[1]/65536]).id;
-        else if(mode===0&&["texture","animated"].includes(graph.nodes[input-1].type)){
-          const tex=graph.nodes[input-1],copy=add(tex.type,[],[...tex.values]);
-          copy.values[4]=rotation[1]%65536*360/65536;
+        const tex=graph.nodes[input-1];
+        if(mode===0&&!rotation[0]&&!rotation[2]&&["texture","animated"].includes(tex.type)){
+          const copy=add(tex.type,[],[...tex.values]);
+          const a=rotation[1]%65536*2*Math.PI/65536;
+          const [x,y]=pivot(image,read).map(v=>v-0.5);
+          copy.values.splice(2,3,x*(1-Math.cos(a))+y*Math.sin(a),y*(1-Math.cos(a))-x*Math.sin(a),a*180/Math.PI);
           if(tex.frames)copy.frames=[...tex.frames];else copy.image=tex.image;
           copy.label=tex.label;result=copy.id;
-        }else throw Error("TexRotator · неподдерживаемая проекция");
-        note(n,"вращение вокруг центра, проверьте направление и смещения");
+        }else if(mode===1&&!rotation[0]&&!rotation[2]&&read("UOffset")==null&&read("VOffset")==null&&graph.nodes[input-1].type!=="environment"){
+          result=add("rotate",[input],[rotation[1]/65536]).id;
+        }else{
+          const angle=i=>rotation[i]/65536;
+          const yaw=k=>(read("Oscillation"+k)?.[1]??0)/65536;
+          result=add("spin",[input],[mode,angle(1),angle(0),angle(2),yaw("Rate"),yaw("Amplitude"),yaw("Phase"),...pivot(image,read)]).id;
+        }
+        note(n,"проверьте центр и направление. На плоской карте используется Yaw, для отражений учитываются Pitch и Roll. Колебания по Yaw");
         break;
       }
       case "oscillate":{
-        const axes=["U","V"];
-        if(axes.some(k=>read(k+"OscillationType")))throw Error("TexOscillator · требуется растяжение или дрожание");
-        const pair=(field,d)=>axes.map(k=>read(k+"Oscillation"+field)??d);
-        result=add("oscillate",[await walk(take("Material"))],
-          [...pair("Rate",1),...pair("Amplitude",0.1),...pair("Phase",0)]).id;
+        const axes=["U","V"],image=take("Material"),input=await walk(image);
+        const triggered=n.classPath==="Engine.TexOscillatorTriggered";
+        const defaults={Rate:[0,0.5],Phase:[0,0.25],Amplitude:[0,0.5]};
+        const pair=(field,d)=>axes.map((k,i)=>read(k+"Oscillation"+field)??(triggered?defaults[field]?.[i]??d:d));
+        const modes=pair("Type",0),values=[...pair("Rate",1),...pair("Amplitude",0.1),...pair("Phase",0)];
+        if(modes.some(Boolean)){
+          result=add("wave",[input],[...modes,...values,...pivot(image,read)]).id;
+          note(n,"проверьте центр и фазу растяжения. Дрожание воспроизводится детерминированно");
+        }else result=add("oscillate",[input],values).id;
         break;
       }
       case "coordinates":{
@@ -188,6 +277,7 @@ export async function importGraph(root,registry,load,source,edits){
         const ids=[];
         for(let i=0;i<6;i++){
           const face=take("Face"+i);
+          if(!face&&repair){ids.push(null);note(n,"подключите грань "+i+" вручную");continue;}
           if(face?.kind!=="texture")throw Error("Нет грани Cubemap "+i+" · проверьте импорт");
           ids.push(await walk(face));
         }
@@ -198,16 +288,34 @@ export async function importGraph(root,registry,load,source,edits){
       }
       case "environment":{
         const image=take("Material");
-        if(image?.kind!=="texture"&&image?.classPath!=="Engine.Cubemap")throw Error("TexEnvMap требует плоскую текстуру");
-        result=add("environment",[await walk(image)]).id;
+        if(!image&&repair){
+          result=add("environment",[null]).id;
+          note(n,"нет карты отражения. Подключите текстуру к TexEnvMap");break;
+        }
+        if(image?.kind!=="texture"&&!["Engine.Cubemap","Engine.TexEnvMap","Engine.ColorModifier","Engine.TexScaler","Engine.TexPanner","Engine.TexRotator","Engine.TexOscillator","Engine.Combiner","Engine.MaterialSequence"].includes(image?.classPath))
+          throw Error("TexEnvMap требует плоскую текстуру или карту окружения");
+        const input=await walk(image);
+        if(graph.nodes[input-1].type==="environment"){
+          result=input;note(n,"вложенные проекции отражения используют одно направление");
+        }else result=add("environment",[input]).id;
         note(n,"сферическая проекция 2D, проверьте TexCoordSource и EnvMapType");
         break;
       }
       case "shader":{
-        const diffuse=take("Diffuse");
-        result=await walk(diffuse);shader=true;
+        let diffuse=take("Diffuse");
+        if(!diffuse&&link("SelfIllumination")?.kind==="texture"){
+          diffuse=take("SelfIllumination");emission=[1];
+          note(n,"нет Diffuse, используется карта самосвечения. Проверьте яркость");
+        }
+        if(!diffuse&&repair){
+          result=add("shader",[null]).id;
+          note(n,"нет входа Diffuse. Подключите цвет к Shader");
+        }else {result=await walk(diffuse);shader=true;}
         const spec=take("Specular"),weight=take("SpecularityMask");
-        if(spec?.classPath==="Engine.TexEnvMap"||spec?.ir?.op==="environment"){
+        const map=spec&&child(spec,"Material");
+        if(spec?.ir?.status==="unsupported"&&spec?.classPath==="Engine.TexEnvMap"&&tag(spec,"TexCoordSource")&&(!map&&!spec.links.length||map?.classPath==="Engine.Cubemap"&&!map.links.length)){
+          note(n,"нет карты отражения "+spec.path+" · сохранены цвет и прозрачность");
+        }else if(spec?.classPath==="Engine.TexEnvMap"||spec?.ir?.op==="environment"){
           const env=await walk(spec);
           const amount=weight?add("channel",[await walk(weight)],[3]):add("color",[],["#ffffff",1]);
           result=add("specular",[result,env,amount.id],[read("SpecularScale")??1]).id;
@@ -262,17 +370,25 @@ export async function importGraph(root,registry,load,source,edits){
         const rgb=["CO_Use_Color_From_Material1","CO_Use_Color_From_Material2","CO_Multiply","CO_Add","CO_Subtract",
           "CO_AlphaBlend_With_Mask","CO_Add_With_Mask_Modulation","CO_Use_Color_From_Mask"].indexOf(tag(n,"CombineOperation")?.symbol);
         const alpha=["AO_Use_Mask","AO_Multiply","AO_Add","AO_Use_Alpha_From_Material1","AO_Use_Alpha_From_Material2"].indexOf(tag(n,"AlphaOperation")?.symbol);
-        if(rgb<0||alpha<0&&read("AlphaOperation")!=null)throw Error("Неизвестная операция Combiner");
-        const a=await walk(take("Material1")),b=take("Material2"),mask=take("Mask");
+        const unknownAlpha=alpha<0&&read("AlphaOperation")!=null;
+        const unknown=rgb<0||unknownAlpha;
+        if(unknown&&!repair)throw Error("Неизвестная операция Combiner");
+        const firstInput=take("Material1"),b=take("Material2"),mask=take("Mask");
+        if(repair&&(unknown||!firstInput||!b)){
+          const inputs=[];
+          for(const item of [firstInput,b,mask])inputs.push(item?await walk(item):null);
+          result=add("combine",inputs,[rgb<0?8:rgb,unknownAlpha?5:alpha<0?3:alpha,read("Modulate4X")?4:read("Modulate2X")?2:1,+(read("InvertMask")===true)]).id;
+          note(n,unknown?"уточните операцию в узле Combiner":"вход Combiner отсутствует в источнике, подключите карту вручную");break;
+        }
+        const a=await walk(firstInput);
         const gain=read("Modulate4X")?4:read("Modulate2X")?2:1;
         const invert=read("InvertMask")===true;
-        if(rgb===2&&b?.ir?.op==="fade"&&!mask){
-          const value=k=>tag(b,k)?.value;
-          if(!value("Color1")||!value("Color2")||!value("FadePeriod"))throw Error("Не хватает параметров FadeColor");
-          fade=[hex(value("Color1")),hex(value("Color2")),value("FadePeriod"),value("FadePhase")??0];
-          note(b,"плавная смена RGB, фаза и альфа требуют сверки");
-          const white=add("color",[],["#ffffff",1]);
-          result=add("combiner",[a,white.id],[0,gain]).id;
+        if(rgb===2&&b&&!mask&&(b.ir?.op==="fade"||["fade","fadeLinear"].includes(graph.nodes[a-1].type))&&(alpha<0||alpha===3&&b.ir.op==="fade")){
+          const second=await walk(b),first=b.ir.op==="fade"?a:second;
+          const tint=graph.nodes[(first===a?second:a)-1];
+          const base=gain===1?first:add("combiner",[first,add("color",[],["#ffffff",1]).id],[0,gain]).id;
+          result=add(tint.type,[base],[...tint.values]).id;
+          note(n,"для умножения оставлена альфа изображения");
         }else{
           const second=await walk(b),m=mask?await walk(mask):null;
           if(rgb===5&&mask?.classPath==="Engine.VertexColor"){
@@ -288,6 +404,10 @@ export async function importGraph(root,registry,load,source,edits){
         break;
       }
       default:throw Error("Для "+n.classPath+" нет подтверждённого преобразования");
+    }
+    if(["Engine.TexPannerTriggered","Engine.TexOscillatorTriggered"].includes(n.classPath)){
+      result=add("trigger",[await walk(link("Material")),result]).id;
+      note(n,"ручной запуск движения. StopAfterPeriod "+(read("StopAfterPeriod")??0.5)+" с, повтор и остановка от акторов пока не подключены");
     }
     for(const l of n.links)if(!used.has(l.property))note(n,"пропущен вход "+l.property);
     visiting.delete(n.id);cache.set(n.id,result);
@@ -311,7 +431,6 @@ export async function importGraph(root,registry,load,source,edits){
     shader=true;blend=[2,0.5];
   }else id=await walk(root);
   if(envOpacity)id=add("envOpacity",[id,envOpacity]).id;
-  if(fade)id=add("fade",[id],fade).id;
   if(shader)id=add("shader",[id],shaderValues).id;
   if(emission)id=add("emissive",[id],emission).id;
   if(blend)id=add("blend",[id],blend).id;
@@ -319,11 +438,22 @@ export async function importGraph(root,registry,load,source,edits){
   const levels=[];
   for(const n of graph.nodes){
     const column=Math.max(0,...n.inputs.filter(Boolean).map(i=>graph.nodes[i-1].x/columnStep+1));
-    n.x=column*columnStep;n.y=(levels[column]??0)*170;
-    levels[column]=(levels[column]??0)+1;
+    n.x=column*columnStep;n.y=levels[column]??0;
+    levels[column]=n.y+Math.max(170,90+28*n.values.length+20*n.inputs.length);
   }
   graph.notes=[...notes];
-  const {uvChannel,secondaryUV,maskUV,missingUV}=lower(graph);
+  let compiled;
+  try{compiled=lower(graph);}
+  catch(error){
+    if(!repair)throw error;
+    graph.notes.unshift("Для исходного графа требуется правка · "+error.message);
+    return graph;
+  }
+  const {uvChannel,secondaryUV,maskUV,missingUV}=compiled;
+  if(compiled.sampled){
+    graph.size=256;
+    graph.notes.push("Вложенное движение UV запекается в цикл из "+compiled.sampled.count+" кадров");
+  }
   if(maskUV!=null)graph.notes.push("Маска использует отдельный канал UV"+maskUV+".");
   if(missingUV)graph.notes.push("Для этих слоёв разные UV пока доступны только для редактирования.");
   if(secondaryUV!=null)graph.notes.push("Второй слой использует UV"+secondaryUV+". Образец показывает общую развёртку.");

@@ -76,7 +76,7 @@ export async function preparedPacket(buffer,model,position,fetcher=globalThis.fe
   check(min.every((v,i)=>Number.isFinite(v)&&Number.isFinite(max[i])&&v<=max[i]));
   const preview=packet(buffer,model,position,bin,min,max);
   if(!model.overrides&&!model.game.partial)return model.game.surfaces?attachSurfaces(preview,view,slots,model.game.surfaces,fetcher,check):preview;
-  if(Object.values(model.overrides??{}).some(s=>[-4,-7,-10].includes(s?.layers?.[0]))){
+  if(Object.values(model.overrides??{}).some(s=>[-4,-7,-10,-15,-16,-17].includes(s?.layers?.[0]))){
     const digest=model.game.colors;
     if(!/^[a-f0-9]{64}$/.test(digest))throw Error("Импортируйте цвет вершин для выбранной модели");
     const response=await fetcher("/asset-compiler/colors/"+digest);
@@ -100,7 +100,7 @@ export async function preparedPacket(buffer,model,position,fetcher=globalThis.fe
   const channels=surfaces.map(({local})=>{
     const a=local?.uvChannel??0,b=local?.secondaryUV,m=local?.maskUV;
     for(const k of [a,b,m])if(k!=null&&(!Number.isInteger(k)||k<0||k>=(model.uvSets??1)))throw Error("В модели нет UV"+k);
-    check((b!=null)===[-8,-9,-10].includes(local?.layers?.[0])&&(a!==b||m!=null));
+    check((b!=null)===[-8,-9,-10,-17,-18,-22].includes(local?.layers?.[0])&&(a!==b||m!=null));
     check((m!=null)===(local?.layers?.[0]===-9&&local.layers[3]===2));
     return a+4*(b??0)+16*(m??0);
   });

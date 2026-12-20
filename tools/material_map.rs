@@ -4,6 +4,7 @@ use std::io::{self, Read, Write};
 type Pixel = [f32; 4];
 struct Op<'a> {
     code: u8,
+    ramp: Option<&'a [u8]>,
     ports: [usize; 3],
     faces: [u8; 6],
     v: [f32; 5],
@@ -68,6 +69,23 @@ fn cube_centers_and_edges() {
     }
     assert!(cube_uv(1., -1., 0.).2 < 1.);
 }
+// Editor approximation, not a simulation of the native spark engine.
+// The periodic field is sampled offline and uses the source RGBA palette.
+fn fire(op: &Op<'_>, u: f32, v: f32) -> Pixel {
+    let [phase, heat, area, frequency, offset] = op.v;
+    let tau = std::f32::consts::TAU;
+    let time = tau * (phase + offset);
+    let x = u * tau;
+    let y = v * tau;
+    let rise = y + time * (1. + (frequency * 4.).round());
+    let turbulence = (x * 3. + (rise + x).sin()).sin()
+        + (x * 5. - rise * 2. + time).sin() * 0.5
+        + (x * 9. + rise * 3.).cos() * 0.25;
+    let field = (0.5 + 0.3 * turbulence + 0.18 * (y + time).sin()) * heat + area - 0.25;
+    let i = (field.clamp(0., 1.) * 255.).round() as usize;
+    pixel(&op.ramp.unwrap()[4 * i..])
+}
+
 fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
     let header = cut(&mut data, 12)?;
     let side = word(&header[4..]);
@@ -91,7 +109,7 @@ fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
             return Err("invalid parameter");
         }
         let required = match code {
-            0..=2 | 10 => 0,
+            0..=2 | 10 | 11 => 0,
             3..=5 | 8 | 9 => 2,
             6 | 7 => 1,
             _ => return Err("invalid operation"),
@@ -140,7 +158,16 @@ fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
         {
             return Err("invalid cube face");
         }
+        let ramp = if code == 11 {
+            if !v.iter().all(|n| (0.0..=1.).contains(n)) {
+                return Err("fire parameter");
+            }
+            Some(cut(&mut data, 1024)?)
+        } else {
+            None
+        };
         ops.push(Op {
+            ramp,
             faces,
             code,
             ports,
@@ -167,6 +194,7 @@ fn render(mut data: &[u8]) -> Result<Vec<u8>, &'static str> {
                 let out = match op.code {
                     0 => op.a,
                     1 => sample(op, u, v),
+                    11 => fire(op, u, v),
                     10 => {
                         let (sin, cos) = ((u - 0.5) * std::f32::consts::TAU).sin_cos();
                         let (y, r) = ((0.5 - v) * std::f32::consts::PI).sin_cos();
@@ -254,6 +282,41 @@ pub fn export() -> io::Result<()> {
         .lock()
         .write_all(&render(&data).map_err(io::Error::other)?)
 }
+#[test]
+fn fire_preserves_palette_and_wraps() {
+    let mut data = b"MAT1".to_vec();
+    data.extend(128u32.to_le_bytes());
+    data.extend(2u32.to_le_bytes());
+    let mut row = [0u8; 32];
+    row[..4].copy_from_slice(&[11, 255, 255, 255]);
+    row[4..24].copy_from_slice(
+        [0f32, 1., 0.25, 0.5, 0.]
+            .map(f32::to_le_bytes)
+            .as_flattened(),
+    );
+    data.extend(row);
+    for i in 0..=255u8 {
+        data.extend([i, 45, 56, 128]);
+    }
+    row[..4].copy_from_slice(&[7, 0, 255, 255]);
+    data.extend(row);
+    let initial = render(&data).unwrap();
+    assert!(initial.chunks_exact(4).all(|p| p[1..] == [45, 56, 128]));
+    data[16..20].copy_from_slice(&0.25f32.to_le_bytes());
+    assert_ne!(render(&data).unwrap(), initial);
+    data[16..20].copy_from_slice(&1f32.to_le_bytes());
+    assert!(
+        render(&data)
+            .unwrap()
+            .iter()
+            .zip(initial)
+            .all(|(a, b)| a.abs_diff(b) <= 1)
+    );
+    data[16..20].copy_from_slice(&2f32.to_le_bytes());
+    assert!(render(&data).is_err());
+    assert!(render(&data[..512]).is_err());
+}
+
 #[test]
 fn independent_combiner_channels() {
     let mut buf = b"MAT1".to_vec();

@@ -144,10 +144,11 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     undo.push(before);if(undo.length>80)undo.shift();
     redo.length=0;
   }
+  let invalid=false;
   function sync(){
     undoBtn.disabled=!undo.length;redoBtn.disabled=!redo.length;
     save.textContent=pending?"Запись…":dirty()?"Сохранить •":"Сохранить";
-    save.disabled=pending;
+    save.disabled=pending||invalid;
   }
   function change(fn,redraw=true){
     const before=snapshot();
@@ -163,13 +164,17 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
   }
   function schedule(){
     if(example)hideExample();
-    sync();clearTimeout(timer);request?.abort();clearTimeout(draftTimer);draftSerial++;
+    invalid=false;sync();clearTimeout(timer);request?.abort();clearTimeout(draftTimer);draftSerial++;
     const seq=++renderId;
     let compiled;
     try{
       compiled=lower(doc);
       if(compiled.missingUV)throw Error("Эта комбинация UV пока доступна только для редактирования");
-    }catch(e){notify(e.message,true);return;}
+    }catch(e){
+      invalid=true;save.disabled=true;
+      preview.clear();
+      restoreScene();notify(e.message,true);return;
+    }
     timer=setTimeout(async()=>{
       request=new AbortController();
       try{
@@ -183,17 +188,18 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     },130);
   }
   function nextId(){return Math.max(...doc.nodes.map(n=>n.id))+1;}
+  const stageOf=type=>stages.indexOf(["spin","wave"].includes(type)?"oscillate":type==="fadeLinear"?"fade":type);
   function add(type,at,extra={}){
     if(doc.nodes.length>=limit)return notify("Лимит 48 узлов",true);
     const [x,y]=at??[(board.clientWidth*0.5-pan[0])/scale-80,(board.clientHeight*0.5-pan[1])/scale-45];
     change(()=>{
       const n=make(type,nextId(),x,y);
       while(doc.nodes.some(a=>Math.abs(a.x-n.x)<16&&Math.abs(a.y-n.y)<16)){n.x+=24;n.y+=32;}
-      if(stages.includes(type)){
+      if(stageOf(type)>=0){
         let next=doc.nodes.find(a=>a.type==="output");
         while(next.inputs[0]){
           const parent=doc.nodes.find(a=>a.id===next.inputs[0]);
-          if(stages.indexOf(parent.type)<stages.indexOf(type))break;
+          if(stageOf(parent.type)<stageOf(type))break;
           if(parent.type===type)throw Error("Узел уже есть на выходе");
           next=parent;
         }
@@ -203,12 +209,12 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       }
       Object.assign(n,extra);doc.nodes.push(n);nodeId=n.id;
     });
-    if(stages.includes(type))fit();
+    if(stageOf(type)>=0)fit();
   }
   function remove(){
     if(!current()||current().type==="output")return;
     change(()=>{
-      const replacement=stages.includes(current().type)?current().inputs[0]:null;
+      const replacement=stageOf(current().type)>=0?current().inputs[0]:null;
       doc.nodes=doc.nodes.filter(n=>n.id!==nodeId);
       for(const n of doc.nodes)n.inputs=n.inputs.map(i=>i===nodeId?replacement:i);
       nodeId=doc.nodes.at(-1).id;
@@ -427,6 +433,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       choose.onchange=()=>{const clip=state.animations?.find(c=>c.id===choose.value);if(clip)image({animation:clip.id,name:clip.name},null,n);};
       detail.append(choose);
     }
+    if(n.type==="fire")detail.append(el("small",n.ramp?"Палитра из пакета · 256 цветов":"Стандартная палитра"));
     if(n.type==="texture"){
       const name=el("small",n.label?.split(".").at(-1)??"Перетащите текстуру");
       name.title=n.label||name.textContent;
@@ -724,7 +731,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       const bytes=new Uint8Array(8+width*height*4),view=new DataView(bytes.buffer);
       view.setUint32(0,width,true);view.setUint32(4,height,true);bytes.set(data.subarray(end+1),8);
       return api("/image",bytes);
-    },source,new Map(state.materials.filter(m=>m.source).map(m=>[m.id,m])));
+    },source,new Map(state.materials.filter(m=>m.source).map(m=>[m.id,m])),{repair:true});
     if(current!==session)return;
     if(context){
       if(!context.current())return;
