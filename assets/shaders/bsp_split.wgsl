@@ -1,4 +1,5 @@
 #import bevy_pbr::mesh_view_bindings::{view, globals}
+#import "shaders/world_light.wgsl" as lighting
 
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var diffuse: texture_2d<f32>;
@@ -55,7 +56,7 @@ fn rotate_pair(v:vec2f, angle:f32) -> vec2f {
     return vec2f(c*v.x-s*v.y,s*v.x+c*v.y);
 }
 
-fn surface(relative:vec3f, original:vec2f, normal:vec3f, vertex_color:vec4f, secondary:vec2f) -> vec4f {
+fn surface(pixel:vec2f, relative:vec3f, original:vec2f, normal:vec3f, vertex_color:vec4f, secondary:vec2f) -> vec4f {
     let t = globals.time;
     let tau = 6.28318530718;
     var scaled = (original - 0.5) * fx[1].xy + fx[1].zw;
@@ -196,7 +197,7 @@ fn surface(relative:vec3f, original:vec2f, normal:vec3f, vertex_color:vec4f, sec
         }
     }
     let base = tex.rgb * tint;
-    let light = normalize(vec3f(0.35,1.0,0.6));
+    let light = lighting::key_direction();
     let nl = max(dot(n,light),0.);
     let metal = fx[5].y;
     var spec = vec3f(0.);
@@ -205,15 +206,16 @@ fn surface(relative:vec3f, original:vec2f, normal:vec3f, vertex_color:vec4f, sec
         let rough = fx[5].x;
         spec = base*metal*pow(nh,mix(128.,3.,rough))*(1.-rough*0.8);
     }
-    let rgb = base*(0.25 + 0.75*nl*(1.-metal) + fx[5].z) + spec*nl;
+    let incoming = lighting::irradiance(n,relative,pixel);
+    let rgb = (base*(1.-metal) + spec*nl)*incoming + base*fx[5].z;
     let mode = fx[6].z;
     if (mode==1.0 || mode==4.0) && tex.a<fx[6].w {discard;}
     // Bevy 0.19 uses One / OneMinusSrcAlpha for AlphaMode::Add.
     // Leave the destination intact, including behind opaque black flame frames.
     if mode == 3.0 {
-        return vec4f(rgb * tex.a, 0.0);
+        return vec4f(lighting::haze(rgb * tex.a,relative,true), 0.0);
     }
-    return vec4f(rgb,select(1.0,tex.a,mode>=2.0));
+    return vec4f(lighting::haze(rgb,relative,false),select(1.0,tex.a,mode>=2.0));
 }
 
 #ifdef STATIC_SURFACE
@@ -228,7 +230,7 @@ fn fragment(input:VertexOutput,@builtin(front_facing) front:bool) -> @location(0
 #ifdef VERTEX_UVS_B
     secondary = input.uv_b;
 #endif
-    return surface(input.world_position.xyz-view.world_position,input.uv,
+    return surface(input.position.xy,input.world_position.xyz-view.world_position,input.uv,
         normalize(select(-input.world_normal,input.world_normal,front)),vertex_color,secondary);
 }
 #else
@@ -280,13 +282,15 @@ fn fragment(input: VertexOut) -> @location(0) vec4f {
     // Flat diagnostic shading without splitting vertices at face boundaries.
     let n = cross(dpdx(input.relative), dpdy(input.relative));
     if motion[1].z == 5.0 {
-        return surface(input.relative,input.uv,normalize(n)*select(-1.,1.,dot(n,input.relative)<0.),vec4f(1.0),input.uv);
+        return surface(input.clip.xy,input.relative,input.uv,normalize(n)*select(-1.,1.,dot(n,input.relative)<0.),vec4f(1.0),input.uv);
     }
-    let light = abs(dot(n, normalize(vec3f(0.35, 1.0, 0.6)))) / max(length(n), 1e-20);
+    let normal = n*select(-1.,1.,dot(n,input.relative)<0.) / max(length(n), 1e-20);
     let texel = textureSample(diffuse, tex_sampler, input.uv);
     if motion[1].z >= 2.0 {
-        return texel * color;
+        let unlit=texel*color;
+        return vec4f(lighting::haze(unlit.rgb,input.relative,false),unlit.a);
     }
-    return vec4f(texel.rgb * color.rgb * (0.25 + 0.75 * light), color.a);
+    let incoming = lighting::irradiance(normal,input.relative,input.clip.xy);
+    return vec4f(lighting::haze(texel.rgb * color.rgb * incoming,input.relative,false), color.a);
 }
 #endif

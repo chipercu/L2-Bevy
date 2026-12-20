@@ -26,6 +26,7 @@
 /assets/world/prepared-v1/
 /assets/world/regions/*/terrain/chunks/
 /assets/world/regions/*/bsp/
+/assets/world/environment/
 /assets/meshes/
 /assets/textures/*.ktx2
 /assets/materials/

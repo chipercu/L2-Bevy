@@ -34,6 +34,8 @@ function runtimeAsset(name) {
   return /^(?:manifest\.json|registry\.bin)$/.test(name) ||
     (hasBsp && (name===bspPath || name==="shaders/bsp_split.wgsl")) ||
     /^shaders\/terrain_(?:height|reference)\.wgsl$/.test(name) ||
+    name==="shaders/sky.wgsl" || name==="shaders/world_light.wgsl" ||
+    name==="world/environment/sky.ktx2" || name==="world/environment/lights.l2e" ||
     name==='textures/terrain/diffuse.ktx2' ||
     /^world\/regions\/-?\d+_-?\d+\/terrain\/(?:height\.bin|layers\.l2t|weights\.ktx2|chunks\/(?:manifest\.json|\d+_\d+(?:_lod[123])?\.l2c))$/.test(name);
 }

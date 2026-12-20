@@ -59,7 +59,9 @@
 #l2-editor [data-panel=bsp-edit] fieldset {background:#1a1f26;border-color:var(--edge)}
 #l2-editor [data-panel=bsp-edit] legend {color:#bdccdb}
 #l2-editor [data-panel=light] label {display:grid;grid-template-columns:1fr auto;gap:6px;margin:16px 0}
-#l2-editor [data-panel=light] input {grid-area:2/1/3/3;width:100%}
+#l2-editor [data-panel=light] input[type=range] {grid-area:2/1/3/3;width:100%}
+#l2-editor [data-panel=light] input[type=checkbox] {grid-area:1/2;width:16px;height:16px}
+#l2-editor [data-panel=light] [data-sky-play] {display:block;margin-bottom:16px;width:100%}
 #l2-editor [data-panel=asset] {overflow-wrap:anywhere}
 #l2-editor .selection-tag {position:absolute;left:12px;bottom:12px;padding:5px 10px;background:#131821dc;border-radius:5px;color:#ffd397;pointer-events:none}
 #l2-editor .editor-bottom nav {flex:none;border-bottom:1px solid var(--edge);overflow:auto;padding:3px 7px;scrollbar-width:thin}
@@ -302,3 +304,12 @@
 #l2-editor .sequence-fields input[type=checkbox] {width:auto}
 #l2-editor .sequence-fields small,#l2-editor .sequence-fields details {line-height:1.5;color:#a7bacc}
 #l2-editor .sequence-fields p {color:#72dfcb;overflow-wrap:anywhere}
+
+#l2-editor [data-panel="light"] [data-env-group] {margin:16px 0}
+#l2-editor [data-env-group] label {display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px;margin-bottom:18px}
+#l2-editor [data-env-group] input[type=range] {grid-column:1/-1;grid-row:2;width:100%;accent-color:#65dec4}
+#l2-editor [data-env-group] input[type=checkbox] {accent-color:#65dec4}
+#l2-editor [data-env-group] output {color:#73ddc7;font-variant-numeric:tabular-nums}
+#l2-editor [data-env-group="0"] h3 {font-size:28px;font-variant-numeric:tabular-nums}
+#l2-editor .sky-strip {width:100%;height:44px;border-radius:3px}
+#l2-editor .asset-grid [data-hour][aria-selected=true] {border-color:#65dec4}

@@ -18,6 +18,7 @@ mod bsp_viewport;
 mod bsp_zones;
 #[cfg(not(feature = "game-client"))]
 mod editor;
+mod environment;
 mod gpu_terrain;
 mod residency;
 mod static_preview;
@@ -130,9 +131,6 @@ struct PatchMaterials(Vec<Handle<TerrainMaterial>>, Handle<TerrainMaterial>);
 struct Hud;
 #[derive(Component)]
 struct Seam(usize);
-#[cfg(not(feature = "game-client"))]
-#[derive(Component)]
-struct EditorLight(&'static str);
 fn camera_start() -> Transform {
     Transform::from_xyz(260., 240., -220.).looking_at(Vec3::new(0., 0., 150.), Vec3::Y)
 }
@@ -167,6 +165,7 @@ fn main() {
     #[cfg(feature = "game-client")]
     static_world::runtime::register(&mut app);
     app.add_plugins(MaterialPlugin::<l2_bevy::bsp_render::precision::MeshFx>::default());
+    environment::register(&mut app);
     l2_bevy::bsp_render::precision::register_clip_clocks(&mut app);
     app.add_systems(
         PostUpdate,
@@ -347,25 +346,10 @@ fn setup(
         adaptive_lod: false,
         gpu: false,
     });
-    for (pos, lux) in [
-        (Vec3::new(12., 28., -8.), 10000.),
-        (Vec3::new(-15., 20., 12.), 2000.),
-    ] {
-        commands.spawn((
-            #[cfg(not(feature = "game-client"))]
-            RenderLayers::from_layers(&[0, MODEL_LAYER]),
-            #[cfg(not(feature = "game-client"))]
-            EditorLight(if pos.x > 0.0 { "key" } else { "fill" }),
-            DirectionalLight {
-                illuminance: lux,
-                shadow_maps_enabled: false,
-                ..default()
-            },
-            Transform::from_translation(pos).looking_at(Vec3::ZERO, Vec3::Y),
-        ));
-    }
     commands.spawn((
         Camera3d::default(),
+        AmbientLight::default(),
+        bevy::pbr::DistanceFog::default(),
         camera_start(),
         FreeCamera::default(),
         #[cfg(not(feature = "game-client"))]
@@ -555,7 +539,7 @@ fn editor_input(
     mut model: Local<ModelView>,
     mut isolated: Query<&mut Transform, (With<static_preview::Isolated>, Without<Camera3d>)>,
     mut controller: Query<(&mut FreeCameraState, &mut RenderLayers), With<Camera3d>>,
-    mut lights: Query<(&EditorLight, &mut DirectionalLight)>,
+    mut environment: ResMut<environment::Settings>,
     mut bsp: ResMut<bsp_viewport::CanonicalLayer>,
     mut cameras: Query<(&Camera, &mut Transform), With<Camera3d>>,
 ) {
@@ -586,17 +570,10 @@ fn editor_input(
         }
         return;
     }
-    if let Some(change) = command.strip_prefix("light:") {
-        if let Some((name, value)) = change.split_once(':')
-            && let Ok(lux) = value.parse::<f32>()
-            && (0.0..=100000.0).contains(&lux)
-        {
-            for (id, mut light) in &mut lights {
-                if id.0 == name {
-                    light.illuminance = lux;
-                    editor::publish("light", change);
-                }
-            }
+    if let Some(change) = command.strip_prefix("environment:") {
+        if let Some(value) = environment::Settings::parse(change) {
+            *environment = value;
+            editor::publish("environment", change);
         }
         return;
     }

@@ -51,7 +51,7 @@ const button=(type,id,key,label,compact=false)=>
   icon(key)+(compact?'':'<span>'+label+'</span>')+'</button>';
 const pages=[
   ["world","world","Мир"],["animation","anim","Анимации"],["material","material","Материалы и текстуры"],
-  ["sound","sound","Звук"],["light","sun","Свет"],["model","box","Static Mesh"]
+  ["sound","sound","Звук"],["light","sun","Окружение"],["model","box","Static Mesh"]
 ];
 const docks=[
   ["assets","folder","Ресурсы"],["compiler","import","Импорт"],["console","terminal","Консоль"],
@@ -88,6 +88,10 @@ export function materialsOf(catalog){
   return [...refs.values()];
 }
 const url=m=>"/assets/bsp-local/"+m.material+".png";
+export function skyTime(hour){
+  const minutes=Math.round(hour*60);
+  return [Math.floor(minutes/60),minutes%60].map(n=>String(n).padStart(2,"0")).join(":");
+}
 function textNode(tag,text,cls){
   const el=document.createElement(tag);
   el.textContent=text;
@@ -389,30 +393,82 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     button("branch","bsp-edit","bsp","BSP · Поверхности")+
     '<details class="brushes"><summary>Кисти BSP</summary><input type="search" placeholder="Номер кисти"><div></div></details>'+
     button("branch","static-mesh","box","Статические модели")+
-    button("branch","light","sun","Освещение")+
+    button("branch","light","sun","Окружение")+
     button("branch","streaming","layers","Диагностика")+
     '<details><summary>17_23</summary>'+button("branch","terrain","terrain","Рельеф")+
     button("branch","region23","box","Статические модели")+'</details>';
   left.querySelector("h3").after(tree);
   const light=document.createElement("section");
   light.dataset.panel="light";
-  light.innerHTML='<h3>Направленный свет</h3><small>Предпросмотр · люксы</small>';
-  for(const [key,label,initial] of [["key","Основной",10000],["fill","Заполняющий",2000]]){
-    const line=document.createElement("label");
-    line.dataset.light=key;
-    line.innerHTML=label+'<input type="range" min="0" max="40000" step="100" value="'+initial+'"><output>'+initial+'</output>';
-    const slider=line.querySelector("input");
-    slider.oninput=()=>{
-      const q=globalThis.l2EditorCommands,prefix="light:"+key+":";
-      const i=q.findIndex(s=>s.startsWith(prefix));
-      if(i>=0)q[i]=prefix+slider.value;
-      else if(q.length<8)q.push(prefix+slider.value);
-    };
-    window.addEventListener("l2-editor",({detail:{channel,value}})=>{
-      if(channel==="light"&&value.startsWith(key+":"))line.querySelector("output").value=value.split(":")[1];
-    });
-    light.append(line);
+  light.innerHTML='<h3>Окружение</h3><small>Предпросмотр в мире · настройки до перезапуска</small>';
+  const groups=["Сутки","Облака и туман","Освещение","Тени и фонари"];
+  const controls=[
+    ["hour","Время",13,24,1/60,0],
+    ["sun","Солнце, лк",10000,40000,100,2],
+    ["fill","Рассеянный свет",300,1200,10,2],
+    ["moon","Луна",1,2,0.05,0],
+    ["clouds","Плотность облаков",0.75,2,0.05,1],
+    ["wind","Скорость облаков",1,5,0.1,1],
+    ["fog","Дальность тумана, м",650,2000,10,1],
+    ["lamps","Яркость фонарей",1,3,0.05,3],
+    ["shadows","Тени от солнца и луны",0,1,1,3],
+  ];
+  const ranges=[];
+  const fields=groups.map((name,i)=>{
+    const group=textNode("div");
+    group.dataset.envGroup=i;light.append(group);
+    return group;
+  });
+  const clock=textNode("h3");
+  fields[0].append(clock);
+  let skyTimer;
+  const playSky=textNode("button","Запустить сутки · 2 мин");
+  playSky.dataset.skyPlay="";
+  function pauseSky(){
+    clearInterval(skyTimer);skyTimer=undefined;
+    playSky.textContent="Запустить сутки · 2 мин";
   }
+  playSky.onclick=()=>{
+    if(skyTimer){pauseSky();return;}
+    const begin=performance.now(),hour=+ranges[0].input.value;
+    playSky.textContent="Пауза";
+    skyTimer=setInterval(()=>{
+      ranges[0].input.value=(hour+(performance.now()-begin)/5000)%24;
+      applySky();
+    },100);
+  };
+  function applySky(){
+    const values=ranges.map(({input,output},i)=>{
+      const n=input.type==="checkbox"?Number(input.checked):Number(input.value);
+      output.value=i===0?"":i===6&&!n?"Выкл.":i===8?"":String(Math.round(n*100)/100);
+      return n;
+    });
+    clock.textContent=skyTime(values[0]);
+    for(const b of sectionDock.querySelectorAll("[data-hour]"))b.setAttribute("aria-selected",Math.abs(+b.dataset.hour-values[0])<0.001);
+    const q=globalThis.l2EditorCommands;
+    const idx=q.findIndex(c=>c.startsWith("environment:"));
+    const message="environment:"+values.join(",");
+    if(idx<0)q.push(message);else q[idx]=message;
+  }
+  for(const [name,label,initial,max,step,group] of controls){
+    const line=textNode("label",label);
+    const input=document.createElement("input"),output=document.createElement("output");
+    input.dataset.environment=name;
+    input.type=name==="shadows"?"checkbox":"range";
+    input.min=0;input.max=max;input.step=step;input.value=initial;
+    line.append(input,output);fields[group].append(line);
+    input.oninput=()=>{if(name==="hour")pauseSky();applySky();};ranges.push({input,output});
+  }
+  fields[0].append(playSky,textNode("small",globalThis.l2HasEnvironment?"SkyLevel · небо из Content":"Доступно только базовое небо. Подготовьте ресурсы окружения."));
+  fields[1].append(textNode("small","Нулевая дальность отключает туман."));
+  fields[3].append(textNode("small","До 24 ближайших источников. Динамические тени требуют дополнительного времени GPU."));
+  const reset=textNode("button","Сбросить окружение");
+  reset.onclick=()=>{
+    pauseSky();
+    ranges.forEach(({input},i)=>{input.value=controls[i][2];input.checked=false;});
+    applySky();
+  };
+  light.append(reset);
   right.append(light);
   const inspector=document.createElement("section");
   inspector.dataset.panel="asset";
@@ -448,38 +504,53 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   const title=left.querySelector("h3");
   const media=mediaBrowser({side:resourceSide,dock:sectionDock,view,inspector,files:()=>sources,
     icon,inspect:viewPackage,chooseBottom,reload});
-  let lastWorld="bsp-edit",activeLight="key";
+  let lastWorld="bsp-edit",activeLight=0;
   function lights(){
     const list=textNode("div",null,"world-tree"),cards=textNode("div",null,"asset-grid");
-    resourceSide.replaceChildren(list);sectionDock.replaceChildren(cards);
-    function pick(key){
-      activeLight=key;chooseBottom("assets");
-      for(const line of light.querySelectorAll("label"))line.hidden=line.dataset.light!==key;
-      for(const b of [...list.children,...cards.children])b.setAttribute("aria-selected",b.dataset.light===key);
+    resourceSide.replaceChildren(list);
+    sectionDock.replaceChildren(cards);
+    function pick(index){
+      activeLight=index;
+      light.querySelector("h3").textContent=groups[index];
+      fields.forEach((group,i)=>group.hidden=index!==i);
+      Array.from(list.children).forEach((b,i)=>b.setAttribute("aria-selected",i===index));
     }
-    for(const line of light.querySelectorAll("label")){
-      for(const container of [list,cards]){
-        const b=textNode("button");
-        b.innerHTML=icon("sun");
-        b.append(textNode("span",line.firstChild.textContent));
-        b.dataset.light=line.dataset.light;
-        b.onclick=()=>pick(b.dataset.light);
-        container.append(b);
-      }
+    groups.forEach((group,i)=>{
+      const b=textNode("button");
+      b.innerHTML=icon(i>1?"light":"sun");
+      b.append(textNode("span",group));
+      b.dataset.skyGroup=i;
+      b.onclick=()=>pick(i);
+      list.append(b);
+    });
+    for(const [hour,name,top,base] of [
+      [5.5,"Предрассвет","#192345","#e48c76"],[6.5,"Рассвет","#596c98","#ffc17d"],
+      [9,"Утро","#648ccc","#d4e9ef"],[13,"День","#397bc5","#d1eaff"],
+      [17.75,"Закат","#886b91","#ff995f"],[19,"Сумерки","#303460","#bf7671"],
+      [0,"Ночь","#060b22","#354d77"]]){
+      const b=textNode("button");
+      b.dataset.hour=hour;
+      const strip=textNode("div",null,"sky-strip");
+      strip.style.background="linear-gradient("+top+","+base+")";
+      b.append(strip,textNode("span",name),textNode("small",skyTime(hour)));
+      b.onclick=()=>{pauseSky();pick(0);ranges[0].input.value=hour;applySky();};
+      cards.append(b);
     }
     pick(activeLight);
+    applySky();
   }
   function panels(){
     const mode=page==="texture"?"material":page;
     const changed=root.dataset.workspace!==mode;
     if(!changed)return;
+    if(root.dataset.workspace==="light")pauseSky();
     if(root.dataset.workspace==="model")modelView.close();
     media.stop();
     root.dataset.workspace=mode;
     const label=pages.find(([key])=>key===mode)[2];
     const world=mode==="world";
-    title.textContent=world?"Иерархия мира":mode==="light"?"Источники света":label;
-    caption.textContent=({animation:"Пакеты анимаций · UKX",sound:"Звук, речь и музыка",model:"Модели из Content",material:"Библиотека Content",light:"Освещение сцены"})[mode]??label;
+    title.textContent=world?"Иерархия мира":mode==="light"?"Окружение":label;
+    caption.textContent=({animation:"Пакеты анимаций · UKX",sound:"Звук, речь и музыка",model:"Модели из Content",material:"Библиотека Content",light:"Время суток"})[mode]??label;
     caption.hidden=world;tree.hidden=!world;resourceSide.hidden=world;
     sectionDock.hidden=world||mode==="material"||mode==="model";
     content.scope(mode,resourceSide,selected);

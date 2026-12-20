@@ -26,6 +26,7 @@ try {
     globalThis.l2AssetManager = installed.manager;
     engine = installed.engine;
     if (release) {
+      globalThis.l2HasEnvironment=["sky.ktx2","lights.l2e"].every(f=>release.manifest.assets.some(a=>a.path==="world/environment/"+f));
       globalThis.l2HasStatic=release.manifest.assets.some(asset=>asset.path==="world/static.l2s");
       globalThis.l2HasBsp=release.manifest.assets.some(asset=>asset.path==="world/regions/17_22/bsp/scene.l2b");
       engineUrl=release.engineUrl;releaseFiles=release.files;}
@@ -43,6 +44,7 @@ try {
   }
   startupMark("editor_start");
   if(policy.editor){
+    globalThis.l2HasEnvironment=await fetch("/bsp-local/environment").then(r=>r.ok?r.json():false).catch(()=>false);
     const {mountEditor}=await import("./editor.mjs");
     mountEditor();
   } else {

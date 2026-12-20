@@ -1,5 +1,6 @@
 #import bevy_pbr::forward_io::VertexOutput
-#import bevy_pbr::mesh_view_bindings::globals
+#import bevy_pbr::mesh_view_bindings::{globals,view}
+#import "shaders/world_light.wgsl" as lighting
 
 struct Params {
     region: vec4<f32>,
@@ -153,9 +154,9 @@ fn region_color(region: u32, xy: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, mask_y
     let xy = in.world_position.xz * vec2<f32>(100.0,100.0);
     let dx = dpdx(xy);
     let dy = dpdy(xy);
-    let light = 0.45+0.55*max(dot(normalize(in.world_normal),normalize(vec3<f32>(0.4,0.9,-0.3))),0.0);
+    let relative = in.world_position.xyz - view.world_position;
     if p.debug.x > 0.5 && p.debug.y == 0.0 {
-        return vec4<f32>(select(vec3<f32>(0.4,0.63,0.82),vec3<f32>(0.62,0.72,0.4),p.region.z<0.5)*light,1.0);
+        return vec4<f32>(select(vec3<f32>(0.4,0.63,0.82),vec3<f32>(0.62,0.72,0.4),p.region.z<0.5)*(0.5+0.5*max(in.world_normal.y,0.)),1.0);
     }
     var col: vec3<f32>;
     if p.region.z == 2.0 {
@@ -166,5 +167,7 @@ fn region_color(region: u32, xy: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, mask_y
     } else {
         col = region_color(u32(p.region.z),xy,dx,dy,xy.y);
     }
-    return vec4<f32>(col*select(light,1.0,p.debug.y>0.0),1.0);
+    if p.debug.y>0. {return vec4f(col,1.);}
+    let incoming=lighting::irradiance(normalize(in.world_normal),relative,in.position.xy);
+    return vec4f(lighting::haze(col*incoming,relative,false),1.);
 }

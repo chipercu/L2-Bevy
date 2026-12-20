@@ -200,7 +200,7 @@ impl Material for MeshFx {
         false
     }
     fn enable_shadows() -> bool {
-        false
+        true
     }
     fn specialize(
         _: &MaterialPipeline,
@@ -346,13 +346,13 @@ impl Material for SplitMaterial {
         Self::vertex_shader()
     }
 
-    // Default depth and shadow shaders would see only the high component.
+    // Only the depth map may approximate positions using the high component.
     fn enable_prepass() -> bool {
         false
     }
 
     fn enable_shadows() -> bool {
-        false
+        true
     }
 
     fn specialize(
@@ -361,6 +361,12 @@ impl Material for SplitMaterial {
         layout: &MeshVertexBufferLayoutRef,
         _: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        // For opaque shadow draws the default position is the rounded f32
+        // vertex, already much finer than a shadow texel. Keep Bevy's layout.
+        if descriptor.fragment.is_none() {
+            descriptor.primitive.cull_mode = None;
+            return Ok(());
+        }
         descriptor.vertex.buffers = vec![layout.0.get_layout(&[
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
             POSITION_LOW.at_shader_location(1),

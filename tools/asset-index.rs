@@ -7,6 +7,7 @@ mod format;
 mod material_map;
 mod mesh_build;
 mod mesh_placements;
+mod scene_lights;
 #[allow(dead_code)]
 #[path = "../src/terrain/reference.rs"]
 mod reference;
@@ -234,6 +235,9 @@ fn main() -> io::Result<()> {
         }
         if args == ["--batch-materials"] {
             return asset_package::texture::batch::export();
+        }
+        if args == ["--environment"] {
+            return scene_lights::export();
         }
         if args == ["--placements"] {
             return mesh_placements::export();

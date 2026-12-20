@@ -312,8 +312,9 @@ test('publisher retains previous distinct release across A B B C',async()=>{
       await fs.writeFile(path.join(root,extra),'private');
     }
     const terrain='world/regions/17_22/terrain/';
-    const core=['textures/terrain/diffuse.ktx2'];
+    const core=['shaders/sky.wgsl','shaders/world_light.wgsl','textures/terrain/diffuse.ktx2'];
     const starter=['height.bin','layers.l2t','weights.ktx2'].map(f=>terrain+f);
+    starter.push("world/environment/lights.l2e","world/environment/sky.ktx2");
     const streaming=['0_0.l2c','0_0_lod3.l2c','manifest.json'].map(f=>terrain+'chunks/'+f);
     for(const name of [...core,...starter.slice(1),...streaming]){
       const target=path.join(root,'assets',name);
@@ -343,7 +344,7 @@ test('publisher retains previous distinct release across A B B C',async()=>{
     assert.equal(c.previous.previous,undefined);
     for(const release of [a,b,c]){
       assert.deepEqual(release.manifest.assets.map(a=>a.path),[...core,...starter,...streaming].sort());
-      assert.deepEqual(release.manifest.packages.map(p=>[p.required,p.paths]),[[true,core],[true,starter],[false,streaming]]);
+      assert.deepEqual(release.manifest.packages.map(p=>[p.required,p.paths]),[[true,core],[true,starter.slice().sort()],[false,streaming]]);
       const asset=release.manifest.assets.find(a=>a.path===terrain+'height.bin');
       assert.equal(await sha256(await fs.readFile(path.join(output,'blobs',asset.sha256.slice(0,2),asset.sha256))),asset.sha256);
       for(const file of release.files) assert.equal(await sha256(await fs.readFile(path.join(output,'releases',release.releaseVersion,file.name))),file.sha256);

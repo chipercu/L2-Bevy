@@ -51,6 +51,12 @@ try {
     } else {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-asset-index.ps1
         if ($LASTEXITCODE -ne 0) { throw 'Asset index failed' }
+        if ((Test-Path -LiteralPath 'content/.registry/registry.json') -and
+            (!(Test-Path -LiteralPath 'assets/world/environment/sky.ktx2') -or
+             !(Test-Path -LiteralPath 'assets/world/environment/lights.l2e'))) {
+            & $node scripts/prepare-environment.mjs
+            if ($LASTEXITCODE -ne 0) { Write-Warning 'Environment unavailable. Using the basic sky.' }
+        }
     }
     $pkg = if ($Release) { 'target/release-web/pkg' } else { 'web/pkg' }
     foreach ($file in @("$pkg/l2_bevy.js","$pkg/l2_bevy_bg.wasm")) {

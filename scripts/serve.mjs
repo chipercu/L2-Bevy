@@ -102,6 +102,11 @@ async function send(req, res) {
     return;
   }
   for(const [name,value] of Object.entries(isolationHeaders)) res.setHeader(name,value);
+  if(local&&req.method==="GET"&&req.url==="/bsp-local/environment"){
+    const ready=["sky.ktx2","lights.l2e"].every(f=>fs.existsSync(path.join(assets,"world/environment",f)));
+    res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"});
+    res.end(JSON.stringify(ready));return;
+  }
   if(local&&req.method==="GET"&&(req.url.startsWith("/bsp-local/terrain")||
       /^\/assets\/(?:textures\/terrain\/diffuse\.ktx2|world\/regions\/17_2[23]\/terrain\/layers\.l2t)$/.test(req.url))){
     try{

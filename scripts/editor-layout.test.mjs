@@ -7,7 +7,7 @@ import {cardLayout} from "../web/material-studio.mjs";
 import { layout } from "../web/layout.mjs";
 
 import {startupPolicy} from "../web/startup-policy.mjs";
-import {packagesFor,matchesAsset,materialsOf,workspaceHeader,dockHeader} from "../web/workspace.mjs";
+import {skyTime,packagesFor,matchesAsset,materialsOf,workspaceHeader,dockHeader} from "../web/workspace.mjs";
 
 import {projection} from "../web/material-preview.mjs";
 
@@ -45,6 +45,8 @@ test("local launch modes override stale browser flags without weakening producti
 test("workspace tabs and asset filters keep signed material identities",()=>{
   assert.deepEqual([...workspaceHeader().matchAll(/data-page="([^"]+)"/g)].map(m=>m[1]),["world","animation","material","sound","light","model"]);
   assert.match(workspaceHeader(),/Материалы и текстуры/);
+  assert.match(workspaceHeader(),/Окружение/);
+  assert.deepEqual([0,6.5,17.75,24].map(skyTime),["00:00","06:30","17:45","24:00"]);
   assert.match(workspaceHeader(),/data-editor-settings="open"/);
   assert.equal(dockHeader().match(/data-bottom=/g).length,5);
   assert.doesNotMatch(workspaceHeader()+dockHeader(),/d="undefined"/);
