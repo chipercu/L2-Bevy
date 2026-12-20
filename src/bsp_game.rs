@@ -237,7 +237,11 @@ pub mod runtime {
             let texture = id.map(|key| handles[&key].clone());
             commands.spawn((
                 Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(materials.add(SplitMaterial { color, texture })),
+                MeshMaterial3d(materials.add(SplitMaterial::surface(
+                    color,
+                    texture,
+                    id.and_then(|i| scene.effects.get(&i)),
+                ))),
             ));
         }
         commands.insert_resource(Environment {

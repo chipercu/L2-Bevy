@@ -22,22 +22,28 @@ function compilePackage(root,file,source,pkg,ids){
   return JSON.parse(job.stdout).assets;
 }
 
-// Keep the static water preview until every animated branch has passed review.
-// Resolve the selected layers from the compiled input graph.
-function waterPreview(pkg,node,nodes){
-  function input(source,port,op){
-    const link=source.links.find(l=>l.property===port);
-    const target=nodes.get(link?.targetId);
-    if(!target||target.ir?.op!==op||target.packageHash!==node.packageHash)throw Error("Unknown water input "+port);
-    return target;
+// Profiles are compiled from links and tags by Rust. Pixel checks are done
+// while we still have the source mip data, never on a render frame.
+function surface(pkg,node,nodes,ref){
+  const profile=node?.ir?.profile;
+  if(!profile)throw Error("Нет профиля поверхности");
+  function local(id){
+    const n=nodes.get(id);
+    if(!n||n.kind!=="texture"||n.packageHash!==node.packageHash||n.file!==node.file)
+      throw Error("Внешняя текстура");
+    return pkg.exports[n.ref-1];
   }
-  const diffuse=input(node,"Diffuse","combine");
-  const layer=input(diffuse,"Material1","oscillate");
-  const mask=input(node,"Opacity","sample");
-  const {mips,f,palette}=readTexture(pkg,pkg.exports[mask.ref-1]);
-  if(mips[0].w!==8||mips[0].h!==8||!rgba(mips[0],f,palette).every((v,i)=>i%4!==3||v===150))
-    throw Error("Unknown water opacity");
-  return pkg.exports[input(layer,"Material","sample").ref-1];
+  const {kind,motion}=profile;
+  const image=local(profile.image);
+  if(kind==="wavePreview"&&ref===-316){
+    const {mips,f,palette}=readTexture(pkg,local(profile.opacity));
+    const mask=rgba(mips[0],f,palette),alpha=mask[3];
+    if(!mask.length||!mask.every((v,i)=>i%4!==3||v===alpha))throw Error("Неоднородная маска воды");
+    // Preserve the editor water tint. Reflection needs an unconfirmed mask.
+    return {image,program:{kind,motion,tint:[0.35,0.85,1,alpha/255]}};
+  }
+  if(!["tintAlpha","staticPanPreview","panAlpha"].includes(kind))throw Error("Нет профиля BSP");
+  return {image,program:{kind,motion,tint:profile.tint}};
 }
 
 function diffuse(project,root,names) {
@@ -71,16 +77,16 @@ function diffuse(project,root,names) {
           if(ref===undefined||textures.has(ref))continue;
           try {
             const cls=pkg.objectName(e.classRef);
-            const water=ref===-316&&cls==="Engine.Shader";
-            if(!water&&cls!=="Engine.Texture")continue;
             const node=nodes.get(graphs.roots[ref]);
             if(node&&node.ref!==i+1)throw Error("Другая привязка материала");
-            const {f,mips,palette}=readTexture(pkg,water?waterPreview(pkg,node,nodes):e);
+            if(cls!=="Engine.Texture"&&!node?.ir?.profile)continue;
+            const {image,program}=cls==="Engine.Texture"?{image:e}:surface(pkg,node,nodes,ref);
+            const {f,mips,palette}=readTexture(pkg,image);
             const m=mips[0];
             if(f===10||!m||m.w*m.h>4096**2)continue;
             const pixels=rgba(m,f,palette);
             let ktx,thumbnail;
-            textures.set(ref,{size:[m.w,m.h],get bytes(){return thumbnail??=png(m.w,m.h,pixels);},
+            textures.set(ref,{program,size:[m.w,m.h],get bytes(){return thumbnail??=png(m.w,m.h,pixels);},
               game:()=>ktx??=texture2D([{w:m.w,h:m.h,pixels}])});
           }catch(err){console.warn("BSP texture",ref,err.message);}
         }
@@ -142,6 +148,10 @@ export function materials(root,mesh) {
     names.set(name.toLowerCase(),material);
   }
   const {textures,graphs}=diffuse(root,client,names);
-  for(const f of Object.values(catalog))f.size=textures.get(f.material)?.size;
+  for(const f of Object.values(catalog)){
+    const t=textures.get(f.material);
+    f.size=t?.size;
+    if(t?.program)f.program=t.program;
+  }
   return {catalog,textures,graphs};
 }

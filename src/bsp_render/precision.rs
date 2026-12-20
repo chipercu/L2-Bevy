@@ -14,18 +14,34 @@ use bevy::{
 const POSITION_LOW: MeshVertexAttribute =
     MeshVertexAttribute::new("BspPositionLow", 0x42535001, VertexFormat::Float32x3);
 
-#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone, Default)]
 pub struct SplitMaterial {
     #[uniform(0)]
     pub color: LinearRgba,
     #[texture(1)]
     #[sampler(2)]
     pub texture: Option<Handle<Image>>,
+    #[uniform(3)]
+    pub motion: [Vec4; 2],
+}
+
+impl SplitMaterial {
+    pub fn surface(
+        color: LinearRgba,
+        texture: Option<Handle<Image>>,
+        effect: Option<&super::scene::Effect>,
+    ) -> Self {
+        Self {
+            color: effect.map_or(color, |p| p.tint),
+            texture,
+            motion: effect.map_or([Vec4::ZERO; 2], |p| p.motion),
+        }
+    }
 }
 
 impl Material for SplitMaterial {
     fn alpha_mode(&self) -> AlphaMode {
-        if self.color.alpha < 1. {
+        if self.color.alpha < 1. || self.motion[1].z >= 2. {
             AlphaMode::Blend
         } else {
             AlphaMode::Opaque

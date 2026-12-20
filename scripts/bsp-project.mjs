@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
-import {loadScene,compileScene,revision} from "../web/bsp-scene.mjs";
+import {loadScene,compileScene,revision,recordOffset} from "../web/bsp-scene.mjs";
 import {bspBase} from "./bsp-paths.mjs";
 import {materials} from "./bsp-materials.mjs";
 
@@ -29,7 +29,7 @@ function u32(n){
 function pack(topology,cells,zones,textures){
   if(hash(zones)!=="eb74c1f5fba99dba8cf5228802f7cd82b1c8548e2b0f8786457a11485a34612f")
     throw Error("Другая версия зон Model400");
-  const ids=new Set(),start=12+24*cells.readUInt32LE(8);
+  const ids=new Set(),start=recordOffset(cells);
   for(let at=start;at<cells.length;at+=56){
     if([4,6].includes(cells.readUInt32LE(at+12)))ids.add(cells.readInt32LE(at+4));
   }

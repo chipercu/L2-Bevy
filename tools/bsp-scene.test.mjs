@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {compileScene,loadScene,revision,visible} from "../web/bsp-scene.mjs";
+import {compileScene,loadScene,revision,visible,recordOffset} from "../web/bsp-scene.mjs";
 import {replay,selectGeometry} from "../web/bsp-selection.mjs";
 import {openProject,projectPaths} from "../scripts/bsp-project.mjs";
 
@@ -43,6 +43,25 @@ test("BSP editor and game retain unwrapped UVs at the original corners after a m
     const coords=Array.from({length:6},(_,i)=>view.getFloat32(12+3*24+28+4*i,true));
     assert.deepEqual(coords,[1,-1,4.125,-1,1,-2.5625]);
   }
+});
+
+test("compiled material table is shared across faces and preserves raw UVs",()=>{
+  const program={kind:"wavePreview",motion:[0.1,0.1,0.1,0.1,0.05,0.05],tint:[0.35,0.85,1,150/255]};
+  const face={...sample.faces[0],program,material:-316,kind:"water",size:[128,256],
+    origin:[-81984,147456,-128],axes:[[2,0,0],[0,0,-2]]};
+  const bake=(other,game)=>compileScene({...sample,faces:[face,{...face,program:other}]},{base,moves:[]},{game});
+  for(const game of [true,false]){
+    const {bytes}=bake(program,game);
+    const offset=recordOffset(bytes);
+    assert.equal(offset,12+3*24+52);
+    const v=new DataView(bytes.buffer);
+    assert.equal(v.getInt32(offset-48,true),-316);
+    assert.equal(v.getFloat32(offset-24,true),Math.fround(0.1));
+    assert.equal(v.getFloat32(offset+28,true),1);
+    assert.throws(()=>recordOffset(bytes.slice(0,offset-1)));
+  }
+  assert.throws(()=>bake({...program,motion:[0,0,0,0,0,NaN]},false));
+  assert.throws(()=>bake({...program,tint:[0,0,0,0]},true),/Конфликт/);
 });
 
 test("pivot rotation, scale, old translation, undo and invalid edits",()=>{
@@ -105,6 +124,9 @@ test("saved game build reloads exact edits, protects current revision and checks
     const nodes=new Map(p.graphs.nodes.map(n=>[n.id,n]));
     const water=nodes.get(p.graphs.roots[-316]);
     assert.equal(water.ir.op,"shader");
+    assert.equal(water.ir.profile.kind,"wavePreview");
+    assert.deepEqual(p.textures.get(-316).program.motion,[0.1,0.1,0.1,0.1,0.05,0.05]);
+    assert.equal(p.textures.get(-316).program.tint[3],150/255);
     const reflection=nodes.get(water.links.find(l=>l.property==="Diffuse").targetId);
     assert.equal(reflection.ir.op,"combine");
     assert.equal(reflection.ir.tags.find(t=>t.name==="CombineOperation").symbol,"CO_Add_With_Mask_Modulation");
@@ -133,7 +155,12 @@ test("saved game build reloads exact edits, protects current revision and checks
   assert.throws(()=>p.save({base,moves:[[99999,3,1,1,1]]},version));
   assert.equal(p.get().version,version);
   const bytes=p.build(version);
-  assert.equal(bytes.length,12+5107*24+9806*56);
+  assert.equal(bytes.length,recordOffset(bytes)+9806*56);
+  if(p.textures.has(-316))assert.equal(bytes.subarray(0,8).toString(),"BSPED252");
+  if(p.textures.has(-368)){
+    assert.equal(p.textures.get(-368).program.kind,"staticPanPreview");
+    assert.deepEqual(p.textures.get(-368).program.motion,[0,0,0,0,0,0]);
+  }
   if(manifest.game){
     const file=path.join(root,"runtime/scene.l2b");
     const game=p.game(version);
@@ -164,7 +191,9 @@ test("saved game build reloads exact edits, protects current revision and checks
     assert.deepEqual(p.game(version),game);
     assert.deepEqual(fs.readFileSync(file),game);
   }
-  assert.equal(new Set(Array.from({length:9806},(_,i)=>bytes.readUInt32LE(12+5107*24+56*i))).size,9806);
+  const start=recordOffset(bytes);
+  assert.deepEqual(Array.from({length:9806},(_,i)=>bytes.readUInt32LE(start+56*i)).sort((a,b)=>a-b),
+    Array.from({length:9806},(_,i)=>i));
   assert.deepEqual(fs.readdirSync(path.join(root,version)).sort(),["edits.json","manifest.json"]);
   const cache=path.join(root,"cache",version);
   const file=path.join(cache,Object.keys(manifest.files)[1]);

@@ -325,7 +325,8 @@ export function mountBspEdit(panel,tools,root) {
       kinds[selected.face.kind],selected.face.name||"Материал без привязки",
       selected.face.material==null?"":"№ "+selected.face.material,
       selected.face.flags==null?"":"Флаги 0x"+(selected.face.flags>>>0).toString(16).padStart(8,"0"),
-      selected.face.size?(selected.face.kind==="water"?"Вода · статичная текстура ":"Текстура ")+selected.face.size.join("×"):"Предпросмотр цветом"
+      selected.face.size?(selected.face.program?.kind==="wavePreview"?"Анимация воды без отражения · ":
+        selected.face.program?.kind==="staticPanPreview"?"Облака без движения · ":"Текстура ")+selected.face.size.join("×"):"Предпросмотр цветом"
     ].filter(Boolean).join(" · "):"";
     tools.querySelector('[data-command="bsp-split"]').textContent=base?"Выключить правки · I":"Включить правки · I";
     get(".edit-mode").textContent = base ? (mesh?(view.game?"Игровой вид · 17_22":"BSP · 17_22"):failure||"Загрузка привязок…") :

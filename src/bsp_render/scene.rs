@@ -13,7 +13,84 @@ pub struct Picker {
     pub ids: Vec<usize>,
     pub surfaces: String,
 }
+#[derive(Clone, Copy, Debug)]
+pub struct Effect {
+    pub tint: LinearRgba,
+    pub motion: [Vec4; 2],
+}
+
+// The table precedes cell records so reordering chunks cannot change animation.
+fn effects(
+    bytes: &[u8],
+    start: usize,
+    modern: bool,
+) -> Result<(usize, BTreeMap<i32, Effect>), &'static str> {
+    let mut table = BTreeMap::new();
+    if !modern {
+        return Ok((start, table));
+    }
+    let data = bytes
+        .get(start..)
+        .filter(|d| d.len() >= 4)
+        .ok_or("Missing BSP effects")?;
+    let n = word(data, 0) as usize;
+    if !(1..=256).contains(&n) || data.len() < 4 + 48 * n {
+        return Err("Invalid BSP effects");
+    }
+    for record in data[4..4 + 48 * n].chunks_exact(48) {
+        let id = word(record, 0) as i32;
+        let mode = word(record, 4);
+        let f = |i: usize| f32::from_bits(word(record, 8 + 4 * i));
+        let rgba: [f32; 4] = std::array::from_fn(f);
+        let uv: [f32; 6] = std::array::from_fn(|i| f(i + 4));
+        if !(1..=4).contains(&mode)
+            || (mode == 1) != (id == -316)
+            || !rgba.iter().all(|c| (0.0..=1.0).contains(c))
+            || !uv.iter().all(|v| v.is_finite() && v.abs() <= 64.)
+            || (matches!(mode, 2 | 3) && uv != [0.; 6])
+            || (mode == 4 && uv[2..] != [0.; 4])
+        {
+            return Err("Invalid BSP material parameters");
+        }
+        let [r, g, b, a] = rgba;
+        let tint = if mode == 1 {
+            LinearRgba::new(r, g, b, a)
+        } else {
+            LinearRgba::from(Srgba::new(r, g, b, a))
+        };
+        let motion = [
+            Vec4::new(uv[0], uv[1], uv[2], uv[3]),
+            Vec4::new(uv[4], uv[5], mode as f32, 0.),
+        ];
+        if table.insert(id, Effect { tint, motion }).is_some() {
+            return Err("Duplicate BSP effect");
+        }
+    }
+    Ok((start + 4 + 48 * n, table))
+}
+
+#[test]
+fn effect_table_is_bounded_and_preserves_old_cells() {
+    let mut bytes = vec![0u8; 52];
+    bytes[..4].copy_from_slice(&1u32.to_le_bytes());
+    bytes[4..8].copy_from_slice(&(-316i32).to_le_bytes());
+    bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
+    bytes[28..32].copy_from_slice(&0.1f32.to_le_bytes());
+    assert_eq!(effects(&[], 0, false).unwrap().0, 0);
+    let (offset, table) = effects(&bytes, 0, true).unwrap();
+    assert_eq!(offset, 52);
+    assert_eq!(table[&-316].motion[0].x, 0.1);
+    assert!(effects(&bytes[..51], 0, true).is_err());
+    let mut twice = bytes.clone();
+    twice[0] = 2;
+    twice.extend_from_slice(&bytes[4..]);
+    assert!(effects(&twice, 0, true).is_err());
+    bytes[28..32].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(effects(&bytes, 0, true).is_err());
+}
+
 pub struct Scene {
+    pub effects: BTreeMap<i32, Effect>,
     pub batches: Vec<(Mesh, LinearRgba, Option<i32>)>,
     pub solids: Arc<CollisionMesh>,
     pub picker: Option<Picker>,
@@ -38,13 +115,18 @@ pub fn decode_game(base: &[u8], bytes: &[u8]) -> Result<Scene, &'static str> {
 }
 
 fn decode_inner(base: &[u8], bytes: &[u8], picking: bool) -> Result<Scene, &'static str> {
-    if bytes.len() < 12 || &bytes[..8] != b"BSPED228" {
+    let modern = bytes.starts_with(b"BSPED252");
+    if bytes.len() < 12 || (!modern && !bytes.starts_with(b"BSPED228")) {
         return Err("Invalid scene header");
     }
     let (original, indices) = decode_indexed(base, 1_000_000, 250_000)?;
     let n = word(bytes, 8) as usize;
     let count = indices.len() + 266;
-    if n < original.len() || n > original.len() + 798 || bytes.len() != 12 + n * 24 + 56 * count {
+    if n < original.len() || n > original.len() + 798 {
+        return Err("Invalid vertex count");
+    }
+    let (offset, effects) = effects(bytes, 12 + n * 24, modern)?;
+    if bytes.len() != offset + 56 * count {
         return Err("Invalid scene size");
     }
     let vertices: Vec<[f64; 3]> = bytes[12..12 + n * 24]
@@ -66,7 +148,7 @@ fn decode_inner(base: &[u8], bytes: &[u8], picking: bool) -> Result<Scene, &'sta
     let mut ids = Vec::new();
     let mut surfaces =
         String::from("brush_ref,polygon_index,material_ref,flags_hex,ax,ay,az,bx,by,bz,cx,cy,cz\n");
-    for record in bytes[12 + n * 24..].chunks_exact(56) {
+    for record in bytes[offset..].chunks_exact(56) {
         let id = word(record, 0) as usize;
         if id >= count || seen[id] {
             return Err("Invalid scene triangle");
@@ -144,7 +226,7 @@ fn decode_inner(base: &[u8], bytes: &[u8], picking: bool) -> Result<Scene, &'sta
             2 => LinearRgba::rgb(0.12, 0.45, 0.95),
             3 => LinearRgba::new(0.04, 0.43, 0.76, 0.58),
             4 => LinearRgba::WHITE,
-            // Static ocean011 preview. The server checks base1's uniform alpha.
+            // Legacy BSPED228 default. New packets carry the sampled mask in Effect.
             6 => LinearRgba::new(0.35, 0.85, 1., 150. / 255.),
             _ => LinearRgba::new(0.17, 0.36, 1., 0.43),
         };
@@ -152,6 +234,7 @@ fn decode_inner(base: &[u8], bytes: &[u8], picking: bool) -> Result<Scene, &'sta
         result.push((mesh, color, matches!(style, 4 | 6).then_some(material)));
     }
     Ok(Scene {
+        effects,
         batches: result,
         solids,
         picker,

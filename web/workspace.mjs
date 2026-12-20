@@ -601,6 +601,10 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       return;
     }
     inspector.append(textNode("p","Ссылка "+a.material+" · граней "+a.uses));
+    if(a.program){
+      const labels={wavePreview:"Вода · анимация UV, без ветки отражения",staticPanPreview:"Облака · неподвижны, нет PanDirection",tintAlpha:"Цвет и прозрачность по текстуре",panAlpha:"Движение UV и прозрачность по текстуре"};
+      inspector.append(textNode("p",labels[a.program.kind]));
+    }
     if(a.size)inspector.append(textNode("p",a.size.join(" × ")+" пикс."));
     if(id==="material"){
       try{

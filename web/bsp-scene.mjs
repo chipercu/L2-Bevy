@@ -50,15 +50,60 @@ function normal([a,b,c]){
   return [u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
 }
 
+// BSPED252 inserts a bounded table after the f64 positions. BSPED228
+// remains byte-for-byte identical when there are no compiled effects.
+const profiles=["wavePreview","tintAlpha","staticPanPreview","panAlpha"];
+function effectTable(mesh){
+  const table=new Map();
+  for(const {material,program,size} of mesh.faces){
+    if(!program)continue;
+    const {kind,tint,motion}=program;
+    const mode=profiles.indexOf(kind)+1;
+    if(!size||!Number.isInteger(material)||material!==(material|0)||!mode||
+       (mode===1)!==(material===-316)||tint?.length!==4||motion?.length!==6||
+       !tint.every(x=>Number.isFinite(x)&&x>=0&&x<=1)||
+       !motion.every(x=>Number.isFinite(x)&&Math.abs(x)<=64))throw Error("Некорректный профиль BSP");
+    const fields=[mode,...tint,...motion];
+    const previous=table.get(material);
+    if(previous&&previous.some((v,i)=>v!==fields[i]))throw Error("Конфликт профилей BSP");
+    table.set(material,fields);
+    if(table.size>256)throw Error("Слишком много профилей BSP");
+  }
+  return table;
+}
+
+export function recordOffset(cells){
+  const view=new DataView(cells.buffer,cells.byteOffset,cells.byteLength);
+  const end=12+view.getUint32(8,true)*24;
+  const magic=new TextDecoder().decode(cells.subarray(0,8));
+  if(magic==="BSPED228")return end;
+  if(magic!=="BSPED252")throw Error("Неизвестная версия BSP");
+  const count=view.getUint32(end,true);
+  const offset=end+4+48*count;
+  if(!count||count>256||offset>cells.length||(cells.length-offset)%56)throw Error("Размер таблицы BSP");
+  return offset;
+}
+
 // Header and shared f64 table followed by fixed 56-byte records, in any order.
 // Partition by XZ centroid, as in bsp::spatial. Never clip or weld contacts.
 export function compileScene(mesh,draft,view={}) {
   if(draft?.base!==mesh.base)throw Error("Файл от другой версии BSP");
   const points=replay(mesh,draft.moves);
-  const offset=12+points.length*24;
+  const effects=effectTable(mesh),end=12+points.length*24;
+  const offset=end+(effects.size?4+48*effects.size:0);
   const bytes=new Uint8Array(offset+mesh.faces.length*56);
   const out=new DataView(bytes.buffer);
-  bytes.set(new TextEncoder().encode("BSPED228"));
+  bytes.set(new TextEncoder().encode(effects.size?"BSPED252":"BSPED228"));
+  if(effects.size){
+    out.setUint32(end,effects.size,true);
+    let cursor=end+4;
+    for(const [id,[mode,...params]] of effects){
+      out.setInt32(cursor,id,true);
+      out.setUint32(cursor+4,mode,true);
+      params.forEach((v,i)=>out.setFloat32(cursor+8+4*i,v,true));
+      cursor+=48;
+    }
+  }
   out.setUint32(8,points.length,true);
   const decoded=points.map((p,i)=>p.map((v,k)=>{
     if(!Number.isFinite(v)||Math.abs(v)>100000)throw Error("Координата вне региона");

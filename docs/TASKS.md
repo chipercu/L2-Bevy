@@ -256,6 +256,8 @@ Windows desktop, обязательная Strict CSP, локальный HTTPS �
 
 ## M1.7 — система материалов и Material Editor (согласовано 14.12.2026)
 [Подробный план M1.7.0–M1.7.22](M1.7_MATERIAL_PLAN.md), [аудит оригинала](M1.7_MATERIAL_AUDIT.md). Реализация M1.7.1 начата в dev, приёмка открыта.
+- [x] V252 — подключить в редакторе и игровом пакете колебание UV воды и альфа-канал дымки и облаков. [Формат данных](DATA_FORMATS.md) и ADR 099.
+- [ ] Для полного графа воды подтвердить поведение TexOscillatorTriggered и источник маски отражения. Для Cloud_Final проверить направление по данным класса TexPanner.
 - [x] V251 — [инвентаризация классов Salvation](MATERIAL_TYPES_V251.md), общий граф импортированных материалов BSP и Static Mesh на Rust, просмотр связей и локальных образцов в редакторе.
 - [ ] M1.7.0–3: закончить аудит, inventory, strict property decoder/resolver, graph export.
   - [x] M1.7.1: добавить CLI-инвентаризатор таблиц, диагностику и синтетические тесты ([733b8f4](https://github.com/chipercu/L2-Bevy/commit/733b8f4d26b8e64760153c8dc1bb396079161c3e)).

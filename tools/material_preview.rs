@@ -10,6 +10,7 @@ enum Step {
     Uv(usize, [f32; 6]),
     Combine(usize, usize, u8, Option<u8>, f32),
     Surface(usize, Option<usize>, Option<u8>),
+    Tint(usize, Pixel),
 }
 fn combine(a: Pixel, b: Pixel, op: u8, alpha: Option<u8>, gain: f32) -> Pixel {
     let mut out = std::array::from_fn(|i| {
@@ -46,6 +47,10 @@ fn sample(code: &[Step], i: usize, x: f32, y: f32) -> Pixel {
             *alpha,
             *k,
         ),
+        Step::Tint(source, tint) => {
+            let p = sample(code, *source, x, y);
+            std::array::from_fn(|c| p[c] * tint[c])
+        }
         Step::Surface(color, opacity, cutoff) => {
             let mut out = sample(code, *color, x, y);
             out[3] = opacity.map_or(1., |i| sample(code, i, x, y)[3]);
@@ -124,6 +129,10 @@ impl Compiler<'_> {
             let tags = &p.tags;
             let param = |key: &str, default: f32| tags.float(key).unwrap_or(default);
             match class.as_str() {
+                "Engine.ColorModifier" => {
+                    let tint = tags.color("Color").ok_or("missing color")?;
+                    Step::Tint(resolve("Material")?, tint)
+                }
                 "Engine.Shader" => {
                     let diffuse = resolve("Diffuse")?;
                     let opacity = if input("Opacity").is_some() {
@@ -197,29 +206,19 @@ impl Compiler<'_> {
                             param("VOffset", 0.),
                         ],
                         "Engine.TexPanner" => {
-                            let a = turn("PanDirection").ok_or("pan direction")?;
-                            let rate = tags.float("PanRate").ok_or("pan rate")?;
-                            [1., 0., 0., 1., a.cos() * t * rate, a.sin() * t * rate]
+                            let [u, v] = tags.pan().ok_or("pan direction or rate")?;
+                            [1., 0., 0., 1., u * t, v * t]
                         }
                         "Engine.TexRotator" => {
                             let (s, c) = turn("Rotation").ok_or("rotation")?.sin_cos();
                             [c, -s, s, c, 0.5 * (1. - c + s), 0.5 * (1. - s - c)]
                         }
                         _ => {
-                            let wave = |axis: &str| -> Result<f32> {
-                                let read =
-                                    |key: &str| tags.float(&format!("{axis}Oscillation{key}"));
-                                let rate = read("Rate").ok_or("oscillator rate")?;
-                                let amplitude = read("Amplitude").ok_or("oscillator amplitude")?;
-                                Ok(amplitude
-                                    * ((rate * t + read("Phase").unwrap_or(0.)) * tau).sin())
+                            let motion = tags.oscillation().ok_or("oscillator parameters")?;
+                            let wave = |i: usize| {
+                                motion[4 + i] * ((motion[i] * t + motion[i + 2]) * tau).sin()
                             };
-                            if tags.byte("UOscillationType").is_some()
-                                || tags.byte("VOscillationType").is_some()
-                            {
-                                return Err("oscillator mode");
-                            }
-                            [1., 0., 0., 1., wave("U")?, wave("V")?]
+                            [1., 0., 0., 1., wave(0), wave(1)]
                         }
                     };
                     if !uv.iter().all(|v| v.is_finite() && v.abs() <= 65536.) {
@@ -283,6 +282,15 @@ pub fn export(stem: &str, id: &str, millis: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tint_preserves_the_texture_mask() {
+        let code = [
+            Step::Color([1., 0.5, 0.25, 0.125]),
+            Step::Surface(0, Some(0), None),
+            Step::Tint(1, [0.5, 0.5, 1., 1.]),
+        ];
+        assert_eq!(sample(&code, 2, 0., 0.), [0.5, 0.25, 0.25, 0.125]);
+    }
     #[test]
     fn independent_color_alpha_and_repeated_uv() {
         let a = [0.5, 0.25, 0., 0.5];

@@ -339,6 +339,98 @@ impl Node {
     }
 }
 
+// Emit a bounded one-sampler profile. The source graph remains intact, including
+// branches that cannot yet be represented in this renderer.
+impl Node {
+    fn child<'a>(&self, graph: &'a Graph, key: &str, op: &str) -> Option<(u64, &'a Node)> {
+        let id = self.inputs.iter().find(|(name, _)| name == key)?.1?;
+        let child = graph.get(&id)?;
+        (child.op() == op && child.validate().is_ok()).then_some((id, child))
+    }
+    fn profile(&self, graph: &Graph) -> Option<String> {
+        self.validate().ok()?;
+        match self.op() {
+            "shader" if self.inputs.len() == 2 => {
+                let (_, blend) = self.child(graph, "Diffuse", "combine")?;
+                let (opacity, _) = self.child(graph, "Opacity", "sample")?;
+                if blend.tags.byte("CombineOperation") != Some(6)
+                    || blend.tags.byte("AlphaOperation") != Some(1)
+                    || blend.inputs.len() != 2
+                {
+                    return None;
+                }
+                let (_, wave) = blend.child(graph, "Material1", "oscillate")?;
+                let (image, _) = wave.child(graph, "Material", "sample")?;
+                if wave.inputs.len() != 1 {
+                    return None;
+                }
+                let params = wave.tags.oscillation()?;
+                Some(format!(
+                    r#"{{"kind":"wavePreview","image":"{image:016x}","opacity":"{opacity:016x}","motion":{params:?}}}"#
+                ))
+            }
+            "color" if self.inputs.len() == 1 => {
+                let (_, shader) = self.child(graph, "Material", "shader")?;
+                if shader.inputs.len() != 2 || !shader.tags.values.is_empty() {
+                    return None;
+                }
+                let (source, image, kind, motion) =
+                    if let Some((id, _)) = shader.child(graph, "Diffuse", "sample") {
+                        (id, id, "tintAlpha", [0.; 6])
+                    } else {
+                        let (id, pan) = shader.child(graph, "Diffuse", "pan")?;
+                        if pan.inputs.len() != 1 {
+                            return None;
+                        }
+                        let (image, _) = pan.child(graph, "Material", "sample")?;
+                        if let Some([u, v]) = pan.tags.pan() {
+                            (id, image, "panAlpha", [u, v, 0., 0., 0., 0.])
+                        } else if pan.tags.float("PanRate").is_some()
+                            && !pan.tags.keys.contains("PanDirection")
+                        {
+                            (id, image, "staticPanPreview", [0.; 6])
+                        } else {
+                            return None;
+                        }
+                    };
+                if !shader
+                    .inputs
+                    .iter()
+                    .any(|(name, id)| name == "Opacity" && *id == Some(source))
+                {
+                    return None;
+                }
+                let tint = self.tags.color("Color")?;
+                Some(format!(
+                    r#"{{"kind":"{kind}","image":"{image:016x}","tint":{tint:?},"motion":{motion:?}}}"#
+                ))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Tags {
+    pub(super) fn pan(&self) -> Option<[f32; 2]> {
+        let a = self.yaw("PanDirection")? as f32 * std::f32::consts::TAU / 65536.;
+        let rate = self.float("PanRate")?;
+        (rate.abs() <= 64.).then_some([a.cos() * rate, a.sin() * rate])
+    }
+    pub(super) fn oscillation(&self) -> Option<[f32; 6]> {
+        let mut params = [0.; 6];
+        for (i, axis) in ["U", "V"].iter().enumerate() {
+            let key = |suffix: &str| format!("{axis}Oscillation{suffix}");
+            if self.keys.contains(&key("Type")) && self.byte(&key("Type")) != Some(0) {
+                return None;
+            }
+            params[i] = self.float(&key("Rate"))?;
+            params[i + 2] = self.float(&key("Phase")).unwrap_or(0.);
+            params[i + 4] = self.float(&key("Amplitude"))?;
+        }
+        params.iter().all(|v| v.abs() <= 64.).then_some(params)
+    }
+}
+
 fn visit(id: u64, graph: &Graph, stack: &mut BTreeSet<u64>, order: &mut Vec<u64>) -> Result<()> {
     if order.contains(&id) {
         return Ok(());
@@ -376,13 +468,17 @@ pub(super) fn compile(root: u64, graph: &Graph) -> String {
         .map(|k| format!("\"{k:016x}\""))
         .collect::<Vec<_>>()
         .join(",");
+    let profile = n
+        .profile(graph)
+        .map(|p| format!(r#","profile":{p}"#))
+        .unwrap_or_default();
     let direct = if n.op() == "sample" {
         format!(",\"direct\":\"{}\"", n.tags.direct())
     } else {
         String::new()
     };
     format!(
-        r#"{{"schema":1,"op":"{}","status":"{}","tags":{},"order":[{}]{}}}"#,
+        r#"{{"schema":1,"op":"{}","status":"{}","tags":{},"order":[{}]{}{profile}}}"#,
         n.op(),
         status,
         n.tags.json(&n.class),

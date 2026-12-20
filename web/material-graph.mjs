@@ -56,12 +56,31 @@ export function showGraph(view,inspector,root,graph,catalogId){
       if(target){b.title=target.path;b.onclick=()=>draw(target.id);}
       inputs.append(b);
     }
+    if(node.ir?.profile?.kind==="wavePreview"){
+      const blend=graph.get(node.links.find(l=>l.property==="Diffuse")?.targetId);
+      const wave=graph.get(blend?.links.find(l=>l.property==="Material1")?.targetId);
+      if(wave){
+        const layer=element("button","Открыть движущийся слой воды");
+        layer.onclick=()=>draw(wave.id);
+        inputs.append(layer);
+      }
+    }
     const sample=element("div",null,"ir-sample"),canvas=element("canvas");
     canvas.width=canvas.height=160;
     canvas.hidden=true;
     const toolbar=element("div",null,"ir-toolbar");
     const note=element("small","Приближённый образец · без освещения сцены");
-    for(const ms of [0,250,1000,2000]){
+    const partial=node.ir?.profile?.kind;
+    if(partial==="wavePreview"||partial==="staticPanPreview"){
+      note.textContent=partial==="wavePreview"?"Полный образец недоступен без ветки отражения. Выберите слой воды.":
+        "Направление TexPanner отсутствует. В сцене используется неподвижный слой.";
+      const layer=graph.get(node.ir.profile.image);
+      if(layer){
+        const source=element("button","Открыть исходную текстуру");
+        source.onclick=()=>draw(layer.id);
+        toolbar.append(source);
+      }
+    }else for(const ms of [0,250,1000,2000]){
       const b=element("button",ms===0?"Кадр 0":String(ms/1000).replace(".",",")+" с");
       b.dataset.swatch=ms;
       b.onclick=async()=>{

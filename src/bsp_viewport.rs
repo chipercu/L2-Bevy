@@ -1301,7 +1301,7 @@ fn split_update(
                                 });
                                 parent.spawn((
                                     Mesh3d(meshes.add(mesh)),
-                                    MeshMaterial3d(materials.add(SplitMaterial { color, texture })),
+                                    MeshMaterial3d(materials.add(SplitMaterial::surface(color,texture,id.and_then(|i|scene.effects.get(&i))))),
                                 ));
                             }
                         })
@@ -1374,6 +1374,7 @@ fn split_update(
                     MeshMaterial3d(materials.add(SplitMaterial {
                         texture: None,
                         color: LinearRgba::rgb(0.35, 0.85, 0.5),
+                        ..default()
                     })),
                 ))
                 .id(),

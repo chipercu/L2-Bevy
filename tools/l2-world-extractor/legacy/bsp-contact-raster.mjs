@@ -24,6 +24,7 @@ export async function raster(bytes, csv, shader) {
   try {
     device.pushErrorScope('validation');
     const code = `
+fn surface_uv(uv: vec2f) -> vec2f { return uv; }
 struct Camera { world_position: vec3f, clip_from_world: mat4x4f, clip_from_view: mat4x4f }
 @group(0) @binding(0) var<uniform> view: Camera;
 ` + shader.slice(shader.indexOf('struct VertexOut'),shader.indexOf('@fragment')) + `

@@ -134,6 +134,7 @@ mod browser {
             let mat = split.add(SplitMaterial {
                 texture: None,
                 color: LinearRgba::new(0.18, 0.8, 0.4, 1.),
+                ..default()
             });
             commands.spawn((
                 Mesh3d(meshes.add(mesh)),
