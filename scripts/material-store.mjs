@@ -3,7 +3,7 @@ import {decodeLevels,levelFile,validSize,firstLevel,textureDir,readInputImage,st
 import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
-import {lower} from "../web/material-model.mjs";
+import {lower,timeline} from "../web/material-model.mjs";
 import {texture2D,animationArray} from "./terrain-mips.mjs";
 import {applyAttributes} from "./material-attributes.mjs";
 import {syncTree,treeInfo} from "./content-tree.mjs";
@@ -25,6 +25,7 @@ function blob(root,bytes,ext){
   else check(sha(fs.readFileSync(dest))===id,"Повреждён ресурс материала");
   return id;
 }
+export const editorInput=(root,id)=>readInputImage(folder(root),id);
 const index=root=>path.join(folder(root),"library.json");
 export function library(root){
   if(!fs.existsSync(index(root)))return {schema:1,revision:0,materials:[],bindings:{}};
@@ -38,7 +39,7 @@ export function assignments(state){
   for(const [target,id] of Object.entries(state.bindings)){
     const m=byId.get(id);
     check(key.test(target)&&m&&digest.test(m.digest));
-    result[target]={id,digest:m.digest,ref:m.ref,size:m.graph.size,alpha:m.alpha,...(m.layers?{layers:m.layers}:{}),...(m.animation?{animation:m.animation}:{}),...(m.profile?{profile:m.profile,normal:m.normal}:{})};
+    result[target]={id,digest:m.digest,ref:m.ref,size:m.graph.size,alpha:m.alpha,...(m.maskUV!=null?{maskUV:m.maskUV}:{}),...(m.secondaryUV!=null?{secondaryUV:m.secondaryUV}:{}),...(m.uvChannel?{uvChannel:m.uvChannel}:{}),...(m.layers?{layers:m.layers}:{}),...(m.animation?{animation:m.animation}:{}),...(m.profile?{profile:m.profile,normal:m.normal}:{})};
   }
   return result;
 }
@@ -175,7 +176,7 @@ export function encodeMap(order,size,frame,readImage){
   const parts=[header];
   let bytes=12;
   for(const [i,node] of order.entries()){
-    const n=node.type==="animated"?{...node,type:"texture",image:node.frames[frame],values:node.values.slice(0,5)}:node;
+    const n=node.type==="sequence"?{...node,...timeline(node,frame)}:node.type==="animated"?{...node,type:"texture",image:node.frames[frame],values:node.values.slice(0,5)}:node;
     const row=Buffer.alloc(32);
     check(codes.includes(n.type));row[0]=codes.indexOf(n.type);
     row.fill(255,1,4);
@@ -294,15 +295,15 @@ export function materialApi(root,run,lookup){
         if(id===null)delete state.bindings[target];
         else{
           check(state.materials.some(m=>m.id===id&&!m.source),"Для отдельного назначения создайте копию");
-          check(!target.startsWith("b:")||![-4,-7].includes(state.materials.find(m=>m.id===id).layers?.[0]),"VertexColor требует модель с цветом вершин");
+          check(!target.startsWith("b:")||![-4,-7,-10].includes(state.materials.find(m=>m.id===id).layers?.[0]),"VertexColor требует модель с цветом вершин");
           state.bindings[target]=id;
         }
       }else{
         check(rendering<3,"Дождитесь завершения расчёта");
         rendering++;render=true;
         const w=route==="/save"?graph.size:128;
-        const {color,normal,profile,animation,layers,extra,missingUV}=lower(graph);
-        check(!missingUV,"Требуется дополнительный канал UV. Проверьте TexCoordSource.");
+        const {color,normal,profile,animation,layers,extra,uvChannel,secondaryUV,maskUV,missingUV}=lower(graph);
+        check(!missingUV,"Эта комбинация слоёв с разными UV пока недоступна");
         async function bake(nodes,frame=0){
           const result=await run(root,["--material-map"],encodeMap(nodes,w,frame,id=>readInputImage(folder(root),id)));
           check(result.length===4*w*w);
@@ -314,7 +315,7 @@ export function materialApi(root,run,lookup){
         const frames=[];
         for(let i=0;i<count;i++)frames.push(await bake(color,i));
         if(extra)for(const nodes of extra)frames.push(await bake(nodes));
-        if(route==="/draft")return reply(200,cacheSample(root,w,frames,map,profile,animation,layers));
+        if(route==="/draft")return reply(200,{...cacheSample(root,w,frames,map,profile,animation,layers),uvChannel,secondaryUV,maskUV});
         if(route==="/preview")return reply(200,Buffer.concat(map?(layers?[...frames,map]:frames.flatMap(f=>[f,map])):frames));
         const old=state.materials.find(m=>m.id===id);
         const pin=source?checkSource(root,source):null;
@@ -325,7 +326,7 @@ export function materialApi(root,run,lookup){
         check(old||state.materials.length<512,"Лимит библиотеки");
         graph.name=graph.name.trim();
         check(pin||!state.materials.some(m=>!m.source&&m!==old&&m.graph.name.toLowerCase()===graph.name.toLowerCase()),"Такое имя уже занято");
-        check(![-4,-7].includes(layers?.[0])||!Object.entries(state.bindings).some(([k,v])=>k.startsWith("b:")&&v===id),"Сначала отвяжите материал от BSP");
+        check(![-4,-7,-10].includes(layers?.[0])||!Object.entries(state.bindings).some(([k,v])=>k.startsWith("b:")&&v===id),"Сначала отвяжите материал от BSP");
         const hash=blob(root,compileColor(w,frames),".ktx2");
         const alpha=(layers?frames.slice(0,1):frames).some(pixels=>pixels.some((v,i)=>i%4===3&&v!==255));
         const detail=map?blob(root,texture2D([{w,h:w,pixels:map}]),".ktx2"):null;
@@ -334,13 +335,22 @@ export function materialApi(root,run,lookup){
         const key=signature(hash,profile,detail,animation??layers);
         const ref=parseInt(key.slice(0,7),16)+0x10000000;
         check(!state.materials.some(m=>m.ref===ref&&signature(m.digest,m.profile,m.normal,m.animation??m.layers)!==key),"Конфликт идентификаторов текстур");
-        const entry={id:id??randomUUID(),...(pin?{source:pin}:{}),graph,digest:hash,ref,alpha,...(layers?{layers}:{}),...(animation?{animation}:{}),...(profile?{profile,normal:detail}:{})};
+        const entry={id:id??randomUUID(),...(pin?{source:pin}:{}),graph,digest:hash,ref,alpha,...(maskUV!=null?{maskUV}:{}),...(secondaryUV!=null?{secondaryUV}:{}),...(uvChannel?{uvChannel}:{}),...(layers?{layers}:{}),...(animation?{animation}:{}),...(profile?{profile,normal:detail}:{})};
         if(old)state.materials[state.materials.indexOf(old)]=entry;
         else state.materials.unshift(entry);
         state.selected=entry.id;
       }
       const targets=projectTargets(root,state);
-      const vertices=Object.entries(targets).filter(([,b])=>[-4,-7].includes(b.layers?.[0]));
+      const uv=Object.entries(targets).filter(([,b])=>b.uvChannel||b.secondaryUV!=null);
+      if(uv.length){
+        const models=new Map(libraryCatalog(root).models.map(m=>[m.assetId,m]));
+        for(const [key,b] of uv){
+          const [kind,id]=key.split(":");
+          const channel=Math.max(b.uvChannel??0,b.secondaryUV??0,b.maskUV??0);
+          check(kind==="m"&&channel<(models.get(id)?.uvSets??1),"Для назначения нужен UV"+channel+" на модели");
+        }
+      }
+      const vertices=Object.entries(targets).filter(([,b])=>[-4,-7,-10].includes(b.layers?.[0]));
       if(vertices.length){
         const revision=treeInfo(root).current;
         const colors=revision?applyAttributes(root,revision,[]):{};

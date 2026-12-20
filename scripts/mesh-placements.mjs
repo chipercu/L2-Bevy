@@ -124,9 +124,9 @@ export function placementSnapshot(workspace){
         ({instanceId,assetId,position,rotation,scale}))}))};
   });
   check(!ids.size);
-  const models=catalog.models.map(({assetId,vertices,triangles,game})=>{
+  const models=catalog.models.map(({assetId,vertices,triangles,game,uvSets})=>{
     check(/^[a-f0-9]{64}$/.test(game?.digest));
-    return {assetId,vertices,triangles,game};
+    return {assetId,vertices,triangles,game,...(uvSets?{uvSets}:{})};
   });
   return {revision:report.revision,regions,models};
 }

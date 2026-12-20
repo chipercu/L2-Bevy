@@ -1,5 +1,6 @@
 // Supplemental attributes are tied to the immutable mesh/texture snapshot.
 import fs from "node:fs";
+import {sequenceAttributes} from "./material-sequences.mjs";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {clientRoot,clientFile} from "./client-sources.mjs";
@@ -39,6 +40,13 @@ export function applyAttributes(root,revision,assets){
     a.links=faces.map((targetId,i)=>({property:"Face"+i,targetId,status:"local"}));
     a.dependencies=[...new Set(faces)];
     a.ir={...a.ir,op:"cube",status:"linked",order:[...a.dependencies,a.id]};
+  }
+  if(doc.sequences)for(const a of assets){
+    const steps=doc.sequences[a.id];
+    if(a.classPath!=="Engine.MaterialSequence"||!steps)continue;
+    check(steps.length>=2&&steps.length<=4&&steps.every(s=>/^[a-f0-9]{16}$/.test(s.targetId)));
+    a.links=steps.map((s,i)=>({...s,property:"Step"+i,status:"local"}));
+    a.dependencies=[...new Set(steps.map(s=>s.targetId))];
   }
   return doc.meshes;
 }
@@ -98,7 +106,7 @@ export async function importAttributes(root,revision,client,progress=()=>{}){
   const targets=assets.filter(a=>a.classPath==="Engine.Cubemap"||
     a.kind==="mesh"&&a.working?.digest&&a.links.some(l=>ids.has(l.targetId)));
   const textures=new Map(assets.filter(a=>a.kind==="texture"&&a.surface?.digest).map(a=>[a.packageHash+":"+a.ref,a]));
-  const cubes={},meshes={},missing=[];
+  const cubes={},meshes={},missing=[],sequences=sequenceAttributes(assets,client);
   fs.mkdirSync(dir,{recursive:true});
   const recovered=await recoverBillboards(root,revision,client,assets,verify,progress);
   const billboards=assets.filter(a=>a.kind==="mesh"&&a.billboard===true).length+(recovered??0);
@@ -135,7 +143,7 @@ export async function importAttributes(root,revision,client,progress=()=>{}){
   }
   verify();
   const tmp=path.join(dir,randomUUID()+".tmp");
-  fs.writeFileSync(tmp,JSON.stringify({schema:1,revision,cubes,meshes,missing}),{flag:"wx"});
+  fs.writeFileSync(tmp,JSON.stringify({schema:1,revision,cubes,meshes,sequences,missing}),{flag:"wx"});
   fs.renameSync(tmp,path.join(dir,revision+".json"));
   return {billboards,cubes:Object.keys(cubes).length,meshes:Object.keys(meshes).length,missing};
 }

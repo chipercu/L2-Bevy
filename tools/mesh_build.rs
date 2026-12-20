@@ -30,10 +30,17 @@ fn compile(meta: &str, bin: &[u8]) -> io::Result<Vec<u8>> {
     }
     let n = number(fields.next().ok_or_else(invalid)?)?;
     let count = number(fields.next().ok_or_else(invalid)?)?;
-    if !(3..=65536).contains(&n)
-        || !(3..=3_000_000).contains(&count)
-        || count % 3 != 0
-        || bin.len() != (32 * n + (2 * count).next_multiple_of(4)) as usize
+    if !(3..=65536).contains(&n) || !(3..=3_000_000).contains(&count) || count % 3 != 0 {
+        return Err(invalid());
+    }
+    let end = (32 * n + (2 * count).next_multiple_of(4)) as usize;
+    let extra = bin.get(end..).ok_or_else(invalid)?;
+    let stride = n as usize * 8;
+    if extra.len() % stride != 0
+        || extra.len() > 3 * stride
+        || extra
+            .chunks_exact(4)
+            .any(|b| !f32::from_le_bytes(b.try_into().unwrap()).is_finite())
     {
         return Err(invalid());
     }
@@ -154,6 +161,13 @@ mod tests {
             assert!(compile(&bad, &bin).is_err());
         }
         assert!(compile(&meta, &bin[1..]).is_err());
+        let mut uv = bin.clone();
+        uv.extend([0; 48]);
+        assert_eq!(&compile(&meta, &uv).unwrap()[120..], uv);
+        uv.extend(f32::NAN.to_le_bytes());
+        assert!(compile(&meta, &uv).is_err());
+        uv.extend([0; 20]);
+        assert!(compile(&meta, &uv).is_err());
         bin[96] = 3;
         assert!(compile(&meta, &bin).is_err());
         bin[96] = 0;

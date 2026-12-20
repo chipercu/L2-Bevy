@@ -50,6 +50,10 @@ pub fn read_clip(bytes: &[u8]) -> Result<Vec4, &'static str> {
         || (fps == -5. && count == 5. && start.abs() <= 64. && pad.abs() <= 64.)
         || (fps == -6. && count == 5. && start == 0. && pad == 0.)
         || (fps == -7. && count == 1. && start == 0. && pad == 0.)
+        || (fps == -8. && count == 2. && (0.0..=4.0).contains(&start) && pad == 0.)
+        || (fps == -9. && count == 3. && matches!(start, 0. | 1.) && matches!(pad, 0. | 1. | 2.))
+        || (fps == -10. && count == 2. && matches!(start, 0. | 1.) && pad == 0.)
+        || (fps == -11. && count == 2. && start == 0. && pad == 0.)
     {
         return Ok(Vec4::new(fps, start, count, pad));
     }
@@ -83,6 +87,12 @@ fn clip_timing_is_bounded() {
     assert!(parse([-5., 1., 5., -2.]).is_ok());
     assert!(parse([-6., 1., 5., 0.]).is_err());
     assert!(parse([-7., 0., 1., 0.]).is_ok());
+    assert!(parse([-8., 2., 2., 0.]).is_ok());
+    assert!(parse([-9., 0., 3., 1.]).is_ok());
+    assert!(parse([-9., 0., 3., 2.]).is_ok());
+    assert!(parse([-9., 0., 3., 3.]).is_err());
+    assert!(parse([-10., 1., 2., 0.]).is_ok());
+    assert!(parse([-11., 0., 2., 0.]).is_ok());
     assert!(parse([-1., 1., 2., 0.]).is_err());
     assert!(parse([-2., 0., 3., f32::NAN]).is_err());
     assert_eq!(parse([20., 1., 10., 0.]).unwrap().z, 10.);

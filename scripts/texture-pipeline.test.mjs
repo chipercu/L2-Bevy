@@ -130,7 +130,9 @@ test("Khronos encodes real BC, ASTC and ETC2 blocks with complete mip chains",{s
 
 import {resolveAnimations,mergeAnimations} from "./texture-animations.mjs";
 import {animationArray} from "./terrain-mips.mjs";
-import {fresh,make,lower,frameAt} from "../web/material-model.mjs";
+import {importGraph} from "../web/material-import.mjs";
+import {readSequence} from "./material-sequences.mjs";
+import {fresh,make,lower,frameAt,timeline} from "../web/material-model.mjs";
 import {zstdDecompressSync} from "node:zlib";
 
 test("persistent torch repeats past the last frame without closing other open chains",()=>{
@@ -322,4 +324,75 @@ test("mesh materials recover independent slots, reuse KTX2 and keep edits above 
   assert.equal(await current(),"b".repeat(64));
   state.bindings={};state.materials=[];
   assert.equal(await current(),map);
+  const stream=Buffer.alloc(24);stream.writeFloatLE(0.75);
+  const multiple=Buffer.concat([bytes,Buffer.alloc(24),stream]);
+  const dual={...model,uvSets:3,game:{...model.game,digest:sha(multiple),bytes:multiple.length},
+    overrides:{0:{...model.overrides[0],secondaryUV:2,layers:[-8,1,2,0]}}};
+  const build=m=>preparedPacket(Uint8Array.from(multiple).buffer,m,[0,0,0]);
+  const extra=Buffer.from((await build(dual)).bytes).subarray(20+32*3+20);
+  assert.equal(extra.toString("ascii",0,4),"UV01");
+  assert.deepEqual([...extra.subarray(4,9)],[3,0,8,0,0]);
+  assert.equal(extra.readFloatLE(9),0.75);
+  assert.equal(extra.toString("ascii",33,37),"SUR3");
+  const triple={...dual,overrides:{0:{...dual.overrides[0],uvChannel:2,secondaryUV:0,maskUV:1,layers:[-9,0,3,2]}}};
+  const uv3=Buffer.from((await build(triple)).bytes).subarray(20+32*3+20);
+  assert.equal(uv3[6],18);
+  assert.equal(uv3.readFloatLE(33),0.75);
+  assert.equal(uv3.toString("ascii",57,61),"SUR3");
+  await assert.rejects(build({...dual,overrides:{0:{...dual.overrides[0],secondaryUV:3}}}),/UV3/);
+});
+
+test("source UV channels survive alias removal and use separate samples for masked layers",()=>{
+  const graph=fresh();
+  const tex=make("texture",1,0,0);tex.image="a".repeat(64);
+  const coord=make("coordinates",2,0,0,[1]);coord.values=[2];
+  const mix=make("combine",3,0,0,[1,2,2]);mix.values=[5,3,1,1];
+  graph.nodes=[tex,coord,mix,make("output",4,0,0,[3])];
+  const plan=lower(graph);
+  assert.equal(plan.secondaryUV,2);assert.deepEqual(plan.layers,[-9,1,3,1]);
+  assert.equal(plan.extra[1].at(-1).inputs[1],null);
+  const mask=make("coordinates",5,0,0,[1]);mask.values=[1];
+  graph.nodes.push(mask);mix.inputs=[2,1,5];
+  const triple=lower(graph);
+  assert.deepEqual([triple.uvChannel,triple.secondaryUV,triple.maskUV],[2,0,1]);
+  assert.deepEqual(triple.layers,[-9,1,3,2]);
+  graph.nodes.pop();
+  mix.values=[2,3,2,0];mix.inputs=[2,1,null];
+  assert.deepEqual(lower(graph).layers,[-8,2,2,0]);
+  assert.equal(lower(graph).secondaryUV,0);
+  graph.nodes.at(-1).inputs=[2,null];
+  assert.equal(lower(graph).uvChannel,2);
+});
+
+test("sequence timing preserves hold, fade, end pose and zero-time events",()=>{
+  const seq=make("sequence",3,0,0,[1,2]);
+  seq.values=[0,1,0,1,1,0,0,0,0];
+  assert.equal(timeline(seq,7).values[0],1);
+  assert.ok(Math.abs(timeline(seq,21).values[0]-0.4)<1e-6);
+  assert.deepEqual(timeline(seq,30).inputs,[2,2,null]);
+  assert.deepEqual(timeline(seq).clip,{count:31,fps:15,loopStart:-1});
+  seq.values.fill(0);assert.throws(()=>timeline(seq),/событие/);
+  const names=["None","Material","Time","Action"];
+  const data=Buffer.from("0201050102240000803f0301000001050202240000004003010100","hex");
+  assert.deepEqual(readSequence(data,names,n=>"id"+n),[
+    {targetId:"id1",seconds:1,action:0},{targetId:"id2",seconds:2,action:1}]);
+  assert.equal(readSequence(data,names,()=>undefined),undefined);
+  assert.throws(()=>readSequence(data.subarray(0,-2),names,n=>n));
+});
+
+test("a versioned child edit is inlined once and retains the parent's blend mode",async()=>{
+  const a={id:"a",kind:"material",path:"P.Red",links:[],packageHash:"1".repeat(64),ref:1,
+    ir:{op:"constant",tags:[{name:"Color",value:[0,0,255,128]}]}};
+  const parent={id:"b",path:"P.Parent",kind:"material",links:[{property:"Material",targetId:"a"}],
+    ir:{op:"blend",tags:[{name:"FrameBufferBlending",value:2}]}};
+  const entry={source:{id:a.id,hash:a.packageHash,ref:1},graph:fresh()};
+  const before=JSON.stringify(entry),edits=new Map([["a",entry]]);
+  const open=()=>importGraph(parent,new Map([["a",a]]),null,null,edits);
+  const graph=await open();
+  assert.equal(JSON.stringify(entry),before);
+  assert.deepEqual(graph.applied,["a"]);
+  assert.equal(lower(graph).profile[26],2);
+  assert.equal(graph.nodes[0].values[0],"#38cbb0");
+  entry.source.ref++;
+  assert.deepEqual((await open()).nodes[0].values,["#ff0000",128/255]);
 });

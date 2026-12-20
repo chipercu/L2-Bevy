@@ -18,7 +18,8 @@ const padded=n=>Math.ceil(n/4)*4;
 // once, so the resulting glTF front sides are CCW without another index flip.
 export function glb(g,source){
   const n=g.count;
-  const bin=Buffer.alloc(32*n+padded(2*g.indexCount));
+  const start=32*n+padded(2*g.indexCount),extra=g.additional??[];
+  const bin=Buffer.alloc(start+8*n*extra.length);
   const min=[Infinity,Infinity,Infinity],max=min.map(x=>-x);
   for(let i=0;i<n;i++){
     const p=g.position(i),normal=g.normal(i),len=Math.hypot(...normal);
@@ -36,6 +37,13 @@ export function glb(g,source){
     buffer:0,byteOffset,byteLength:[12*n,12*n,8*n,2*g.indexCount][i],target:i===3?34963:34962
   }));
   const accessors=["VEC3","VEC3","VEC2"].map((type,bufferView)=>({type,bufferView,count:n,componentType:5126}));
+  const attributes={POSITION:0,NORMAL:1,TEXCOORD_0:2};
+  extra.forEach((data,i)=>{
+    const byteOffset=start+i*8*n;
+    data.copy(bin,byteOffset);
+    const bufferView=bufferViews.push({buffer:0,byteOffset,byteLength:8*n,target:34962})-1;
+    attributes["TEXCOORD_"+(i+1)]=accessors.push({type:"VEC2",bufferView,count:n,componentType:5126})-1;
+  });
   Object.assign(accessors[0],{min,max});
   const materials=[],primitives=[];
   for(const s of g.sections){
@@ -43,7 +51,7 @@ export function glb(g,source){
     const indices=accessors.push({bufferView:3,byteOffset:2*s.first,count:s.faces*3,componentType:5123,type:"SCALAR"})-1;
     const material=materials.push({name:s.material.path||"Slot "+s.slot,doubleSided:true,
       pbrMetallicRoughness:{baseColorFactor:[0.56,0.58,0.6,1],metallicFactor:0,roughnessFactor:0.8}})-1;
-    primitives.push({attributes:{POSITION:0,NORMAL:1,TEXCOORD_0:2},indices,material,extras:{sourceSlot:s.slot}});
+    primitives.push({attributes,indices,material,extras:{sourceSlot:s.slot}});
   }
   const doc={asset:{version:"2.0",generator:"L2-Bevy Static Mesh 1"},scene:0,scenes:[{nodes:[0]}],
     nodes:[{name:source.path,mesh:0}],meshes:[{name:source.path,primitives,
@@ -179,7 +187,7 @@ function encodePackage(file,sha,selected,dir,models,errors,warnings){
     const dest=path.join(dir,digest+".glb");
     if(!fs.existsSync(dest))fs.writeFileSync(dest,bytes,{flag:"wx"});
     if(hash(fs.readFileSync(dest))!==digest)throw Error("GLB verification failed");
-    models.push({...t,digest,vertices:g.count,triangles:g.indexCount/3,bytes:bytes.length});
+    models.push({...t,digest,...(g.additional.length?{uvSets:g.additional.length+1}:{}),vertices:g.count,triangles:g.indexCount/3,bytes:bytes.length});
     if(g.zeroNormals.length)warnings.push(t.path+" · нулевые нормали на вырожденных гранях "+g.zeroNormals.length);
   }
   return {rows,data:raw.data};

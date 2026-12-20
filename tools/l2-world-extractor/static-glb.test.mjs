@@ -38,6 +38,11 @@ test("GLB sections share attributes, preserve winding and convert to local metre
   assert.deepEqual(doc.accessors[0].max,[1,2,0]);
   const m={...source,bytes:b.length,vertices:4,triangles:2,digest:createHash("sha256").update(b).digest("hex")};
   const {bytes,center}=await packet(b,m);
+  const multi=glb({...g,additional:[uv,Buffer.alloc(32)]},source);
+  const multiModel={...m,uvSets:3,bytes:multi.length,digest:createHash("sha256").update(multi).digest("hex")};
+  assert.equal(json(multi).meshes[0].primitives[1].attributes.TEXCOORD_2,4);
+  assert.deepEqual((await packet(multi,multiModel)).bytes,bytes);
+  await assert.rejects(packet(multi,{...multiModel,uvSets:2}));
   const billboard=await packet(b,{...m,billboard:true});
   assert.deepEqual(billboard.bytes.slice(0,-4),bytes);
   assert.equal(Buffer.from(billboard.bytes.slice(-4)).toString(),"BB01");

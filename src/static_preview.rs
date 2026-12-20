@@ -177,7 +177,9 @@ impl Preview<'_, '_> {
 
     fn preview_material(&mut self, surface: Surface) -> SectionMaterial {
         let mut material = StandardMaterial {
-            perceptual_roughness: 0.8,
+            // Plain color maps carry no specular signal. Reflections are authored in MeshFx.
+            reflectance: 0.0,
+            perceptual_roughness: 1.0,
             cull_mode: None,
             double_sided: true,
             ..default()
@@ -502,7 +504,40 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
     } else {
         (None, tail)
     };
+    // UV01 lists three 2-bit channel indices for each nonempty section, followed by
+    // only the referenced extra streams, in ascending channel order.
+    let mut streams = [None; 4];
+    let (channels, records) = if let Some(body) = records.strip_prefix(b"UV01") {
+        let (size, body) = body.split_at_checked(2).ok_or("short UV header")?;
+        let len = u16::from_le_bytes(size.try_into().unwrap()) as usize;
+        let (channels, mut rest) = body.split_at_checked(len).ok_or("short UV list")?;
+        if !(1..=1024).contains(&len) || channels.iter().any(|&k| k > 63) {
+            return Err("invalid UV list");
+        }
+        for (k, stream) in streams.iter_mut().enumerate().skip(1) {
+            if channels
+                .iter()
+                .any(|&v| [v & 3, (v >> 2) & 3, v >> 4].contains(&(k as u8)))
+            {
+                let (data, next) = rest.split_at_checked(8 * n).ok_or("short UV stream")?;
+                if data
+                    .chunks_exact(4)
+                    .any(|b| !f32::from_le_bytes(b.try_into().unwrap()).is_finite())
+                {
+                    return Err("invalid UV stream");
+                }
+                *stream = Some(data);
+                rest = next;
+            }
+        }
+        (Some(channels), rest)
+    } else {
+        (None, records)
+    };
     let bindings = sections(records, count)?;
+    if channels.is_some_and(|list| list.len() != bindings.len()) {
+        return Err("UV section mismatch");
+    }
     let float = |at| f32::from_bits(word(at));
     let xyz = |at| [float(at), float(at + 4), float(at + 8)];
     let offset = Vec3::from_array(xyz(8));
@@ -547,14 +582,36 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
     let mut parts = Vec::new();
     // Compact each section independently. Vertices shared by multiple sections
     // keep their original attributes. Empty slots create no draw calls.
-    for (range, surface) in bindings {
+    for (slot, (range, surface)) in bindings.into_iter().enumerate() {
+        let code = channels.map_or(0, |list| list[slot]);
+        let pair = matches!(&surface,Some((_,_,Some((_,_,clip)))) if matches!(clip.x,-8.|-9.|-10.));
+        // A texture mask and VertexColor are mutually exclusive. Reuse the
+        // float color attribute for a third UV without a separate vertex shader.
+        let mask_uv =
+            matches!(&surface,Some((_,_,Some((_,_,clip)))) if clip.x == -9. && clip.w == 2.);
+        let (a, b, m) = (code & 3, (code >> 2) & 3, code >> 4);
+        if (!pair && code > 3)
+            || (!mask_uv && (m != 0 || pair && a == b))
+            || (mask_uv && (m == a || m == b))
+        {
+            return Err("incompatible UV pair");
+        }
+        let coord = |channel: u8, i: usize| {
+            if let Some(data) = streams[channel as usize] {
+                let at = i * 8;
+                [at, at + 4].map(|j| f32::from_le_bytes(data[j..j + 4].try_into().unwrap()))
+            } else {
+                uv[i]
+            }
+        };
+        let mut secondary = Vec::new();
         let mut remap = std::collections::HashMap::new();
         let mut vertices = Vec::new();
         let mut directions = Vec::new();
         let mut coords = Vec::new();
         let mut rgba: Vec<[f32; 4]> = Vec::new();
         let needs_colors =
-            matches!(&surface,Some((_,_,Some((_,_,clip)))) if matches!(clip.x,-4.|-7.));
+            matches!(&surface,Some((_,_,Some((_,_,clip)))) if matches!(clip.x,-4.|-7.|-10.));
         if needs_colors && colors.is_none() {
             return Err("missing vertex colors");
         }
@@ -564,7 +621,14 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
                 let index = vertices.len() as u16;
                 vertices.push(pos[i as usize]);
                 directions.push(normals[i as usize]);
-                coords.push(uv[i as usize]);
+                coords.push(coord(a, i as usize));
+                if pair {
+                    secondary.push(coord(b, i as usize));
+                }
+                if mask_uv {
+                    let [u, v] = coord(m, i as usize);
+                    rgba.push([u, v, 0., 1.]);
+                }
                 if needs_colors && let Some(bgra) = colors {
                     let at = i as usize * 4;
                     rgba.push([2, 1, 0, 3].map(|k| f32::from(bgra[at + k]) / 255.));
@@ -579,7 +643,10 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vertices);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, directions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, coords);
-        if needs_colors {
+        if pair {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, secondary);
+        }
+        if needs_colors || mask_uv {
             mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, rgba);
         }
         mesh.insert_indices(Indices::U16(local));
@@ -704,6 +771,53 @@ fn preview_checks_size_indices_and_coordinates() {
         3
     );
     assert!(!decode(&bytes, ActorPlacement::default()).unwrap().billboard);
+    let mut uv = bytes.clone();
+    uv.extend(b"UV01\x01\x00\x02");
+    uv.extend(0.75f32.to_le_bytes());
+    uv.extend([0; 20]);
+    let placed = decode(&uv, ActorPlacement::default()).unwrap();
+    let Some(bevy::mesh::VertexAttributeValues::Float32x2(v)) =
+        placed.parts[0].0.attribute(Mesh::ATTRIBUTE_UV_0)
+    else {
+        panic!()
+    };
+    assert_eq!(v[0], [0.75, 0.]);
+    assert!(decode(&uv[..uv.len() - 1], ActorPlacement::default()).is_err());
+    let mut pair = uv.clone();
+    pair[130] = 8;
+    pair.extend(b"SUR3");
+    let mut section = [0; 204];
+    section[4] = 3;
+    for (i, v) in [-8f32, 1., 2., 0.].iter().enumerate() {
+        section[188 + i * 4..192 + i * 4].copy_from_slice(&v.to_le_bytes());
+    }
+    pair.extend(section);
+    let mesh = &decode(&pair, ActorPlacement::default()).unwrap().parts[0].0;
+    let Some(bevy::mesh::VertexAttributeValues::Float32x2(b)) =
+        mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+    else {
+        panic!()
+    };
+    assert_eq!(b[0], [0.75, 0.]);
+    let mut triple = uv[..131].to_vec();
+    triple[130] = 18; // UV2, UV0, mask UV1
+    triple.extend((-1.5f32).to_le_bytes());
+    triple.extend([0; 20]);
+    triple.extend(&uv[131..]);
+    triple.extend(b"SUR3");
+    for (i, v) in [-9f32, 0., 3., 2.].iter().enumerate() {
+        section[188 + i * 4..192 + i * 4].copy_from_slice(&v.to_le_bytes());
+    }
+    triple.extend(section);
+    let mesh = &decode(&triple, ActorPlacement::default()).unwrap().parts[0].0;
+    let Some(bevy::mesh::VertexAttributeValues::Float32x4(colors)) =
+        mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+    else {
+        panic!()
+    };
+    assert_eq!(colors[0], [-1.5, 0., 0., 1.]);
+    uv[130] = 4;
+    assert!(decode(&uv, ActorPlacement::default()).is_err());
     let mut flagged = bytes.clone();
     flagged.extend_from_slice(b"BB01");
     assert!(

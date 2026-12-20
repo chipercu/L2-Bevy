@@ -23,12 +23,19 @@ fn streams(r: &mut Reader<'_>, n: usize) -> Result<(usize, usize)> {
         }
         r.take(size as usize * 4 + 4)?;
     }
-    if r.compact()? != 1 || r.compact()? != n as i32 {
-        return Err("expected one UV stream");
+    let channels = r.compact()?;
+    if !(1..=4).contains(&channels) {
+        return Err("invalid UV stream count");
     }
-    r.take(8 * n)?;
-    if r.word()? != 0 {
-        return Err("expected UV0");
+    for channel in 0..channels {
+        if r.compact()? != n as i32 {
+            return Err("UV count mismatch");
+        }
+        r.take(8 * n)?;
+        if r.word()? != channel as u32 {
+            return Err("wrong UV stream order");
+        }
+        r.take(4)?;
     }
     Ok((offsets[0], offsets[1]))
 }
@@ -96,7 +103,7 @@ fn check_stream_boundaries() {
         b.extend([1; 16]);
     }
     b.extend([1, 3]);
-    b.extend([0; 28]);
+    b.extend([0; 32]);
     assert!(streams(&mut Reader { data: &b }, 3).is_ok());
     assert!(streams(&mut Reader { data: &b }, 4).is_err());
     for len in 0..b.len() {

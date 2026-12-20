@@ -4,7 +4,7 @@ import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {execFile} from "node:child_process";
 import {meshInputs,slotSurface} from "./asset-library.mjs";
-import {library,encodeMap,withBindings} from "./material-store.mjs";
+import {library,encodeMap,withBindings,editorInput} from "./material-store.mjs";
 import {directMode,unassigned} from "./mesh-surfaces.mjs";
 import {levelFile,textureDir,decodeLevels} from "./texture-levels.mjs";
 import {animationArray,texture2D} from "./terrain-mips.mjs";
@@ -52,9 +52,9 @@ function render(root,bytes,size){
   });
 }
 const single=nodes=>nodes.length===2&&["texture","animated"].includes(nodes[0].type)&&
-  nodes[1].inputs[1]===null?nodes[0]:null;
+  nodes[1].inputs[1]===null&&[1,1,0,0,0].every((v,i)=>nodes[0].values[i]===v)?nodes[0]:null;
 
-async function compile(root,asset,byId,files,clips){
+async function compile(root,asset,byId,files,clips,edits){
   const inputs=new Map();
   function image(id){
     const t=byId.get(id),key=files.get(id)?.sha256;
@@ -66,25 +66,33 @@ async function compile(root,asset,byId,files,clips){
   try{graph=await importGraph(asset,byId,async t=>{
     const clip=clips.get(t.id);
     return clip?{...clip,frames:clip.frames.map(image)}:{image:image(t.id)};
-  });}catch(e){return {reason:"graph",message:e.message};}
-  const {color,profile,animation,layers,extra,missingUV,normal}=lower(graph);
+  },undefined,edits);}catch(e){return {reason:"graph",message:e.message};}
+  if(edits&&!graph.applied)return {reason:"unused"};
+  const {color,profile,animation,layers,extra,uvChannel,secondaryUV,maskUV,missingUV,normal}=lower(graph);
   if(missingUV)return {reason:"uv"};
   if(normal)return {reason:"normal"};
   // Prefer existing verified simple profiles, including emissive and animated surfaces.
-  if(asset.surface&&!layers&&!color.at(-1).inputs[1]&&!profile?.slice(0,4).some(Boolean)&&profile?.[26]!==4)
+  if(!edits&&!uvChannel&&asset.surface&&!layers&&!color.at(-1).inputs[1]&&!profile?.slice(0,4).some(Boolean)&&profile?.[26]!==4)
     return {legacy:true};
   // A single unmodified map needs no resampling and no additional KTX2.
   const direct=single(color);
   const base=direct&&inputs.get(direct.image??direct.frames[0]);
-  let alpha=!!base?.hasAlpha,hash=direct?.image;
+  let alpha=!!base?.hasAlpha,hash=base&&direct?.image;
   if(!hash||layers||animation){
-    const side=Math.min(1024,Math.max(128,...[...inputs.values()].flatMap(s=>[s.width,s.height])));
+    const sequence=color.some(n=>n.type==="sequence");
+    const side=Math.min(sequence?256:1024,Math.max(edits?graph.size:128,...[...inputs.values()].flatMap(s=>[s.width,s.height])));
     const count=animation?.count??layers?.[2]??1;
     if(count*side*side*4>64*1024*1024)return {reason:"budget"};
     const original=new Map();
     function levels(key){
       if(!original.has(key)){
         const meta=inputs.get(key);
+        if(!meta&&edits){
+          const packet=editorInput(root,key);
+          const levels=[{w:packet.readUInt32LE(),h:packet.readUInt32LE(4),pixels:packet.subarray(8)}];
+          original.set(key,levels);
+          return levels;
+        }
         const data=fs.readFileSync(levelFile(textureDir(root),meta));
         check(sha(data)===key);
         original.set(key,decodeLevels(data,meta));
@@ -112,7 +120,7 @@ async function compile(root,asset,byId,files,clips){
     if(!fs.existsSync(file)||sha(fs.readFileSync(file))!==hash)write(file,bytes);
   }
   if(profile?.[26]===-1)profile[26]=asset.classPath==="Engine.Shader"?0:alpha?2:0;
-  return {binding:{sourceId:asset.id,digest:hash,alpha,profile,animation,layers},
+  return {binding:{sourceId:asset.id,digest:hash,alpha,profile,animation,layers,uvChannel,secondaryUV,maskUV},
     generated:hash!==direct?.image,notes:graph.notes};
 }
 
@@ -149,8 +157,11 @@ async function build(root,snapshot,animations,key){
   for(const {a,m,slot,t} of needed){
     const entry=meshes[a.id]??={slots:{},surfaces:[],missing:[]};
     const r=results.get(t?.id);
-    const vertex=[-4,-7].includes(r?.binding?.layers?.[0]);
-    if(r?.binding&&(!vertex||m.game.colors)){
+    const vertex=[-4,-7,-10].includes(r?.binding?.layers?.[0]);
+    const channel=Math.max(r?.binding?.uvChannel??0,r?.binding?.secondaryUV??0,r?.binding?.maskUV??0);
+    const missingUV=channel>=(m.uvSets??1);
+    if(missingUV)issues[a.id+":"+slot]={id:t.id,reason:"uv",channel};
+    if(r?.binding&&!missingUV&&(!vertex||m.game.colors)){
       materials[t.id]=r.binding;
       if(r.generated)generated.add(r.binding.digest);
       if(r.notes.length)notes[t.id]=r.notes;
@@ -167,7 +178,7 @@ async function build(root,snapshot,animations,key){
         }else entry.surfaces.push(slotSurface(a,slot,byId,files));
         stats.recovered++;
       }else{
-        const reason=vertex?"vertex":r?.reason??a.links[slot].status;
+        const reason=missingUV?"uv":vertex?"vertex":r?.reason??a.links[slot].status;
         entry.missing.push(slot);
         issues[a.id+":"+slot]={id:t?.id,reason,message:r?.message};
         stats.missing++;
@@ -186,7 +197,14 @@ export function applyMeshDefaults(snapshot,index){
       m.game.surfaces=row.surfaces.map(s=>({...s}));
       m.game.partial=true;
     }
-    if(row.missing.length)m.game.missing=row.missing;
+    if(row.missing.length){
+      m.game.missing=row.missing;
+      for(const slot of row.missing){
+        const issue=index.issues?.[m.assetId+":"+slot];
+        if(issue?.message||issue?.reason==="uv"||issue?.reason==="vertex")
+          (m.game.materialIssues??={})[slot]=issue.message??(issue.reason==="uv"?"Нет подходящих UV":"Нет цвета вершин");
+      }
+    }
     for(const [slot,id] of Object.entries(row.slots)){
       const binding=index.materials[id];
       check(binding?.sourceId===id&&digest.test(binding.digest));
@@ -197,6 +215,50 @@ export function applyMeshDefaults(snapshot,index){
   return snapshot;
 }
 
+// Invalidate only the parents of edited Content nodes. Explicit assignments
+// and pinned parent documents take precedence in withBindings().
+async function applyNested(root,snapshot,entries,animations){
+  const {byId,files}=meshInputs(root,snapshot.revision);
+  const edits=new Map(entries.filter(m=>{
+    const node=byId.get(m.id);
+    return node?.kind==="material"&&node.packageHash===m.source.hash&&node.ref===m.source.ref;
+  }).map(m=>[m.id,m]));
+  if(!edits.size)return;
+  const parents=new Map();
+  for(const node of byId.values())if(node.kind==="material"&&!edits.has(node.id)){
+    for(const {targetId} of node.links){
+      if(!targetId)continue;
+      if(!parents.has(targetId))parents.set(targetId,new Set());
+      parents.get(targetId).add(node.id);
+    }
+  }
+  const affected=new Set(edits.keys());
+  for(const id of affected)for(const p of parents.get(id)??[])affected.add(p);
+  const results=new Map(),clips=new Map(animations.map(c=>[c.entry,c]));
+  const skipped={};
+  for(const m of snapshot.models){
+    const mesh=byId.get(m.assetId);
+    for(const {targetId:id,slot} of mesh.links){
+      if(!affected.has(id)||edits.has(id))continue;
+      if(!results.has(id))results.set(id,await compile(root,byId.get(id),byId,files,clips,edits));
+      const r=results.get(id);
+      if(r.reason==="unused")continue;
+      const problem=!r.binding?r.message??r.reason:
+        Math.max(r.binding.uvChannel??0,r.binding.secondaryUV??0,r.binding.maskUV??0)>=(m.uvSets??1)?"Нет подходящих UV":
+        [-4,-7,-10].includes(r.binding.layers?.[0])&&!m.game.colors?"Нет цвета вершин":null;
+      if(problem){
+        skipped[id]=problem;
+        (m.game.materialIssues??={})[slot]="Вложенная правка не применена · "+problem;
+        continue;
+      }
+      if(m.game.materialIssues)delete m.game.materialIssues[slot];
+      (m.overrides??={})[slot]=r.binding;
+      if(m.game.missing)m.game.missing=m.game.missing.filter(k=>k!==slot);
+    }
+  }
+  if(Object.keys(skipped).length)snapshot.nestedIssues=skipped;
+}
+
 // A new snapshot, imported vertex streams or edited source sequence invalidates
 // the automatic profiles. Per-slot assignments never enter this cache.
 export async function withMeshMaterials(root,snapshot){
@@ -205,7 +267,7 @@ export async function withMeshMaterials(root,snapshot){
   check(digest.test(revision));
   const attributes=path.join(root,"content/.registry/attributes",revision+".json");
   const animations=(library(root).animations??[]).filter(c=>c.source?.length);
-  const key=sha(JSON.stringify([1,revision,fs.existsSync(attributes)?sha(fs.readFileSync(attributes)):null,animations]));
+  const key=sha(JSON.stringify([4,revision,fs.existsSync(attributes)?sha(fs.readFileSync(attributes)):null,animations]));
   const dir=cache(root),file=path.join(dir,key+".index");
   async function ensure(){
     fs.mkdirSync(dir,{recursive:true});
@@ -223,5 +285,8 @@ export async function withMeshMaterials(root,snapshot){
   }
   if(!pending.has(file))pending.set(file,ensure().finally(()=>pending.delete(file)));
   const index=await pending.get(file);
-  return withBindings(root,applyMeshDefaults(snapshot,index));
+  applyMeshDefaults(snapshot,index);
+  const edits=library(root).materials.filter(m=>m.source);
+  if(edits.length)await applyNested(root,snapshot,edits,animations);
+  return withBindings(root,snapshot);
 }

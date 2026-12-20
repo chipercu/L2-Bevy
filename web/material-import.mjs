@@ -1,9 +1,9 @@
-import {fresh,make,lower,limit} from "./material-model.mjs";
+import {fresh,make,lower,limit,plan} from "./material-model.mjs";
 
 export const columnStep=272;
 
 // Copy supported links into an independent document. Never mutate the registry.
-export async function importGraph(root,registry,load,source){
+export async function importGraph(root,registry,load,source,edits){
   const graph=fresh((root.path.split(".").at(-1)+" · копия").slice(0,80));
   graph.origin=root.path;
   graph.sourceId=root.id;
@@ -21,10 +21,45 @@ export async function importGraph(root,registry,load,source){
   const hex=([b,g,r])=>"#"+[r,g,b].map(c=>c.toString(16).padStart(2,"0")).join("");
   const note=(n,msg)=>notes.add(n.path.split(".").at(-1)+" · "+msg);
   let blend=null,opacity=null,shader=false,fade;
+  let shaderValues,emission,envOpacity;
+  // An edited Content document is a snapshot. Keep parent UV transforms and
+  // blend precedence, and remap only nodes reachable from the saved output.
+  function inline(entry,n){
+    const ids=new Map(),active=plan(entry.graph),out=active.at(-1);
+    const mapped=i=>i==null?null:ids.get(i);
+    let color=out.inputs[0];
+    const outer=new Map(active.map(x=>[x.id,x]));
+    while(["blend","shader","emissive"].includes(outer.get(color)?.type)){
+      const node=outer.get(color);
+      if(node.type==="blend")blend??=[...node.values];
+      if(node.type==="shader"){shader=true;shaderValues=[...node.values];}
+      if(node.type==="emissive")emission=[...node.values];
+      color=node.inputs[0];
+    }
+    for(const node of active){
+      if(node===out||["blend","shader","emissive"].includes(node.type))continue;
+      const copy=add(node.type,node.inputs.map(mapped),[...node.values]);
+      if(node.image)copy.image=node.image;
+      if(node.frames)copy.frames=[...node.frames];
+      if(node.label)copy.label=node.label;
+      ids.set(node.id,copy.id);
+    }
+    if(out.inputs[1]!=null){
+      if(opacity)throw Error("Конфликт вложенных масок");
+      opacity=mapped(out.inputs[1]);
+    }
+    note(n,"использована правка Content");
+    (graph.applied??=[]).push(n.id);
+    return mapped(color);
+  }
   async function walk(n){
     if(!n)throw Error("Не найден вход материала");
     if(visiting.has(n.id)||visiting.size>=limit)throw Error("Проверьте циклы и глубину графа");
     if(cache.has(n.id))return cache.get(n.id);
+    const entry=edits?.get(n.id);
+    if(n!==root&&entry?.source?.id===n.id&&entry.source.hash===n.packageHash&&entry.source.ref===n.ref){
+      const id=inline(entry,n);cache.set(n.id,id);return id;
+    }
     visiting.add(n.id);
     const read=k=>tag(n,k)?.value;
     const threshold=()=>{
@@ -52,7 +87,91 @@ export async function importGraph(root,registry,load,source){
       result=t.id;
     }else if(n.kind==="material"&&n.ir?.status&&!["linked","unsupported"].includes(n.ir.status)){
       throw Error("Проверьте исходные связи "+n.path+" · "+n.ir.status);
-    }else switch(({"Engine.TexEnvMap":"environment","Engine.VertexColor":"vertex","Engine.Cubemap":"cube"})[n.classPath]??n.ir?.op){
+    }else switch(({"Engine.TexEnvMap":"environment","Engine.VertexColor":"vertex","Engine.Cubemap":"cube","Engine.GlowModifier":"glow","Engine.MaterialSequence":"sequence"})[n.classPath]??n.ir?.op){
+      case "sequence":{
+        if(!n.links.length)throw Error("MaterialSequence · проверьте импорт атрибутов и ссылки шагов");
+        if(read("Paused"))throw Error("MaterialSequence · ожидание события");
+        const sequence=make("sequence",1,0,0);
+        sequence.values[0]=+(read("Loop")!==false);
+        for(const [i,step] of n.links.entries()){
+          sequence.inputs[i]=await walk(take("Step"+i));
+          sequence.values.splice(1+i*2,2,step.seconds,step.action);
+        }
+        graph.size=256;
+        result=add("sequence",sequence.inputs,sequence.values).id;
+        note(n,"переходы запечены в кадры, игровые триггеры не воспроизводятся");
+        break;
+      }
+      case "constant":
+      case "color":{
+        const modifier=n.ir.op==="color";
+        const rgba=read("Color")??(modifier?[255,255,255,255]:[0,0,0,0]);
+        const color=add("color",[],[hex(rgba),rgba[3]/255]);
+        result=modifier?add("multiply",[await walk(take("Material")),color.id]).id:color.id;
+        if(modifier&&read("AlphaBlend")!==false&&rgba[3]<255)blend??=[2,0.5];
+        break;
+      }
+      case "opacity":{
+        result=await walk(take("Material"));
+        const mask=take("Opacity");
+        if(mask){
+          opacity=add("channel",[await walk(mask)],[3]).id;
+          blend??=[2,0.5];
+        }else note(n,"нет отдельной карты прозрачности");
+        break;
+      }
+      case "glow":{
+        const input=await walk(take("Material")),rgba=read("GlowColor");
+        if(!rgba)throw Error("Нет GlowColor");
+        const tint=add("color",[],[hex(rgba),1]);
+        result=add("add",[input,add("multiply",[input,tint.id]).id]).id;
+        note(n,"приближение GlowColor через добавочный цвет, без ореола");
+        break;
+      }
+      case "fade":{
+        const a=read("Color1")??[0,0,0,0],b=read("Color2")??[0,0,0,0];
+        const period=read("FadePeriod");
+        if(!(period>0))throw Error("FadeColor · не задан период");
+        result=add("fade",[add("color",[],["#ffffff",1]).id],
+          [hex(a),hex(b),period,read("FadePhase")??0]).id;
+        note(n,"плавная смена RGB, проверьте фазу, кривую и альфа-канал");
+        break;
+      }
+      case "scale":{
+        const image=take("Material"),input=await walk(image);
+        const axes=["U","V"],scale=axes.map(k=>1/(read(k+"Scale")??1));
+        const offset=axes.map((k,i)=>{
+          const pixels=read(k+"Offset")??0;
+          const size=image.surface?.[i?"height":"width"];
+          if(pixels&&!size)throw Error("TexScaler · нужны размеры изображения");
+          return (1-scale[i])*-0.5-pixels*scale[i]/(size||1);
+        });
+        result=add("scale",[input],[...scale,...offset]).id;
+        if(offset.some(Boolean))note(n,"проверьте начало отсчёта и смещение UV");
+        break;
+      }
+      case "rotate":{
+        const input=await walk(take("Material")),rotation=read("Rotation")??[0,0,0];
+        const mode=read("TexRotationType")??0;
+        if(rotation[0]||rotation[2]||mode===2)throw Error("TexRotator · требуется другой режим вращения");
+        if(mode===1)result=add("rotate",[input],[rotation[1]/65536]).id;
+        else if(mode===0&&["texture","animated"].includes(graph.nodes[input-1].type)){
+          const tex=graph.nodes[input-1],copy=add(tex.type,[],[...tex.values]);
+          copy.values[4]=rotation[1]%65536*360/65536;
+          if(tex.frames)copy.frames=[...tex.frames];else copy.image=tex.image;
+          copy.label=tex.label;result=copy.id;
+        }else throw Error("TexRotator · неподдерживаемая проекция");
+        note(n,"вращение вокруг центра, проверьте направление и смещения");
+        break;
+      }
+      case "oscillate":{
+        const axes=["U","V"];
+        if(axes.some(k=>read(k+"OscillationType")))throw Error("TexOscillator · требуется растяжение или дрожание");
+        const pair=(field,d)=>axes.map(k=>read(k+"Oscillation"+field)??d);
+        result=add("oscillate",[await walk(take("Material"))],
+          [...pair("Rate",1),...pair("Amplitude",0.1),...pair("Phase",0)]).id;
+        break;
+      }
       case "coordinates":{
         const channel=read("SourceChannel")??read("TexCoordSource")??0;
         if(read("TexCoordSource")!=null&&channel!==read("TexCoordSource"))throw Error("Конфликт UV");
@@ -95,7 +214,10 @@ export async function importGraph(root,registry,load,source){
           note(n,"проверьте силу отражения и канал маски (A)");
         }else if(spec||weight)note(n,"Specular без TexEnvMap не перенесён");
         const mask=take("Opacity");
-        if(mask&&mask!==diffuse)opacity=add("channel",[await walk(mask)],[3]).id;
+        if(mask?.classPath==="Engine.TexEnvMap"){
+          if(envOpacity||opacity)throw Error("Конфликт проекций прозрачности");
+          envOpacity=await walk(mask);
+        }else if(mask&&mask!==diffuse)opacity=add("channel",[await walk(mask)],[3]).id;
         const output=tag(n,"OutputBlending")?.symbol;
         if(read("AlphaTest")===true||output==="OB_Masked"){
           const ref=threshold();
@@ -172,7 +294,7 @@ export async function importGraph(root,registry,load,source){
     return result;
   }
   let id;
-  if(source?.program){
+  if(source?.program&&!edits?.size){
     const {tint,motion,kind}=source.program;
     const tex=add("texture");tex.image=(await load(source)).image;tex.label=source.name;
     const [r,g,b,a]=tint;
@@ -188,8 +310,10 @@ export async function importGraph(root,registry,load,source){
     }
     shader=true;blend=[2,0.5];
   }else id=await walk(root);
+  if(envOpacity)id=add("envOpacity",[id,envOpacity]).id;
   if(fade)id=add("fade",[id],fade).id;
-  if(shader)id=add("shader",[id]).id;
+  if(shader)id=add("shader",[id],shaderValues).id;
+  if(emission)id=add("emissive",[id],emission).id;
   if(blend)id=add("blend",[id],blend).id;
   add("output",[id,opacity]);
   const levels=[];
@@ -199,7 +323,10 @@ export async function importGraph(root,registry,load,source){
     levels[column]=(levels[column]??0)+1;
   }
   graph.notes=[...notes];
-  const {missingUV}=lower(graph);
-  if(missingUV)graph.notes.push("В модели нужен "+missingUV.map(k=>"UV"+k).join(", ")+". В текущем формате доступен UV0.");
+  const {uvChannel,secondaryUV,maskUV,missingUV}=lower(graph);
+  if(maskUV!=null)graph.notes.push("Маска использует отдельный канал UV"+maskUV+".");
+  if(missingUV)graph.notes.push("Для этих слоёв разные UV пока доступны только для редактирования.");
+  if(secondaryUV!=null)graph.notes.push("Второй слой использует UV"+secondaryUV+". Образец показывает общую развёртку.");
+  if(uvChannel)graph.notes.push("Секция требует UV"+uvChannel+". Проверьте каналы модели перед назначением.");
   return graph;
 }

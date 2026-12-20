@@ -1,4 +1,4 @@
-// Version/license pairs with observed exports passing the complete single-UV
+// Version/license pairs with observed exports passing the complete indexed UV
 // render-stream checks. Do not infer support for other layouts in a package.
 const observedLicenses=new Map([
   [118,[0,11]],[123,[12,14,15,16,18,19,20,22,23,25,28,31,33,35,36,37]],
@@ -59,9 +59,16 @@ export function geometry(pkg,{data,names},e){
     requireValue(n===count||n===0,"color count");
     c.take(n*4+4);
   }
-  requireValue(c.compact()===1&&c.compact()===count,"UV layout");
-  const uv=c.take(count*8);
-  c.take(8);
+  const channels=c.compact();
+  requireValue(channels>=1&&channels<=4,"UV layout");
+  const [uv,...additional]=Array.from({length:channels},(_,i)=>{
+    requireValue(c.compact()===count,"UV count");
+    const data=c.take(count*8);
+    requireValue(c.take(4).readUInt32LE()===i,"UV channel");
+    c.take(4);
+    for(let at=0;at<data.length;at+=4)requireValue(Number.isFinite(data.readFloatLE(at)),"UV value");
+    return data;
+  });
   const indexCount=c.compact();
   requireValue(indexCount>=3&&indexCount<=3_000_000&&indexCount%3===0,"index count");
   const indices=c.take(2*indexCount);
@@ -76,7 +83,7 @@ export function geometry(pkg,{data,names},e){
   const zero=new Set();
   for(let i=0;i<count;i++){
     const p=position(i),len=Math.hypot(...normal(i));
-    requireValue(p.every(Number.isFinite)&&[0,4].every(k=>Number.isFinite(uv.readFloatLE(i*8+k))),"attributes");
+    requireValue(p.every(Number.isFinite),"attributes");
     if(len===0)zero.add(i);
     else requireValue(Math.abs(1-len)<0.001,"normal");
     for(let k=0;k<3;k++){
@@ -106,6 +113,6 @@ export function geometry(pkg,{data,names},e){
     requireValue(low===s.lo&&high===s.hi,"section extrema");
   }
   requireValue(offset===indexCount,"section coverage");
-  return {count,indexCount,position,normal,indices,uv,sections,zeroNormals:[...zero],
+  return {count,indexCount,position,normal,indices,uv,additional,sections,zeroNormals:[...zero],
     renderEnd:c.pos()-e.offset,opaqueBytes:c.left()};
 }

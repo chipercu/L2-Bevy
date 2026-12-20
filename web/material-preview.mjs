@@ -86,7 +86,9 @@ export function projection(canvas){
           const su=pan?c*u-s*v+du+layers[1]*t:x,sv=pan?s*u+c*v+dv+layers[3]*t:y;
           j2=65536+4*(wrap(sv)*128+wrap(su));
           weight=map[131072+j+3]/255;
-          if(layers[0]===-4){
+          if(layers[0]===-8||layers[0]===-9)j2=65536+j;
+          if(layers[0]===-9&&layers[1])weight=1-weight;
+          if(layers[0]===-4||layers[0]===-10){
             j2=65536+j;
             weight=layers[1]?1-gradient:gradient;
           }
@@ -97,19 +99,20 @@ export function projection(canvas){
         }
         const normal=(layers?.[2]??1)*65536;
         if(map.length>normal)light+=fx[23]*0.002*(map[normal+j+1]-map[normal+j]);
-        spec=Math.pow(Math.max(0,light-0.12),3+24*(1-fx[20]))*(1-fx[20])*60;
+        spec=fx[21]*Math.pow(Math.max(0,light-0.12),3+24*(1-fx[20]))*(1-0.8*fx[20]);
         light=Math.max(0,light*(1-0.5*fx[21])+fx[22]);
       }
-      const alpha=map[j+3],mode=fx?.[26];
+      const alpha=map[(layers?.[0]===-11?j2:j)+3],mode=fx?.[26];
       // Canvas putImageData replaces the destination. For additive materials
       // composite against the same checkerboard as .mat-side canvas.
       const bg=mode===3?checker[((i%side>>3)^(Math.floor(i/side)>>3))&1]:null;
       for(let k=0;k<3;k++){
         let value=map[j+k];
         if(layers?.[0]===-7)value=255*gradient;
-        else if(layers)value=layers[0]===-1?value+map[j2+k]*weight*layers[1]:value*(1-weight)+map[j2+k]*weight;
+        else if(layers?.[0]===-8)value=value*map[j2+k]/255*layers[1];
+        else if(layers&&layers[0]!==-11)value=layers[0]===-1?value+map[j2+k]*weight*layers[1]:value*(1-weight)+map[j2+k]*weight;
         if(dual)value+=map[j3+k]*strength;
-        const rgb=value*light*tint[k]+spec;
+        const rgb=value*(light+spec)*tint[k];
         image.data[4*i+k]=bg?bg[k]+rgb*alpha/255:rgb;
       }
       image.data[4*i+3]=(mode===1||mode===4)&&alpha<255*fx[27]?0:mode===0||mode===1||bg?255:alpha;

@@ -11,13 +11,21 @@ export function glbProfile(buffer,model){
   check(bin%4===0&&bin<=buffer.byteLength&&word(bin-4)===0x004e4942&&word(bin-8)===buffer.byteLength-bin);
   const doc=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,20,jsonSize)));
   const n=model.vertices,count=model.triangles*3;
+  const extra=(model.uvSets??1)-1,start=n*32+Math.ceil(count/2)*4;
+  check(Number.isInteger(extra)&&extra>=0&&extra<=3);
   check(doc.asset.generator==="L2-Bevy Static Mesh 1"&&doc.meshes.length===1&&
     doc.buffers.length===1&&!doc.buffers[0].uri&&doc.buffers[0].byteLength===word(bin-8)&&
-    word(bin-8)===n*32+Math.ceil(count/2)*4&&doc.bufferViews.length===4);
+    word(bin-8)===start+extra*n*8&&doc.bufferViews.length===4+extra);
   const mesh=doc.meshes[0],source=mesh.extras.source;
   check(source.packageHash===model.packageHash&&source.ref===model.ref&&source.path===model.path);
-  doc.bufferViews.forEach((v,i)=>check(v.buffer===0&&v.byteOffset===[0,n*12,n*24,n*32][i]&&
+  doc.bufferViews.slice(0,4).forEach((v,i)=>check(v.buffer===0&&v.byteOffset===[0,n*12,n*24,n*32][i]&&
     v.byteLength===[n*12,n*12,n*8,count*2][i]));
+  for(let i=0;i<extra;i++){
+    const v=doc.bufferViews[4+i],a=doc.accessors[3+i];
+    check(v.buffer===0&&v.byteOffset===start+i*8*n&&v.byteLength===8*n&&
+      a.bufferView===4+i&&a.count===n&&a.componentType===5126&&a.type==="VEC2"&&
+      mesh.primitives.every(p=>p.attributes["TEXCOORD_"+(i+1)]===3+i));
+  }
   for(let i=0;i<3;i++){
     const a=doc.accessors[i];
     check(a.bufferView===i&&a.count===n&&a.componentType===5126&&a.type===(i===2?"VEC2":"VEC3"));
@@ -54,7 +62,8 @@ export async function preparedPacket(buffer,model,position,fetcher=globalThis.fe
   const n=word(12),count=word(16),slots=word(20),bin=48+24*slots;
   check(word(0)===0x314d324c&&view.getBigUint64(4,true)===BigInt("0x"+model.assetId)&&
     n===model.vertices&&count===3*model.triangles&&slots>0&&slots<=1024&&
-    buffer.byteLength===bin+32*n+Math.ceil(count/2)*4);
+    Number.isInteger(model.uvSets??1)&&(model.uvSets??1)>=1&&(model.uvSets??1)<=4&&
+    buffer.byteLength===bin+32*n+Math.ceil(count/2)*4+8*n*((model.uvSets??1)-1));
   let end=0;
   for(let i=0;i<slots;i++){
     const at=48+24*i,length=word(at+8);
@@ -67,7 +76,7 @@ export async function preparedPacket(buffer,model,position,fetcher=globalThis.fe
   check(min.every((v,i)=>Number.isFinite(v)&&Number.isFinite(max[i])&&v<=max[i]));
   const preview=packet(buffer,model,position,bin,min,max);
   if(!model.overrides&&!model.game.partial)return model.game.surfaces?attachSurfaces(preview,view,slots,model.game.surfaces,fetcher,check):preview;
-  if(Object.values(model.overrides??{}).some(s=>[-4,-7].includes(s?.layers?.[0]))){
+  if(Object.values(model.overrides??{}).some(s=>[-4,-7,-10].includes(s?.layers?.[0]))){
     const digest=model.game.colors;
     if(!/^[a-f0-9]{64}$/.test(digest))throw Error("Импортируйте цвет вершин для выбранной модели");
     const response=await fetcher("/asset-compiler/colors/"+digest);
@@ -87,6 +96,25 @@ export async function preparedPacket(buffer,model,position,fetcher=globalThis.fe
     if(local?.sourceId)check(word(60+24*slot)===1&&view.getBigUint64(64+slot*24,true).toString(16).padStart(16,"0")===local.sourceId);
     if(local)check(/^[a-f0-9]{64}$/.test(local.digest)&&typeof local.alpha==="boolean");
     surfaces.push(local?{slot,local}:saved.get(slot)??{slot,empty:true});
+  }
+  const channels=surfaces.map(({local})=>{
+    const a=local?.uvChannel??0,b=local?.secondaryUV,m=local?.maskUV;
+    for(const k of [a,b,m])if(k!=null&&(!Number.isInteger(k)||k<0||k>=(model.uvSets??1)))throw Error("В модели нет UV"+k);
+    check((b!=null)===[-8,-9,-10].includes(local?.layers?.[0])&&(a!==b||m!=null));
+    check((m!=null)===(local?.layers?.[0]===-9&&local.layers[3]===2));
+    return a+4*(b??0)+16*(m??0);
+  });
+  const used=[...new Set(channels.flatMap(c=>[c&3,(c>>2)&3,c>>4]))].filter(k=>k!==0).sort();
+  if(used.length){
+    const at=preview.bytes.length;
+    const data=new Uint8Array(at+6+channels.length+used.length*8*n);
+    data.set(preview.bytes);
+    data.set([85,86,48,49,channels.length&255,channels.length>>8,...channels],at);
+    for(const [i,k] of used.entries()){
+      const from=bin+32*n+Math.ceil(count/2)*4+(k-1)*8*n;
+      data.set(new Uint8Array(buffer,from,n*8),at+6+channels.length+i*8*n);
+    }
+    preview.bytes=data;
   }
   return attachSurfaces(preview,view,slots,surfaces,fetcher,check,true);
 }
@@ -208,11 +236,12 @@ async function attachSurfaces(preview,view,slots,surfaces,fetcher,check,custom=f
 function packet(buffer,model,position,bin,min,max){
   const n=model.vertices,count=3*model.triangles;
   const billboard=(model.game??model).billboard===true;
-  const bytes=new Uint8Array(20+buffer.byteLength-bin+(billboard?4:0)),header=new DataView(bytes.buffer);
+  const length=32*n+Math.ceil(count/2)*4;
+  const bytes=new Uint8Array(20+length+(billboard?4:0)),header=new DataView(bytes.buffer);
 
   header.setUint32(0,n,true);header.setUint32(4,count,true);
   position.forEach((v,i)=>header.setFloat32(8+4*i,v,true));
-  bytes.set(new Uint8Array(buffer,bin),20);
+  bytes.set(new Uint8Array(buffer,bin,length),20);
   // Optional BB01 precedes vertex colors and section records in preview and release.
   if(billboard)bytes.set([66,66,48,49],bytes.length-4);
   const center=position.map((v,i)=>v+(min[i]+max[i])/2);

@@ -126,6 +126,7 @@ export function modelStudio({view,inspector,registry,open}){
     }
     prop("Вершины",model.vertices.toLocaleString("ru"));
     prop("Треугольники",model.triangles.toLocaleString("ru"));
+    prop("Каналы UV",Array.from({length:model.uvSets??1},(_,i)=>"UV"+i).join(", "));
     prop("Билборд",(model.game??model).billboard?"Да":"Нет");
     const size=el("small","");
     props.append(size,el("h3","Материалы"),el("small",materialSummary(model)));
@@ -136,6 +137,11 @@ export function modelStudio({view,inspector,registry,open}){
       b.disabled=!id;
       b.onclick=()=>open(id);
       props.append(b);
+      const binding=model.overrides?.[slot],issue=model.game?.materialIssues?.[slot];
+      if(issue&&!binding?.id)props.append(el("small",issue));
+      if(binding?.secondaryUV!=null||binding?.uvChannel)
+        props.append(el("small","UV"+(binding.uvChannel??0)+(binding.secondaryUV!=null?" + UV"+binding.secondaryUV:"")+
+          (binding.maskUV!=null?" · Маска UV"+binding.maskUV:"")));
       if(animation)props.append(el("small",animation.count+" кадров · "+animation.fps+" кадр/с · "+
         (animation.loopStart>=0?"повтор с "+(animation.loopStart+1):"один раз")));
     }

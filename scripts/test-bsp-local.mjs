@@ -60,8 +60,14 @@ test("dynamic stages are bounded, ordered and never flattened in one input",asyn
     if(type==="overlay")assert.deepEqual(lower(layered).layers,[-6,0,5,0]);
     else assert.throws(()=>lower(layered),/Порядок/);
   }
+  const projected=fresh();
+  projected.nodes.push(make("environment",3,0,0,[1]),make("envOpacity",4,0,0,[1,3]));
+  projected.nodes[1].inputs[0]=4;
+  assert.deepEqual(lower(projected).layers,[-11,0,2,0]);
+  projected.nodes[3].inputs[1]=1;
+  assert.throws(()=>lower(projected),/TexEnvMap/);
   for(const [i,type] of stages.entries()){
-    if(type==="overlay"||type==="specular")continue;
+    if(["overlay","specular","envOpacity"].includes(type))continue;
     const input=doc.nodes[1].inputs[0];
     const n=make(type,i+3,12,160,[input,1]);
     doc.nodes.push(n);
@@ -170,8 +176,22 @@ test("local graph saves, previews, reloads, assigns and clears a material", {tim
   const mask=await (await post("/draft",{graph:vertex})).json();
   assert.deepEqual(mask.layers,[-4,0,2,0]);
   vertex.nodes[2].values[0]=2;
-  assert.deepEqual(lower(vertex).missingUV,[2]);
+  const two=await (await post("/draft",{graph:vertex})).json();
+  assert.deepEqual(two.layers,[-10,0,2,0]);
+  assert.equal(two.uvChannel,2);
+  assert.equal(two.secondaryUV,0);
+  vertex.nodes[2].values[0]=4;
   assert.equal((await post("/draft",{graph:vertex})).status,422);
+  const seq=structuredClone(doc);
+  seq.nodes.push(make("color",3,0,0),make("sequence",4,0,0,[1,3]));
+  seq.nodes[1].inputs[0]=4;
+  seq.nodes[3].values=[0,0,0,0.1,1,0,0,0,0];
+  const frames=await post("/preview",{graph:seq});
+  assert.equal(frames.status,200);
+  const rgba=new Uint8Array(await frames.arrayBuffer());
+  assert.equal(rgba.length,3*65536);
+  assert.deepEqual([...rgba.slice(0,4)],[254,170,64,128]);
+  assert.deepEqual([...rgba.slice(-4)],[56,203,176,255]);
   const dual=structuredClone(doc);
   dual.nodes.push(make("pan",3,0,0,[1]),make("overlay",4,0,0,[1,3,1]),
     make("environment",5,0,0,[1]),make("specular",6,0,0,[4,5,1]));

@@ -9,6 +9,9 @@ export const types={
   color:{label:"Цвет",ports:[],params:[["Цвет","#38cbb0"],["Альфа",1,0,1]]},
   texture:{label:"Текстура",ports:[],params:uv},
   animated:{label:"Animated Texture",ports:[],params:[...uv,["Кадров/с",10,0.01,240],["Повтор",1,0,1,["Один раз","Цикл"]],["Цикл с кадра",1,1,256]]},
+  sequence:{label:"MaterialSequence",ports:["A","B","C","D"],params:[
+    ["Повтор",1,0,1,["Один раз","Цикл"]],
+    ...["A","B","C","D"].flatMap((s,i)=>[[s+" · секунды",i<2?1:0,0,360],[s+" · действие",0,0,1,["Показать","Переход"]]])]},
   checker:{label:"Шахматная сетка",ports:[],params:[["Цвет A","#c0d6dd"],["Цвет B","#245064"],["Клеток",8,1,128]]},
   multiply:{label:"Умножение",ports:["A","B"],params:[["Усиление",1,0,4]]},
   add:{label:"Сложение",ports:["A","B"],params:[["Усиление",1,0,4]]},
@@ -25,9 +28,10 @@ export const types={
   rotate:{label:"TexRotator",ports:["Цвет"],params:[["Оборотов / с",0.1,-16,16]]},
   oscillate:{label:"TexOscillator",ports:["Цвет"],params:[["Частота U",0.1,-64,64],["Частота V",0.1,-64,64],["Амплитуда U",0.05,-64,64],["Амплитуда V",0.05,-64,64],["Фаза U",0,-64,64],["Фаза V",0,-64,64]]},
   cube:{label:"Cubemap",ports:["+X","−X","+Y","−Y","+Z","−Z"],params:[]},
-  coordinates:{label:"TexCoordSource",ports:["Цвет"],params:[["Канал UV",0,0,2,["UV0","UV1","UV2"]]]},
+  coordinates:{label:"TexCoordSource",ports:["Цвет"],params:[["Канал UV",0,0,3,["UV0","UV1","UV2","UV3"]]]},
   vertex:{label:"VertexColor",ports:[],params:[]},
   vertexMix:{label:"Combiner · VertexColor",ports:["A","B","VertexColor"],params:[["Инверсия α",0,0,1,["Нет","Да"]]]},
+  envOpacity:{label:"TexEnvMap · прозрачность",ports:["Цвет","TexEnvMap"],params:[]},
   environment:{label:"TexEnvMap · 2D",ports:["Цвет"],params:[["Отражение",1,0,1]]},
   fade:{label:"FadeColor",ports:["Цвет"],params:[["Цвет A","#ffffff"],["Цвет B","#ffa455"],["Период, с",2,0.02,360],["Фаза",0,-64,64]]},
   shader:{label:"Shader",ports:["Цвет"],params:[["Roughness",0.8,0,1],["Metallic",0,0,1]]},
@@ -36,6 +40,25 @@ export const types={
   blend:{label:"FinalBlend",ports:["Цвет"],params:[["Режим",2,0,4,["Непрозрачный","Вырез","Прозрачность","Сложение","Прозрачность + порог"]],["Порог",0.5,0,1]]},
   output:{label:"Выход",ports:["Цвет","Альфа"],params:[]}
 };
+// MaterialSequence uses the same bounded texture array as Animated Texture.
+// Include the final state for non-looping transitions. Never infer a duration.
+export function timeline(node,frame=0){
+  const loop=node.values[0],steps=[];
+  node.inputs.forEach((id,i)=>{
+    if(id!==null)steps.push({id,time:node.values[1+i*2],fade:node.values[2+i*2]});
+  });
+  const total=steps.reduce((s,r)=>s+r.time,0);
+  if(!total)throw Error("MaterialSequence · нет длительности, требуется событие");
+  const intervals=Math.min(63,Math.max(2,Math.round(total*15)));
+  const clip={count:intervals+(loop?0:1),fps:intervals/total,loopStart:loop?0:-1};
+  if(clip.fps<0.01||clip.fps>240)throw Error("MaterialSequence · длительность вне профиля");
+  let t=frame/clip.fps,previous=loop?steps.at(-1).id:steps[0].id;
+  for(const step of steps){
+    if(t<step.time&&frame<intervals)return {clip,type:"mix",inputs:[previous,step.id,null],values:[step.fade?t/step.time:1]};
+    previous=step.id;t-=step.time;
+  }
+  return {clip,type:"mix",inputs:[previous,previous,null],values:[1]};
+}
 export const limit=48;
 export function make(type,id,x,y,inputs=[]){
   return {type,id,x,y,values:types[type].params.map(p=>p[1]),inputs:types[type].ports.map((_,i)=>inputs[i]??null)};
@@ -76,7 +99,7 @@ export function plan(doc){
     active.add(n.id);
     n.inputs.forEach((id,i)=>{
       if(id===null){
-        check(!used||(n.type==="combine"&&i===2&&n.values[0]<5&&n.values[1]!==0)||(["mix","combiner"].includes(n.type)&&i===2)||(n.type==="output"&&i===1),
+        check(!used||(n.type==="sequence"&&i>=2&&!n.values[1+2*i]&&!n.inputs.slice(i+1).some(Boolean))||(n.type==="combine"&&i===2&&n.values[0]<5&&n.values[1]!==0)||(["mix","combiner"].includes(n.type)&&i===2)||(n.type==="output"&&i===1),
           types[n.type].label+" · подключите вход «"+types[n.type].ports[i]+"»");
       }else{
         const child=nodes.get(id);
@@ -109,13 +132,32 @@ export function connect(doc,source,target,index){
 
 // Dynamic nodes describe one surface, after the static colour and alpha DAG.
 // UV order is explicit, so moving a node never silently changes its meaning.
-export const stages=["scale","rotate","oscillate","pan","environment","overlay","specular","fade","normal","shader","emissive","blend"];
+export const stages=["scale","rotate","oscillate","pan","environment","overlay","specular","envOpacity","fade","normal","shader","emissive","blend"];
 export function lower(doc){
   const active=plan(doc);
-  const aliases=new Map(),missingUV=new Set();
+  const aliases=new Map(),channels=new Set();
+  // Track source channels before removing aliases, including shared texture nodes.
+  const nodes=new Map(active.map(n=>[n.id,n])),seen=new Set();
+  function visit(id,channel){
+    if(id==null||seen.has(id+":"+channel))return;
+    seen.add(id+":"+channel);
+    const node=nodes.get(id);
+    if(node.type==="coordinates"){
+      if(channel!=null&&node.values[0]!==channel)throw Error("Конфликт UV в цепочке");
+      channel=node.values[0];
+    }
+    if(["texture","animated","checker"].includes(node.type))channels.add(channel??0);
+    for(const input of node.inputs)visit(input,channel);
+  }
+  visit(active.at(-1).id);
+  let uvChannel=[...channels][0]??0,secondaryUV,maskUV,missingUV;
+  const required=[...channels];
+  function channelOf(id){
+    seen.clear();channels.clear();visit(id);
+    return channels.size===1?[...channels][0]:null;
+  }
   const resolve=id=>aliases.get(id)??id;
   for(const n of active)if(n.type==="coordinates"){
-    if(n.values[0])missingUV.add(n.values[0]);
     aliases.set(n.id,resolve(n.inputs[0]));
   }
   if(aliases.size)doc={...doc,nodes:active.filter(n=>!aliases.has(n.id)).map(n=>({...n,inputs:n.inputs.map(resolve)}))};
@@ -133,6 +175,11 @@ export function lower(doc){
       case "pan":p.splice(0,2,...v);break;
       case "rotate":p[2]=v[0];break;
       case "oscillate":p.splice(8,4,...v.slice(0,4));p.splice(24,2,...v.slice(4));break;
+      case "envOpacity":{
+        const env=by.get(n.inputs[1]);
+        if(layers||env.type!=="environment"||env.values[0]!==1)throw Error("Для прозрачности нужен отдельный TexEnvMap");
+        layers=[-11,0,2,0];second=env.inputs[0];break;
+      }
       case "environment":p[3]=v[0];break;
       case "specular":
       case "overlay":{
@@ -164,7 +211,24 @@ export function lower(doc){
     layers=[layers[0]===-2?-5:-6,layers[1],5,layers[3]];
   }
   const base=by.get(id);
-  if(base.type==="vertexMix"||base.type==="vertex"){
+  if(required.length>1){
+    const [a,b,m]=nodes.get(base.id).inputs.map(channelOf);
+    const [op,alpha,gain,invert]=base.values;
+    if(!layers&&!normal&&!out.inputs[1]&&required.length<=3&&a!=null&&b!=null){
+      if(base.type==="combine"&&alpha===3&&op===2&&a!==b)layers=[-8,gain,2,0];
+      if(base.type==="combine"&&alpha===3&&op===5&&gain===1&&m!=null){
+        if(m!==a&&m!==b)maskUV=m;
+        layers=[-9,invert,3,maskUV!=null?2:+(m===b)];mask=base.inputs[2];
+      }
+      if(base.type==="vertexMix"&&by.get(base.inputs[2]).type==="vertex")layers=[-10,op,2,0];
+      if(layers){
+        uvChannel=a;secondaryUV=b;
+        [id,second]=base.inputs;
+      }
+    }
+    if(secondaryUV==null)missingUV=required;
+  }
+  if(secondaryUV==null&&(base.type==="vertexMix"||base.type==="vertex")){
     if(layers)throw Error("VertexColor требует отдельного профиля");
     if(base.type==="vertexMix"){
       if(by.get(base.inputs[2]).type!=="vertex")throw Error("Подключите VertexColor");
@@ -190,10 +254,10 @@ export function lower(doc){
     });
   }
   const color=bake(id,out.inputs[1]),map=normal===null?null:bake(normal,null);
-  if(map?.some(n=>n.type==="animated"))throw Error("Для нормалей нужна статичная карта");
+  if(map?.some(n=>["animated","sequence"].includes(n.type)))throw Error("Для нормалей нужна статичная карта");
   let animation;
-  for(const node of color)if(node.type==="animated"){
-    const clip={count:node.frames.length,fps:node.values[5],loopStart:node.values[6]?node.values[7]-1:-1};
+  for(const node of color)if(["animated","sequence"].includes(node.type)){
+    const clip=node.type==="sequence"?timeline(node).clip:{count:node.frames.length,fps:node.values[5],loopStart:node.values[6]?node.values[7]-1:-1};
     if(animation&&JSON.stringify(animation)!==JSON.stringify(clip))throw Error("Синхронизируйте количество кадров, скорость и повтор");
     animation=clip;
   }
@@ -201,10 +265,11 @@ export function lower(doc){
   if(layers){
     // Put the scalar red channel into linear alpha, independent of sRGB decoding.
     extra=second==null?[]:[bake(second,null)];
-    if(mask!=null)extra.push(bake(mask,mask));
+    if(mask!=null)extra.push(bake(mask,layers[0]===-9?null:mask));
     if(reflection)extra.push(bake(reflection.second,null),bake(reflection.mask,reflection.mask));
-    if(animation||extra.some(nodes=>nodes.some(n=>n.type==="animated")))
+    if(animation||extra.some(nodes=>nodes.some(n=>["animated","sequence"].includes(n.type))))
       throw Error("Второй слой и Animated Texture требуют разных массивов");
   }
-  return {color,normal:map,...(missingUV.size?{missingUV:[...missingUV]}:{}),...(layers?{layers,extra}:{}),profile:stage===stages.length&&!animation&&!layers?null:p,...(animation?{animation}:{})};
+  return {color,normal:map,...(missingUV?{missingUV}:{}),...(uvChannel?{uvChannel}:{}),
+    ...(secondaryUV!=null?{secondaryUV}:{}),...(maskUV!=null?{maskUV}:{}),...(layers?{layers,extra}:{}),profile:stage===stages.length&&!animation&&!layers?null:p,...(animation?{animation}:{})};
 }

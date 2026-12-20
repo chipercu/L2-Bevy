@@ -124,6 +124,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
         const binding=await api("/draft",{graph:doc});
         if(serial!==draftSerial)return;
         const target=liveTarget;
+        if((binding.uvChannel||binding.secondaryUV!=null)&&target.startsWith("b:"))throw Error("BSP поддерживает только UV0");
         if(target.startsWith("b:"))root.dispatchEvent(new CustomEvent("material-bindings",{detail:{...state.targets,[target]:binding}}));
         else window.dispatchEvent(new CustomEvent("l2-glb-update",{detail:{draft:{target,binding}}}));
       }catch(e){if(serial===draftSerial){restoreScene();notify(e.message,true);}}
@@ -165,7 +166,10 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     sync();clearTimeout(timer);request?.abort();clearTimeout(draftTimer);draftSerial++;
     const seq=++renderId;
     let compiled;
-    try{compiled=lower(doc);if(compiled.missingUV)throw Error("Нужен дополнительный канал UV. Проверьте TexCoordSource.");}catch(e){notify(e.message,true);return;}
+    try{
+      compiled=lower(doc);
+      if(compiled.missingUV)throw Error("Эта комбинация UV пока доступна только для редактирования");
+    }catch(e){notify(e.message,true);return;}
     timer=setTimeout(async()=>{
       request=new AbortController();
       try{
@@ -507,13 +511,15 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       const select=options([["","Выберите модель"],...list.map(m=>[m.assetId,m.path])],meshId??"");
       const slots=el("select");
       select.dataset.matModel="";slots.dataset.matSlot="";
-      rows.append(select,slots);
+      const channels=el("small","");
+      rows.append(select,channels,slots);
       slots.onchange=()=>update(slots.value!==""?"m:"+select.value+":"+slots.value:undefined);
       select.onchange=async()=>{
-        slots.replaceChildren();update();
+        slots.replaceChildren();channels.textContent="";update();
         const model=list.find(m=>m.assetId===select.value);
         if(!model)return;
         meshId=model.assetId;
+        channels.textContent="Каналы модели · "+Array.from({length:model.uvSets??1},(_,i)=>"UV"+i).join(", ");
         try{
           const res=await fetch("./assets/meshes/"+model.game.digest+".l2m");
           if(!res.ok)throw Error();
@@ -558,7 +564,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       refresh();usageRefresh();
       const changed=prefix=>Object.keys({...before,...state.targets}).some(key=>key.startsWith(prefix)&&before[key]?.ref!==state.targets[key]?.ref);
       if(changed("b:"))root.dispatchEvent(new CustomEvent("material-bindings",{detail:state.targets}));
-      if(changed("m:"))window.dispatchEvent(new Event("l2-glb-update"));
+      if(editing||changed("m:"))window.dispatchEvent(new Event("l2-glb-update"));
       notify(path==="/save"?(editing?"Сохранено в Content":"Сохранено на диске"):path==="/assign"&&payload.id?"Материал назначен":"Восстановлен исходный материал");
       return true;
     }catch(e){notify(e.message,true);}
@@ -718,7 +724,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       const bytes=new Uint8Array(8+width*height*4),view=new DataView(bytes.buffer);
       view.setUint32(0,width,true);view.setUint32(4,height,true);bytes.set(data.subarray(end+1),8);
       return api("/image",bytes);
-    },source);
+    },source,new Map(state.materials.filter(m=>m.source).map(m=>[m.id,m])));
     if(current!==session)return;
     if(context){
       if(!context.current())return;
