@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {cardLayout} from "../web/material-studio.mjs";
 import { layout } from "../web/layout.mjs";
 
 import {startupPolicy} from "../web/startup-policy.mjs";
@@ -54,4 +55,20 @@ test("package navigation keeps ambiguous names distinct",()=>{
   const files=["Textures/A.utx","SysTextures/a.utx","Other/A.ogg","Maps/B.unr"].map(name=>({name}));
   assert.deepEqual(packagesFor(files,"a.Group.Texture"),files.slice(0,2));
   assert.deepEqual(packagesFor(files,"Missing.Object"),[]);
+});
+
+test("inline graph fields make room for taller nodes without changing stored coordinates",()=>{
+  const boxes=[
+    {id:1,x:0,y:0,w:220,h:264},
+    {id:2,x:0,y:170,w:220,h:218},
+    {id:3,x:0,y:340,w:220,h:112},
+    {id:4,x:236,y:0,w:220,h:180},
+    {id:5,x:236,y:400,w:220,h:100}
+  ];
+  const before=structuredClone(boxes);
+  const placed=cardLayout(boxes);
+  assert.deepEqual(boxes,before);
+  assert.deepEqual(placed,cardLayout([...boxes].reverse()));
+  assert.deepEqual([...boxes].map(r=>placed.get(r.id).y),[0,280,514,0,400]);
+  assert.deepEqual(cardLayout([...placed.values()]),placed);
 });

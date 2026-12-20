@@ -1,4 +1,4 @@
-import {importGraph} from "./material-import.mjs";
+import {columnStep,importGraph} from "./material-import.mjs";
 import {types,fresh,make,lower,connect,limit,stages} from "./material-model.mjs";
 import {projection} from "./material-preview.mjs";
 const endpoint="/asset-compiler/materials";
@@ -40,10 +40,25 @@ async function api(path="",data,signal){
   return res.json();
 }
 
+// Old graphs use compact rows. Make room for inline controls without
+// writing adjusted coordinates to the project just by opening it.
+export function cardLayout(boxes){
+  const placed=new Map();
+  for(const box of [...boxes].sort((a,b)=>a.y-b.y||a.x-b.x||a.id-b.id)){
+    const r={...box};
+    for(const other of [...placed.values()].sort((a,b)=>a.y-b.y)){
+      if(r.x<other.x+other.w&&other.x<r.x+r.w&&r.y<other.y+other.h+16&&other.y<r.y+r.h)
+        r.y=other.y+other.h+16;
+    }
+    placed.set(r.id,r);
+  }
+  return placed;
+}
+
 export function materialStudio({root,view,inspector,activate,refresh,category,models,registry,catalog}){
   let editing;
   let state={materials:[],bindings:{},targets:{}},doc,id,nodeId,undo=[],redo=[],baseline;
-  let size,board,layer,detail,status,title,save,undoBtn,redoBtn,popup,preview,renderId=0,request,timer;
+  let size,board,layer,status,title,save,undoBtn,redoBtn,popup,preview,renderId=0,request,timer;
   let usage,usageRefresh,active=false,pending=false,meshId,face,scale=1,pan=[0,0],gesture,session=0;
   const current=()=>doc?.nodes.find(n=>n.id===nodeId);
   const dirty=()=>doc&&JSON.stringify(doc)!==baseline;
@@ -96,17 +111,17 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     save.textContent=pending?"Запись…":dirty()?"Сохранить •":"Сохранить";
     save.disabled=pending;
   }
-  function change(fn,props=true){
+  function change(fn,redraw=true){
     const before=snapshot();
     try{fn();}catch(e){notify(e.message,true);return;}
-    remember(before);draw();if(props)properties();schedule();
+    remember(before);if(redraw)draw();schedule();
   }
   function history(from,to){
     if(!from.length||pending)return;
     to.push(snapshot());doc=JSON.parse(from.pop());
     title.value=doc.name;size.value=doc.size;
     if(!current())nodeId=doc.nodes.at(-1).id;
-    draw();properties();schedule();
+    draw();schedule();
   }
   function schedule(){
     sync();clearTimeout(timer);request?.abort();clearTimeout(draftTimer);draftSerial++;
@@ -141,7 +156,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
         }
         n.inputs[0]=next.inputs[0];next.inputs[0]=n.id;
         n.x=next.x;n.y=next.y;
-        for(const a of doc.nodes)if(a.x>=n.x)a.x+=230;
+        for(const a of doc.nodes)if(a.x>=n.x)a.x+=columnStep;
       }
       Object.assign(n,extra);doc.nodes.push(n);nodeId=n.id;
     });
@@ -197,72 +212,107 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     return [(e.clientX-r.left-pan[0])/scale,(e.clientY-r.top-pan[1])/scale];
   }
   function transform(){layer.style.transform="translate("+pan[0]+"px,"+pan[1]+"px) scale("+scale+")";}
+  let wires,boxes;
   function fit(){
-    const left=Math.min(...doc.nodes.map(n=>n.x)),top=Math.min(...doc.nodes.map(n=>n.y));
-    const w=Math.max(...doc.nodes.map(n=>n.x+192))-left,h=Math.max(...doc.nodes.map(n=>n.y+160))-top;
+    const rows=[...boxes.values()];
+    const left=Math.min(...rows.map(n=>n.x)),top=Math.min(...rows.map(n=>n.y));
+    const w=Math.max(...rows.map(n=>n.x+n.w))-left,h=Math.max(...rows.map(n=>n.y+n.h))-top;
     scale=Math.max(0.25,Math.min(1.15,(board.clientWidth-36)/w,(board.clientHeight-32)/h));
     pan=[(board.clientWidth-w*scale)/2-left*scale,(board.clientHeight-h*scale)/2-top*scale];transform();
   }
-  function draw(){
-    layer.replaceChildren();
-    const wires=document.createElementNS("http://www.w3.org/2000/svg","svg");
-    layer.append(wires);
-    const pin=(n,port)=>[n.x+(port<0?178:0),n.y+(port<0?49:53+port*28)];
+  function selectNode(id){
+    nodeId=id;
+    for(const r of boxes.values())r.card.classList.toggle("picked",r.id===id);
+  }
+  function connections(){
+    wires.replaceChildren();
+    const pin=(id,port)=>{
+      const r=boxes.get(id),p=port<0?r.out:r.ports[port];
+      return [r.x+p.x,r.y+p.y];
+    };
     function wire([x,y],[u,v]){
-      const path=document.createElementNS(wires.namespaceURI,"path"),r=Math.max(50,Math.abs(u-x)/2);
+      const path=document.createElementNS(wires.namespaceURI,"path"),r=Math.max(36,Math.abs(u-x)/2);
       path.setAttribute("d","M"+x+","+y+" C"+(x+r)+","+y+" "+(u-r)+","+v+" "+u+","+v);
       wires.append(path);
     }
-    for(const n of doc.nodes){
+    for(const n of doc.nodes)n.inputs.forEach((src,index)=>{
+      if(src!==null)wire(pin(src,-1),pin(n.id,index));
+    });
+    if(gesture?.out)wire(pin(gesture.out.id,-1),gesture.to);
+  }
+  function position(r){
+    r.card.style.left=r.x+"px";r.card.style.top=r.y+"px";
+  }
+  function draw(){
+    wires=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    layer.replaceChildren(wires);
+    const cards=doc.nodes.map(n=>{
       const t=types[n.type],card=el("div",null,"mat-node"+(nodeId===n.id?" picked":""));
-      card.dataset.node=n.id;
-      card.style.left=n.x+"px";card.style.top=n.y+"px";
+      card.dataset.node=n.id;card.dataset.type=n.type;
       const head=el("strong",t.label);
       card.append(head);
       if(n.type!=="output"){
+        const del=button("×",()=>{selectNode(n.id);remove();},"Удалить узел «"+t.label+"»");
+        del.className="mat-delete";del.setAttribute("aria-label",del.title);
+        head.append(del);
         const b=button("",null,"Выход RGBA · перетащите к входу");
         b.className="mat-out";b.dataset.out=n.id;
         card.append(b);
-      }
-      if(!n.inputs.length){
-        const sample=el("span",n.type==="texture"?n.label||"Выберите файл":n.type==="checker"?n.values[2]+" × "+n.values[2]:n.values[0]);
-        if(n.type!=="texture")sample.style.borderLeft="22px solid "+n.values[0];
-        card.append(sample);
       }
       n.inputs.forEach((src,index)=>{
         const b=button(t.ports[index],null,src===null?"Вход · перетащите сюда связь":"Нажмите для отключения");
         b.className="mat-in";b.dataset.port=index;b.dataset.linked=src!==null;
         card.append(b);
-        if(src!==null)wire(pin(doc.nodes.find(a=>a.id===src),-1),pin(n,index));
       });
+      properties(n,card);
       layer.append(card);
-    }
-    if(gesture?.out)wire(pin(gesture.out,-1),gesture.to);
+      return {id:n.id,x:n.x,y:n.y,card};
+    });
+    boxes=cardLayout(cards.map(r=>{
+      const {card}=r;
+      const center=b=>({x:card.clientLeft+b.offsetLeft+(b.dataset.out?b.offsetWidth/2:0),
+        y:card.clientTop+b.offsetTop+b.offsetHeight/2});
+      const output=card.querySelector(".mat-out");
+      return {...r,w:card.offsetWidth,h:card.offsetHeight,out:output&&center(output),
+        ports:[...card.querySelectorAll(".mat-in")].map(center)};
+    }));
+    for(const r of boxes.values())position(r);
+    connections();
   }
   function events(){
-    board.oncontextmenu=e=>{e.preventDefault();menu(point(e));};
+    const editingField=e=>e.target.closest(".mat-fields,.mat-delete");
+    board.onfocusin=e=>{
+      const card=e.target.closest(".mat-node");
+      if(card)selectNode(Number(card.dataset.node));
+    };
+    board.oncontextmenu=e=>{if(!editingField(e)){e.preventDefault();menu(point(e));}};
     board.onwheel=e=>{
       e.preventDefault();
+      if(e.target===document.activeElement&&editingField(e))return;
       const p=point(e),old=scale;
       scale=Math.min(2,Math.max(0.24,scale*Math.exp(-e.deltaY/800)));
       pan=pan.map((x,i)=>x+p[i]*(old-scale));transform();
     };
     board.onpointerdown=e=>{
       if(e.button>1||pending)return;
-      e.preventDefault();board.focus();popup.hidden=true;
+      popup.hidden=true;
+      if(e.button===0&&editingField(e)){
+        selectNode(Number(e.target.closest(".mat-node").dataset.node));
+        return;
+      }
+      e.preventDefault();board.focus();
       const card=e.target.closest(".mat-node"),p=point(e);
       const n=card&&doc.nodes.find(n=>n.id===Number(card.dataset.node));
       if(!n||e.button===1)gesture={pan:[...pan],x:e.clientX,y:e.clientY};
       else{
-        nodeId=n.id;
+        selectNode(n.id);
         if(e.target.dataset.port!=null){
           const i=Number(e.target.dataset.port);
           if(n.inputs[i]!==null)change(()=>{n.inputs[i]=null;});
-          else{draw();properties();}
           return;
         }
-        gesture=e.target.dataset.out?{out:n,to:p}:{move:n,start:p,x:n.x,y:n.y,before:snapshot()};
-        draw();properties();
+        const r=boxes.get(n.id);
+        gesture=e.target.dataset.out?{out:n,to:p}:{move:n,start:p,x:r.x,y:r.y,before:snapshot()};
       }
       board.setPointerCapture(e.pointerId);
     };
@@ -272,11 +322,17 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       if(g.pan){pan=[g.pan[0]+e.clientX-g.x,g.pan[1]+e.clientY-g.y];transform();return;}
       if(g.out)g.to=p;
       if(g.move){
-        g.move.x=Math.round(g.x+p[0]-g.start[0]);g.move.y=Math.round(g.y+p[1]-g.start[1]);
+        const r=boxes.get(g.move.id);
+        r.x=g.move.x=Math.round(g.x+p[0]-g.start[0]);r.y=g.move.y=Math.round(g.y+p[1]-g.start[1]);
+        position(r);
       }
-      draw();
+      connections();
     };
-    board.onlostpointercapture=()=>{if(gesture){gesture=null;draw();sync();}};
+    board.onlostpointercapture=()=>{
+      if(!gesture)return;
+      if(gesture.move)remember(gesture.before);
+      gesture=null;connections();sync();
+    };
     board.onpointerup=e=>{
       const g=gesture;gesture=null;
       if(!g)return;
@@ -285,11 +341,11 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
         const port=document.elementFromPoint(e.clientX,e.clientY)?.closest(".mat-in");
         if(port){
           const id=Number(port.closest(".mat-node").dataset.node);
-          nodeId=id;
+          selectNode(id);
           change(()=>connect(doc,g.out.id,id,Number(port.dataset.port)));
         }
       }
-      draw();sync();
+      connections();sync();
     };
     board.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect="copy";};
     board.ondrop=e=>{
@@ -313,34 +369,53 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     popup.style.left=(at?Math.max(0,Math.min(board.clientWidth-190,pan[0]+at[0]*scale)):12)+"px";
     popup.style.top=(at?Math.max(46,Math.min(board.clientHeight*0.25-50,pan[1]+at[1]*scale+46)):46)+"px";
   }
-  function properties(){
-    const n=current();
-    detail.replaceChildren();
-    if(!n)return;
-    detail.append(el("h3",types[n.type].label));
-    types[n.type].params.forEach(([label,d,min,max,choices],index)=>{
-      const row=el("label",label),f=el("input");
-      if(typeof d==="string")f.type="color";
-      else if(choices||n.type==="channel"){
-        const select=options((choices??["R","G","B","A"]).map((k,i)=>[i,k]),n.values[index]);
-        select.onchange=()=>change(()=>{n.values[index]=Number(select.value);},false);
-        row.append(select);detail.append(row);return;
-      }else{f.type="number";f.min=min;f.max=max;f.step=n.type==="checker"?"1":"any";}
-      f.value=n.values[index];
-      let before;
-      f.oninput=()=>{
-        if(!f.checkValidity()||!f.value)return;
-        before??=snapshot();
-        n.values[index]=f.type==="color"?f.value:f.valueAsNumber;draw();schedule();
-      };
-      f.onchange=()=>{f.value=n.values[index];if(before)remember(before);before=null;sync();};
-      row.append(f);detail.append(row);
-    });
+  function properties(n,card){
+    const detail=el("div",null,"mat-fields");
     if(n.type==="texture"){
-      detail.append(el("small",n.label||"Перетащите текстуру на узел"),button("Выбрать файл…",()=>fileInput(n)));
+      const name=el("small",n.label?.split(".").at(-1)??"Перетащите текстуру");
+      name.title=n.label||name.textContent;
+      detail.append(name,button("Выбрать файл…",()=>fileInput(n)));
     }
-    if(n.type==="output")detail.append(el("small","Альфа и маска используют красный канал. Для другого канала добавьте узел «Канал»."));
-    else detail.append(button("Удалить узел",remove));
+    for(const [index,[label,d,min,max,choices]] of types[n.type].params.entries()){
+      const row=el("label",label);
+      let f;
+      if(choices||n.type==="channel"){
+        f=options((choices??["R","G","B","A"]).map((k,i)=>[i,k]),n.values[index]);
+        f.onchange=()=>change(()=>{n.values[index]=Number(f.value);},false);
+      }else{
+        f=el("input");
+        if(typeof d==="string")f.type="color";
+        else{
+          f.type="number";f.min=min;f.max=max;f.step=n.type==="checker"?"1":"any";
+          f.required=true;f.title=label+" · "+min+" … "+max;
+        }
+        f.value=n.values[index];
+        let before,initial;
+        f.oninput=()=>{
+          if(!f.validity.valid)return;
+          if(before===undefined){before=snapshot();initial=n.values[index];}
+          n.values[index]=f.type==="color"?f.value:f.valueAsNumber;
+          schedule();
+        };
+        function finish(cancel){
+          if(before!==undefined){
+            if(cancel||!f.validity.valid){n.values[index]=initial;schedule();}
+            else remember(before);
+          }
+          before=undefined;f.value=n.values[index];sync();
+        }
+        f.onchange=f.onblur=()=>finish(false);
+        f.onkeydown=e=>{
+          if(f.type!=="number"||!["Enter","Escape"].includes(e.key))return;
+          e.preventDefault();e.stopPropagation();
+          finish(e.key==="Escape");board.focus({preventScroll:true});
+        };
+      }
+      f.dataset.param=index;f.setAttribute("aria-label",label);
+      row.append(f);detail.append(row);
+    }
+    if(n.type==="output")detail.append(el("small","Для альфа-канала и маски используется красный канал. Измените его узлом «Канал»."));
+    card.append(detail);
   }
   function targets(container){
     const kind=options([["b","Грань BSP · 17_22"],["m","Static Mesh · все экземпляры"]],face?"b":"m");
@@ -485,8 +560,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     size.onchange=()=>change(()=>{doc.size=Number(size.value);},false);
     const row=el("div",null,"mat-actions");
     row.append(shape,size);
-    detail=el("div",null,"mat-rows");
-    side.append(canvas,row,detail,button("Текстуры библиотеки",()=>category("texture")));
+    side.append(canvas,row,button("Текстуры библиотеки",()=>category("texture")));
     if(doc.origin)side.append(el("small","Исходный слой · "+doc.origin));
     for(const note of doc.notes??[])side.append(el("small","⚠ "+note));
     if(editing){
@@ -509,12 +583,15 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       side.append(button("Исходный граф",original),reset,usage);
       usageRefresh();
     }else targets(side);
-    draw();properties();events();fit();schedule();board.focus();
+    draw();events();fit();schedule();board.focus();
   }
   function keys(e){
     if(!active||root.classList.contains("game")||e.target.closest?.("dialog"))return;
     const mod=e.ctrlKey||e.metaKey;
-    if(mod&&e.code==="KeyS"){e.preventDefault();e.stopImmediatePropagation();if(!pending)save.click();return;}
+    if(mod&&e.code==="KeyS"){e.preventDefault();e.stopImmediatePropagation();if(!pending){
+      if(e.target.closest?.(".mat-fields"))board.focus({preventScroll:true});
+      save.click();
+    }return;}
     if(e.target.closest?.("input,select,textarea"))return;
     if(mod&&e.code==="KeyZ")(e.shiftKey?redoBtn:undoBtn).click();
     else if(mod&&e.code==="KeyY")redoBtn.click();

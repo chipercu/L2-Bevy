@@ -209,13 +209,25 @@
 #l2-editor .mat-layer {transform-origin:0 0;position:absolute;inset:0;pointer-events:none}
 #l2-editor .mat-layer svg {position:absolute;width:1px;height:1px;overflow:visible}
 #l2-editor .mat-layer path {fill:none;stroke:#68ddc9;stroke-width:2.2;stroke-linecap:round}
-#l2-editor .mat-node {position:absolute;box-sizing:border-box;width:178px;min-height:82px;background:#242d38;border:1px solid #44505d;border-radius:9px;box-shadow:0 7px 14px #05090e66;pointer-events:auto;padding:0 0 9px;color:#dae2ee}
+#l2-editor .mat-node {position:absolute;box-sizing:border-box;width:220px;min-height:82px;background:#242d38;border:1px solid #44505d;border-radius:9px;box-shadow:0 7px 14px #05090e66;pointer-events:auto;padding:0 0 9px;color:#dae2ee}
 #l2-editor .mat-node.picked {border-color:#70e5cb;box-shadow:0 0 0 1px #5ddac2,0 8px 16px #05090e66}
-#l2-editor .mat-node strong {display:block;padding:0 12px;line-height:32px;border-radius:8px 8px 0 0;background:#344356;color:#e1edf6;margin-bottom:6px}
+#l2-editor .mat-node strong {display:flex;align-items:center;justify-content:space-between;cursor:grab;padding:0 7px 0 12px;line-height:32px;border-radius:8px 8px 0 0;background:#344356;color:#e1edf6;margin-bottom:6px}
 #l2-editor .mat-node.picked strong {background:#1e5b54}
-#l2-editor .mat-node span {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:10px 15px;line-height:22px;padding-left:7px;font-size:12px}
+#l2-editor .mat-node button.mat-delete {min-width:0;min-height:0;width:22px;height:22px;padding:0;border:0;font:18px/20px "Segoe UI";background:transparent;color:#bdcad5}
+#l2-editor .mat-node button.mat-delete:hover {background:#843f42;color:white}
+#l2-editor .mat-fields {display:grid;gap:5px;padding:3px 12px 0;cursor:default;grid-template-columns:minmax(0,1fr)}
+#l2-editor .mat-fields label {display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr);gap:6px;font-size:12px;color:#c5d0dd}
+#l2-editor .mat-fields label :is(input,select) {width:100%;min-width:0;height:25px;padding:2px 5px;box-sizing:border-box;font:12px "Segoe UI";background:#17202a;border:1px solid #455363;border-radius:4px;color:#edf3f8}
+#l2-editor .mat-fields label input[type=number] {text-align:right;font-variant-numeric:tabular-nums}
+#l2-editor .mat-fields label input[type=color] {padding:1px 2px;cursor:pointer}
+#l2-editor .mat-fields label :is(input,select):focus {outline:1px solid var(--accent)}
+#l2-editor .mat-fields label input:invalid {outline:1px solid #ff9377}
+#l2-editor .mat-fields small {color:#a7b7cb;line-height:1.4}
+#l2-editor [data-type=texture] .mat-fields small {text-overflow:ellipsis;overflow:hidden;white-space:nowrap;color:#8bdccd}
+#l2-editor .mat-fields button {font-size:12px;padding:4px 6px}
+#l2-editor .mat-fields:empty {display:none}
 #l2-editor .mat-node button.mat-out,#l2-editor .mat-in::before {box-sizing:border-box;width:14px;height:14px;border:2px solid #71dac7;border-radius:50%;background:#17212c;position:absolute;padding:0;top:7px;left:-7px;content:"";min-width:0;min-height:0;cursor:crosshair}
-#l2-editor .mat-node button.mat-out {top:42px;left:170px;background:#73dcc8;box-shadow:0 0 0 5px #89fae611;z-index:1}
+#l2-editor .mat-node button.mat-out {top:42px;left:auto;right:-8px;background:#73dcc8;box-shadow:0 0 0 5px #89fae611;z-index:1}
 #l2-editor .mat-node button.mat-in {height:28px;display:block;text-align:left;padding:0 0 0 17px;background:transparent;width:90%;border:none;position:relative;overflow:visible;cursor:crosshair}
 #l2-editor .mat-in[data-linked=true]::before,#l2-editor .mat-in:hover::before {background:#71dac7}
 #l2-editor .mat-foot {justify-content:space-between;font-size:12px;color:#72e0c3;border-top:1px solid #394754}

@@ -1,5 +1,7 @@
 import {fresh,make,lower,limit} from "./material-model.mjs";
 
+export const columnStep=272;
+
 // Copy supported links into an independent document. Never mutate the registry.
 export async function importGraph(root,registry,load,source){
   const graph=fresh((root.path.split(".").at(-1)+" · копия").slice(0,80));
@@ -120,8 +122,8 @@ export async function importGraph(root,registry,load,source){
   add("output",[id,opacity]);
   const levels=[];
   for(const n of graph.nodes){
-    const column=Math.max(0,...n.inputs.filter(Boolean).map(i=>graph.nodes[i-1].x/236+1));
-    n.x=column*236;n.y=(levels[column]??0)*170;
+    const column=Math.max(0,...n.inputs.filter(Boolean).map(i=>graph.nodes[i-1].x/columnStep+1));
+    n.x=column*columnStep;n.y=(levels[column]??0)*170;
     levels[column]=(levels[column]??0)+1;
   }
   graph.notes=[...notes];
