@@ -231,6 +231,9 @@ fn main() -> io::Result<()> {
         if args == ["--compile-meshes"] {
             return mesh_build::export();
         }
+        if args == ["--stream-graph"] {
+            return asset_package::registry::export_stream();
+        }
         if args == ["--asset-graph"] {
             return asset_package::registry::export();
         }

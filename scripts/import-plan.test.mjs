@@ -24,6 +24,46 @@ function temporary(t){
   return dir;
 }
 
+import {groups,footprint,measure,trial} from "./import-trial.mjs";
+
+test("trial takes transitive USX dependencies once and rejects invalid or repeated selections",()=>{
+  const mesh={file:"StaticMeshes/A.usx",hash:sha("A"),bytes:256,mesh:1,dependencies:["Textures/W.utx"]};
+  const mat={file:"Textures/W.utx",hash:sha("W"),bytes:200,dependencies:["SysTextures/Y.utx"]};
+  const img={file:"SysTextures/Y.utx",hash:sha("Y"),bytes:200,dependencies:[mat.file]};
+  const packages=[mat,img,mesh];
+  assert.deepEqual(groups(packages,[]),[[mesh,mat,img]]);
+  assert.deepEqual(groups(packages,[mesh.hash]),[[mesh,mat,img]]);
+  assert.throws(()=>groups(packages,[mesh.hash,mesh.hash]));
+  assert.throws(()=>groups(packages,[img.hash]));
+  assert.throws(()=>groups(packages,[mesh.file]));
+  assert.throws(()=>groups([mesh]));
+  assert.throws(()=>groups([{...mesh,file:"StaticMeshes/../A.usx",dependencies:[]}]));
+  assert.throws(()=>groups([mesh,{...mesh,file:"StaticMeshes/B.usx"},mat,img],[mesh.hash]));
+});
+
+test("automatic sample is stable with shuffled source rows, includes the largest graph and stays bounded",()=>{
+  const packages=Array.from({length:50},(_,i)=>({file:"StaticMeshes/A"+i+".usx",
+    hash:sha(String(i)),bytes:100+i,dependencies:i===1?["Textures/X.utx"]:[],mesh:1}));
+  packages.push({file:"Textures/X.utx",bytes:900,dependencies:[],hash:sha("X")});
+  const selected=groups(packages);
+  assert.deepEqual(selected,groups(packages.slice().reverse()));
+  assert.ok(selected.length<=16);
+  assert.ok(selected.some(g=>g[0].file==="StaticMeshes/A1.usx"));
+});
+
+test("trial counts both working encodings and game outputs, never writes into a stale project",async t=>{
+  const dir=temporary(t);
+  fs.writeFileSync(path.join(dir,"a.rgba.zst"),"12");
+  fs.writeFileSync(path.join(dir,"b.rgba"),"123");
+  fs.writeFileSync(path.join(dir,"c.glb"),"1234");
+  fs.writeFileSync(path.join(dir,"d.l2m"),"12345");
+  fs.writeFileSync(path.join(dir,"e.ktx2"),"123456");
+  fs.writeFileSync(path.join(dir,"f.json"),"{}");
+  assert.deepEqual(footprint(measure(dir)),{glb:4,mesh:5,levels:5,ktx:6,other:2,total:22});
+  await assert.rejects(trial(dir,"old-source"),/источник/);
+  assert.equal(fs.readdirSync(dir).length,6);
+});
+
 test("ranged reads validate block boundaries, sizes and changed data",t=>{
   const file=path.join(temporary(t),"sample.utx");
   const block=1024*1024,data=Buffer.alloc(block*2+33);

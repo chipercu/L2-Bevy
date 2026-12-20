@@ -67,24 +67,40 @@ export async function supply(stream,source,range){
 }
 
 export async function streamInventory(exe,stem,source){
-  const child=spawn(exe,["--plan-stream",stem,String(source.size),source.hash],{windowsHide:true,timeout:120000});
+  return exchange(exe,["--plan-stream",stem,String(source.size),source.hash],[source]);
+}
+
+export async function streamGraph(exe,files){
+  if(!files.length||files.length>128)throw Error("Размер группы пакетов вне лимита");
+  const plan=Buffer.from(files.map(({file,source,roots})=>
+    [source.size,file,source.hash,roots].join("\t")).join("\n"));
+  if(plan.length>4*1024*1024)throw Error("Слишком много секций в графе");
+  const header=Buffer.alloc(4);
+  header.writeUInt32LE(plan.length);
+  return exchange(exe,["--stream-graph"],files.map(f=>f.source),Buffer.concat([header,plan]));
+}
+
+async function exchange(exe,args,sources,manifest){
+  const child=spawn(exe,args,{windowsHide:true,timeout:120000});
   const done=new Promise(resolve=>{
     child.once("error",resolve);
     child.once("close",resolve);
   });
   child.stdin.on("error",()=>{});
-  child.stderr.resume();
-  let report;
+  let error="",report,source=manifest?null:sources[0];
+  child.stderr.setEncoding("utf8").on("data",s=>error=(error+s).slice(-512));
+  if(manifest)child.stdin.write(manifest);
   try{
     for await(const line of createInterface({input:child.stdout,crlfDelay:Infinity})){
       const value=JSON.parse(line);
-      if(value.range)await supply(child.stdin,source,value.range);
-      else if(!report&&Array.isArray(value.objects))report=value;
+      if(manifest&&Number.isInteger(value.source)&&sources[value.source])source=sources[value.source];
+      else if(value.range)await supply(child.stdin,source,value.range);
+      else if(!report&&Array.isArray(manifest?value.assets:value.objects))report=value;
       else throw Error("Неверный отчёт импорта");
     }
     const exit=await done;
     if(exit instanceof Error)throw exit;
-    if(exit!==0||!report)throw Error("Чтение таблиц прервано");
+    if(exit!==0||!report)throw Error("Чтение таблиц прервано · "+error.trim());
     return report;
   }finally{
     child.stdin.end();

@@ -39,6 +39,10 @@ fn number(s: &str) -> GraphResult<i32> {
 }
 impl Source {
     fn new(header: &str, bytes: Vec<u8>) -> GraphResult<Self> {
+        let package = parse(&bytes)?;
+        Self::from_package(header, package, bytes)
+    }
+    fn from_package(header: &str, package: Package, bytes: Vec<u8>) -> GraphResult<Self> {
         let mut parts = header.split('\t');
         let file = parts.next().unwrap();
         let sha = parts.next().ok_or("missing revision")?;
@@ -62,7 +66,6 @@ impl Source {
         {
             return Err("invalid source metadata".into());
         }
-        let package = parse(&bytes)?;
         let mut roots = BTreeMap::new();
         for row in roots_text.split(';').filter(|s| !s.is_empty()) {
             let (id, list) = row.split_once(':').ok_or("invalid root")?;
@@ -113,6 +116,7 @@ impl Source {
         id: i32,
         class: &str,
         node: &mut material_ir::Node,
+        mut read: impl FnMut(usize, usize) -> GraphResult<Vec<u8>>,
     ) -> GraphResult<(&'static str, Vec<Input>)> {
         if let Some(slots) = self.roots.get(&id)
             && !slots.is_empty()
@@ -137,11 +141,11 @@ impl Source {
             _ if class == "Engine.Texture" || material_ir::is_material(class) => {
                 let e = &self.package.exports[id as usize - 1];
                 let start = e.offset as usize;
-                let data = &self.bytes[start..start + e.size as usize];
+                let data = read(start, e.size as usize)?;
                 if data.is_empty() && class == "Engine.Texture" {
                     return Ok(("texture", vec![]));
                 }
-                let (tags, links) = texture::node(data, &self.package, class != "Engine.Texture")?;
+                let (tags, links) = texture::node(&data, &self.package, class != "Engine.Texture")?;
                 node.tags = tags;
                 Ok((
                     if class == "Engine.Texture" {
@@ -235,6 +239,12 @@ impl<'a> Registry<'a> {
     }
 
     fn build(&self) -> GraphResult<String> {
+        self.build_with(|i, start, n| Ok(self.sources[i].bytes[start..start + n].to_vec()))
+    }
+    fn build_with(
+        &self,
+        mut read: impl FnMut(usize, usize, usize) -> GraphResult<Vec<u8>>,
+    ) -> GraphResult<String> {
         let mut queue = VecDeque::new();
         let mut seen = BTreeSet::new();
         for (i, s) in self.sources.iter().enumerate() {
@@ -260,7 +270,7 @@ impl<'a> Registry<'a> {
                 ..Default::default()
             };
             let (kind, inputs) = source
-                .inputs(id, &class, &mut node)
+                .inputs(id, &class, &mut node, |start, n| read(i, start, n))
                 .map_err(|e| format!("{path}: {e}"))?;
             if kind == "unsupported" {
                 issues += 1;
@@ -391,6 +401,71 @@ fn load(mut input: impl Read) -> io::Result<Vec<Source>> {
         sources.push(Source::new(header, bytes).map_err(io::Error::other)?);
     }
     Ok(sources)
+}
+
+// Size-prefixed manifest followed by bounded range replies. Only source
+// indices from this manifest may be requested. The host retains file handles.
+fn stream_graph(mut input: impl Read, mut out: impl Write) -> io::Result<()> {
+    let mut word = [0; 4];
+    input.read_exact(&mut word)?;
+    let n = u32::from_le_bytes(word) as usize;
+    if !(1..=FRAME_LIMIT).contains(&n) {
+        return Err(io::Error::other("graph header limit"));
+    }
+    let mut bytes = vec![0; n];
+    input.read_exact(&mut bytes)?;
+    let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+    let mut sources = Vec::new();
+    let mut objects = 0usize;
+    let mut names = 0usize;
+    for (index, line) in text.lines().enumerate() {
+        let (size, header) = line
+            .split_once('\t')
+            .ok_or_else(|| io::Error::other("missing package size"))?;
+        let size = size.parse::<usize>().map_err(io::Error::other)?;
+        if index >= 128 || !(HEADER..=LIMIT).contains(&size) {
+            return Err(io::Error::other("graph package limit"));
+        }
+        writeln!(out, r#"{{"source":{index}}}"#)?;
+        let pkg = streamed(&mut input, &mut out, size).map_err(io::Error::other)?;
+        objects += pkg.exports.len() + pkg.imports.len() + pkg.names.len();
+        names += pkg.names.iter().map(String::len).sum::<usize>();
+        if objects > 2_000_000 || names > OUTPUT_LIMIT {
+            return Err(io::Error::other("graph table limit"));
+        }
+        sources.push(Source::from_package(header, pkg, Vec::new()).map_err(io::Error::other)?);
+    }
+    if !sources.iter().any(|s| !s.roots.is_empty()) {
+        return Err(io::Error::other("no graph roots"));
+    }
+    let mut active = None;
+    let report = Registry::new(&sources)
+        .and_then(|registry| {
+            registry.build_with(|index, start, n| {
+                if active != Some(index) {
+                    writeln!(out, r#"{{"source":{index}}}"#).map_err(|_| "graph write failed")?;
+                    active = Some(index);
+                }
+                request(&mut input, &mut out, start, n).map_err(String::from)
+            })
+        })
+        .map_err(io::Error::other)?;
+    writeln!(out, "{report}")
+}
+
+pub fn export_stream() -> io::Result<()> {
+    stream_graph(io::stdin().lock(), io::stdout().lock())
+}
+
+#[test]
+fn invalid_graph_manifest_never_requests_ranges() {
+    for text in ["", "0\tx", "268435457\tx", "garbage"] {
+        let mut bytes = (text.len() as u32).to_le_bytes().to_vec();
+        bytes.extend(text.as_bytes());
+        let mut out = Vec::new();
+        assert!(stream_graph(&bytes[..], &mut out).is_err());
+        assert!(out.is_empty());
+    }
 }
 
 pub fn export() -> io::Result<()> {

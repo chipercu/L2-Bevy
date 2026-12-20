@@ -6,6 +6,7 @@ import {fileURLToPath,pathToFileURL} from "node:url";
 import {importBatch,importSurfaces,meshFolder,migrateLibrary,publishMeshes,libraryCatalog,rebuildLibrary} from "../../scripts/asset-library.mjs";
 import {createHash} from "node:crypto";
 import {scanPackage} from "./materials/package-tables.mjs";
+import {openRanges,streamGraph} from "../../scripts/package-ranges.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {loadInventory} from "./static-mesh.mjs";
 
@@ -118,6 +119,11 @@ function assetGraph(root,client,inputs,models){
     }
     if(!wanted.size)break;
   }
+  verifyGraph(registry,inputs,models);
+  return registry;
+}
+
+function verifyGraph(registry,inputs,models){
   const meshes=new Map(registry.assets.filter(a=>a.kind==="mesh").map(a=>[a.packageHash+":"+a.ref,a]));
   for(const m of models){
     const asset=meshes.get(m.packageHash+":"+m.ref);
@@ -155,6 +161,58 @@ export function mergeGraphs(graphs){
   return {schema:1,issues,assets};
 }
 
+function encodePackage(file,sha,selected,dir,models,errors,warnings){
+  let raw;
+  const pkg=scanPackage(fs.readFileSync(file),path.basename(file),{textureMetadata:false,onPackage:r=>raw=r});
+  if(pkg.sha256!==sha)throw Error("USX changed during export");
+  const rows=[];
+  if(!selected)selected=pkg.exports.filter(e=>e.classPath==="Engine.StaticMesh").map(e=>({
+    file:path.basename(file),packageHash:sha,ref:e.ref,path:e.path,classPath:e.classPath
+  }));
+  for(const t of selected){
+    const e=pkg.exports[t.ref-1];
+    let g;
+    try{g=geometry(pkg,raw,e);}
+    catch(err){errors.push({path:t.path,error:err.message});continue;}
+    rows.push({ref:t.ref,sections:g.sections});
+    const bytes=glb(g,t),digest=hash(bytes);
+    const dest=path.join(dir,digest+".glb");
+    if(!fs.existsSync(dest))fs.writeFileSync(dest,bytes,{flag:"wx"});
+    if(hash(fs.readFileSync(dest))!==digest)throw Error("GLB verification failed");
+    models.push({...t,digest,vertices:g.count,triangles:g.indexCount/3,bytes:bytes.length});
+    if(g.zeroNormals.length)warnings.push(t.path+" · нулевые нормали на вырожденных гранях "+g.zeroNormals.length);
+  }
+  return {rows,data:raw.data};
+}
+
+// Build a package independently of map placements into a fresh scratch project.
+export async function compilePackage(root,workspace,client,group){
+  const [entry]=group;
+  const models=[],errors=[],warnings=[],files=[];
+  const dir=meshFolder(workspace);
+  fs.mkdirSync(dir,{recursive:true});
+  const source=clientFile(entry.file,client);
+  if(!source||!fs.lstatSync(source).isFile()||fs.statSync(source).size!==entry.bytes)
+    throw Error("Изменился исходный файл "+entry.file);
+  const {rows}=encodePackage(source,entry.hash,null,dir,models,errors,warnings);
+  if(models.length+errors.length!==entry.mesh)throw Error("Число моделей отличается от плана");
+  if(!models.length)return {models,errors,warnings};
+  try{
+    const roots=rows.map(({ref,sections})=>ref+":"+sections.map(s=>s.material.ref).join(",")).join(";");
+    for(const p of group){
+      const file=clientFile(p.file,client);
+      if(!file)throw Error("Пакет недоступен "+p.file);
+      const handle=openRanges(file,p.file,p.bytes);
+      files.push({file:p.file,source:handle,roots:p===entry?roots:""});
+      if(handle.hash!==p.hash)throw Error("Изменился пакет "+p.file+". Повторите расчёт.");
+    }
+    const registry=await streamGraph(path.resolve(root,"data/editor-tools/asset-index.exe"),files);
+    verifyGraph(registry,[{sha:entry.hash,rows}],models);
+    const revision=publishMeshes(root,workspace,{schema:1,models,registry,errors,warnings,unlinked:0});
+    return {revision,models,errors,warnings,issues:registry.issues};
+  }finally{for(const {source} of files)source.close();}
+}
+
 export function compileModels(root,workspace=root,client=clientRoot(root)){
   migrateLibrary(root,workspace);
   const dir=meshFolder(workspace);
@@ -181,26 +239,10 @@ export function compileModels(root,workspace=root,client=clientRoot(root)){
     const selected=[...targets.values()].filter(t=>t.packageHash===sha);
     if(!selected.length)continue;
     if(retained+fs.statSync(file).size>48*1024*1024)flush();
-    let raw;
-    const pkg=scanPackage(fs.readFileSync(file),path.basename(file),{textureMetadata:false,onPackage:r=>raw=r});
-    if(pkg.sha256!==sha)throw Error("USX changed during export");
-    const rows=[];
-    for(const t of selected){
-      const e=pkg.exports[t.ref-1];
-      let g;
-      try{g=geometry(pkg,raw,e);}
-      catch(err){errors.push({path:t.path,error:err.message});continue;}
-      rows.push({ref:t.ref,sections:g.sections});
-      const bytes=glb(g,t),digest=hash(bytes);
-      const dest=path.join(dir,digest+".glb");
-      if(!fs.existsSync(dest))fs.writeFileSync(dest,bytes,{flag:"wx"});
-      if(hash(fs.readFileSync(dest))!==digest)throw Error("GLB verification failed");
-      models.push({...t,digest,vertices:g.count,triangles:g.indexCount/3,bytes:bytes.length});
-      if(g.zeroNormals.length)warnings.push(t.path+" · нулевые нормали на вырожденных гранях "+g.zeroNormals.length);
-    }
+    const {rows,data}=encodePackage(file,sha,selected,dir,models,errors,warnings);
     if(rows.length){
-      inputs.push({file:path.basename(file),sha,rows,data:raw.data});
-      retained+=raw.data.length;
+      inputs.push({file:path.basename(file),sha,rows,data});
+      retained+=data.length;
     }
   }
   const unlinked=inventory.regions.reduce((sum,r)=>sum+r.summary.actors-r.summary.resolved,0);

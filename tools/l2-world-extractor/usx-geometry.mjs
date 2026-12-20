@@ -1,6 +1,9 @@
-// Render streams observed on the two reference maps and the 25_14 pitch sample.
-// Each export must still satisfy the bounds, section, UV, normal and index checks.
-const observedLicenses=new Set([12,14,16,19,23,25,28,31,33,35,37]);
+// Version/license pairs with observed exports passing the complete single-UV
+// render-stream checks. Do not infer support for other layouts in a package.
+const observedLicenses=new Map([
+  [118,[0,11]],[123,[12,14,15,16,18,19,20,22,23,25,28,31,33,35,36,37]],
+  [125,[38,39]],[127,[39]],[128,[39]],[130,[40]],[131,[40]],[132,[40]]
+]);
 // Reference layout: UEViewer, Unreal/UnrealMesh/UnMesh2.{h,cpp}.
 // The remaining native data is opaque and never interpreted as collision.
 import {cursor,readMaterialProperties} from "./materials/properties.mjs";
@@ -30,7 +33,7 @@ function materialRefs(tags,names,pkg){
 }
 
 export function geometry(pkg,{data,names},e){
-  requireValue(pkg.version===123&&observedLicenses.has(pkg.license),"version");
+  requireValue(observedLicenses.get(pkg.version)?.includes(pkg.license),"version");
   requireValue(e?.classPath==="Engine.StaticMesh"&&e.size<=64*1024*1024,"export");
   const {tagBytes,tags}=readMaterialProperties(data,names,e);
   const slots=materialRefs(tags,names,pkg);

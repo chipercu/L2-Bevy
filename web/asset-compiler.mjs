@@ -88,34 +88,65 @@ function planViewer(root){
     <section hidden>
       <div class="settings-title"><input type="search" placeholder="Пакет или зависимость" aria-label="Фильтр пакетов">
         <select aria-label="Статус пакета">
-          <option value="all">Все пакеты</option><option value="meshScope">USX со связями</option><option value="review">Требуют проверки</option>
+          <option value="all">Все пакеты</option><option value="usx">Только USX</option><option value="tested" disabled>Пробная сборка</option><option value="meshScope">USX со связями</option><option value="review">Требуют проверки</option>
           <option value="recheck">Изменения и зависимости</option><option value="large">Свыше 64 МиБ</option>
           <option value="issues">Проблемы со ссылками или чтением</option>
           <option value="unsupported">Текстуры без оценки</option>
         </select><span data-count></span></div>
       <div class="plan-list"></div>
-      <small>Объём рабочих текстур показан до сжатия. Нажмите на пакет, чтобы посмотреть связи и замечания.</small>
+      <div class="settings-title"><button data-compile="trial">Проверить выборку</button>
+        <button data-reset-trial hidden>Сбросить выбор</button>
+        <small>Отметьте до 16 USX или проверьте автоматическую выборку. Временные файлы удаляются, проект не меняется.</small></div>
     </section>`;
   root.append(dialog);
   const get=s=>dialog.querySelector(s),input=get("input"),filter=get("select"),list=get(".plan-list");
   const reasons={missing:"Нет в USX/UTX",ambiguous:"Несколько объектов",class:"Другой класс",
     "duplicate-package":"Совпадают имена пакетов","duplicate-object":"Повтор объекта",unreadable:"Ошибка чтения",
     changed:"Изменён источник",repair:"Проверить локальный файл"};
-  let rows=null,serial=0;
+  const selected=new Set(),trial=get("[data-compile=trial]"),reset=get("[data-reset-trial]");
+  let rows=null,serial=0,results=new Map();
+  function selection(){
+    trial.textContent=selected.size?"Проверить выбранные · "+selected.size:"Проверить выборку";
+    reset.hidden=!selected.size;
+    for(const box of list.querySelectorAll("input"))box.disabled=selected.size>=16&&!box.checked;
+  }
+  reset.onclick=()=>{selected.clear();render();};
   function render(){
     const q=input.value.toLowerCase().trim(),fragment=document.createDocumentFragment();
     let count=0;
     for(const row of rows??[]){
-      if(filter.value==="issues"?!row.issues.length:filter.value!=="all"&&!row[filter.value])continue;
+      const eligible=/\.usx$/i.test(row.file)&&row.mesh&&!row.error;
+      const measured=results.get(row.file);
+      if(filter.value==="tested"?!measured:filter.value==="usx"?!eligible:
+        filter.value==="issues"?!row.issues.length:filter.value!=="all"&&!row[filter.value])continue;
       if(q&&![row.file,...row.dependencies,...row.issues.map(x=>x.path??"")].some(v=>v.toLowerCase().includes(q)))continue;
       const item=document.createElement("details"),title=document.createElement("summary");
       title.textContent=(row.review?"⚠ ":"")+row.file+" · "+row.texture+" текст. · "+row.material+" мат. · "+row.mesh+" моделей · "+(row.working/1048576).toFixed(1)+" МиБ";
+      if(measured){
+        title.textContent=row.file+" · "+(measured.error?"Ошибка пакета":
+          "геометрия "+measured.models+"/"+measured.selected+" · материалы "+measured.ready+
+          " · "+((measured.bytes?.total??0)/1048576).toFixed(1).replace(".",",")+" МиБ");
+      }
+      if(eligible){
+        const box=document.createElement("input");
+        box.type="checkbox";box.checked=selected.has(row.hash);
+        box.setAttribute("aria-label","Проверить "+row.file);
+        box.onclick=e=>e.stopPropagation();
+        box.onchange=()=>{if(box.checked)selected.add(row.hash);else selected.delete(row.hash);selection();};
+        title.prepend(box);
+      }
       item.append(title);
       item.ontoggle=()=>{
         if(!item.open||item.children.length>1)return;
         const data=document.createElement("div");
         const lines=["Новые "+row.new+" · файлы проверены "+row.verified+" · только в реестре "+row.registered+" · изменены "+row.changed+" · восстановить "+row.repair,
           "Зависимости · "+(row.dependencies.join(", ")||"нет в таблице")];
+        if(measured){
+          if(measured.error)lines.unshift(measured.error);
+          for(const err of [...(measured.errors??[]),...(measured.rejected??[])].slice(0,40))
+            lines.push([err.path,err.error??err.reason].join(" · "));
+          lines.push("Максимум при замерах "+(measured.peak/1048576).toFixed(1).replace(".",",")+" МиБ");
+        }
         if(row.large)lines.push("Пакет свыше 64 МиБ · чтение по частям");
         if(row.qualified)lines.push("Разделены по ID · "+row.qualified);
         if(row.review&&!row.issues.length&&!row.unsupported)lines.push("Проверьте связанные пакеты");
@@ -128,27 +159,30 @@ function planViewer(root){
       };
       fragment.append(item);count++;
     }
-    list.replaceChildren(fragment);
+    list.replaceChildren(fragment);selection();
     get("[data-count]").textContent=count+" из "+rows.length;
   }
   input.oninput=filter.onchange=render;
   get("[data-close]").onclick=()=>dialog.close();
   function show(){if(!dialog.open)dialog.showModal();}
-  return {show,update(t){
+  return {show,trial,ids:()=>[...selected],update(t){
     const current=++serial;
     rows=null;
     get("section").hidden=true;
     const note=get("[data-progress]"),log=t.log.trim();
-    if(t.state!=="done"){
+    if(!["done","partial"].includes(t.state)){
       note.textContent=t.state==="failed"?log.split("\n").at(-1):log.split("\n").at(-1)||"Сверяю файлы. Библиотека не изменится.";
       return;
     }
-    note.textContent=log.slice(Math.max(0,log.lastIndexOf("План импорта ·")));
+    note.textContent=log.slice(Math.max(0,log.lastIndexOf(t.kind==="trial"?"Пробная сборка ·":"План импорта ·")));
     fetch("/asset-compiler/plan-report",{cache:"no-store"}).then(async res=>{
       if(!res.ok)throw Error();
       const report=await res.json();
       if(current!==serial)return;
-      rows=report.packages;input.value="";filter.value="all";render();get("section").hidden=false;
+      rows=report.packages;input.value="";selected.clear();
+      results=new Map((report.trial?.rows??[]).map(p=>[p.file,p]));
+      get("option[value=tested]").disabled=!results.size;
+      filter.value=results.size?"tested":"all";render();get("section").hidden=false;
     }).catch(()=>{if(current===serial)note.textContent+="\nТаблица недоступна. Повторите расчёт.";});
   }};
 }
@@ -179,7 +213,7 @@ export function mountCompiler(panel,root){
     <pre></pre>
     <small>Экспорт GLB использует Maps, StaticMeshes, Textures и SysTextures выбранного клиента для 17_22 и 17_23. Рабочие GLB хранятся в content/meshes. Сборки из assets/meshes можно восстановить без исходного клиента. Для просмотра выберите объект в разделе Static Mesh.</small>`;
   const get=s=>panel.querySelector(s);
-  const buttons=panel.querySelectorAll("[data-compile]");
+  const buttons=[...panel.querySelectorAll("[data-compile]"),plan.trial];
   const showPlan=get("[data-show-plan]");
   showPlan.onclick=plan.show;
 
@@ -206,7 +240,7 @@ export function mountCompiler(panel,root){
   let saving=false,busy=false,loaded=false,activePath="";
   function controls(){
     for(const b of dialog.querySelectorAll("input,button:not([data-close])"))b.disabled=!token||busy||saving;
-    buttons.forEach(b=>b.disabled=!token||busy||saving||["glb","surfaces","batch","placements","plan"].includes(b.dataset.compile)&&(!loaded||!activePath)||
+    buttons.forEach(b=>b.disabled=!token||busy||saving||["glb","surfaces","batch","placements","plan","trial"].includes(b.dataset.compile)&&(!loaded||!activePath)||
       ["batch","placements"].includes(b.dataset.compile)&&!activeRevision||b.dataset.compile==="surfaces"&&(!activeRevision||!selectedId));
   }
   function displayPaths(paths){
@@ -326,11 +360,12 @@ export function mountCompiler(panel,root){
       if((reloadPaths||!loaded)&&!saving)await roots();
       status.textContent=({idle:"Готов к работе",running:"Выполняется…",done:"Готово",partial:"Каталог обновлён частично",failed:"Ошибка сборки"})[t.state];
       if(t.kind==="batch"&&t.state==="partial")status.textContent="Готово с пропусками";
-      showPlan.hidden=t.kind!=="plan";
+      if(t.kind==="trial")status.textContent=({running:"Проверка…",done:"Проверено",partial:"Проверено с пропусками",failed:"Ошибка проверки"})[t.state];
+      showPlan.hidden=!["plan","trial"].includes(t.kind);
       if(!showPlan.hidden)plan.update(t);
-      const summary=t.kind==="plan"&&!busy?t.log.lastIndexOf("План импорта ·"):t.kind==="batch"&&!busy?t.log.search(/^Готово \d+ из /m):-1;
+      const summary=t.kind==="trial"&&!busy?t.log.lastIndexOf("Пробная сборка ·"):t.kind==="plan"&&!busy?t.log.lastIndexOf("План импорта ·"):t.kind==="batch"&&!busy?t.log.search(/^Готово \d+ из /m):-1;
       get("pre").textContent=summary<0?t.log:t.log.slice(summary);
-      if(["batch","plan"].includes(t.kind)&&busy)get("pre").scrollTop=get("pre").scrollHeight;
+      if(["batch","plan","trial"].includes(t.kind)&&busy)get("pre").scrollTop=get("pre").scrollHeight;
       else if(previous==="running")get("pre").scrollTop=0;
       controls();
       if(busy)timer=setTimeout(refresh,650);
@@ -345,7 +380,8 @@ export function mountCompiler(panel,root){
     busy=true;controls();
     try{
       const headers={"X-L2-Token":token};
-      if(["glb","surfaces","batch","placements","plan"].includes(b.dataset.compile))headers["X-L2-Source"]=encodeURIComponent(activePath);
+      if(["glb","surfaces","batch","placements","plan","trial"].includes(b.dataset.compile))headers["X-L2-Source"]=encodeURIComponent(activePath);
+      if(b.dataset.compile==="trial")headers["X-L2-Selection"]=plan.ids().join(",");
       if(["batch","placements"].includes(b.dataset.compile))headers["X-L2-Revision"]=activeRevision;
       if(b.dataset.compile==="surfaces"){
         headers["X-L2-Mesh"]=selectedId;

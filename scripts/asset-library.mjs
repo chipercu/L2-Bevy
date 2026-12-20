@@ -254,10 +254,11 @@ function compile(root,workspace,models,byId){
 }
 
 
-function writeSurfaces(root,assets,outputs,byId=new Map(assets.map(a=>[a.id,a]))){
+function writeSurfaces(root,assets,outputs,byId=new Map(assets.map(a=>[a.id,a])),checkDisk){
   for(const a of assets){
     const s=a.surface;
     if(!s||a.kind==="mesh")continue;
+    checkDisk?.();
     let bytes,folder,ext;
     if(s.type==="texture"){
       check(digest.test(s.digest));
@@ -440,7 +441,7 @@ function previousFailures(file,revision,missing){
   }catch{}
 }
 
-export async function importBatch(root,workspace,client,revision,progress=()=>{}){
+export async function importBatch(root,workspace,client,revision,progress=()=>{},observe){
   const index=history(workspace);
   check(index&&revision===index.current,"Версия изменилась. Обновите библиотеку.");
   const state=snapshot(workspace,revision);
@@ -491,9 +492,11 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
         pending.set(id,mesh.primitives.map(p=>p.extras.sourceSlot));
       }
       result=await runBatch(root,client,byId,pending,cached,(digest,pixels)=>{
+        observe?.checkDisk?.();
         storeLevels(stage,digest,pixels);
       },progress);
     }
+    observe?.checkpoint?.();
     verifySources(client,byId,models,result.requested);
     const used=new Set();
     for(const id of result.accepted){
@@ -526,7 +529,7 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
     }
     const missing=state.assets.filter(a=>a.surface&&a.kind!=="mesh"&&!outputs.has(a.id));
     if(missing.length)progress("Подготовка игровых файлов · "+missing.length);
-    writeSurfaces(workspace,missing,outputs,byId);
+    writeSurfaces(workspace,missing,outputs,byId,observe?.checkDisk);
     check(history(workspace).current===revision,"Версия изменилась. Обновите библиотеку.");
     const current=result.accepted.length?publish(workspace,state.assets,state.imports,outputs):revision;
     const report={profile,revision:current,total:models.length,ready,added:result.accepted.length,
@@ -534,6 +537,7 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
       skipped:previous?.length??0,rejected:result.rejected.map(r=>({...r,
         path:byId.get(r.id).path,input:byId.get(r.asset)?.path}))};
     atomic(reportPath,json(report));
+    observe?.checkpoint?.();
     return report;
   }finally{
     fs.rmSync(stage,{recursive:true,force:true});

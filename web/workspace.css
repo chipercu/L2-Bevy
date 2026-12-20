@@ -116,6 +116,8 @@
 #l2-editor .editor-settings.import-plan {width:min(940px,90vw);max-height:86vh}
 #l2-editor .import-plan [data-progress],#l2-editor .plan-list details>div {white-space:pre-wrap;overflow-wrap:anywhere}
 #l2-editor .plan-list {margin:10px 0;max-height:36vh;overflow:auto;border:1px solid #364251}
+#l2-editor .import-plan [data-compile=trial],#l2-editor .import-plan [data-reset-trial] {white-space:nowrap;flex-shrink:0}
+#l2-editor .plan-list input[type=checkbox] {min-width:14px;width:14px;height:14px;margin:0 9px 0 0;vertical-align:middle;accent-color:#67c8bd}
 #l2-editor .plan-list summary {cursor:pointer;padding:6px 10px;overflow-wrap:anywhere}
 #l2-editor .plan-list details:nth-child(odd) {background:#222c36}
 #l2-editor .plan-list summary:hover,#l2-editor .plan-list details[open] summary {color:#8ae1d2;background:#263e46}
