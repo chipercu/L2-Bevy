@@ -292,7 +292,7 @@ test('signed publication stages only verified files and rejects corruption',asyn
     await fs.mkdir(path.join(project,'target/release-web/pkg'),{recursive:true});
     await fs.mkdir(path.join(project,'web'),{recursive:true});
     await fs.mkdir(path.join(project,'assets/world/regions/17_22/terrain'),{recursive:true});
-    for(const name of ['audit-wasm.mjs','compile-l2pack.mjs','publish-assets.mjs','stage-production.mjs','production-policy.mjs','static-security.mjs','release-signature.mjs'])
+    for(const name of ['audit-wasm.mjs','compile-l2pack.mjs','publish-assets.mjs','release-textures.mjs','stage-production.mjs','production-policy.mjs','static-security.mjs','release-signature.mjs'])
       await fs.copyFile(path.join(source,'scripts',name),path.join(project,'scripts',name));
     for(const name of [...productionBootstrapFiles,'l2pack.mjs','l2pack-index.mjs','l2pack-fetch.mjs'])
       await fs.copyFile(path.join(source,'web',name),path.join(project,'web',name));

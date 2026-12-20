@@ -296,7 +296,8 @@ test('publisher retains previous distinct release across A B B C',async()=>{
   const root=await fs.mkdtemp(path.join(tmpdir(),'l2-publish-test-'));
   try {
     for(const dir of ['scripts','assets/world/regions/17_22/terrain','web/pkg']) await fs.mkdir(path.join(root,dir),{recursive:true});
-    await fs.copyFile(new URL('./publish-assets.mjs',import.meta.url),path.join(root,'scripts/publish-assets.mjs'));
+    for(const name of ['publish-assets.mjs','release-textures.mjs'])
+      await fs.copyFile(new URL(name,import.meta.url),path.join(root,'scripts',name));
     await fs.mkdir(path.join(root,'web/pkg/snippets/example'),{recursive:true});
     await fs.writeFile(path.join(root,'web/pkg/snippets/example/inline0.js'),'export const fixture=1;');
     await fs.writeFile(path.join(root,'web/pkg/l2_bevy.js'),"import './snippets/example/inline0.js';");
@@ -324,6 +325,7 @@ test('publisher retains previous distinct release across A B B C',async()=>{
     const env={...process.env};
     delete env.L2_RELEASE_SIGNING_KEY;
     delete env.L2_RELEASE_SEQUENCE;
+    delete env.L2_KTX_CLI;
     async function publish(value){
       await fs.writeFile(source,value);
       await promisify(execFile)(process.execPath,[path.join(root,'scripts/publish-assets.mjs'),'--release'],{env});

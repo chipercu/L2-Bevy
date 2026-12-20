@@ -15,7 +15,7 @@ const b=pack("StaticMeshes/B.usx",{kind:"mesh",path:"B.Log",ref:1,classPath:"Eng
 
 import {createHash} from "node:crypto";
 import {openRanges} from "./package-ranges.mjs";
-import {readLevels,storeLevels,promoteLevels} from "./texture-levels.mjs";
+import {readLevels,storeLevels,promoteLevels,levelFile} from "./texture-levels.mjs";
 
 const sha=data=>createHash("sha256").update(data).digest("hex");
 function temporary(t){
@@ -97,19 +97,20 @@ test("scoped IDs separate duplicate names without choosing an ambiguous typed im
 test("lossless working levels support staging, duplicate inputs, corruption and legacy RGBA",t=>{
   const dir=temporary(t),stage=path.join(dir,"stage"),dest=path.join(dir,"dest");
   const data=Buffer.alloc(65536,147),id=sha(data);
-  storeLevels(stage,id,data);
-  promoteLevels(stage,dest,id);
-  const file=path.join(dest,id+".rgba.zst");
-  assert.ok(fs.statSync(file).size<data.length);
-  assert.deepEqual(readLevels(dest,id),data);
-  promoteLevels(stage,dest,id);
+  const s={digest:id,width:128,height:128,levels:1};
+  storeLevels(stage,s,data);
+  promoteLevels(stage,dest,s);
+  const file=levelFile(dest,s);
+  assert.ok(file.endsWith(".ktx2")&&fs.statSync(file).size<data.length);
+  assert.deepEqual(readLevels(dest,s),data);
+  promoteLevels(stage,dest,s);
   fs.writeFileSync(file,Buffer.alloc(5));
-  assert.throws(()=>readLevels(dest,id));
+  assert.throws(()=>readLevels(dest,s));
   fs.writeFileSync(path.join(stage,id+".rgba"),data);
-  storeLevels(stage,id,data);
-  assert.deepEqual(readLevels(stage,id),data);
-  assert.deepEqual(fs.readdirSync(stage),[id+".rgba"]);
-  assert.throws(()=>storeLevels(stage,id,Buffer.alloc(12)));
+  assert.deepEqual(readLevels(stage,s),data);
+  storeLevels(stage,s,data);
+  assert.deepEqual(readLevels(stage,s),data);
+  assert.throws(()=>storeLevels(stage,s,Buffer.alloc(12)));
 });
 
 test("inventory counts each export once and propagates unresolved typed dependencies through cycles",()=>{

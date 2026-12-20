@@ -105,7 +105,7 @@ async function send(req, res) {
   const material=local&&/^\/assets\/textures\/([0-9a-f]{64})\.ktx2$/.exec(req.url);
   if(material){
     try{
-      const bytes=custom.overrideImage(project,material[1])??custom.sceneImage(project,material[1]);
+      const bytes=custom.overrideImage(project,material[1])??custom.sceneImage(project,material[1])??compiler.texture(material[1]);
       if(bytes){res.writeHead(200,{"Content-Type":"image/ktx2","Cache-Control":"no-store"});res.end(bytes);return;}
     }catch{res.writeHead(500);res.end();return;}
   }

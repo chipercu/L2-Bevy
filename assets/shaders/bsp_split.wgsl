@@ -29,16 +29,18 @@ fn surface(relative:vec3f, original:vec2f, normal:vec3f) -> vec4f {
     let dy = dpdy(relative);
     let u = dpdx(uv);
     let v = dpdy(uv);
-    if fx[5].w > 0.0 {
+    if fx[5].w != 0.0 {
         // The KTX2 profile is sRGB. Recover the original encoded RGB normal.
         let raw = textureSampleGrad(normals,tex_sampler,uv,u,v).rgb;
         let rgb = select(1.055 * pow(raw,vec3f(1.0/2.4)) - 0.055, raw * 12.92, raw <= vec3f(0.0031308));
-        let m = rgb * 2.0 - 1.0;
+        let xy = raw.xy * 2.0 - 1.0;
+        let bc5 = vec3f(xy,sqrt(max(0.0,1.0-dot(xy,xy))));
+        let m = select(rgb * 2.0 - 1.0,bc5,fx[5].w < 0.0);
         let det = u.x*v.y - u.y*v.x;
         if abs(det)>1e-12 {
             let tangent = normalize(dx*v.y-dy*u.y)*sign(det);
             let bitangent = normalize(dy*u.x-dx*v.x)*sign(det);
-            n = normalize(normal*max(m.z,0.01) + fx[5].w*(tangent*m.x+bitangent*m.y));
+            n = normalize(normal*max(m.z,0.01) + abs(fx[5].w)*(tangent*m.x+bitangent*m.y));
         }
     }
     let f = 0.5 - 0.5*cos(tau*(t*fx[3].w+fx[4].w));

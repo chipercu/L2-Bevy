@@ -132,7 +132,21 @@ async function* inventory(){
     yield* staticAssets(path.dirname(root));
   }
 }
-for await (const [name,bytes] of inventory()) {
+async function* withProfiles(){
+  const project=path.dirname(root);
+  let tool,encoder;
+  for await(const [name,bytes,usage] of inventory()){
+    yield [name,bytes];
+    if(!process.argv.includes("--release")||!name.endsWith(".ktx2"))continue;
+    if(!tool){
+      tool=await import("./release-textures.mjs");
+      encoder=tool.findEncoder(project);
+      if(!encoder)console.warn("KTX CLI недоступен. Сборка только с резервными KTX2.");
+    }
+    yield* tool.gpuVariants(project,encoder,name,bytes,name.endsWith("/weights.ktx2")?"mask":usage);
+  }
+}
+for await (const [name,bytes] of withProfiles()) {
   const sha256 = hash(bytes);
   const blob = path.join(output, 'blobs', sha256.slice(0,2), sha256);
   let existing;
@@ -147,10 +161,10 @@ const packages = [
   {id:'starter-world',required:true,paths:[]},
   {id:'streaming-content',required:false,paths:[]}
 ];
-if(hasStatic)assets.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+if(hasStatic||process.argv.includes("--release"))assets.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
 if((hasBsp||hasStatic) && !assets.some(a=>a.path==="shaders/bsp_split.wgsl"))throw Error("Missing BSP shader");
 for (const asset of assets) {
-  const group = asset.path.includes('/terrain/chunks/') || asset.path.startsWith("world/meshes/") ||
+  const group = /^(desktop|mobile)\//.test(asset.path) || asset.path.includes('/terrain/chunks/') || asset.path.startsWith("world/meshes/") ||
     /^textures\/[a-f0-9]{64}\.ktx2$/.test(asset.path) ? 2 :
     asset.path.startsWith('world/') ? 1 : 0;
   packages[group].paths.push(asset.path);

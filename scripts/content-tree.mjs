@@ -4,7 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import {createHash,randomUUID} from "node:crypto";
 import {spawn} from "node:child_process";
-import {readLevels} from "./texture-levels.mjs";
+import {firstLevel,levelFile,readLevels} from "./texture-levels.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const hash=/^[0-9a-f]{64}$/;
@@ -36,7 +36,7 @@ function directory(base,parts,create){
 }
 function target(base,row,create=false){
   location(row.dir,row.name);
-  check([".material.json",".texture.json",".object.json",".glb",".rgba",".rgba.zst"].includes(row.ext));
+  check([".material.json",".texture.json",".object.json",".glb",".ktx2",".rgba",".rgba.zst"].includes(row.ext));
   return path.join(directory(base,row.dir.split("/"),create),row.name+row.ext);
 }
 
@@ -50,6 +50,10 @@ function describe(base,a){
   if(!id)return {dir,name,ext:a.kind==="material"?".material.json":a.kind==="texture"?".texture.json":".object.json"};
   check(hash.test(id));
   const mesh=a.kind==="mesh",store=directory(base,[".registry",mesh?"meshes":"textures"]);
+  if(!mesh){
+    const source=levelFile(store,a.surface);
+    if(stat(source)?.isFile())return {dir,name,ext:".ktx2",source,id};
+  }
   const ext=mesh?".glb":stat(path.join(store,id+".rgba"))?".rgba":".rgba.zst";
   const source=path.join(store,id+ext);
   check(stat(source)?.isFile(),"Нет файла для "+a.path);
@@ -63,6 +67,22 @@ function index(base){
   const doc=JSON.parse(fs.readFileSync(file));
   check(doc.schema===1&&Array.isArray(doc.rows)&&typeof doc.generation==="string");
   return doc;
+}
+// Matching manifests have already been synchronized. A manual refresh still
+// checks the filesystem and restores missing files.
+export function initialTree(root){
+  const base=path.join(root,"content");
+  if(!stat(path.join(base,".registry")))return treeInfo(root);
+  const db=directory(base,[".registry"]),tree=index(base);
+  const pointer=path.join(db,"registry.json"),editor=path.join(db,"material-editor");
+  const current=stat(pointer)?.isFile()?JSON.parse(fs.readFileSync(pointer)).current:null;
+  let revision=0;
+  if(stat(editor)){
+    const file=path.join(directory(base,[".registry","material-editor"]),"library.json");
+    if(stat(file)?.isFile())revision=JSON.parse(fs.readFileSync(file)).revision;
+  }
+  if(tree.generation&&tree.current===current&&tree.materials===revision)return tree;
+  return syncTree(root)??treeInfo(root);
 }
 export function treeInfo(root){
   return index(path.join(root,"content"));
@@ -141,7 +161,8 @@ export function syncTree(root,change=null,pending=null){
     const data=d.source?null:Buffer.from(JSON.stringify(record,null,2)+"\n");
     row.sha=data?sha(data):d.id===before?.digest&&before.ext===row.ext?before.sha:null;
     if(d.source)row.digest=d.id;
-    if(d.source&&a.kind==="texture"){row.width=a.surface.width;row.height=a.surface.height;}
+    if(d.source&&a.kind==="texture"){row.width=a.surface.width;row.height=a.surface.height;row.levels=a.surface.levels??1;}
+    if(row.ext===".ktx2"&&(before?.width!==row.width||before?.height!==row.height||before?.levels!==row.levels))row.sha=null;
     const same=before&&logical(row)===logical(before);
     if(same&&row.sha===before.sha&&row.name===before.name&&row.dir===before.dir&&stat(file)?.isFile()){
       rows.push(row);continue;
@@ -155,7 +176,7 @@ export function syncTree(root,change=null,pending=null){
       const bytes=fs.readFileSync(d.source);
       row.sha=sha(bytes);
       if(d.ext===".glb")check(row.sha===d.id);
-      else readLevels(path.dirname(d.source),d.id);
+      else readLevels(path.dirname(d.source),row);
     }
     rows.push(row);
     changes.push({row,file,data,source:d.source});
@@ -207,12 +228,27 @@ export function syncTree(root,change=null,pending=null){
   return doc;
 }
 
+// Local game paths carry the KTX2 hash. Resolve them without publishing
+// another copy in assets/textures during import.
+export function textureReader(root,tree){
+  const images=new Map(tree.rows.filter(r=>r.ext===".ktx2").map(r=>[r.sha,r]));
+  return id=>{
+    const row=images.get(id);
+    if(!row)return;
+    const file=levelFile(directory(path.join(root,"content"),[".registry","textures"]),row);
+    check(stat(file)?.isFile());
+    const bytes=fs.readFileSync(file);
+    check(sha(bytes)===id,"Изменился KTX2");
+    return bytes;
+  };
+}
+
 export function texturePixels(root,row){
-  check(row?.ext?.startsWith(".rgba")&&hash.test(row.digest));
+  check([".ktx2",".rgba",".rgba.zst"].includes(row?.ext)&&hash.test(row.digest));
   const {width:w,height:h}=row;
   check([w,h].every(n=>Number.isInteger(n)&&n>0&&n<=2048));
   const dir=directory(path.join(root,"content"),[".registry","textures"]);
-  const pixels=readLevels(dir,row.digest);
+  const pixels=firstLevel(dir,row);
   check(pixels.length>=w*h*4);
   return pixels.subarray(0,w*h*4);
 }

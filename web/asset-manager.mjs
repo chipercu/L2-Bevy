@@ -2,6 +2,15 @@ import {readHttp} from './http-transfer.mjs';
 import { acquireStorageSession } from './asset-session.mjs';
 import { AssetCache } from './asset-cache.mjs';
 import { validateManifest } from './asset-manifest.mjs';
+// Flags come from the actual WebGPU device enabled by Bevy. Before device
+// creation or with an older release, retain the original verified record.
+export function texturePath(index,path,features){
+  if(!path.endsWith(".ktx2")||!index.has(path))return path;
+  for(const [bit,prefix] of [[1,"desktop/bc/"],[2,"mobile/astc/"],[4,"mobile/etc2/"]]){
+    if((features&bit)&&index.has(prefix+path))return prefix+path;
+  }
+  return path;
+}
 export async function openAssetManager(manifest,{
   transport=null,
   fetcher=globalThis.fetch.bind(globalThis),
@@ -10,7 +19,8 @@ export async function openAssetManager(manifest,{
   if (!manifest) {
     manifest=await readHttp('/assets/distribution/manifest.json',{fetcher,kind:'Manifest',json:true});
   }
-  await validateManifest(manifest);
+  const {index}=await validateManifest(manifest);
+  let textureFeatures=0;
   const session=await acquireStorageSession();
   let worker, fallback, failed=false, closed=false, next=0, recoveries=0;
   const pending=new Map();
@@ -76,7 +86,9 @@ export async function openAssetManager(manifest,{
   }
   return {
     get mode(){return failed?'main':'worker';},
-    read:path=>call('read',path),install:path=>call('install',path),
+    setTextureFeatures:flags=>{textureFeatures=flags&7;},
+    hasBc5:path=>!!(textureFeatures&1)&&index.has(path)&&index.has("desktop/bc5/"+path),
+    read:path=>call('read',texturePath(index,path,textureFeatures)),install:path=>call('install',path),
     plan:()=>call('plan'),estimate:()=>call('estimate'),finish:()=>call('finish'),
     status:async()=>({...await call('status'),mode:failed?'main':'worker',recoveries,storageProtected:session.protected}),
     close(){closed=true;fail(Error('Asset manager closed'));fallback?.then(cache=>cache.scheduler.close(),()=>{}); /* Keep lock until document unload: active main-thread writes may still finish. */}

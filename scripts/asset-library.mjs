@@ -4,10 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {spawnSync} from "node:child_process";
-import {texture2D} from "./terrain-mips.mjs";
 import {runBatch,verifySources} from "./asset-batch.mjs";
 import {readSurfaces,shaderSurface,unassigned,directMode,maskThreshold} from "./mesh-surfaces.mjs";
-import {readLevels,storeLevels,promoteLevels,textureDir} from "./texture-levels.mjs";
+import {decodeLevels,workingKtx,readLevels,storeLevels,promoteLevels,textureDir} from "./texture-levels.mjs";
 import {glbProfile} from "../web/static-glb.mjs";
 
 const hash=b=>createHash("sha256").update(b).digest("hex");
@@ -151,17 +150,19 @@ export function planLibrary(root){
     }
     return checked.get(file);
   }
-  function texture(id){
-    if(!digest.test(id))return false;
-    try{readLevels(textureDir(root),id);return true;}catch{return false;}
+  function texture(s){
+    if(!s)return;
+    try{return hash(workingKtx(textureDir(root),s));}catch{return;}
   }
   for(const a of assets){
     if(!["mesh","material","texture"].includes(a.kind))continue;
     const out=outputs.get(a.id);
     const id=a.kind==="mesh"?a.working?.digest:a.surface?.digest;
+    const image=a.kind==="texture"&&texture(a.surface);
     const working=a.kind==="material"?!!a.surface:a.kind==="mesh"?
-      intact("content/.registry","meshes/"+id+".glb",id):texture(id);
-    const built=!!out?.file&&/^[a-z]+\/[a-f0-9]{64}\.[a-z0-9]+$/.test(out.file)&&intact("assets",out.file,out.sha256);
+      intact("content/.registry","meshes/"+id+".glb",id):!!image;
+    const built=!!out?.file&&/^[a-z]+\/[a-f0-9]{64}\.[a-z0-9]+$/.test(out.file)&&
+      (a.kind==="texture"?image===out.sha256:intact("assets",out.file,out.sha256));
     entries.set(a.qualified?'@'+a.id:a.path.toLowerCase(),{file:a.file,ref:a.ref,classPath:a.classPath,hash:a.packageHash,
       state:working&&built?"verified":a.surface||a.working?"repair":"registered"});
   }
@@ -263,18 +264,7 @@ function writeSurfaces(root,assets,outputs,byId=new Map(assets.map(a=>[a.id,a]))
     let bytes,folder,ext;
     if(s.type==="texture"){
       check(digest.test(s.digest));
-      const pixels=readLevels(textureDir(root),s.digest);
-      let w=s.width,h=s.height,offset=0;
-      const levels=[];
-      check(w<=2048&&h<=2048&&s.levels>0&&s.levels<=16);
-      for(let i=0;i<s.levels;i++){
-        const size=4*w*h;
-        levels.push({w,h,pixels:pixels.subarray(offset,offset+size)});
-        offset+=size;
-        w=Math.max(1,w>>1);h=Math.max(1,h>>1);
-      }
-      check(offset===pixels.length,"Размер текстуры изменился");
-      bytes=texture2D(levels);
+      bytes=workingKtx(textureDir(root),s);
       folder="textures";ext="ktx2";
     }else{
       const textureRef=a.links.find(l=>l.property===(s.type==="finalBlend"?"Material":"Diffuse"))?.ref;
@@ -284,7 +274,8 @@ function writeSurfaces(root,assets,outputs,byId=new Map(assets.map(a=>[a.id,a]))
       folder="materials";ext="json";
     }
     const sha256=hash(bytes),file=folder+"/"+sha256+"."+ext;
-    store(path.join(root,"assets",file),bytes,sha256,true);
+    // Local textures already have the requested bytes in Content.
+    if(s.type!=="texture")store(path.join(root,"assets",file),bytes,sha256,true);
     outputs.set(a.id,{file,sha256,bytes:bytes.length});
   }
 }
@@ -335,7 +326,7 @@ export function importSurfaces(root,workspace,client,revision,id){
       delete surface.hasAlpha;
       surface.digest=hash(pixels);
       if(alpha)surface.hasAlpha=true;
-      storeLevels(textureDir(workspace),surface.digest,pixels);
+      storeLevels(textureDir(workspace),surface,pixels);
     }
     byId.get(key).surface=surface;
   }
@@ -373,7 +364,7 @@ function carrySurfaces(root,assets){
     if(ok)for(const id of keep){
       const next=current.get(id),entry=matching.get(id);
       if(!next.surface&&entry.type==="texture"&&next.ir&&!entry.hasAlpha){
-        const pixels=readLevels(textureDir(root),entry.digest);
+        const pixels=readLevels(textureDir(root),entry);
         if(pixels.some((v,i)=>i%4===3&&v!==255))entry.hasAlpha=true;
       }
       next.surface=entry;
@@ -410,7 +401,14 @@ function rebuildSnapshot(root,workspace,{assets,imports}){
   const models=order.map(id=>records.get(id).working);
   const owned=ids?ids.map(id=>records.get(id)):assets;
   for(const a of owned)delete a.working;
-  const outputs=compile(root,workspace,models,validate(assets));
+  const byId=validate(assets),outputs=new Map();
+  // The Rust compiler bounds the combined output of a single invocation.
+  for(let i=0;i<models.length;){
+    let end=i,size=0;
+    while(end<models.length&&size<16*1024*1024)size+=models[end++].bytes;
+    for(const [id,out] of compile(root,workspace,models.slice(i,end),byId))outputs.set(id,out);
+    i=end;
+  }
   writeSurfaces(workspace,owned,outputs);
   return publishCollection(workspace,"staticMesh",owned,{...report,models:order},outputs);
 }
@@ -462,12 +460,16 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
       let alpha=false;
       if(a.kind==="texture"){
         check(digest.test(a.surface.digest));
-        const raw=readLevels(textureDir(workspace),a.surface.digest);
-        alpha=raw.some((v,i)=>i%4===3&&v!==255);
+        const image=workingKtx(textureDir(workspace),a.surface);
+        check(hash(image)===sha256,"Изменился KTX2");
+        alpha=decodeLevels(image,a.surface).slice(0,a.surface.levels).some(({pixels})=>{
+          for(let i=3;i<pixels.length;i+=4)if(pixels[i]!==255)return true;
+          return false;
+        });
         if(alpha)a.surface.hasAlpha=true;
       }
       cached.set(id,alpha?2:1);
-      if(!fs.existsSync(local)||hash(fs.readFileSync(local))!==sha256)continue;
+      if(a.kind!=="texture"&&(!fs.existsSync(local)||hash(fs.readFileSync(local))!==sha256))continue;
     }
     outputs.set(id,{file,sha256,bytes});
   }
@@ -492,9 +494,9 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
         const {mesh}=glbProfile(Uint8Array.from(bytes).buffer,model);
         pending.set(id,mesh.primitives.map(p=>p.extras.sourceSlot));
       }
-      result=await runBatch(root,client,byId,pending,cached,(digest,pixels)=>{
+      result=await runBatch(root,client,byId,pending,cached,(digest,pixels,record)=>{
         observe?.checkDisk?.();
-        storeLevels(stage,digest,pixels);
+        storeLevels(stage,record,pixels);
       },progress);
     }
     observe?.checkpoint?.();
@@ -524,7 +526,7 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
       const s=result.results.get(key);
       check(s,"Неполный набор материалов");
       if(s.type==="texture"){
-        promoteLevels(stage,textureDir(workspace),s.digest);
+        promoteLevels(stage,textureDir(workspace),s);
       }
       a.surface=s;
     }

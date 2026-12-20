@@ -113,24 +113,38 @@ impl Preview<'_, '_> {
             ..default()
         };
         if let Some((digest, alpha_mode, fx)) = surface {
-            let load = |digest: [u8; 32]| {
+            let path = |digest: [u8; 32]| {
                 let hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+                format!("textures/{hash}.ktx2")
+            };
+            let load = |file: String, srgb: bool| {
                 self.server
                     .load_builder()
-                    .with_settings(|s: &mut ImageLoaderSettings| {
-                        s.is_srgb = true;
+                    .with_settings(move |s: &mut ImageLoaderSettings| {
+                        s.is_srgb = srgb;
                         s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                             address_mode_u: ImageAddressMode::Repeat,
                             address_mode_v: ImageAddressMode::Repeat,
                             ..ImageSamplerDescriptor::linear()
                         });
                     })
-                    .load(format!("textures/{hash}.ktx2"))
+                    .load(file)
             };
-            let texture = load(digest);
-            if let Some((profile, normal)) = fx {
+            let texture = load(path(digest), true);
+            if let Some((mut profile, normal)) = fx {
                 let normals = if profile[5].w > 0. {
-                    Some(load(normal))
+                    let file = path(normal);
+                    #[cfg(all(feature = "game-client", target_arch = "wasm32"))]
+                    let bc5 = crate::static_world::runtime::has_bc5(&file);
+                    #[cfg(not(all(feature = "game-client", target_arch = "wasm32")))]
+                    let bc5 = false;
+                    if bc5 {
+                        // Internal shader flag only. Serialized strength stays positive.
+                        profile[5].w = -profile[5].w;
+                        Some(load(format!("desktop/bc5/{file}"), false))
+                    } else {
+                        Some(load(file, true))
+                    }
                 } else {
                     None
                 };

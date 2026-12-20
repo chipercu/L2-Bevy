@@ -1,54 +1,140 @@
-// Content addresses always identify raw RGBA levels. Storage can change
-// independently of project revisions, material bindings and KTX2 output.
+// The identity of an imported image is its authored RGBA chain. Its KTX2
+// may also contain generated tail levels. Never infer dimensions from byte count.
 import fs from "node:fs";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
-import {zstdCompressSync,zstdDecompressSync} from "node:zlib";
+import {zstdDecompressSync} from "node:zlib";
+import {texture2D,textureSource} from "./terrain-mips.mjs";
 
 const limit=24*1024*1024;
-function check(bytes,id){
-  if(!bytes.length||bytes.length>limit||createHash("sha256").update(bytes).digest("hex")!==id)
-    throw Error("Повреждены уровни текстуры "+id);
-}
-function base(dir,id){
-  if(!/^[a-f0-9]{64}$/.test(id))throw Error("Неверный идентификатор текстуры");
-  return path.join(dir,id+".rgba");
-}
+const sha=b=>createHash("sha256").update(b).digest("hex");
+function check(ok){if(!ok)throw Error("Повреждена рабочая текстура KTX2");}
+const side=x=>Number.isInteger(x)&&x>0&&x<=2048;
 export const textureDir=root=>path.join(root,"content/.registry/textures");
+export function levelFile(dir,{digest,width,height,levels=1}){
+  check(/^[a-f0-9]{64}$/.test(digest)&&side(width)&&side(height)&&
+    Number.isInteger(levels)&&levels>=1&&levels<=1+Math.floor(Math.log2(Math.max(width,height))));
+  return path.join(dir,digest+"-"+width+"x"+height+"-"+levels+".ktx2");
+}
 
-export function readLevels(dir,id){
-  const file=base(dir,id),raw=fs.existsSync(file);
-  const name=raw?file:file+".zst";
-  const stat=fs.lstatSync(name);
-  if(!stat.isFile()||stat.size>limit)throw Error("Недопустимый размер текстуры "+id);
-  const bytes=fs.readFileSync(name);
-  const result=raw?bytes:zstdDecompressSync(bytes,{maxOutputLength:limit});
-  check(result,id);
+function read(file){
+  const stat=fs.lstatSync(file);
+  check(stat.isFile()&&stat.size<=limit);
+  return fs.readFileSync(file);
+}
+export function legacyLevels(file,id){
+  const data=read(file);
+  const raw=file.endsWith(".zst")?zstdDecompressSync(data,{maxOutputLength:limit}):data;
+  check(raw.length&&sha(raw)===id);
+  return raw;
+}
+
+// Strict reader for our own single-face RGBA8 + Zstd profile only.
+export function decodeLevels(bytes,s,firstOnly=false){
+  check(bytes.length>=196&&bytes.length<=limit&&bytes.subarray(0,12).toString("hex")==="ab4b5458203230bb0d0a1a0a");
+  const u=i=>bytes.readUInt32LE(i),size=i=>Number(bytes.readBigUInt64LE(i));
+  const width=u(20),height=u(24),count=u(40),levels=s?.levels??1,dfd=80+24*count;
+  check(side(width)&&side(height)&&count>=1&&count<=12&&levels>=1&&levels<=count&&
+    (u(12)===43||u(12)===37)&&u(16)===1&&!u(28)&&!u(32)&&u(36)===1&&u(44)===2&&
+    u(48)===dfd&&u(52)===92&&dfd+92<=bytes.length&&bytes.subarray(56,80).every(x=>!x));
+  if(s)check(s.width===width&&s.height===height&&u(12)===43&&count===1+Math.log2(Math.max(width,height)));
+  else check(count===1);
+  check(u(dfd)===92&&u(dfd+8)===0x00580002&&bytes[dfd+12]===1&&bytes[dfd+14]===(u(12)===43?2:1)&&bytes[dfd+20]===4);
+  let offset=dfd+92;
+  const result=[];
+  for(let i=count-1;i>=0;i--){
+    const at=80+24*i,start=size(at),n=size(at+8);
+    const w=Math.max(1,width>>i),h=Math.max(1,height>>i),raw=4*w*h;
+    check(start===offset&&n>0&&start+n<=bytes.length&&size(at+16)===raw);
+    offset+=n;
+    if(firstOnly&&i)continue;
+    const pixels=zstdDecompressSync(bytes.subarray(start,offset),{maxOutputLength:raw});
+    check(pixels.length===raw);
+    result[i]={w,h,pixels};
+  }
+  check(offset===bytes.length);
+  if(s&&!firstOnly)check(sha(Buffer.concat(result.slice(0,levels).map(m=>m.pixels)))===s.digest);
   return result;
 }
 
-export function storeLevels(dir,id,bytes){
-  const file=base(dir,id);
-  check(bytes,id);
-  if(!fs.existsSync(file)&&!fs.existsSync(file+".zst")){
-    fs.mkdirSync(dir,{recursive:true});
-    const compressed=zstdCompressSync(bytes);
-    const smaller=compressed.length<bytes.length;
-    const temp=file+"."+randomUUID()+".tmp";
-    try{
-      fs.writeFileSync(temp,smaller?compressed:bytes,{flag:"wx"});
-      fs.renameSync(temp,smaller?file+".zst":file);
-    }finally{if(fs.existsSync(temp))fs.unlinkSync(temp);}
+export function workingKtx(dir,s){
+  const file=levelFile(dir,s);
+  if(fs.existsSync(file)){
+    const bytes=read(file);
+    decodeLevels(bytes,s);
+    return bytes;
   }
-  readLevels(dir,id);
+  const source=path.join(dir,s.digest+".rgba");
+  const raw=legacyLevels(fs.existsSync(source)?source:source+".zst",s.digest);
+  return encodeLevels(s,raw);
 }
 
-// Stage and content are on the same project volume. Keep one copy only.
-export function promoteLevels(stage,dir,id){
-  const from=base(stage,id),to=base(dir,id);
-  if(fs.existsSync(to)||fs.existsSync(to+".zst")){readLevels(dir,id);return;}
-  const suffix=fs.existsSync(from)?"":".zst";
-  readLevels(stage,id);
+function encodeLevels(s,pixels){
+  check(sha(pixels)===s.digest);
+  let offset=0;
+  const levels=Array.from({length:s.levels??1},(_,i)=>{
+    const w=Math.max(1,s.width>>i),h=Math.max(1,s.height>>i);
+    const start=offset;offset+=4*w*h;
+    return {w,h,pixels:pixels.subarray(start,offset)};
+  });
+  check(offset===pixels.length);
+  return texture2D(levels);
+}
+export function readLevels(dir,s){
+  const file=levelFile(dir,s);
+  const bytes=fs.existsSync(file)?read(file):workingKtx(dir,s);
+  return Buffer.concat(decodeLevels(bytes,s).slice(0,s.levels??1).map(m=>m.pixels));
+}
+export function firstLevel(dir,s){
+  const file=levelFile(dir,s);
+  if(!fs.existsSync(file))return readLevels(dir,s).subarray(0,4*s.width*s.height);
+  const bytes=read(file);
+  if(s.sha){check(sha(bytes)===s.sha);return decodeLevels(bytes,s,true)[0].pixels;}
+  return decodeLevels(bytes,s)[0].pixels;
+}
+
+export function storeLevels(dir,s,pixels){
+  const file=levelFile(dir,s);
+  check(sha(pixels)===s.digest);
+  if(!fs.existsSync(file)){
+    fs.mkdirSync(dir,{recursive:true});
+    const temp=file+"."+randomUUID()+".tmp";
+    try{
+      fs.writeFileSync(temp,encodeLevels(s,pixels),{flag:"wx"});
+      fs.renameSync(temp,file);
+    }finally{if(fs.existsSync(temp))fs.unlinkSync(temp);}
+  }
+  check(readLevels(dir,s).equals(pixels));
+}
+export function promoteLevels(stage,dir,s){
+  const from=levelFile(stage,s),to=levelFile(dir,s);
+  if(fs.existsSync(to)){readLevels(dir,s);return;}
+  readLevels(stage,s);
   fs.mkdirSync(dir,{recursive:true});
-  fs.renameSync(from+suffix,to+suffix);
+  fs.renameSync(from,to);
+}
+
+// Material graph input packets include two dimensions before the pixels.
+// Retain their existing IDs so old saved nodes continue to resolve.
+export function encodeInput(packet){
+  const w=packet.readUInt32LE(),h=packet.readUInt32LE(4);
+  check(side(w)&&side(h)&&packet.length===8+w*h*4);
+  return textureSource(w,h,packet.subarray(8));
+}
+export function readInputImage(dir,id){
+  check(/^[a-f0-9]{64}$/.test(id));
+  const file=path.join(dir,id+".input.ktx2");
+  if(!fs.existsSync(file))return legacyLevels(path.join(dir,id+".rgba"),id);
+  const [{w,h,pixels}]=decodeLevels(read(file));
+  const header=Buffer.alloc(8);
+  header.writeUInt32LE(w);header.writeUInt32LE(h,4);
+  const packet=Buffer.concat([header,pixels]);check(sha(packet)===id);
+  return packet;
+}
+export function storeInputImage(dir,packet){
+  const id=sha(packet),file=path.join(dir,id+".input.ktx2");
+  fs.mkdirSync(dir,{recursive:true});
+  if(!fs.existsSync(file))fs.writeFileSync(file,encodeInput(packet),{flag:"wx"});
+  check(readInputImage(dir,id).equals(packet));
+  return id;
 }

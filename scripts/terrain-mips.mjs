@@ -73,9 +73,12 @@ export function texture2D(levels) {
   return encodeTexture(w,h,[diffuseChain(levels)],true,0);
 }
 
-function encodeTexture(width,height,chains,srgb,layersCount) {
-  if (![width,height].every(n=>Number.isInteger(Math.log2(n)))) throw Error("Invalid texture size");
-  const count = Math.log2(Math.max(width,height))+1;
+export function textureSource(width,height,pixels) {
+  return encodeTexture(width,height,[[pixels]],true,0,true);
+}
+function encodeTexture(width,height,chains,srgb,layersCount,single=false) {
+  if (!single && ![width,height].every(n=>Number.isInteger(Math.log2(n)))) throw Error("Invalid texture size");
+  const count = single ? 1 : Math.log2(Math.max(width,height))+1;
   if (!Number.isInteger(count) || chains.some(chain => chain.length !== count))
     throw Error('Expected complete power-of-two mip chains');
   const header = Buffer.alloc(80+24*count);

@@ -131,8 +131,8 @@ export async function runBatch(root,client,byId,models,cache,stage,progress){
         if(r.type==="texture"){
           check(a.kind==="texture"&&pixels.length>0);
           const {type,format,width,height,levels}=r,digest=sha(pixels);
-          stage(digest,pixels);
           const record={type,format,width,height,levels,digest};
+          stage(digest,pixels,record);
           if(pixels.some((v,i)=>i%4===3&&v!==255))record.hasAlpha=true;
           results.set(a.id,record);
         }else{

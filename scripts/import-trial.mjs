@@ -76,7 +76,7 @@ export function footprint(files){
   const out={glb:0,mesh:0,levels:0,ktx:0,other:0,total:0};
   for(const [file,n] of files){
     const key=file.endsWith(".glb")?"glb":file.endsWith(".l2m")?"mesh":
-      file.endsWith(".ktx2")?"ktx":/\.rgba(\.zst)?$/.test(file)?"levels":"other";
+      file.endsWith(".ktx2")?(file.startsWith("content/")?"levels":"ktx"):/\.rgba(\.zst)?$/.test(file)?"levels":"other";
     out[key]+=n;
     out.total+=n;
   }
@@ -159,7 +159,7 @@ export async function trial(root,client,selection=[],progress=console.log){
   progress([
     "Пробная сборка · пакетов "+rows.length+" · ошибок "+totals.failed,
     "Геометрия "+totals.models+" из "+totals.selected+" · с материалами "+totals.ready+" · без полного комплекта "+(totals.models-totals.ready),
-    "Рабочие GLB "+mib(bytes.glb)+" · уровни RGBA "+mib(bytes.levels),
+    "Рабочие GLB "+mib(bytes.glb)+" · рабочие KTX2 "+mib(bytes.levels),
     "Игровые модели "+mib(bytes.mesh)+" · карты KTX2 "+mib(bytes.ktx),
     "Прочие файлы "+mib(bytes.other)+" · суммарно без повторов "+mib(bytes.total),
     "Наибольший объём одного пакета при замерах "+mib(peak)+" · промежуточные текстуры до "+mib(staging),

@@ -1,4 +1,4 @@
-import {syncTree,treeInfo,reveal,swatch,texturePixels} from "./content-tree.mjs";
+import {initialTree,textureReader,syncTree,treeInfo,reveal,swatch,texturePixels} from "./content-tree.mjs";
 import {materialApi,withBindings} from "./material-store.mjs";
 import {placementSnapshot} from "./mesh-placements.mjs";
 import {scanPackage,packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
@@ -33,14 +33,14 @@ export function nativePreview(project,name,bytes,ref,level){
 
 export function assetCompiler(project,port,onExport=()=>{}){
   let tree,tiles,problem;
-  function updateTree(){
+  function updateTree(startup=false){
     try{
-      tree=syncTree(project)??treeInfo(project);
+      tree=startup?initialTree(project):syncTree(project)??treeInfo(project);
       tiles=new Map(tree.rows.map(r=>[r.id,r]));
       problem=null;
     }catch(e){problem=e.code||e.message;console.warn("Content:",problem);}
   }
-  updateTree();
+  updateTree(true);
   const token=randomBytes(32).toString("hex");
   const origin="http://127.0.0.1:"+port;
   let task={state:"idle",log:"",exit:null};
@@ -301,6 +301,12 @@ export function assetCompiler(project,port,onExport=()=>{}){
     }
     start(kind,source,selection);
     reply(202,task);
+  };
+  let indexed,readTexture;
+  handle.texture=id=>{
+    if(!tree||problem)return;
+    if(indexed!==tree){readTexture=textureReader(project,tree);indexed=tree;}
+    return readTexture(id);
   };
   handle.activeRoot=()=>clientRoot(project);
   return handle;

@@ -15,7 +15,7 @@ function fixture(t){
   const db=path.join(root,"content/.registry");
   const tex=Buffer.alloc(64,57);
   const digest=createHash("sha256").update(tex).digest("hex");
-  storeLevels(path.join(db,"textures"),digest,tex);
+  storeLevels(path.join(db,"textures"),{digest,width:4,height:4,levels:1},tex);
   const a={kind:"texture",id:"1".repeat(16),file:"Textures/Town.utx",path:"Town.Road.Stone",
     links:[],dependencies:[],surface:{digest,width:4,height:4}};
   const b={kind:"material",id:"2".repeat(16),file:a.file,path:"Town.Road.Floor",
@@ -30,6 +30,7 @@ test("named levels, immutable references, folder edits and stale requests",t=>{
   const row=before.rows[0];
   assert.equal(row.dir,"Textures/Town/Road");
   assert.equal(row.name,"Stone");
+  assert.equal(row.ext,".ktx2");
   assert.equal(swatch(root,row)[14],57);
   const req={id:a.id,dir:"Textures/Другая",name:"Камень",generation:before.generation};
   const next=syncTree(root,req);

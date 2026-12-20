@@ -12,7 +12,7 @@ test('production preflight rejects invalid engine without changing existing dist
  try{
   const project=path.join(base,'project'),pkg=path.join(project,'target/release-web/pkg'),out=path.join(project,'target/release-web/distribution');
   for(const dir of [pkg,out,path.join(project,'assets'),path.join(project,'scripts')])await fs.mkdir(dir,{recursive:true});
-  for(const name of ['publish-assets.mjs','audit-wasm.mjs','production-policy.mjs','release-signature.mjs'])await fs.copyFile(path.join(scripts,name),path.join(project,'scripts',name));
+  for(const name of ['publish-assets.mjs','release-textures.mjs','audit-wasm.mjs','production-policy.mjs','release-signature.mjs'])await fs.copyFile(path.join(scripts,name),path.join(project,'scripts',name));
   const {privateKey,publicKey}=generateKeyPairSync('ed25519'),key=path.join(base,'key.pem');
   await fs.writeFile(key,privateKey.export({format:'pem',type:'pkcs8'}));
   const payload=JSON.stringify({sequence:1});

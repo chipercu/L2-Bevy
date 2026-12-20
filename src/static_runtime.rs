@@ -47,7 +47,28 @@ fn has_static_layer() -> bool {
 #[derive(Resource, Default)]
 pub(crate) struct Requests(BTreeMap<u32, Handle<Packet>>);
 
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(
+    inline_js = "export function texture_features(bits){globalThis.l2AssetManager?.setTextureFeatures?.(bits)} export function has_bc5(path){return globalThis.l2AssetManager?.hasBc5?.(path)===true}"
+)]
+extern "C" {
+    fn texture_features(bits: u32);
+    pub(crate) fn has_bc5(path: &str) -> bool;
+}
+
+#[cfg(target_arch = "wasm32")]
+fn choose_textures(device: Res<bevy::render::renderer::RenderDevice>) {
+    use bevy::render::render_resource::WgpuFeatures as F;
+    let flags = device.features();
+    let bits = u32::from(flags.contains(F::TEXTURE_COMPRESSION_BC))
+        | (u32::from(flags.contains(F::TEXTURE_COMPRESSION_ASTC)) << 1)
+        | (u32::from(flags.contains(F::TEXTURE_COMPRESSION_ETC2)) << 2);
+    texture_features(bits);
+}
+
 pub(crate) fn register(app: &mut App) {
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(PreStartup, choose_textures);
     app.init_asset::<Packet>().init_asset_loader::<Loader>();
     if has_static_layer() {
         app.add_systems(

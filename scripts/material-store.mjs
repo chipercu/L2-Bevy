@@ -1,5 +1,5 @@
 // Local editor only. The browser supplies IDs, never paths or shader text.
-import {readLevels,textureDir} from "./texture-levels.mjs";
+import {firstLevel,textureDir,readInputImage,storeInputImage} from "./texture-levels.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
@@ -138,11 +138,8 @@ function encode(root,order,size){
     parts.push(row);
     bytes+=32;
     if(n.type==="texture"){
-      const fname=file(root,n.image,".rgba");
-      const len=fs.statSync(fname).size;
-      check(len<=8+2048*2048*4&&(bytes+=len)<=64*1024*1024,"Лимит текстур 64 МиБ");
-      const image=fs.readFileSync(fname);
-      check(sha(image)===n.image,"Изменилась текстура");
+      const image=readInputImage(folder(root),n.image);
+      check((bytes+=image.length)<=64*1024*1024,"Лимит текстур 64 МиБ");
       parts.push(image);
     }
   }
@@ -175,14 +172,14 @@ export function materialApi(root,run){
           const {asset}=JSON.parse(bytes);
           const s=libraryCatalog(root,undefined,{textures:true}).registry.assets.find(a=>a.id===asset&&a.kind==="texture")?.surface;
           check(s&&digest.test(s.digest)&&s.width<=2048&&s.height<=2048,"Сначала подготовьте эту текстуру");
-          const raw=readLevels(textureDir(root),s.digest);
+          const raw=firstLevel(textureDir(root),s);
           bytes=Buffer.alloc(8+4*s.width*s.height);
           bytes.writeUInt32LE(s.width);bytes.writeUInt32LE(s.height,4);
           check(raw.copy(bytes,8)===bytes.length-8);
         }
         const w=bytes.readUInt32LE(),h=bytes.readUInt32LE(4);
         check(w&&h&&w<=2048&&h<=2048&&bytes.length===8+w*h*4);
-        return reply(200,{image:blob(root,bytes,".rgba")});
+        return reply(200,{image:storeInputImage(folder(root),bytes)});
       }
       if(!["/draft","/preview","/save","/assign","/revert"].includes(route))return reply(404);
       const {revision,id,graph,target,source}=JSON.parse(await input(req,65536));
