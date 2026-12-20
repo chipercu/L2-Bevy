@@ -5,6 +5,7 @@ import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
 import {lower} from "../web/material-model.mjs";
 import {texture2D} from "./terrain-mips.mjs";
+import {syncTree} from "./content-tree.mjs";
 import {libraryCatalog} from "./asset-library.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
@@ -40,9 +41,37 @@ export function assignments(state){
   }
   return result;
 }
+function linkedMaterials(state,assets){
+  const links={};
+  const edits=new Map(state.materials.filter(m=>m.source).map(m=>[m.id,m.source]));
+  if(!edits.size)return links;
+  const nodes=new Map(assets.map(a=>[a.id,a]));
+  for(const mesh of assets)if(mesh.kind==="mesh"){
+    for(const {targetId,slot} of mesh.links){
+      const source=edits.get(targetId);
+      if(source&&matchesSource(nodes.get(targetId),source)&&Number.isInteger(slot))
+        links["m:"+mesh.id+":"+slot]=targetId;
+    }
+  }
+  return links;
+}
+function matchesSource(node,source){
+  return node?.kind==="material"&&source?.id===node.id&&digest.test(node.packageHash)&&
+    source.hash===node.packageHash&&source.ref===node.ref;
+}
+function checkSource(root,source){
+  const node=libraryCatalog(root).registry?.assets.find(a=>a.id===source.id);
+  check(matchesSource(node,source),"Исходный материал изменился. Обновите каталог.");
+  return {id:node.id,hash:node.packageHash,ref:node.ref};
+}
+function projectTargets(root,state,assets){
+  if(!state.materials.some(m=>m.source))return assignments(state);
+  const automatic=linkedMaterials(state,assets??libraryCatalog(root).registry?.assets??[]);
+  return assignments({...state,bindings:{...automatic,...state.bindings}});
+}
 export function withBindings(project,snapshot){
   const models=new Map(snapshot.models.map(m=>[m.assetId,m]));
-  for(const [target,binding] of Object.entries(assignments(library(project)))){
+  for(const [target,binding] of Object.entries(projectTargets(project,library(project),snapshot.registry?.assets))){
     const [kind,id,slot]=target.split(":");
     const model=models.get(id);
     if(kind==="m"&&model)(model.overrides??={})[slot]=binding;
@@ -137,7 +166,7 @@ export function materialApi(root,run){
       if(req.method==="GET"){
         if(route)return reply(404);
         const state=library(root);
-        return reply(200,{...state,targets:assignments(state)});
+        return reply(200,{...state,targets:projectTargets(root,state)});
       }
       if(route==="/image"){
         let bytes=await input(req,8+2048*2048*4);
@@ -155,18 +184,24 @@ export function materialApi(root,run){
         check(w&&h&&w<=2048&&h<=2048&&bytes.length===8+w*h*4);
         return reply(200,{image:blob(root,bytes,".rgba")});
       }
-      if(!["/draft","/preview","/save","/assign"].includes(route))return reply(404);
-      const {revision,id,graph,target}=JSON.parse(await input(req,65536));
+      if(!["/draft","/preview","/save","/assign","/revert"].includes(route))return reply(404);
+      const {revision,id,graph,target,source}=JSON.parse(await input(req,65536));
       const state=library(root);
       if(route!=="/preview"&&route!=="/draft"){
         if(writing||revision!==state.revision)return reply(409,{error:"Библиотека изменилась. Обновите список перед сохранением."});
         writing=locked=true;
       }
-      if(route==="/assign"){
+      if(route==="/revert"){
+        const old=state.materials.find(m=>m.id===id);
+        check(old?.source&&source?.id===id&&old.source.hash===source.hash&&old.source.ref===source.ref,"Нет правки этого материала");
+        checkSource(root,source);
+        state.materials=state.materials.filter(m=>m!==old);
+        if(state.selected===id)delete state.selected;
+      }else if(route==="/assign"){
         check(typeof target==="string"&&key.test(target),"Выберите грань или слот модели");
         if(id===null)delete state.bindings[target];
         else{
-          check(state.materials.some(m=>m.id===id));
+          check(state.materials.some(m=>m.id===id&&!m.source),"Для отдельного назначения создайте копию");
           state.bindings[target]=id;
         }
       }else{
@@ -184,10 +219,14 @@ export function materialApi(root,run){
         if(route==="/draft")return reply(200,cacheSample(root,w,pixels,map,profile));
         if(route==="/preview")return reply(200,map?Buffer.concat([pixels,map]):pixels);
         const old=state.materials.find(m=>m.id===id);
-        check(old||id===null,"Материал не найден");
+        const pin=source?checkSource(root,source):null;
+        check(!old?.source||pin&&old.source.hash===pin.hash&&old.source.ref===pin.ref,"Исходный пакет изменился");
+        if(pin){
+          check(id===pin.id&&graph.sourceId===pin.id&&(!old||old.source),"Материал не совпадает с графом");
+        }else check(old||id===null,"Материал не найден");
         check(old||state.materials.length<512,"Лимит библиотеки");
         graph.name=graph.name.trim();
-        check(!state.materials.some(m=>m!==old&&m.graph.name.toLowerCase()===graph.name.toLowerCase()),"Такое имя уже занято");
+        check(pin||!state.materials.some(m=>!m.source&&m!==old&&m.graph.name.toLowerCase()===graph.name.toLowerCase()),"Такое имя уже занято");
         const hash=blob(root,texture2D([{w,h:w,pixels}]),".ktx2");
         const alpha=pixels.some((v,i)=>i%4===3&&v!==255);
         const detail=map?blob(root,texture2D([{w,h:w,pixels:map}]),".ktx2"):null;
@@ -196,17 +235,21 @@ export function materialApi(root,run){
         const key=signature(hash,profile,detail);
         const ref=parseInt(key.slice(0,7),16)+0x10000000;
         check(!state.materials.some(m=>m.ref===ref&&signature(m.digest,m.profile,m.normal)!==key),"Конфликт идентификаторов текстур");
-        const entry={id:id??randomUUID(),graph,digest:hash,ref,alpha,...(profile?{profile,normal:detail}:{})};
+        const entry={id:id??randomUUID(),...(pin?{source:pin}:{}),graph,digest:hash,ref,alpha,...(profile?{profile,normal:detail}:{})};
         if(old)state.materials[state.materials.indexOf(old)]=entry;
         else state.materials.unshift(entry);
         state.selected=entry.id;
       }
-      const targets=assignments(state);
+      const targets=projectTargets(root,state);
       state.revision++;
-      const temp=path.join(folder(root),randomUUID()+".tmp");
       fs.mkdirSync(folder(root),{recursive:true});
-      fs.writeFileSync(temp,JSON.stringify(state,null,2),{flag:"wx"});
-      fs.renameSync(temp,index(root));
+      if(!process.env.L2_BSP_PROJECT_DIR&&route!=="/assign"){
+        syncTree(root,null,state);
+      }else{
+        const temp=path.join(folder(root),randomUUID()+".tmp");
+        fs.writeFileSync(temp,JSON.stringify(state,null,2),{flag:"wx"});
+        fs.renameSync(temp,index(root));
+      }
       return reply(200,{...state,targets});
     }catch(err){
       return reply(422,{error:err.code||err instanceof SyntaxError?"Проверьте граф, локальные файлы и сборку импортёра":err.message});

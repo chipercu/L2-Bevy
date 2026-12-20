@@ -128,6 +128,79 @@ test("editor restart restores moved names without changing imports and prevents 
   const restored=await (await fetch(url+"content.json")).json();
   assert.equal(restored.rows.find(r=>r.id===a.id).name,"Walk");
   assert.equal(restored.current,rev);
+  const full=url+"texture/"+a.id+"/";
+  assert.equal((await fetch(full+"0".repeat(64))).status,409);
+  const raw=await (await fetch(full+a.surface.digest)).arrayBuffer();
+  assert.deepEqual(Buffer.from(raw),Buffer.alloc(64,57));
   assert.equal((await fetch(url+"swatch/"+a.id)).status,200);
   assert.equal((await fetch(url+"swatch/"+duplicate.id+"?file=tree.json")).status,404);
+});
+
+import {materialApi,library,withBindings} from "./material-store.mjs";
+import {fresh} from "../web/material-model.mjs";
+import {animated} from "../web/material-graph.mjs";
+import {Readable} from "node:stream";
+
+test("only animation reachable from the selected material requires a time slider",()=>{
+  const texture={classPath:"Engine.Texture",links:[]};
+  const shader={classPath:"Engine.Shader",links:[{targetId:"input"}]};
+  const nodes=new Map([["input",texture],["other",{classPath:"Engine.FadeColor"}]]);
+  assert(!animated(texture,nodes));
+  assert(!animated(shader,nodes));
+  for(const name of ["TexPanner","FadeColor","TexOscillator"]){
+    nodes.set("input",{classPath:"Engine."+name,links:[]});
+    assert(animated(shader,nodes));
+  }
+  nodes.set("input",shader);
+  assert(!animated(shader,nodes));
+});
+
+test("edit Content in place, honor slot overrides, reject stale input and restore the named file",async t=>{
+  const {root,a,b}=fixture(t);
+  b.packageHash="a".repeat(64);b.ref=12;
+  const mesh={kind:"mesh",id:"5".repeat(16),path:"Town.Lamp",file:"StaticMeshes/Town.usx",
+    links:[{slot:1,targetId:b.id,path:b.path},{slot:2,targetId:b.id,path:b.path}],dependencies:[b.id]};
+  const rev=publishCollection(root,"test",[a,b,mesh],{});
+  const tree=syncTree(root),row=tree.rows.find(r=>r.id===b.id);
+  const file=path.join(root,"content",row.dir,row.name+row.ext),original=fs.readFileSync(file);
+  const graph=fresh("Floor");graph.sourceId=b.id;graph.size=256;
+  const source={id:b.id,hash:b.packageHash,ref:12};
+  const payload={source,graph,id:b.id,revision:0};
+  const run=async()=>Buffer.alloc(4*256*256,235);
+  async function post(route,data){
+    const req=Readable.from([Buffer.from(JSON.stringify(data))]);
+    req.url="/asset-compiler/materials/"+route;req.method="POST";
+    return materialApi(root,run)(req,(status,data)=>({status,data}));
+  }
+  const bad=await post("save",{...payload,source:{...source,hash:"0".repeat(64)}});
+  assert.equal(bad.status,422);
+  const res=await post("save",payload);
+  assert.equal(res.status,200,res.data.error);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).edit.graph,graph);
+  assert.equal(res.data.targets["m:"+mesh.id+":1"].id,b.id);
+  assert.equal(treeInfo(root).rows.length,3);
+  assert.equal(libraryCatalog(root).revision,rev);
+  assert.equal(library(root).materials.length,1);
+  assert.equal((await post("save",payload)).status,409);
+  const model=()=>withBindings(root,{models:[{assetId:mesh.id}]}).models[0];
+  assert.equal(model().overrides[2].id,b.id);
+  const saved=await post("save",{...payload,revision:1});
+  assert.equal(saved.status,200);
+  assert.equal(library(root).materials.length,1);
+  const copy=await post("save",{graph,id:null,revision:2});
+  const slot="m:"+mesh.id+":1";
+  const custom=copy.data.selected;
+  assert.notEqual(custom,b.id);
+  assert.equal((await post("assign",{id:custom,target:slot,revision:3})).status,200);
+  assert.equal(model().overrides[1].id,custom);
+  const current=fs.readFileSync(file);
+  fs.writeFileSync(file,"outside change");
+  assert.equal((await post("revert",{source,id:b.id,revision:4})).status,422);
+  assert.equal(library(root).revision,4);
+  fs.writeFileSync(file,current);
+  const restored=await post("revert",{source,id:b.id,revision:4});
+  assert.equal(restored.status,200,restored.data.error);
+  assert.equal(model().overrides[1].id,custom);
+  assert.equal(model().overrides[2],undefined);
+  assert.deepEqual(fs.readFileSync(file),original);
 });

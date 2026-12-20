@@ -41,6 +41,7 @@ async function api(path="",data,signal){
 }
 
 export function materialStudio({root,view,inspector,activate,refresh,category,models,registry,catalog}){
+  let editing;
   let state={materials:[],bindings:{},targets:{}},doc,id,nodeId,undo=[],redo=[],baseline;
   let size,board,layer,detail,status,title,save,undoBtn,redoBtn,popup,preview,renderId=0,request,timer;
   let usage,usageRefresh,active=false,pending=false,meshId,face,scale=1,pan=[0,0],gesture,session=0;
@@ -118,7 +119,7 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
         const rgba=await api("/preview",{graph:doc},request.signal);
         if(active&&seq===renderId){
           preview.update(rgba,compiled.profile);updateScene();
-          notify(dirty()?"Есть изменения":id?"Сохранено":"Новый материал");
+          notify(dirty()?"Есть изменения":editing&&!state.materials.some(m=>m.id===id)?"Материал Content":id?"Сохранено":"Новый материал");
         }
       }catch(e){if(seq===renderId&&e.name!=="AbortError")notify(e.message,true);}
     },130);
@@ -424,25 +425,30 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     const before=state.targets;
     try{
       const saved=snapshot();
-      state=await api(path,{revision:state.revision,...payload});
+      state=await api(path,{revision:state.revision,...payload,...(editing?{source:editing.source}:{})});
       if(path==="/save"){id=state.selected;baseline=saved;}
+      if(path==="/revert")baseline=snapshot();
       refresh();usageRefresh();
       const changed=prefix=>Object.keys({...before,...state.targets}).some(key=>key.startsWith(prefix)&&before[key]?.ref!==state.targets[key]?.ref);
       if(changed("b:"))root.dispatchEvent(new CustomEvent("material-bindings",{detail:state.targets}));
       if(changed("m:"))window.dispatchEvent(new Event("l2-glb-update"));
-      notify(path==="/save"?"Сохранено на диске":payload.id?"Материал назначен":"Восстановлен исходный материал");
+      notify(path==="/save"?(editing?"Сохранено в Content":"Сохранено на диске"):path==="/assign"&&payload.id?"Материал назначен":"Восстановлен исходный материал");
+      return true;
     }catch(e){notify(e.message,true);}
     finally{pending=false;sync();}
   }
-  function start(entry){
+  function start(entry,context){
     if(active&&!close())return;
-    activate();
+    editing=context;
+    activate(editing);
     session++;active=true;gesture=null;
     doc=structuredClone(entry?.graph??fresh());id=entry?.id??null;baseline=id?snapshot():"";
     undo=[];redo=[];nodeId=doc.nodes[0].id;
     inspector.replaceChildren();view.replaceChildren();
     const pane=el("div",null,"mat-pane"),top=el("div",null,"mat-tools");
     title=el("input");title.maxLength=80;title.value=doc.name;title.setAttribute("aria-label","Название материала");
+    title.readOnly=!!editing;
+    if(editing)title.title="Имя и папка меняются в панели ресурсов";
     let prior;
     title.oninput=()=>{prior??=snapshot();doc.name=title.value;sync();};
     title.onchange=()=>{if(prior)remember(prior);prior=null;sync();};
@@ -453,6 +459,13 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     addBtn.dataset.matAdd="";
     const copy=button("Копия",()=>{
       if(pending)return;
+      if(editing){
+        const graph=structuredClone(doc);
+        graph.name=graph.name.slice(0,70)+" · копия";
+        baseline=snapshot();
+        start({graph});
+        return;
+      }
       id=null;doc.name=title.value=doc.name.slice(0,70)+" · копия";baseline="";sync();usageRefresh();notify("Сохраните под новым именем");
     },"Сохранить под другим именем");
     top.append(title,addBtn,undoBtn,redoBtn,button("Вписать",fit),copy,save);
@@ -476,7 +489,26 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
     side.append(canvas,row,detail,button("Текстуры библиотеки",()=>category("texture")));
     if(doc.origin)side.append(el("small","Исходный слой · "+doc.origin));
     for(const note of doc.notes??[])side.append(el("small","⚠ "+note));
-    targets(side);
+    if(editing){
+      const {original}=editing;
+      const reset=button("Вернуть исходный материал",async()=>{
+        if(pending||!confirm("Убрать сохранённую правку этого материала во всех связанных слотах?"))return;
+        if(await write("/revert",{id}))original();
+      });
+      reset.dataset.matRevert="";
+      const usage=el("div",null,"mat-rows");
+      usageRefresh=()=>{
+        const targets=[];
+        for(const m of registry().values())if(m.kind==="mesh")for(const l of m.links){
+          if(l.targetId===id&&!state.bindings["m:"+m.id+":"+l.slot])targets.push(m.path+" · слот "+l.slot);
+        }
+        reset.hidden=!state.materials.some(m=>m.source&&m.id===id);
+        usage.replaceChildren(el("small","Изменятся слоты моделей · "+targets.length));
+        for(const label of targets)usage.append(el("small",label));
+      };
+      side.append(button("Исходный граф",original),reset,usage);
+      usageRefresh();
+    }else targets(side);
     draw();properties();events();fit();schedule();board.focus();
   }
   function keys(e){
@@ -513,8 +545,19 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       start({graph});
     }catch(e){alert(e.message);}
   }
-  async function importSource(node,nodes,source){
+  async function importSource(node,nodes,source,context){
     const current=session;
+    const pin={id:node.id,hash:node.packageHash,ref:node.ref};
+    if(context){
+      const entry=state.materials.find(m=>m.id===node.id);
+      context.source=pin;
+      if(entry){
+        if(entry.source?.hash!==pin.hash||entry.source?.ref!==pin.ref)
+          throw Error("Сохранённая правка относится к другой версии пакета.");
+        if(context.current())start(entry,context);
+        return;
+      }
+    }
     const graph=await importGraph(node,nodes,async n=>{
       if(n===source)return ingest(source);
       if(n.surface?.digest)return ingest({asset:n.id});
@@ -533,8 +576,13 @@ export function materialStudio({root,view,inspector,activate,refresh,category,mo
       view.setUint32(0,width,true);view.setUint32(4,height,true);bytes.set(data.subarray(end+1),8);
       return api("/image",bytes);
     },source);
-    if(current===session)start({graph});
+    if(current!==session)return;
+    if(context){
+      if(!context.current())return;
+      graph.name=node.path.split(".").at(-1).slice(0,80);
+      start({graph,id:node.id},context);
+    }else start({graph});
   }
   return {ready,close,start,drag,image,copySource,importSource,active:()=>active,
-    items:()=>state.materials.map(entry=>({name:entry.graph.name,entry,group:"material"}))};
+    items:()=>state.materials.filter(entry=>!entry.source).map(entry=>({name:entry.graph.name,entry,group:"material"}))};
 }

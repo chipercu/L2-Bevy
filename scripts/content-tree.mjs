@@ -91,7 +91,7 @@ export function reveal(root,id,generation){
 
 // Preserve AssetId, original object path, slots and source identity. File
 // operations use the previous manifest as the ownership and integrity check.
-export function syncTree(root,change=null){
+export function syncTree(root,change=null,pending=null){
   const base=path.join(root,"content"),db=path.join(base,".registry");
   if(!stat(db)){
     check(!change,"Обновите каталог");
@@ -105,7 +105,7 @@ export function syncTree(root,change=null){
   };
   const current=read(path.join(db,"registry.json"),{})?.current??null;
   if(stat(path.join(db,"material-editor")))directory(base,[".registry","material-editor"]);
-  const custom=read(path.join(db,"material-editor/library.json"),{revision:0,materials:[]});
+  const custom=pending??read(path.join(db,"material-editor/library.json"),{revision:0,materials:[]});
   const old=index(base),prev=new Map(old.rows.map(r=>[r.id,r]));
   if(change){
     check(change.generation===old.generation&&old.current===current&&old.materials===custom.revision&&
@@ -122,7 +122,8 @@ export function syncTree(root,change=null){
     assets=JSON.parse(bytes).assets;
   }
   const used=new Set(),rows=[],changes=[],remove=[];
-  const entries=[...assets,...custom.materials].sort((a,b)=>a.id.localeCompare(b.id));
+  const edits=new Map(custom.materials.filter(m=>m.source).map(m=>[m.id,m]));
+  const entries=[...assets,...custom.materials.filter(m=>!m.source)].sort((a,b)=>a.id.localeCompare(b.id));
   const ids=new Set(entries.map(a=>a.id));
   check(ids.size===entries.length);
   for(const a of entries){
@@ -135,7 +136,9 @@ export function syncTree(root,change=null){
     check(!used.has(logical(row)),"Имя занято в этой папке");
     used.add(logical(row));
     const file=target(base,row,true);
-    const data=d.source?null:Buffer.from(JSON.stringify(a,null,2)+"\n");
+    const edit=edits.get(a.id);
+    const record=edit&&a.kind==="material"&&edit.source.hash===a.packageHash&&edit.source.ref===a.ref?{...a,edit}:a;
+    const data=d.source?null:Buffer.from(JSON.stringify(record,null,2)+"\n");
     row.sha=data?sha(data):d.id===before?.digest&&before.ext===row.ext?before.sha:null;
     if(d.source)row.digest=d.id;
     if(d.source&&a.kind==="texture"){row.width=a.surface.width;row.height=a.surface.height;}
@@ -161,7 +164,7 @@ export function syncTree(root,change=null){
     const file=target(base,row,true);
     if(stat(file)){verify(file,row);remove.push(file);}
   }
-  if(!change&&!changes.length&&!remove.length&&old.current===current&&old.materials===custom.revision)return old;
+  if(!pending&&!change&&!changes.length&&!remove.length&&old.current===current&&old.materials===custom.revision)return old;
   const doc={schema:1,current,materials:custom.revision,generation:randomUUID(),rows};
   const stage=fs.mkdtempSync(path.join(db,"tree-")),saved=[],added=[];
   try{
@@ -182,6 +185,17 @@ export function syncTree(root,change=null){
       fs.copyFileSync(temp,c.file,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);
       added.push(c.file);
     }
+    if(pending){
+      const file=path.join(directory(base,[".registry","material-editor"],true),"library.json");
+      const next=path.join(stage,"materials.json"),backup=path.join(stage,"previous.json");
+      fs.writeFileSync(next,JSON.stringify(pending,null,2),{flag:"wx"});
+      if(stat(file)){
+        check(stat(file).isFile());
+        fs.copyFileSync(file,backup);
+        saved.push([backup,file]);
+      }else added.push(file);
+      fs.renameSync(next,file);
+    }
     fs.renameSync(manifest,path.join(db,"tree.json"));
   }catch(e){
     for(const p of added)fs.unlinkSync(p);
@@ -193,13 +207,18 @@ export function syncTree(root,change=null){
   return doc;
 }
 
-export function swatch(root,row){
+export function texturePixels(root,row){
   check(row?.ext?.startsWith(".rgba")&&hash.test(row.digest));
   const {width:w,height:h}=row;
   check([w,h].every(n=>Number.isInteger(n)&&n>0&&n<=2048));
   const dir=directory(path.join(root,"content"),[".registry","textures"]);
   const pixels=readLevels(dir,row.digest);
   check(pixels.length>=w*h*4);
+  return pixels.subarray(0,w*h*4);
+}
+export function swatch(root,row){
+  const pixels=texturePixels(root,row);
+  const {width:w,height:h}=row;
   const image=Buffer.alloc(64*64*4);
   for(let y=0;y<64;y++)for(let x=0;x<64;x++)
     image.writeUInt32LE(pixels.readUInt32LE((Math.floor(y*h/64)*w+Math.floor(x*w/64))*4),(y*64+x)*4);

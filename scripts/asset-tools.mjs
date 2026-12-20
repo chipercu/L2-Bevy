@@ -1,4 +1,4 @@
-import {syncTree,treeInfo,reveal,swatch} from "./content-tree.mjs";
+import {syncTree,treeInfo,reveal,swatch,texturePixels} from "./content-tree.mjs";
 import {materialApi,withBindings} from "./material-store.mjs";
 import {placementSnapshot} from "./mesh-placements.mjs";
 import {scanPackage,packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
@@ -181,6 +181,13 @@ export function assetCompiler(project,port,onExport=()=>{}){
       return reply(403);
     if(req.method==="GET"){
       if(req.url==="/asset-compiler/content.json")return reply(problem?409:200,problem?{error:problem}:tree);
+      const image=/^\/asset-compiler\/texture\/([a-f0-9]{16})\/([a-f0-9]{64})$/.exec(req.url);
+      if(image){
+        const row=tiles?.get(image[1]);
+        if(row?.digest!==image[2])return reply(409);
+        try{return reply(200,texturePixels(project,row));}
+        catch{return reply(404);}
+      }
       const thumb=/^\/asset-compiler\/swatch\/([a-f0-9]{16})$/.exec(req.url);
       if(thumb){
         try{return reply(200,swatch(project,tiles.get(thumb[1])));}
@@ -252,7 +259,11 @@ export function assetCompiler(project,port,onExport=()=>{}){
       }catch(e){return reply(409,{error:e.code||e.message});}
     }
     if(req.url.startsWith("/asset-compiler/materials/"))return materials(req,(status,data)=>{
-      if(status===200&&req.url==="/asset-compiler/materials/save"&&!process.env.L2_BSP_PROJECT_DIR)updateTree();
+      if(status===200&&["/asset-compiler/materials/save","/asset-compiler/materials/revert"].includes(req.url)&&!process.env.L2_BSP_PROJECT_DIR){
+        tree=treeInfo(project);
+        tiles=new Map(tree.rows.map(r=>[r.id,r]));
+        problem=null;
+      }
       return reply(status,data);
     });
     if(req.url==="/asset-compiler/tables"||req.url==="/asset-compiler/preview")return inspect(req,reply);

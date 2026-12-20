@@ -1,5 +1,43 @@
-// Inspector for the immutable compiler snapshot. Only explicit swatch requests
-// read the active source again, with a digest pinned to the selected node.
+// Only the source renderer's time-dependent operations need a time control.
+// Follow the selected branch, not unrelated nodes in the package.
+export function animated(node,graph){
+  const todo=new Set([node]);
+  for(const n of todo){
+    if(!n||todo.size>256)break;
+    if(["Engine.TexPanner","Engine.TexOscillator","Engine.FadeColor"].includes(n.classPath))return true;
+    for(const e of n.links??[])if(graph.has(e.targetId))todo.add(graph.get(e.targetId));
+  }
+  return false;
+}
+
+async function pixels(node){
+  const {digest,width,height}=node.surface;
+  const response=await fetch("/asset-compiler/texture/"+node.id+"/"+digest,{cache:"no-store"});
+  if(!response.ok)throw Error("Не удалось открыть уровни текстуры из Content. Обновите каталог.");
+  const data=new Uint8ClampedArray(await response.arrayBuffer());
+  if(data.length!==width*height*4)throw Error("Изменился размер текстуры. Обновите каталог.");
+  return {image:new ImageData(data,width,height)};
+}
+
+function channels(bar,canvas,image){
+  const ctx=canvas.getContext("2d");
+  for(const [i,label] of ["RGBA","RGB","R","G","B","A"].entries()){
+    const b=element("button",label);
+    b.setAttribute("aria-pressed",i===0);
+    b.onclick=()=>{
+      const next=i?new ImageData(image.data.slice(),image.width,image.height):image;
+      if(i)for(let p=0;p<next.data.length;p+=4){
+        if(i>=2)next.data[p]=next.data[p+1]=next.data[p+2]=image.data[p+i-2];
+        next.data[p+3]=255;
+      }
+      ctx.putImageData(next,0,0);
+      for(const item of bar.children)item.setAttribute("aria-pressed",item===b);
+    };
+    bar.append(b);
+  }
+}
+
+let queue=Promise.resolve();
 function element(tag,text,cls){
   const el=document.createElement(tag);
   if(cls)el.className=cls;
@@ -80,22 +118,39 @@ export function showGraph(view,inspector,root,graph,catalogId){
         source.onclick=()=>draw(layer.id);
         toolbar.append(source);
       }
-    }else for(const ms of [0,250,1000,2000]){
-      const b=element("button",ms===0?"Кадр 0":String(ms/1000).replace(".",",")+" с");
-      b.dataset.swatch=ms;
-      b.onclick=async()=>{
-        canvas.hidden=true;
-        note.textContent="Расчёт кадра…";
-        for(const item of toolbar.children)item.disabled=true;
-        try{
-          const {image,steps}=await preview(node,catalogId,ms);
-          canvas.getContext("2d").putImageData(image,0,0);
-          canvas.hidden=false;
-          note.textContent="Предпросмотр · "+ms+" мс · операций "+steps;
-        }catch(e){note.textContent=e.message;}
-        finally{for(const item of toolbar.children)item.disabled=false;}
+    }else{
+      const local=node.kind==="texture"&&node.surface?.digest;
+      const timed=!local&&animated(node,graph);
+      let request=0;
+      const current=()=>detail.contains(canvas)&&panel.isConnected;
+      const render=ms=>{
+        const seq=++request;
+        note.textContent=local?"Открываю текстуру…":"Расчёт образца…";
+        async function run(){
+          if(seq!==request||!current())return;
+          try{
+            const {image}=local?await pixels(node):await preview(node,catalogId,ms);
+            if(seq!==request||!current())return;
+            canvas.width=image.width;canvas.height=image.height;
+            canvas.getContext("2d").putImageData(image,0,0);
+            canvas.hidden=false;
+            if(local)channels(toolbar,canvas,image);
+            note.textContent=local?image.width+" × "+image.height+" · RGBA · Content":
+              "Образец из исходного пакета · без освещения сцены";
+          }catch(e){if(current()&&seq===request)note.textContent=e.message;}
+        }
+        if(local)run();
+        else queue=queue.then(run,run);
       };
-      toolbar.append(b);
+      if(timed){
+        const slider=element("input"),time=element("span","0 с");
+        slider.type="range";slider.min=0;slider.max=2000;slider.step=50;slider.value=0;
+        slider.setAttribute("aria-label","Время анимации");
+        slider.oninput=()=>{time.textContent=(slider.value/1000).toLocaleString("ru")+" с";};
+        slider.onchange=()=>render(+slider.value);
+        toolbar.append(element("span","Время анимации"),slider,time);
+      }
+      queueMicrotask(()=>render(0));
     }
     sample.append(canvas,toolbar,note);
     detail.append(sample);

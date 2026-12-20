@@ -189,8 +189,10 @@
 #l2-editor .ir-detail {background:#1b212b;border:1px solid #3b505b;border-radius:10px;align-items:center;overflow-wrap:anywhere}
 #l2-editor .ir-detail h3 {color:#72dbbf}
 #l2-editor .ir-inputs,#l2-editor .ir-toolbar {display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
-#l2-editor .ir-sample {display:grid;justify-items:center;gap:10px;margin:auto}
-#l2-editor .ir-sample canvas {max-height:none;max-width:100%;background:repeating-conic-gradient(#24303b 0 25%,#37424b 0 50%) 0/16px 16px}
+#l2-editor .ir-sample {display:grid;max-width:100%;min-width:0;justify-items:center;gap:10px;margin:auto}
+#l2-editor .ir-sample canvas {max-height:min(45vh,530px);max-width:100%;width:auto;height:auto;object-fit:contain;background:repeating-conic-gradient(#24303b 0 25%,#37424b 0 50%) 0/16px 16px}
+#l2-editor .ir-toolbar {align-items:center}
+#l2-editor .ir-toolbar button[aria-pressed=true] {background:#16453f;border-color:#6ae1c2;color:white}
 #l2-editor .ir-fields {overflow-wrap:anywhere}
 #l2-editor .ir-tag {display:grid;gap:3px;padding:7px 0;border-top:1px solid #353e48}
 #l2-editor .ir-tag small {color:#9babbc}

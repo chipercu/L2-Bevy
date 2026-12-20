@@ -426,9 +426,9 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   const viewPackage=mountPackageViewer(root,()=>sources);
   let materialNodes=[],registryNodes=new Map();
   const studio=materialStudio({root,view,inspector,models:()=>models,registry:()=>registryNodes,catalog:()=>sources[0]?.catalogId,
-    activate:()=>{selected=undefined;page="material";section("asset");chooseBottom("assets");category("material");},
+    activate:edit=>{if(!edit)selected=undefined;page="material";section("asset");chooseBottom("assets");if(!edit)category("material");},
     refresh:()=>{library();content.update();},category:id=>category(id)});
-  const content=mountContent(browser,{categories,items,registry:()=>registryNodes,choose:openAsset,
+  const content=mountContent(browser,{categories,items,registry:()=>registryNodes,choose:(a,id)=>openAsset(a,id,true),
     inspect:viewPackage,canInspect,icon,thumb,studio,reload,log});
   const {category,library}=content;
   function items(){
@@ -515,7 +515,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       items().find(a=>a.group===id&&a.size)||items().find(a=>a.group===id);
     category(id);openAsset(asset,id);
   }
-  async function openAsset(a,id=a?.group){
+  async function openAsset(a,id=a?.group,edit=false){
     if(a?.entry)return studio.start(a.entry);
     if(!studio.close())return;
     selected=a;
@@ -566,7 +566,26 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       inspector.append(b);
     }
     if(a.node){
-      if(a.node.kind==="material")editableGraph(a.node,registryNodes);
+      if(a.node.kind==="material"){
+        const original=()=>openAsset(a,id);
+        const open=async()=>{
+          const busy=textNode("p","Открываю материал из Content…");
+          view.replaceChildren(busy);
+          try{
+            await studio.importSource(a.node,registryNodes,null,{original,current:()=>busy.isConnected&&page===id&&selected===a});
+          }catch(e){
+            if(!busy.isConnected||selected!==a||page!==id)return;
+            inspector.append(textNode("p",e.message));
+            showGraph(view,inspector,a.node,registryNodes,sources[0]?.catalogId);
+          }
+        };
+        const editButton=textNode("button","Редактировать в Content");
+        editButton.dataset.matEdit="";
+        editButton.onclick=open;
+        inspector.append(editButton);
+        editableGraph(a.node,registryNodes);
+        if(edit)return open();
+      }
       const diffuse=registryNodes.get(a.node.links.find(l=>l.property==="Diffuse"||l.property==="Material")?.targetId);
       if(diffuse?.kind==="texture"&&diffuse.surface)editableTexture({asset:diffuse.id,name:diffuse.path,source:a.node.path});
       inspector.append(textNode("p","Static Mesh · "+a.node.classPath));
