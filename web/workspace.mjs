@@ -422,6 +422,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     ["fog","Дальность тумана, м",650,2000,10,1],
     ["lamps","Яркость фонарей",1,3,0.05,3],
     ["shadows","Тени от солнца и луны",0,1,1,3],
+    ["occlusion","Тени фонарей от BSP",1,1,1,3],
   ];
   const ranges=[];
   const fields=groups.map((name,i)=>{
@@ -450,7 +451,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   function applySky(){
     const values=ranges.map(({input,output},i)=>{
       const n=input.type==="checkbox"?Number(input.checked):Number(input.value);
-      output.value=i===0?"":i===6&&!n?"Выкл.":i===8?"":String(Math.round(n*100)/100);
+      output.value=i===0?"":i===6&&!n?"Выкл.":i>=8?"":String(Math.round(n*100)/100);
       return n;
     });
     clock.textContent=skyTime(values[0]);
@@ -464,18 +465,19 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     const line=textNode("label",label);
     const input=document.createElement("input"),output=document.createElement("output");
     input.dataset.environment=name;
-    input.type=name==="shadows"?"checkbox":"range";
+    input.type=name==="shadows"||name==="occlusion"?"checkbox":"range";
+    input.checked=input.type==="checkbox"&&!!initial;
     input.min=0;input.max=max;input.step=step;input.value=initial;
     line.append(input,output);fields[group].append(line);
     input.oninput=()=>{if(name==="hour")pauseSky();applySky();};ranges.push({input,output});
   }
   fields[0].append(playSky,textNode("small",globalThis.l2HasEnvironment?"SkyLevel · небо из Content":"Доступно только базовое небо. Подготовьте ресурсы окружения."));
   fields[1].append(textNode("small","Нулевая дальность отключает туман."));
-  fields[3].append(textNode("small","До 24 ближайших источников. Динамические тени требуют дополнительного времени GPU."));
+  fields[3].append(textNode("small","До 24 ближайших источников. После перемещения фонаря редактор обновляет его карту теней."));
   const reset=textNode("button","Сбросить окружение");
   reset.onclick=()=>{
     pauseSky();
-    ranges.forEach(({input},i)=>{input.value=controls[i][2];input.checked=false;});
+    ranges.forEach(({input},i)=>{input.value=controls[i][2];input.checked=input.type==="checkbox"&&!!controls[i][2];});
     applySky();
   };
   light.append(reset);

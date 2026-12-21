@@ -48,3 +48,33 @@ test("light drafts reject conflicts and reimports and can be reset",t=>{
   writeFileSync(base,next);
   assert.throws(()=>store.load(),{status:409});
 });
+
+import {existsSync} from "node:fs";
+import {bakeLights} from "./light-store.mjs";
+
+test("publisher bakes only opaque walls and uses the edited lamp position",{
+  skip:!existsSync("data/editor-tools/asset-index.exe")
+},()=>{
+  const cells=Buffer.alloc(12+3*24+4+56);
+  cells.write("BSPED277");cells.writeUInt32LE(3,8);
+  [-3,-3,2, 3,-3,2, 0,3,2].forEach((v,i)=>cells.writeDoubleLE(v,12+i*8));
+  const rec=cells.length-56;
+  cells.writeUInt32LE(1,rec+12);
+  cells.writeUInt32LE(1,rec+20);cells.writeUInt32LE(2,rec+24);
+  const head=Buffer.alloc(16);head.write("L2BSP001");head.writeUInt32LE(cells.length,12);
+  const scene=()=>Buffer.concat([head,cells]);
+  const base=fixture();
+  const lamp=(patch={})=>compileLights(base,{0:patch});
+  const bake=patch=>bakeLights(process.cwd(),lamp(patch),scene());
+  const distance=bytes=>bytes.readUInt16LE(base.length+2*((64+32)*192+64+32));
+  const first=bake();
+  assert.equal(first.toString("ascii",0,4),"L2E2");
+  assert.equal(first.length,base.length+49152);
+  assert.equal(distance(first),2000);
+  assert.equal(distance(bake({z:1})),1000);
+  assert.equal(bake({type:0}).length,base.length);
+  assert.deepEqual(bake({radius:44,hue:50,brightness:80}).subarray(base.length),first.subarray(base.length));
+  cells.writeUInt32LE(7,rec+12);
+  assert.equal(distance(bake()),65535);
+  assert.throws(()=>bakeLights(process.cwd(),lamp(),scene().subarray(0,16)));
+});

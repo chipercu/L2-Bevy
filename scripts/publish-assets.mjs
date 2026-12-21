@@ -150,6 +150,15 @@ async function* inventory(){
     overrides??=new Map();
     overrides.set("world/environment/lights.l2e",lightStore(project).load().data);
   }
+  if(overrides?.has(bspPath)){
+    const lampPath="world/environment/lights.l2e";
+    const bytes=overrides.get(lampPath)??await fs.readFile(path.join(root,lampPath))
+      .catch(e=>{if(e.code!=="ENOENT")throw e});
+    if(bytes){
+      const {bakeLights}=await import("./light-store.mjs");
+      overrides.set(lampPath,bakeLights(project,bytes,overrides.get(bspPath)));
+    }
+  }
   for await(const file of walk(root)){
     const name=path.relative(root,file).split(path.sep).join("/");
     yield [name,overrides?.get(name)??await fs.readFile(file)];

@@ -20,6 +20,8 @@ mod bsp_zones;
 mod editor;
 mod environment;
 mod gpu_terrain;
+#[cfg_attr(feature = "game-client", allow(dead_code))]
+mod lamp_depth;
 mod residency;
 mod static_preview;
 mod static_world;

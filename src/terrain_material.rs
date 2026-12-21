@@ -54,6 +54,8 @@ pub struct TerrainMaterial {
     pub weights: Handle<Image>,
     #[texture(5, dimension = "2d_array")]
     pub adjacent_weights: Handle<Image>,
+    #[texture(9, dimension = "2d_array")]
+    pub lamp_depth: Option<Handle<Image>>,
 }
 
 impl Material for TerrainMaterial {
@@ -179,6 +181,7 @@ impl Inputs {
     pub fn material(&self, mut params: Params, region: usize) -> TerrainMaterial {
         params.region.z = region as f32;
         TerrainMaterial {
+            lamp_depth: None,
             params,
             diffuse: self.diffuse.clone(),
             weights: self.weights[0].clone(),

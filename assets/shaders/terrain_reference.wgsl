@@ -1,6 +1,7 @@
 #import bevy_pbr::forward_io::VertexOutput
 #import bevy_pbr::mesh_view_bindings::{globals,view}
 #import "shaders/world_light.wgsl" as lighting
+@group(#{MATERIAL_BIND_GROUP}) @binding(9) var lamp_depth: texture_2d_array<f32>;
 
 struct Params {
     region: vec4<f32>,
@@ -168,6 +169,6 @@ fn region_color(region: u32, xy: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, mask_y
         col = region_color(u32(p.region.z),xy,dx,dy,xy.y);
     }
     if p.debug.y>0. {return vec4f(col,1.);}
-    let incoming=lighting::irradiance(normalize(in.world_normal),relative,in.position.xy);
+    let incoming=lighting::irradiance(normalize(in.world_normal),relative,in.position.xy,lamp_depth);
     return vec4f(lighting::haze(col*incoming,relative,false),1.);
 }

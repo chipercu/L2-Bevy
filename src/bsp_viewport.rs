@@ -1276,6 +1276,9 @@ fn split_update(
                         return;
                     }
                 };
+                if let Some(triangles) = crate::lamp_depth::blockers(&bytes) {
+                    commands.insert_resource(crate::environment::masks::Walls(triangles));
+                }
                 canonical.world = Some(world);
                 canonical.picker = scene.picker;
                 canonical.draft = Some(scene.solids);

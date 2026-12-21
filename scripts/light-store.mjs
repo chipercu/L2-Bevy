@@ -1,10 +1,23 @@
 import fs from "node:fs";
+import {execFileSync} from "node:child_process";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {compileLights} from "../web/light-model.mjs";
 
 const hash=data=>createHash("sha256").update(data).digest("hex");
 const fail=(status,message)=>{throw Object.assign(Error(message),{status})};
+
+// Bake against the actual output cells, after BSP and light overrides. Keep
+// embedded KTX2 images out of the worker input.
+export function bakeLights(project,lights,scene){
+  if(scene.toString("ascii",0,8)!=="L2BSP001")throw Error("Ожидалась собранная сцена BSP");
+  const start=12+scene.readUInt32LE(8);
+  const end=start+4+scene.readUInt32LE(start);
+  if(end>scene.length)throw Error("Неполная таблица ячеек BSP");
+  return execFileSync(path.join(project,"data/editor-tools/asset-index.exe"),["--bake-lamps"],{
+    input:Buffer.concat([lights,scene.subarray(start+4,end)]),windowsHide:true,maxBuffer:8*1024*1024
+  });
+}
 
 export function lightStore(project,folder=path.join(project,"content/Maps/17_22")){
   const base=path.join(project,"assets/world/environment/lights.l2e");

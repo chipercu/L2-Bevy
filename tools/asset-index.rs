@@ -1,9 +1,12 @@
 //! Local editor sources. Only the settings commands return OS paths.
 use std::{env, fs, io, path::Path};
 mod asset_package;
+mod bake_lamps;
 #[allow(dead_code)]
 #[path = "../src/terrain/format.rs"]
 mod format;
+#[path = "../src/lamp_depth.rs"]
+mod lamp_depth;
 mod material_map;
 mod mesh_build;
 mod mesh_placements;
@@ -240,6 +243,9 @@ fn main() -> io::Result<()> {
             && flag == "--bsp-lightmaps"
         {
             return asset_package::lightmaps::inspect(region);
+        }
+        if args == ["--bake-lamps"] {
+            return bake_lamps::export();
         }
         if args == ["--environment"] {
             return scene_lights::export();

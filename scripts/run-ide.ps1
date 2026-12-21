@@ -45,12 +45,12 @@ try {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-web.ps1 -Profile $profileName
         if ($LASTEXITCODE -ne 0) { throw "Build failed (exit $LASTEXITCODE)" }
     }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-asset-index.ps1
+    if ($LASTEXITCODE) { throw 'Asset index failed' }
     if ($Release) {
         & $node scripts/publish-assets.mjs --release --local-preview
         if ($LASTEXITCODE -ne 0) { throw 'Local release packaging failed' }
     } else {
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-asset-index.ps1
-        if ($LASTEXITCODE -ne 0) { throw 'Asset index failed' }
         if ((Test-Path -LiteralPath 'content/.registry/registry.json') -and
             (!(Test-Path -LiteralPath 'assets/world/environment/sky.ktx2') -or
              !(Test-Path -LiteralPath 'assets/world/environment/lights.l2e'))) {

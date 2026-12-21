@@ -28,6 +28,8 @@ pub struct HeightMaterial {
     grid: Vec4,
     #[uniform(7)]
     vertical: Vec4,
+    #[texture(9, dimension = "2d_array")]
+    pub(crate) lamp_depth: Option<Handle<Image>>,
 }
 
 impl Material for HeightMaterial {
@@ -90,6 +92,7 @@ pub(super) fn sync(
                 let field = &state.fields[i];
                 let (grid, vertical) = grid(field);
                 cache.push(materials.add(HeightMaterial {
+                    lamp_depth: None,
                     params: source.params,
                     diffuse: source.diffuse.clone(),
                     weights: source.weights.clone(),

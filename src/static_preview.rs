@@ -118,7 +118,7 @@ impl Preview<'_, '_> {
             .id();
         *self.current = Some(root);
         for batch in scene.batches {
-            let parts = self.upload(batch.model);
+            let parts = self.upload(batch.model, studio);
             for transform in batch.transforms {
                 let parent = self
                     .commands
@@ -144,13 +144,18 @@ impl Preview<'_, '_> {
         Some(scene.focus)
     }
 
-    fn upload(&mut self, model: Placed) -> SharedParts {
+    fn upload(&mut self, model: Placed, studio: bool) -> SharedParts {
         SharedParts {
             billboard: model.billboard,
             sections: model
                 .parts
                 .into_iter()
-                .map(|(mesh, surface)| (self.meshes.add(mesh), self.preview_material(surface)))
+                .map(|(mesh, surface)| {
+                    (
+                        self.meshes.add(mesh),
+                        self.preview_material(surface, studio),
+                    )
+                })
                 .collect(),
         }
     }
@@ -165,7 +170,7 @@ impl Preview<'_, '_> {
             draw_scale_3d: mirrored.then_some([-1., 1., 1.]),
             ..default()
         };
-        Ok(self.upload(decode(bytes, actor)?))
+        Ok(self.upload(decode(bytes, actor)?, false))
     }
 
     #[cfg(not(feature = "game-client"))]
@@ -175,7 +180,7 @@ impl Preview<'_, '_> {
         }
     }
 
-    fn preview_material(&mut self, surface: Surface) -> SectionMaterial {
+    fn preview_material(&mut self, surface: Surface, studio: bool) -> SectionMaterial {
         let mut material = StandardMaterial {
             // Plain color maps carry no specular signal. Reflections are authored in MeshFx.
             reflectance: 0.0,
@@ -221,6 +226,7 @@ impl Preview<'_, '_> {
                     None
                 };
                 return SectionMaterial::Custom(self.custom.add(MeshFx {
+                    lamp_depth: None,
                     texture: (clip.z <= 1.).then(|| texture.clone()),
                     frames: (clip.z > 1.).then_some(texture),
                     clip,
@@ -238,7 +244,55 @@ impl Preview<'_, '_> {
         } else {
             material.base_color = Color::srgb(0.77, 0.79, 0.82);
         }
-        SectionMaterial::Standard(self.materials.add(material))
+        if studio {
+            SectionMaterial::Standard(self.materials.add(material))
+        } else {
+            SectionMaterial::Custom(self.custom.add(plain_world(material)))
+        }
+    }
+}
+
+// The isolated model studio keeps its own preview material. Plain world
+// sections must receive the same occluded local lights as authored graphs.
+fn plain_world(material: StandardMaterial) -> MeshFx {
+    let mut profile = [Vec4::ZERO; 7];
+    profile[3] = Vec4::from_array(material.base_color.to_linear().to_f32_array());
+    let (mode, threshold) = match material.alpha_mode {
+        AlphaMode::Mask(cut) => (1., cut),
+        AlphaMode::Blend => (2., 0.),
+        AlphaMode::Add => (3., 0.),
+        _ => (0., 0.),
+    };
+    profile[6] = Vec4::new(0., 0., mode, threshold);
+    MeshFx {
+        texture: material.base_color_texture,
+        frames: None,
+        normals: None,
+        profile,
+        // Private shader mode. Not a serialized material operation.
+        clip: Vec4::new(-24., material.diffuse_transmission, 0., 0.),
+        lamp_depth: None,
+    }
+}
+
+#[test]
+fn plain_world_material_preserves_alpha_and_transmission() {
+    for alpha in [
+        AlphaMode::Opaque,
+        AlphaMode::Mask(0.625),
+        AlphaMode::Blend,
+        AlphaMode::Add,
+    ] {
+        let m = plain_world(StandardMaterial {
+            alpha_mode: alpha,
+            diffuse_transmission: 0.4,
+            ..default()
+        });
+        assert_eq!(m.alpha_mode(), alpha);
+        if let AlphaMode::Mask(cut) = alpha {
+            assert_eq!(m.profile[6].w, cut)
+        }
+        assert_eq!(m.clip.y, 0.4);
     }
 }
 

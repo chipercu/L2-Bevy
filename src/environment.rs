@@ -10,6 +10,8 @@ use bevy::{
     shader::ShaderRef,
 };
 use std::io::{Error, Result};
+#[path = "lamp_masks.rs"]
+pub(crate) mod masks;
 
 #[derive(Resource, Clone, Copy, PartialEq, Debug)]
 pub struct Settings {
@@ -22,6 +24,7 @@ pub struct Settings {
     visibility: f32,
     lamps: f32,
     shadows: bool,
+    lamp_shadows: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -35,6 +38,7 @@ impl Default for Settings {
             visibility: 650.,
             lamps: 1.,
             shadows: false,
+            lamp_shadows: true,
         }
     }
 }
@@ -60,6 +64,11 @@ impl Settings {
             shadows: match read(1.)? {
                 0. => false,
                 1. => true,
+                _ => return None,
+            },
+            lamp_shadows: match it.next() {
+                Some("1") | None => true,
+                Some("0") => false,
                 _ => return None,
             },
         };
@@ -145,7 +154,7 @@ impl Material for Sky {
 struct Sun;
 
 #[derive(Asset, TypePath)]
-struct Lamps(Vec<Lamp>);
+struct Lamps(Vec<Lamp>, Vec<u8>);
 struct Lamp {
     position: Vec3,
     range: f32,
@@ -153,16 +162,18 @@ struct Lamp {
     color: Color,
 }
 fn decode(data: &[u8]) -> Result<Lamps> {
-    let invalid = || Error::other("Invalid L2E1 light data");
-    if data.len() < 8 || &data[..4] != b"L2E1" {
+    let invalid = || Error::other("Invalid light data");
+    let baked = data.starts_with(b"L2E2");
+    if data.len() < 8 || (!baked && &data[..4] != b"L2E1") {
         return Err(invalid());
     }
     let count = u32::from_le_bytes(data[4..8].try_into().unwrap()) as usize;
-    if count > 4096 || data.len() != 8 + count * 28 {
+    if count > 4096 || data.len() < 8 + count * 28 {
         return Err(invalid());
     }
     let mut lamps = Vec::new();
-    for row in data[8..].chunks_exact(28) {
+    let (rows, depth) = data[8..].split_at(count * 28);
+    for row in rows.chunks_exact(28) {
         let f = |at: usize| f32::from_le_bytes(row[at..at + 4].try_into().unwrap());
         let position = Vec3::new(f(0), f(4), f(8));
         let (radius, brightness) = (f(12), f(16));
@@ -191,7 +202,14 @@ fn decode(data: &[u8]) -> Result<Lamps> {
             color: Color::hsv(hue, saturation, 1.),
         });
     }
-    Ok(Lamps(lamps))
+    if (!baked && !depth.is_empty())
+        || (baked
+            && (lamps.len() > crate::lamp_depth::LIMIT
+                || depth.len() != lamps.len() * crate::lamp_depth::STRIDE))
+    {
+        return Err(invalid());
+    }
+    Ok(Lamps(lamps, depth.to_vec()))
 }
 #[derive(Default, TypePath)]
 struct LampLoader;
@@ -266,6 +284,7 @@ fn filter_casters<M: Material>(
 }
 
 pub fn register(app: &mut App) {
+    masks::register(app);
     use l2_bevy::bsp_render::precision::{MeshFx, SplitMaterial};
     #[cfg(feature = "game-client")]
     app.add_systems(Update, game_clock);
@@ -412,6 +431,9 @@ fn nearby(
     maps: Res<Assets<Lamps>>,
     camera: Query<(&Transform, Option<&RenderLayers>), With<Camera3d>>,
     mut pool: Local<Pool>,
+    mut atlas: ResMut<masks::Atlas>,
+    mut images: ResMut<Assets<Image>>,
+    walls: Option<Res<masks::Walls>>,
 ) {
     let Some(map) = rig.lamps.as_ref().and_then(|h| maps.get(h)) else {
         return;
@@ -433,6 +455,14 @@ fn nearby(
         }
         draft.as_ref().unwrap_or(map)
     };
+    atlas.update(
+        map,
+        walls.as_deref(),
+        walls.as_ref().is_some_and(|w| w.is_changed()),
+        pool.last.is_none(),
+        settings.lamp_shadows,
+        &mut images,
+    );
     let eye = pose.translation;
     let scale = if world(layers) { settings.lamps } else { 0. };
     if pool
@@ -544,6 +574,13 @@ mod tests {
         assert_eq!(l.0.len(), 1);
         assert_eq!(l.0[0].position, Vec3::new(5., 1., 2.));
         assert!(decode(&b[..b.len() - 1]).is_err());
+        let mut baked = b.clone();
+        baked[3] = b'2';
+        assert!(decode(&baked).is_err());
+        baked.resize(b.len() + crate::lamp_depth::STRIDE, 255);
+        assert_eq!(decode(&baked).unwrap().0.len(), 1);
+        baked.push(0);
+        assert!(decode(&baked).is_err());
         b[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(decode(&b).is_err());
     }

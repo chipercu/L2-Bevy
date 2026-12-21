@@ -188,6 +188,8 @@ pub struct MeshFx {
     pub frames: Option<Handle<Image>>,
     #[uniform(8)]
     pub clip: Vec4,
+    #[texture(9, dimension = "2d_array")]
+    pub lamp_depth: Option<Handle<Image>>,
 }
 impl Material for MeshFx {
     fn alpha_mode(&self) -> AlphaMode {
@@ -237,6 +239,8 @@ pub struct SplitMaterial {
     pub frames: Option<Handle<Image>>,
     #[uniform(8)]
     pub clip: Vec4,
+    #[texture(9, dimension = "2d_array")]
+    pub lamp_depth: Option<Handle<Image>>,
 }
 
 // Mark playback only once the texture is loaded. An open chain must not
@@ -315,6 +319,7 @@ impl SplitMaterial {
             (texture, None)
         };
         Self {
+            lamp_depth: None,
             clip,
             frames,
             color: effect.map_or(color, |p| p.tint),
