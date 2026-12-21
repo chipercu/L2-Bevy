@@ -1,7 +1,7 @@
 param([switch]$Test)
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
-$dir = 'data/editor-tools'
+$dir = '.local/editor-tools'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 if ($Test) {
     rustc --edition=2024 --test tools/asset-index.rs -o "$dir/asset-index-test.exe"

@@ -13,7 +13,7 @@ const sha=data=>createHash("sha256").update(data).digest("hex");
 
 export function planFolder(project){
   let dir=project;
-  for(const part of ["data","cache","import-plan"]){
+  for(const part of ["target","editor-cache","import-plan"]){
     dir=path.join(dir,part);
     if(!fs.existsSync(dir))fs.mkdirSync(dir);
     if(!fs.lstatSync(dir).isDirectory())throw Error("Проверьте папку кэша плана");
@@ -27,7 +27,7 @@ export function save(file,doc){
 }
 
 function native(project,args,input){
-  const r=spawnSync(path.resolve(project,"data/editor-tools/asset-index.exe"),args,
+  const r=spawnSync(path.resolve(project,".local/editor-tools/asset-index.exe"),args,
     {cwd:project,input,encoding:"utf8",maxBuffer:34*MiB,windowsHide:true,timeout:60000});
   if(r.error)throw r.error;
   if(r.status!==0)throw Error(args.length?"Ошибка таблиц пакета":"Каталог клиента недоступен");
@@ -68,7 +68,7 @@ export async function inventory(project,root,progress){
         try{
           record.hash=source.hash;
           Object.assign(record,await metadata(folder,stem,record.hash,()=>
-            streamInventory(path.resolve(project,"data/editor-tools/asset-index.exe"),stem,source)));
+            streamInventory(path.resolve(project,".local/editor-tools/asset-index.exe"),stem,source)));
         }finally{source.close();}
       }else{
         const bytes=fs.readFileSync(name);

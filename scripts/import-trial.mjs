@@ -162,7 +162,7 @@ export async function trial(root,client,selection=[],progress=console.log){
     "Игровые модели "+mib(bytes.mesh)+" · карты KTX2 "+mib(bytes.ktx),
     "Прочие файлы "+mib(bytes.other)+" · суммарно без повторов "+mib(bytes.total),
     "Наибольший объём одного пакета при замерах "+mib(peak)+" · промежуточные текстуры до "+mib(staging),
-    "Библиотека сохранена без изменений. Подробности в data/cache/import-plan/trial.json"
+    "Библиотека сохранена без изменений. Подробности в target/editor-cache/import-plan/trial.json"
   ].join("\n"));
   return {totals,rows};
 }

@@ -98,7 +98,7 @@ function assetGraph(root,client,inputs,models){
       if(/\.utx$/i.test(name))files.push({stem:name.slice(0,-4).toLowerCase(),relative:folder+"/"+name});
     }
   }
-  const exe=path.resolve(root,"data/editor-tools/asset-index.exe");
+  const exe=path.resolve(root,".local/editor-tools/asset-index.exe");
   function build(){
     const input=Buffer.concat([...parts,Buffer.alloc(4)]);
     const {status,stdout,stderr,error}=spawnSync(exe,["--asset-graph"],{
@@ -214,7 +214,7 @@ export async function compilePackage(root,workspace,client,group){
       files.push({file:p.file,source:handle,roots:p===entry?roots:""});
       if(handle.hash!==p.hash)throw Error("Изменился пакет "+p.file+". Повторите расчёт.");
     }
-    const registry=await streamGraph(path.resolve(root,"data/editor-tools/asset-index.exe"),files);
+    const registry=await streamGraph(path.resolve(root,".local/editor-tools/asset-index.exe"),files);
     verifyGraph(registry,[{sha:entry.hash,rows}],models);
     const revision=publishMeshes(root,workspace,{schema:1,models,registry,errors,warnings,unlinked:0});
     return {revision,models,errors,warnings,issues:registry.issues};
@@ -316,7 +316,7 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
         "Разобрано пакетов "+report.packages+" · обработано ресурсов "+report.decoded+" · собрано файлов "+report.built+
         " · известных пропусков "+report.skipped,
         "За "+((performance.now()-started)/1000).toFixed(2)+" с · версия "+report.revision.slice(0,12),
-        "Отчёт · data/cache/mesh-batch/report.json"
+        "Отчёт · target/editor-cache/mesh-batch/report.json"
       ];
       console.log([...summary,...lines].join("\n"));
       if(lines.length)process.exitCode=2;

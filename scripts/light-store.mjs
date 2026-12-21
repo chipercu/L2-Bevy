@@ -14,7 +14,7 @@ export function bakeLights(project,lights,scene){
   const start=12+scene.readUInt32LE(8);
   const end=start+4+scene.readUInt32LE(start);
   if(end>scene.length)throw Error("Неполная таблица ячеек BSP");
-  return execFileSync(path.join(project,"data/editor-tools/asset-index.exe"),["--bake-lamps"],{
+  return execFileSync(path.join(project,".local/editor-tools/asset-index.exe"),["--bake-lamps"],{
     input:Buffer.concat([lights,scene.subarray(start+4,end)]),windowsHide:true,maxBuffer:8*1024*1024
   });
 }

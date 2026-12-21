@@ -118,7 +118,7 @@ export function readSurfaces(root,client,byId,mesh,slots){
     const input=fs.readFileSync(source);
     const digest=createHash("sha256").update(input).digest("hex");
     expect(assets.every(a=>a.packageHash===digest),"Изменился пакет "+file+". Повторите экспорт GLB.");
-    const exe=path.resolve(root,"data/editor-tools/asset-index.exe");
+    const exe=path.resolve(root,".local/editor-tools/asset-index.exe");
     const run=spawnSync(exe,["--surfaces",packageName(file),...assets.map(a=>String(a.ref))],{
       input:scanPackage(input,file,{tableReader:bytes=>bytes}),timeout:60000,windowsHide:true,maxBuffer:budget+1024*1024
     });

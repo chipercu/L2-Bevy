@@ -78,7 +78,7 @@ function snapshot(root,revision){
   return data;
 }
 
-function publish(root,assets,imports,outputs){
+function writeBuild(root,assets,outputs,expected){
   validate(assets);
   const runtime=assets.map(({id,kind,dependencies})=>{
     const output=outputs.get(id);
@@ -89,7 +89,13 @@ function publish(root,assets,imports,outputs){
     return {id,kind,dependencies,file,sha256,bytes};
   });
   const bytes=json({schema:1,assets:runtime}),build=hash(bytes);
+  if(expected)check(build===expected,"Generated manifest differs from Content: "+build);
   store(buildFile(root,build),bytes,build,true);
+  return build;
+}
+
+function publish(root,assets,imports,outputs){
+  const build=writeBuild(root,assets,outputs);
   const doc=json({schema:1,assets,imports,build}),current=hash(doc);
   store(versionFile(root,current),doc,current);
   const index=history(root);
@@ -242,7 +248,7 @@ function compile(root,workspace,models,byId){
     const {game,...working}=m;
     asset.working=working;
   }
-  const exe=path.resolve(root,"data/editor-tools/asset-index.exe");
+  const exe=path.resolve(root,".local/editor-tools/asset-index.exe");
   const result=spawnSync(exe,["--compile-meshes"],{windowsHide:true,timeout:60000,
     input:Buffer.concat([...frames,Buffer.alloc(4)]),maxBuffer:64*1024*1024});
   if(result.error)throw result.error;
@@ -457,7 +463,15 @@ export function rebuildLibrary(root,workspace=root){
   return rebuildSnapshot(root,workspace,snapshot(workspace,current));
 }
 
-function rebuildSnapshot(root,workspace,{assets,imports}){
+// Restore the active build without publishing a new revision or modifying edits.
+export function restoreLibrary(root){
+  const {current}=history(root);
+  const state=snapshot(root,current);
+  check(Object.keys(state.imports).length===1&&digest.test(state.build),"Unsupported Content collections");
+  return rebuildSnapshot(root,root,state,state.build);
+}
+
+function rebuildSnapshot(root,workspace,{assets,imports},expected){
   const records=new Map(assets.map(a=>[a.id,a]));
   check(imports.staticMesh,"Сначала экспортируйте модели");
   const {models:order,ids,...report}=imports.staticMesh;
@@ -473,6 +487,7 @@ function rebuildSnapshot(root,workspace,{assets,imports}){
     i=end;
   }
   writeSurfaces(workspace,owned,outputs);
+  if(expected)return writeBuild(workspace,assets,outputs,expected);
   return publishCollection(workspace,"staticMesh",owned,{...report,models:order},outputs);
 }
 
@@ -543,7 +558,7 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
     if(mesh.surface){ready++;continue;}
     pending.set(id,null);
   }
-  const folder=path.join(workspace,"data/cache/mesh-batch");
+  const folder=path.join(workspace,"target/editor-cache/mesh-batch");
   fs.mkdirSync(folder,{recursive:true});
   const reportPath=path.join(folder,"report.json");
   const previous=previousFailures(reportPath,revision,pending.keys());

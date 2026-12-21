@@ -26,14 +26,14 @@ export async function scanAnimations(root,assets,client=clientRoot(root),progres
     const full=clientFile(file,client),stem=path.parse(file).name;
     const stat=full&&fs.lstatSync(full,{throwIfNoEntry:false});
     check(stat?.isFile(),"Нет исходного пакета "+file);
-    const cache=path.join(root,"data/cache/texture-animations",hash(JSON.stringify([1,digest,stem]))+".json");
+    const cache=path.join(root,"target/editor-cache/texture-animations",hash(JSON.stringify([1,digest,stem]))+".json");
     const source=openRanges(full,file,stat.size);
     try{
       check(source.hash===digest,"Изменился исходный пакет "+file);
       let entry;
       if(fs.existsSync(cache))entry=JSON.parse(fs.readFileSync(cache));
       else{
-        entry=await streamAnimations(path.resolve(root,"data/editor-tools/asset-index.exe"),stem,source);
+        entry=await streamAnimations(path.resolve(root,".local/editor-tools/asset-index.exe"),stem,source);
         put(cache,entry);
       }
       for(const row of entry.objects)rows.push({...row,file});
@@ -150,7 +150,7 @@ export async function importAnimations(root,revision,client,progress=()=>{}){
   check(client===clientRoot(root)&&current()===revision,"Источник изменился за время импорта");
   if(JSON.stringify(old.animations??[])!==JSON.stringify(animations))
     syncTree(root,null,{...old,animations,revision:old.revision+1},true);
-  put(path.join(root,"data/diagnostics/asset-export",revision.slice(0,12),"animations.json"),report);
+  put(path.join(root,"target/diagnostics/asset-export",revision.slice(0,12),"animations.json"),report);
   progress("Анимации · "+clips.length+" · циклов "+report.loops+" · проблем "+issues.length);
   return report;
 }

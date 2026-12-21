@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 export function clientRoot(project="."){
-  const settings=path.join(project,"data","editor-settings.ini");
+  const settings=path.join(project,".local","editor-settings.ini");
   let text;
   try{text=fs.readFileSync(settings,"utf8");}
   catch(e){if(e.code==="ENOENT")return null;throw e;}

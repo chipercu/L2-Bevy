@@ -11,7 +11,7 @@ const formats={bc1:[131,132],bc5:[141,141],bc7:[145,146],astc:[157,158],"etc-rgb
 const profiles={bc1:"desktop/bc",bc7:"desktop/bc",bc5:"desktop/bc5",astc:"mobile/astc","etc-rgba":"mobile/etc2"};
 
 export function findEncoder(project){
-  const exe=process.env.L2_KTX_CLI||path.join(project,"data/editor-tools/ktx-4.4.2/bin/ktx.exe");
+  const exe=process.env.L2_KTX_CLI||path.join(project,".local/editor-tools/ktx-4.4.2/bin/ktx.exe");
   if(!path.isAbsolute(exe))throw Error("L2_KTX_CLI должен быть абсолютным путём");
   const r=spawnSync(exe,["--version"],{windowsHide:true,encoding:"utf8"});
   if(r.error?.code==="ENOENT"&&!process.env.L2_KTX_CLI)return;
@@ -67,7 +67,7 @@ export function* gpuVariants(project,exe,name,source,usage="color"){
     throw Error("Неподдерживаемый KTX2 "+name);
   // WebGPU requires block-aligned base dimensions on baseline devices.
   if(field(20)%4||field(24)%4)return;
-  const folder=path.join(project,"data/cache/gpu-ktx-4.4.2-v1");
+  const folder=path.join(project,"target/editor-cache/gpu-ktx-4.4.2-v1");
   fs.mkdirSync(folder,{recursive:true});
   const id=hash(source);
   const desktop=usage==="normal"?"bc5":usage==="color"&&opaque(source)?"bc1":"bc7";

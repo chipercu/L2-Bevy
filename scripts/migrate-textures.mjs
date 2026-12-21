@@ -191,7 +191,7 @@ export function activateTextures(root,name){
     }
   }
   const paths=[...report.roots,".registry/textures",".registry/tree.json"];
-  const backup=fs.mkdtempSync(path.join(folder(root,["data","backups"],true),"ktx-backup-"));
+  const backup=fs.mkdtempSync(path.join(folder(root,[".local","backups"],true),"ktx-backup-"));
   const undo=[];
   function move(from,to){
     check(!fs.existsSync(to)&&!fs.lstatSync(from).isSymbolicLink());

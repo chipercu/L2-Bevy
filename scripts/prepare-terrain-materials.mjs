@@ -10,9 +10,8 @@ import {assignments,library,overrideImage} from "./material-store.mjs";
 
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const out=path.resolve(process.argv[3]||path.join(project,"assets"));
-for(const [region,list] of Object.entries(config)){
-  const file=path.resolve(process.argv[2]||path.join(project,"data"),"source/Maps",region,"terrain-layers.json");
-  if(!fs.existsSync(file)&&!process.argv[2])continue;
+if(process.argv[2])for(const [region,list] of Object.entries(config)){
+  const file=path.resolve(process.argv[2],"source/Maps",region,"terrain-layers.json");
   const layers=JSON.parse(fs.readFileSync(file))[0].layers.filter(x=>x?.Texture);
   if(layers.length!==list.length)throw Error("Layer count changed "+region);
   for(const [j,c] of list.entries()){

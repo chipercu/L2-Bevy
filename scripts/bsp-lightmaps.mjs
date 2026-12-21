@@ -80,7 +80,7 @@ export function inspectLightmaps(root,region,scene){
   let result;
   readSource(region,(model,tree,pkg)=>{
     const {sections}=verifySections(model,tree);
-    const exe=path.join(root,"data/editor-tools/asset-index.exe");
+    const exe=path.join(root,".local/editor-tools/asset-index.exe");
     const run=(args,input)=>execFileSync(exe,args,{input,windowsHide:true,maxBuffer:4*1024*1024});
     const {charts,variants}=JSON.parse(run(["--bsp-lightmaps",region],pkg.data));
     const bySurface=new Map(),fragments=new Map(),names=[];

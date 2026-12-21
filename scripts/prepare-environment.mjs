@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
-import {randomUUID} from "node:crypto";
+import {exportFile} from "./export-temp.mjs";
 import {execFileSync} from "node:child_process";
 import {clientFile,clientRoot} from "./client-sources.mjs";
 import {worldIndex} from "./world-content.mjs";
@@ -18,12 +18,23 @@ function level(name){
   if(!file)throw Error("Укажите источник карт в настройках редактора");
   return openPackage(file);
 }
-const sky=level("SkyLevel");
-const names=sky.imports.map((_,i)=>sky.objectName(-1-i));
-if(!["L2_Skies.Shaders.Cloud_Final","L2_Skies.Shaders.StarField_Final02","L2_Skies.moon.Default_Moon"]
-  .every(n=>names.includes(n)))throw Error("Неподдерживаемый набор неба");
-const rows=maps.flatMap(name=>lamps(level(name)));
-const lights=execFileSync(path.join(project,"data/editor-tools/asset-index.exe"),["--environment"],
+const snapshot=path.join(project,"content/Maps/environment.json");
+function fromClient(){
+  const sky=level("SkyLevel");
+  const names=sky.imports.map((_,i)=>sky.objectName(-1-i));
+  if(!["L2_Skies.Shaders.Cloud_Final","L2_Skies.Shaders.StarField_Final02","L2_Skies.moon.Default_Moon"]
+    .every(n=>names.includes(n)))throw Error("Неподдерживаемый набор неба");
+  const rows=maps.flatMap(name=>lamps(level(name)));
+  return {schema:1,maps,rows};
+}
+const importing=process.argv.includes("--import")||!fs.existsSync(snapshot);
+const doc=importing?fromClient():JSON.parse(fs.readFileSync(snapshot));
+const {rows}=doc;
+if(doc.schema!==1||JSON.stringify(doc.maps)!==JSON.stringify(maps)||!Array.isArray(rows)||
+   !rows.length||rows.some(row=>typeof row!=="string"||row.split(" ").length!==11||
+     row.split(" ").some(n=>!n||!Number.isFinite(Number(n)))))throw Error("Invalid Content environment");
+
+const lights=execFileSync(path.join(project,".local/editor-tools/asset-index.exe"),["--environment"],
   {input:rows.join("\n"),windowsHide:true});
 const sources=["Textures.WhiteCloud","Textures.Cloud_Final04","Textures.StarField_largeStar02","moon.Default_Moon"]
   .map(name=>({name:"L2_Skies."+name}));
@@ -38,12 +49,14 @@ const atlas=textureArray(512,sources.map(({name})=>{
 }),true);
 
 const folder=path.join(project,"assets/world/environment");
+if(importing){
+  fs.mkdirSync(path.dirname(snapshot),{recursive:true});
+  exportFile(project,snapshot,JSON.stringify(doc)+"\n");
+}
 fs.mkdirSync(folder,{recursive:true});
 for(const [name,data] of [["sky.ktx2",atlas],["lights.l2e",lights]]){
   const dest=path.join(folder,name);
   if(fs.existsSync(dest)&&fs.readFileSync(dest).equals(data))continue;
-  const temp=dest+"."+randomUUID()+".tmp";
-  fs.writeFileSync(temp,data,{flag:"wx"});
-  fs.renameSync(temp,dest);
+  exportFile(project,dest,data);
 }
 console.log("SkyLevel ·",atlas.length,"bytes ·",rows.length,"lights ·",lights.length,"bytes");

@@ -21,7 +21,7 @@ function convert(root,height,actors){
     ...(a.drawScale3D??[1,1,1]),...(a.prePivot??zero)].join(" "));
   const length=Buffer.alloc(4);
   length.writeUInt32LE(height.length);
-  const job=spawnSync(path.resolve(root,"data/editor-tools/asset-index.exe"),["--placements"],{
+  const job=spawnSync(path.resolve(root,".local/editor-tools/asset-index.exe"),["--placements"],{
     input:Buffer.concat([length,height,Buffer.from(rows.join("\n"))]),
     windowsHide:true,encoding:"utf8",maxBuffer:32*1024*1024,timeout:60000
   });

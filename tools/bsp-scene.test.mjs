@@ -21,7 +21,7 @@ test("uncompiled BSP texture bases follow Location minus PrePivot exactly once",
 test("editor paths separate work, generated cells and previous installations",()=>{
   const root=path.resolve("project"),paths=projectPaths(root);
   assert.equal(paths.dir,path.join(root,"content/Maps/17_22/BSP"));
-  assert.equal(paths.cache,path.join(root,"data/cache/bsp/17_22"));
+  assert.equal(paths.cache,path.join(root,"target/editor-cache/bsp/17_22"));
   assert.equal(paths.legacy,path.join(root,"data/bsp-project/17_22"));
 });
 
@@ -437,7 +437,7 @@ test("lightmap mapping uses world coordinates, atlas offsets and all triangle co
 
 test("installed BSP lightmaps bind by zone and match the saved UV channels",{
   skip:skip||!["17_22","17_23"].every(r=>fs.existsSync(clientFile("Maps/"+r+".unr")))||
-    !fs.existsSync("data/editor-tools/asset-index.exe")
+    !fs.existsSync(".local/editor-tools/asset-index.exe")
 },async()=>{
   const result=await (await openProject(process.cwd())).lightmaps();
   const {charts,images,nodes,corners,error,local,sun,comparison}=result;

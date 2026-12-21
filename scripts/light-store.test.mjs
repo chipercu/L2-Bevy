@@ -53,7 +53,7 @@ import {existsSync} from "node:fs";
 import {bakeLights} from "./light-store.mjs";
 
 test("publisher bakes only opaque walls and uses the edited lamp position",{
-  skip:!existsSync("data/editor-tools/asset-index.exe")
+  skip:!existsSync(".local/editor-tools/asset-index.exe")
 },()=>{
   const cells=Buffer.alloc(12+3*24+4+56);
   cells.write("BSPED277");cells.writeUInt32LE(3,8);

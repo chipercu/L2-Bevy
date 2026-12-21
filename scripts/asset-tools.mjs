@@ -17,7 +17,7 @@ import {resolveStatic} from "./static-security.mjs";
 
 // The index receives a package buffer, never a path supplied by the browser.
 async function runIndex(project,args,bytes){
-  const exe=path.join(project,"data","editor-tools","asset-index.exe");
+  const exe=path.join(project,".local","editor-tools","asset-index.exe");
   const pending=promisify(execFile)(exe,args,
     {cwd:project,windowsHide:true,timeout:20000,encoding:"buffer",maxBuffer:args[0]==="--preview"?72*1024*1024:33*1024*1024});
   pending.child.stdin.on("error",()=>{}); // A rejected input can close stdin early. execFile reports the exit status.
@@ -54,7 +54,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
   let scan;
   let changing=false;
   async function index(args=[]){
-    const exe=path.join(project,"data","editor-tools","asset-index.exe");
+    const exe=path.join(project,".local","editor-tools","asset-index.exe");
     const {stdout}=await promisify(execFile)(exe,args,{cwd:project,windowsHide:true,timeout:15000,maxBuffer:4*1024*1024});
     return stdout.split(/\r?\n/).filter(Boolean);
   }
@@ -209,11 +209,11 @@ export function assetCompiler(project,port,onExport=()=>{}){
         if(!["plan","trial"].includes(task.kind)||!["done","partial"].includes(task.state)||changing)return reply(404);
         const current=task;
         try{
-          const file=await resolveStatic({base:project,file:path.join(project,"data/cache/import-plan/report.json")});
+          const file=await resolveStatic({base:project,file:path.join(project,"target/editor-cache/import-plan/report.json")});
           if(!file)return reply(404);
           const report=JSON.parse(await fs.readFile(file,"utf8"));
           if(current.kind==="trial"){
-            const result=await resolveStatic({base:project,file:path.join(project,"data/cache/import-plan/trial.json")});
+            const result=await resolveStatic({base:project,file:path.join(project,"target/editor-cache/import-plan/trial.json")});
             if(!result)return reply(404);
             report.trial=JSON.parse(await fs.readFile(result,"utf8"));
           }

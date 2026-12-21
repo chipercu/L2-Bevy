@@ -27,7 +27,7 @@ export function migrateContent(root){
   const content=path.join(root,"content");
   if(fs.existsSync(path.join(content,".registry")))return {migrated:false};
   const before=inventory(content);
-  const data=path.join(root,"data");
+  const data=path.join(root,".local/backups");
   fs.mkdirSync(data,{recursive:true});
   assert(fs.lstatSync(data).isDirectory());
   const stage=fs.mkdtempSync(path.join(data,"content-next-"));

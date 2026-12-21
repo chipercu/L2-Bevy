@@ -16,7 +16,7 @@ export function bspLocalFile(root,url){
   }
   const match=/^\/assets\/world\/bsp\/(?:visual-preview\/(visual-(?:solids|surfaces)\.bsv1|diagnostic-collision\.bci1|surface-triangles\.bscsv|zones\.bzp1)|chunks\/(index\.bsi1|-?\d+_-?\d+\.(?:bsm1|bcol)))$/.exec(name);
   if(!match)return null;
-  const diagnostics=path.join(root,"data/diagnostics/bsp/17_22/chunks");
+  const diagnostics=path.join(root,"target/diagnostics/bsp/17_22/chunks");
   const base=match[1]?bspBase(root):fs.existsSync(diagnostics)?diagnostics:path.join(root,"assets/world/bsp/chunks");
   return {base,file:path.join(base,match[1]||match[2])};
 }

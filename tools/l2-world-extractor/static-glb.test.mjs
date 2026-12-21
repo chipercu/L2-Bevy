@@ -352,7 +352,7 @@ async function compareBatch(dir,client,current,prior,built){
   assert.equal((await importBatch(".",dir,client,again.revision)).built,1);
   assert.ok(before.equals(load(file)));
   assert.ok(readTexture(digest).equals(expected));
-  fs.writeFileSync(path.join(dir,"data/cache/mesh-batch/report.json"),"{");
+  fs.writeFileSync(path.join(dir,"target/editor-cache/mesh-batch/report.json"),"{");
   const retry=await importBatch(".",dir,client,again.revision);
   assert.equal(retry.skipped,0);
   assert.equal(retry.revision,again.revision);

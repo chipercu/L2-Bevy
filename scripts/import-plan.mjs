@@ -125,7 +125,7 @@ export function summary(doc){
     "Свободно "+gib(doc.free)+" · исходные уровни до сжатия "+gib(t.working)+" · KTX2 до сжатия "+gib(t.runtime),
     "USX со связями · "+m.count+" пакетов · RGBA "+gib(m.working)+" · KTX2 до сжатия "+gib(m.runtime)+" · без оценки "+m.unsupported+" текстур",
     "Оценка новых данных текстур без дедупликации, геометрии и временных файлов. Итог зависит от сжатия.",
-    "Библиотека не изменена. Отчёт по пакетам сохранён в data/cache/import-plan/report.json"
+    "Библиотека не изменена. Отчёт по пакетам сохранён в target/editor-cache/import-plan/report.json"
   ];
   if(t.runtime>doc.free)lines.push("Рабочие текстуры до сжатия превышают свободное место. Требуется выборочная подготовка.");
   else if(2*t.runtime>doc.free)lines.push("Без сжатия две копии KTX2 превышают свободное место. Рекомендуется выборочная подготовка.");

@@ -106,7 +106,7 @@ export async function runBatch(root,client,byId,models,cache,stage,progress,imag
   }
   const plan=Buffer.from(rows.map(r=>r.join("\t")).join("\n"));
   check(plan.length>0&&plan.length<=16*MiB,"Превышен размер списка моделей");
-  const child=spawn(path.resolve(root,"data/editor-tools/asset-index.exe"),["--batch-materials"],
+  const child=spawn(path.resolve(root,".local/editor-tools/asset-index.exe"),["--batch-materials"],
     {windowsHide:true,timeout:images.length?Math.max(300000,images.length*1000):300000});
   let failure="",active,source,external,dependency;
   child.stderr.on("data",b=>failure=(failure+b).slice(-1000));

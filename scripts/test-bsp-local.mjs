@@ -334,11 +334,11 @@ test('local BSP server needs no certificates and only accepts its own loopback h
 });
 
 test("editor switches client roots without merging packages or changing a rejected selection",
-  {skip:!existsSync("data/editor-tools/asset-index.exe")},async t=>{
+  {skip:!existsSync(".local/editor-tools/asset-index.exe")},async t=>{
     const project=mkdtempSync(join(tmpdir(),"l2-sources-"));
     t.after(()=>rmSync(project,{recursive:true,force:true}));
-    mkdirSync(join(project,"data/editor-tools"),{recursive:true});
-    copyFileSync("data/editor-tools/asset-index.exe",join(project,"data/editor-tools/asset-index.exe"));
+    mkdirSync(join(project,".local/editor-tools"),{recursive:true});
+    copyFileSync(".local/editor-tools/asset-index.exe",join(project,".local/editor-tools/asset-index.exe"));
     const first=join(project,"Первый клиент"),second=join(project,"Second");
     for(const dir of [first,second])mkdirSync(join(dir,"StaticMeshes"),{recursive:true});
     writeFileSync(join(first,"StaticMeshes/Test.usx"),"1");
@@ -418,7 +418,7 @@ test("editor switches client roots without merging packages or changing a reject
 const referenceFiles=["StaticMeshes/GL_sl_st.usx","Textures/GL_sl_tx.utx",
   "StaticMeshes/GL_V_S.usx","Textures/GL_CV_LOD_T.utx","Maps/17_22.unr","Maps/17_23.unr"];
 test("Rust package metadata matches reference tables and resolves a mesh texture",{
-  skip:!existsSync("data/editor-tools/asset-index.exe")||!referenceFiles.every(f=>existsSync(clientFile(f))),
+  skip:!existsSync(".local/editor-tools/asset-index.exe")||!referenceFiles.every(f=>existsSync(clientFile(f))),
   timeout:30000
 },async()=>{
   let textureRef;
@@ -449,7 +449,7 @@ for(const [file,formats] of [
   ["Textures/Foliage.utx",[[8,"DXT5"]]]
 ]){
   test("Rust source preview matches reference pixels and material links in "+file,{
-    skip:!existsSync("data/editor-tools/asset-index.exe")||!existsSync(clientFile(file)),timeout:30000
+    skip:!existsSync(".local/editor-tools/asset-index.exe")||!existsSync(clientFile(file)),timeout:30000
   },async()=>{
     const original=openPackage(clientFile(file));
     let raw;

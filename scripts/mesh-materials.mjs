@@ -42,7 +42,7 @@ export function meshSlots(bytes,mesh){
 }
 function render(root,bytes,size){
   return new Promise((resolve,reject)=>{
-    const run=execFile(path.join(root,"data/editor-tools/asset-index.exe"),["--material-map"],
+    const run=execFile(path.join(root,".local/editor-tools/asset-index.exe"),["--material-map"],
       {windowsHide:true,timeout:30000,encoding:"buffer",maxBuffer:4*size*size+1024},(error,out)=>{
         if(error||out.length!==4*size*size)reject(error??Error("Неверный размер карты"));
         else resolve(out);

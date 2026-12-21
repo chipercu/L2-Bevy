@@ -84,7 +84,7 @@ async function recoverBillboards(root,revision,client,assets,verify,progress){
           expected.set(a.packageHash+":"+a.ref,a);
         }
       }
-      const report=await streamGraph(path.join(root,"data/editor-tools/asset-index.exe"),files);
+      const report=await streamGraph(path.join(root,".local/editor-tools/asset-index.exe"),files);
       for(const row of report.assets){
         const key=row.packageHash+":"+row.ref;
         const a=expected.get(key);
@@ -133,7 +133,7 @@ export async function importAttributes(root,revision,client,progress=()=>{}){
       check(list.every(a=>a.packageHash===source.hash));
       for(let i=0;i<list.length;i+=128){
         const block=list.slice(i,i+128);
-        const {objects}=await streamAttributes(path.join(root,"data/editor-tools/asset-index.exe"),path.parse(file).name,source,block);
+        const {objects}=await streamAttributes(path.join(root,".local/editor-tools/asset-index.exe"),path.parse(file).name,source,block);
         check(objects.length===block.length);
         for(const [j,row] of objects.entries()){
           const a=block[j];
