@@ -23,10 +23,20 @@ pub(super) fn frame<'a>(mut r: Reader<'a>) -> Result<Reader<'a>> {
 }
 
 pub(super) fn fields<'a, 'p>(
+    r: Reader<'a>,
+    p: &'p Package,
+    visit: impl FnMut(&str, Tag<'a, 'p>) -> Result<()>,
+) -> Result<&'a [u8]> {
+    tags(r, p, false, visit)
+}
+
+pub(super) fn tags<'a, 'p>(
     mut r: Reader<'a>,
     p: &'p Package,
+    mesh: bool,
     mut visit: impl FnMut(&str, Tag<'a, 'p>) -> Result<()>,
 ) -> Result<&'a [u8]> {
+    let start = r.remaining();
     for _ in 0..4096 {
         let name = p.names[r.id(p.names.len())?].as_str();
         if name == "None" {
@@ -39,16 +49,27 @@ pub(super) fn fields<'a, 'p>(
         } else {
             None
         };
-        let size = match (tag >> 4) & 7 {
+        let code = (tag >> 4) & 7;
+        let size = match code {
+            0..=4 if mesh && ty == 3 => 0,
             n @ 0..=4 => [1, 2, 4, 12, 16][n as usize],
             5 => r.take(1)?[0] as usize,
             6 => u16::from_le_bytes(r.take(2)?.try_into().unwrap()) as usize,
             _ => r.word()? as usize,
         };
         if ty != 3 && tag & 128 != 0 {
-            r.take(1)?;
+            let index = r.take(1)?[0];
+            if mesh && index >= 128 {
+                return Err("extended mesh property index");
+            }
+        }
+        if mesh && (size > 1024 * 1024 || (ty == 3 && (code > 5 || size != 0))) {
+            return Err("invalid mesh property size");
         }
         let data = r.take(size)?;
+        if mesh && start - r.remaining() > 4 * 1024 * 1024 {
+            return Err("mesh property block limit");
+        }
         visit(
             name,
             Tag {

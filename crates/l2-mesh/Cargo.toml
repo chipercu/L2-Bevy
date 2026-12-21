@@ -1,0 +1,10 @@
+[package]
+name = "l2-mesh"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+l2-ue2.workspace = true

@@ -3,7 +3,6 @@ use l2_ue2 as asset_package;
 use std::{env, fs, io, path::Path};
 mod bake_lamps;
 mod material_map;
-mod mesh_build;
 mod mesh_placements;
 mod scene_lights;
 
@@ -194,6 +193,11 @@ fn update_sources(config: &Path, value: &str, remove: bool) -> io::Result<Vec<St
 fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
+    if let [flag, file, hash] = args.as_slice()
+        && flag == "--export-usx"
+    {
+        return l2_mesh::export(file, hash, io::stdin().lock(), io::stdout().lock());
+    }
     if args == ["--export-environment"] {
         return l2_export::environment::export(io::stdin().lock(), io::stdout().lock());
     }
@@ -260,7 +264,7 @@ fn main() -> io::Result<()> {
             return mesh_placements::export();
         }
         if args == ["--compile-meshes"] {
-            return mesh_build::export();
+            return l2_mesh::runtime::export();
         }
         if args == ["--stream-graph"] {
             return asset_package::registry::export_stream();

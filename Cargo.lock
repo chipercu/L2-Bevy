@@ -3291,6 +3291,7 @@ version = "0.1.0"
 dependencies = [
  "l2-export",
  "l2-materials",
+ "l2-mesh",
  "l2-textures",
  "l2-ue2",
  "l2-world",
@@ -3307,6 +3308,13 @@ dependencies = [
 [[package]]
 name = "l2-materials"
 version = "0.1.0"
+
+[[package]]
+name = "l2-mesh"
+version = "0.1.0"
+dependencies = [
+ "l2-ue2",
+]
 
 [[package]]
 name = "l2-textures"

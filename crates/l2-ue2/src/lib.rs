@@ -5,6 +5,7 @@ use std::io::{self, Read, Write};
 mod actor;
 pub mod environment;
 pub mod lightmaps;
+pub mod mesh;
 mod material_ir;
 pub mod registry;
 pub mod terrain;
@@ -15,11 +16,17 @@ const LIMIT: usize = 256 * 1024 * 1024;
 const OUTPUT_LIMIT: usize = 32 * 1024 * 1024;
 const HEADER: usize = 36;
 
-struct Reader<'a> {
+pub struct Reader<'a> {
     data: &'a [u8],
 }
 impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+    pub fn new(data: &'a [u8]) -> Self {
+        Self { data }
+    }
+    pub fn remaining(&self) -> usize {
+        self.data.len()
+    }
+    pub fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         let (value, rest) = self
             .data
             .split_at_checked(n)
@@ -27,10 +34,10 @@ impl<'a> Reader<'a> {
         self.data = rest;
         Ok(value)
     }
-    fn word(&mut self) -> Result<u32> {
+    pub fn word(&mut self) -> Result<u32> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
-    fn compact(&mut self) -> Result<i32> {
+    pub fn compact(&mut self) -> Result<i32> {
         let first = self.take(1)?[0];
         let mut magnitude = i64::from(first & 63);
         if first & 64 != 0 {
@@ -307,8 +314,8 @@ impl Package {
     }
 }
 
-// The standalone index is built by rustc without a dependency on the Bevy client.
-fn quoted(value: &str) -> String {
+/// Quote a package name for the editor JSON formats.
+pub fn quoted(value: &str) -> String {
     let mut out = String::from("\"");
     for c in value.chars() {
         match c {
