@@ -33,7 +33,11 @@ fn supported(version: u32) -> bool {
 
 impl<'a> Source<'a> {
     pub fn new(data: &'a [u8], stem: &'a str) -> Result<Self> {
-        Ok(Self { data, table: parse(data)?, stem })
+        Ok(Self {
+            data,
+            table: parse(data)?,
+            stem,
+        })
     }
 
     fn slots(&self, data: &[u8]) -> Result<Vec<Material>> {
@@ -49,7 +53,10 @@ impl<'a> Source<'a> {
             r.data = tags(Reader::new(r.data), p, true, |name, tag| {
                 if name == "Material" {
                     let mut value = Reader::new(tag.data);
-                    if tag.ty != 5 || reference.replace(value.compact()?).is_some() || value.remaining() != 0 {
+                    if tag.ty != 5
+                        || reference.replace(value.compact()?).is_some()
+                        || value.remaining() != 0
+                    {
                         return Err("material link");
                     }
                 }
@@ -72,7 +79,10 @@ impl<'a> Source<'a> {
         if !supported(p.version) {
             return Err("version");
         }
-        let e = p.exports.get((reference as usize).wrapping_sub(1)).ok_or("export")?;
+        let e = p
+            .exports
+            .get((reference as usize).wrapping_sub(1))
+            .ok_or("export")?;
         if e.size > 64 * 1024 * 1024 || p.path(self.stem, e.class)? != "Engine.StaticMesh" {
             return Err("export");
         }
