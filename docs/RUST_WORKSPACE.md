@@ -4,6 +4,7 @@
 | --- | --- |
 | `crates/l2-export` | Экспорт высот в L2H1 v2 и окружения в environment.json, порядок ламп для BSP |
 | `crates/l2-ue2` | Чтение таблиц пакетов, текстур, анимаций и карт освещения, реестр ресурсов, план импорта |
+| `crates/l2-mesh` | Статическая геометрия USX, сборка GLB и L2M1 |
 | `crates/l2-materials` | Расчёт графов материалов |
 | `crates/l2-textures` | Декодирование DXT1/3/5, P8, BGRA8 и предпросмотр G16. Генерация уровней RGBA8, запись карт и массивов KTX2 с Zstd |
 | `crates/l2-world` | Формат высот, геометрия, координаты, уровни детализации, загрузка участков и расчёт видимости для ламп |
@@ -18,7 +19,7 @@ cargo tree -p l2-editor-tools
 ./scripts/prepare-chunks.ps1
 ```
 
-Первая команда показывает зависимости. Вторая запускает тесты шести пакетов и устанавливает исполняемый файл в .local/editor-tools. Тесты рельефа используют высоты двух регионов в assets. Третья команда пересобирает чанки в assets из подготовленных высот. Для проверки без записи игровых файлов используйте cargo check --locked -p l2-editor-tools --all-targets.
+Первая команда показывает зависимости. Вторая запускает тесты семи пакетов и устанавливает исполняемый файл в .local/editor-tools. Тесты рельефа используют высоты двух регионов в assets. Третья команда пересобирает чанки в assets из подготовленных высот. Для проверки без записи игровых файлов используйте cargo check --locked -p l2-editor-tools --all-targets.
 
 ## Следующие шаги
 
@@ -47,3 +48,7 @@ cargo tree -p l2-editor-tools
 const t=performance.now(); const {withMeshMaterials}=await import("./scripts/mesh-materials.mjs"); const {placementSnapshot}=await import("./scripts/mesh-placements.mjs"); const s=await withMeshMaterials(".",placementSnapshot(".")); console.log(performance.now()-t,s.autoMaterials); const {createHash}=await import("node:crypto"); console.log(createHash("sha256").update(JSON.stringify(s)).digest("hex"))
 '@ | node --input-type=module
 ```
+
+## Проверка статических моделей
+
+Команда node --test --test-name-pattern="native USX batches" tools/l2-world-extractor/static-glb.test.mjs сверяет результаты Rust с прежним конвертером на трёх пакетах оригинального клиента. Для проверки всех USX задайте переменную окружения L2_VERIFY_ALL_USX=1 на время теста. Потребуются настроенный клиент и собранный asset-index. Тест работает в памяти, не публикует каталог и проверяет также отказы на неподдерживаемых моделях. При обычном импорте JavaScript выбирает пакеты, проверяет идентификаторы, сохраняет GLB через temp и обновляет библиотеку. Геометрию и GLB рассчитывает Rust.

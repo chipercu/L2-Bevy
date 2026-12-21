@@ -12,7 +12,7 @@ import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {scanMap} from "./static-mesh.mjs";
-import {glb,compileModels,mergeGraphs} from "./static-glb.mjs";
+import {nativeMeshes,compileModels,mergeGraphs} from "./static-glb.mjs";
 import {placementPacket} from "../../web/static-world.mjs";
 import {buildPlacements,placementSnapshot} from "../../scripts/mesh-placements.mjs";
 import {shaderSurface} from "../../scripts/mesh-surfaces.mjs";
@@ -20,6 +20,62 @@ import {batchFrames} from "../../scripts/asset-batch.mjs";
 import {textureReader,syncTree} from "../../scripts/content-tree.mjs";
 import {importBatch,importSurfaces,publishCollection,libraryCatalog,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-library.mjs";
 import {groupPreview,previewPacket,preparedPacket} from "../../web/static-glb.mjs";
+
+// Frozen JS reference for native exporter parity tests.
+const padded=n=>Math.ceil(n/4)*4;
+
+// One mesh, shared attribute accessors and a primitive per nonempty section.
+// The source faces have clockwise front sides. Swapping Y/Z changes winding
+// once, so the resulting glTF front sides are CCW without another index flip.
+function glb(g,source){
+  const n=g.count;
+  const start=32*n+padded(2*g.indexCount),extra=g.additional??[];
+  const bin=Buffer.alloc(start+8*n*extra.length);
+  const min=[Infinity,Infinity,Infinity],max=min.map(x=>-x);
+  for(let i=0;i<n;i++){
+    const p=g.position(i),normal=g.normal(i),len=Math.hypot(...normal);
+    for(const [k,j] of [0,2,1].entries()){
+      const x=Math.fround(p[j]/100);
+      min[k]=Math.min(min[k],x);max[k]=Math.max(max[k],x);
+      bin.writeFloatLE(x,i*12+k*4);
+      // glTF requires unit normals. Preserve the source exception in extras.
+      bin.writeFloatLE(len?normal[j]/len:Number(k===1),12*n+i*12+k*4);
+    }
+  }
+  g.uv.copy(bin,24*n);
+  g.indices.copy(bin,32*n);
+  const bufferViews=[0,12*n,24*n,32*n].map((byteOffset,i)=>({
+    buffer:0,byteOffset,byteLength:[12*n,12*n,8*n,2*g.indexCount][i],target:i===3?34963:34962
+  }));
+  const accessors=["VEC3","VEC3","VEC2"].map((type,bufferView)=>({type,bufferView,count:n,componentType:5126}));
+  const attributes={POSITION:0,NORMAL:1,TEXCOORD_0:2};
+  extra.forEach((data,i)=>{
+    const byteOffset=start+i*8*n;
+    data.copy(bin,byteOffset);
+    const bufferView=bufferViews.push({buffer:0,byteOffset,byteLength:8*n,target:34962})-1;
+    attributes["TEXCOORD_"+(i+1)]=accessors.push({type:"VEC2",bufferView,count:n,componentType:5126})-1;
+  });
+  Object.assign(accessors[0],{min,max});
+  const materials=[],primitives=[];
+  for(const s of g.sections){
+    if(!s.faces)continue;
+    const indices=accessors.push({bufferView:3,byteOffset:2*s.first,count:s.faces*3,componentType:5123,type:"SCALAR"})-1;
+    const material=materials.push({name:s.material.path||"Slot "+s.slot,doubleSided:true,
+      pbrMetallicRoughness:{baseColorFactor:[0.56,0.58,0.6,1],metallicFactor:0,roughnessFactor:0.8}})-1;
+    primitives.push({attributes,indices,material,extras:{sourceSlot:s.slot}});
+  }
+  const doc={asset:{version:"2.0",generator:"L2-Bevy Static Mesh 1"},scene:0,scenes:[{nodes:[0]}],
+    nodes:[{name:source.path,mesh:0}],meshes:[{name:source.path,primitives,
+      extras:{source,sections:g.sections,zeroNormals:g.zeroNormals,renderEnd:g.renderEnd,opaqueBytes:g.opaqueBytes}}],
+    buffers:[{byteLength:bin.length}],bufferViews,accessors,materials};
+  const json=Buffer.from(JSON.stringify(doc)),size=padded(json.length);
+  const header=Buffer.alloc(20+size+8,32);
+  header.write("glTF");header.writeUInt32LE(2,4);header.writeUInt32LE(header.length+bin.length,8);
+  header.writeUInt32LE(size,12);header.write("JSON",16);json.copy(header,20);
+  header.writeUInt32LE(bin.length,20+size);header.write("BIN\0",24+size);
+  return Buffer.concat([header,bin]);
+}
+
 
 const json=b=>JSON.parse(b.toString("utf8",20,20+b.readUInt32LE(12)));
 const packet=(b,m)=>previewPacket(Uint8Array.from(b).buffer,m,[10,20,30]);
@@ -68,9 +124,54 @@ test("USX rejects unknown revisions, truncated streams and unsupported sections"
   const data=Buffer.from(raw.data);
   data[e.offset+tagBytes+42]=1;
   assert.throws(()=>geometry(pkg,{...raw,data},e),/section mode/);
+  if(fs.existsSync(".local/editor-tools/asset-index.exe")){
+    const native=bytes=>[...nativeMeshes(".",pkg.file,pkg.sha256,bytes,[e])][0];
+    assert.match(native(data).error,/section mode/);
+    const unknown=Buffer.from(raw.data);
+    unknown.writeUInt16LE(0,6);
+    assert.match(native(unknown).error,/version/);
+    assert.throws(()=>native(raw.data.subarray(0,40)));
+  }
 });
 
 const packages=["GL_V_S.usx","FX_E_S.usx","gludio_tree_S.usx"];
+test("native USX batches preserve GLB bytes, UV sets, normals and section references",{
+  skip:!fs.existsSync(".local/editor-tools/asset-index.exe")||!packages.every(f=>fs.existsSync(clientFile("StaticMeshes/"+f)))
+},t=>{
+  const selected=process.env.L2_VERIFY_ALL_USX==="1"?
+    fs.readdirSync(clientFile("StaticMeshes")).filter(f=>/\.usx$/i.test(f)):packages;
+  let checked=0,rejected=0;
+  for(const file of selected){
+    let raw;
+    const pkg=scanPackage(fs.readFileSync(clientFile("StaticMeshes/"+file)),file,
+      {textureMetadata:false,onPackage:r=>raw=r});
+    const meshes=pkg.exports.filter(e=>e.classPath==="Engine.StaticMesh");
+    let i=0;
+    for(const result of nativeMeshes(".",file,pkg.sha256,raw.data,meshes)){
+      const e=meshes[i++];
+      let g;
+      try{g=geometry(pkg,raw,e);}
+      catch{
+        assert.ok(result.error,"Unexpected native acceptance "+e.path);
+        rejected++;
+        continue;
+      }
+      assert.ok(!result.error,e.path+" "+result.error);
+      const source={file,packageHash:pkg.sha256,ref:e.ref,path:e.path,classPath:e.classPath};
+      assert.ok(result.bytes.equals(glb(g,source)),"GLB mismatch "+e.path);
+      assert.deepEqual(result.sections,g.sections);
+      assert.deepEqual(result.zeroNormals,g.zeroNormals);
+      assert.equal(result.vertices,g.count);
+      assert.equal(result.triangles*3,g.indexCount);
+      assert.equal(result.uvSets,1+g.additional.length);
+      checked++;
+    }
+    assert.equal(i,meshes.length);
+  }
+  assert.ok(checked>0);
+  t.diagnostic(JSON.stringify({packages:selected.length,checked,rejected}));
+});
+
 const skip=![...packages.map(f=>clientFile("StaticMeshes/"+f)),clientFile("Maps/17_22.unr"),clientFile("Maps/17_23.unr")].every(f=>fs.existsSync(f));
 test("offline catalog reuses files and all shipped render streams round-trip",{skip},async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"l2-glb-"));

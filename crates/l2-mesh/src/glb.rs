@@ -29,10 +29,7 @@ fn bounds(v: [f32; 3]) -> String {
 
 #[test]
 fn bounds_use_even_decimal_ties_and_canonical_zero() {
-    assert_eq!(
-        bounds([-2.5772781, -0.0, 1.0]),
-        "[-2.5772781372070312,0,1]"
-    );
+    assert_eq!(bounds([-2.5772781, -0.0, 1.0]), "[-2.5772781372070312,0,1]");
 }
 
 fn view(start: usize, length: usize, target: usize) -> String {

@@ -8,64 +8,55 @@ import {fillTextures,importBatch,importSurfaces,meshFolder,publishMeshes,library
 import {createHash} from "node:crypto";
 import {scanPackage} from "./materials/package-tables.mjs";
 import {openRanges,streamGraph} from "../../scripts/package-ranges.mjs";
-import {geometry} from "./usx-geometry.mjs";
 import {loadInventory} from "./static-mesh.mjs";
 
 const hash=data=>createHash("sha256").update(data).digest("hex");
-const padded=n=>Math.ceil(n/4)*4;
 
-// One mesh, shared attribute accessors and a primitive per nonempty section.
-// The source faces have clockwise front sides. Swapping Y/Z changes winding
-// once, so the resulting glTF front sides are CCW without another index flip.
-export function glb(g,source){
-  const n=g.count;
-  const start=32*n+padded(2*g.indexCount),extra=g.additional??[];
-  const bin=Buffer.alloc(start+8*n*extra.length);
-  const min=[Infinity,Infinity,Infinity],max=min.map(x=>-x);
-  for(let i=0;i<n;i++){
-    const p=g.position(i),normal=g.normal(i),len=Math.hypot(...normal);
-    for(const [k,j] of [0,2,1].entries()){
-      const x=Math.fround(p[j]/100);
-      min[k]=Math.min(min[k],x);max[k]=Math.max(max[k],x);
-      bin.writeFloatLE(x,i*12+k*4);
-      // glTF requires unit normals. Preserve the source exception in extras.
-      bin.writeFloatLE(len?normal[j]/len:Number(k===1),12*n+i*12+k*4);
+// Bounded batches use one worker per package slice. The worker receives decoded
+// bytes, a basename and source identities. It cannot choose output locations.
+export function* nativeMeshes(root,file,sha,data,selected){
+  const exe=path.resolve(root,".local/editor-tools/asset-index.exe");
+  for(let start=0;start<selected.length;){
+    let end=start,total=0;
+    do{
+      total+=selected[end].size;
+      end++;
+    }while(end<selected.length&&end-start<256&&total+selected[end].size<=32*1024*1024);
+    const header=Buffer.alloc(8),refs=Buffer.alloc((end-start)*4);
+    header.writeUInt32LE(data.length);
+    header.writeUInt32LE(end-start,4);
+    for(let i=start;i<end;i++)refs.writeInt32LE(selected[i].ref,4*(i-start));
+    const {status,stdout,stderr,error}=spawnSync(exe,["--export-usx",file,sha],{
+      input:Buffer.concat([header,data,refs]),windowsHide:true,maxBuffer:128*1024*1024,timeout:120000
+    });
+    if(error)throw error;
+    if(status!==0)throw Error("USX · "+file+" · "+stderr.toString("utf8").trim());
+    let at=0;
+    for(let i=start;i<end;i++){
+      if(at+4>stdout.length)throw Error("Incomplete mesh response");
+      const n=stdout.readUInt32LE(at);
+      at+=4;
+      if(!n||n>16*1024*1024||at+n>stdout.length)throw Error("Invalid mesh response size");
+      const bytes=stdout.subarray(at,at+n);
+      at+=n;
+      if(bytes.toString("ascii",0,4)==="glTF"){
+        if(n<28||bytes.readUInt32LE(8)!==n||bytes.readUInt32LE(12)>n-28)throw Error("Invalid GLB response");
+        const doc=JSON.parse(bytes.toString("utf8",20,20+bytes.readUInt32LE(12)));
+        const {source,sections,zeroNormals}=doc.meshes[0].extras;
+        if(source.file!==file||source.packageHash!==sha||source.ref!==selected[i].ref||
+           source.path!==selected[i].path||source.classPath!=="Engine.StaticMesh")throw Error("USX identity mismatch");
+        yield {bytes,sections,zeroNormals,vertices:doc.accessors[0].count,uvSets:doc.bufferViews.length-3,
+          triangles:sections.reduce((sum,s)=>sum+s.faces,0)};
+      }else{
+        const reason=bytes.toString("utf8");
+        if(!reason.startsWith("Invalid USX "))throw Error("Unexpected mesh response");
+        yield {error:reason};
+      }
     }
+    if(at!==stdout.length)throw Error("Trailing mesh data");
+    start=end;
   }
-  g.uv.copy(bin,24*n);
-  g.indices.copy(bin,32*n);
-  const bufferViews=[0,12*n,24*n,32*n].map((byteOffset,i)=>({
-    buffer:0,byteOffset,byteLength:[12*n,12*n,8*n,2*g.indexCount][i],target:i===3?34963:34962
-  }));
-  const accessors=["VEC3","VEC3","VEC2"].map((type,bufferView)=>({type,bufferView,count:n,componentType:5126}));
-  const attributes={POSITION:0,NORMAL:1,TEXCOORD_0:2};
-  extra.forEach((data,i)=>{
-    const byteOffset=start+i*8*n;
-    data.copy(bin,byteOffset);
-    const bufferView=bufferViews.push({buffer:0,byteOffset,byteLength:8*n,target:34962})-1;
-    attributes["TEXCOORD_"+(i+1)]=accessors.push({type:"VEC2",bufferView,count:n,componentType:5126})-1;
-  });
-  Object.assign(accessors[0],{min,max});
-  const materials=[],primitives=[];
-  for(const s of g.sections){
-    if(!s.faces)continue;
-    const indices=accessors.push({bufferView:3,byteOffset:2*s.first,count:s.faces*3,componentType:5123,type:"SCALAR"})-1;
-    const material=materials.push({name:s.material.path||"Slot "+s.slot,doubleSided:true,
-      pbrMetallicRoughness:{baseColorFactor:[0.56,0.58,0.6,1],metallicFactor:0,roughnessFactor:0.8}})-1;
-    primitives.push({attributes,indices,material,extras:{sourceSlot:s.slot}});
-  }
-  const doc={asset:{version:"2.0",generator:"L2-Bevy Static Mesh 1"},scene:0,scenes:[{nodes:[0]}],
-    nodes:[{name:source.path,mesh:0}],meshes:[{name:source.path,primitives,
-      extras:{source,sections:g.sections,zeroNormals:g.zeroNormals,renderEnd:g.renderEnd,opaqueBytes:g.opaqueBytes}}],
-    buffers:[{byteLength:bin.length}],bufferViews,accessors,materials};
-  const json=Buffer.from(JSON.stringify(doc)),size=padded(json.length);
-  const header=Buffer.alloc(20+size+8,32);
-  header.write("glTF");header.writeUInt32LE(2,4);header.writeUInt32LE(header.length+bin.length,8);
-  header.writeUInt32LE(size,12);header.write("JSON",16);json.copy(header,20);
-  header.writeUInt32LE(bin.length,20+size);header.write("BIN\0",24+size);
-  return Buffer.concat([header,bin]);
 }
-
 
 // Feed only the packages used by this export. The registry shares the index
 // executable with the source inspector. No machine-specific path enters JSON.
@@ -170,7 +161,7 @@ export function mergeGraphs(graphs){
   return {schema:1,issues,assets};
 }
 
-function encodePackage(file,sha,selected,dir,models,errors,warnings){
+function encodePackage(root,file,sha,selected,dir,models,errors,warnings){
   let raw;
   const pkg=scanPackage(fs.readFileSync(file),path.basename(file),{textureMetadata:false,onPackage:r=>raw=r});
   if(pkg.sha256!==sha)throw Error("USX changed during export");
@@ -178,17 +169,18 @@ function encodePackage(file,sha,selected,dir,models,errors,warnings){
   if(!selected)selected=pkg.exports.filter(e=>e.classPath==="Engine.StaticMesh").map(e=>({
     file:path.basename(file),packageHash:sha,ref:e.ref,path:e.path,classPath:e.classPath
   }));
-  for(const t of selected){
-    const e=pkg.exports[t.ref-1];
-    let g;
-    try{g=geometry(pkg,raw,e);}
-    catch(err){errors.push({path:t.path,error:err.message});continue;}
+  const exports=selected.map(t=>pkg.exports[t.ref-1]);
+  let i=0;
+  for(const g of nativeMeshes(root,path.basename(file),sha,raw.data,exports)){
+    const t=selected[i++];
+    if(g.error){errors.push({path:t.path,error:g.error});continue;}
+    if(t.path!==exports[i-1].path)throw Error("USX changed during export");
     rows.push({ref:t.ref,sections:g.sections});
-    const bytes=glb(g,t),digest=hash(bytes);
+    const {bytes}=g,digest=hash(bytes);
     const dest=path.join(dir,digest+".glb");
     if(!fs.existsSync(dest))fs.writeFileSync(dest,bytes,{flag:"wx"});
     if(hash(fs.readFileSync(dest))!==digest)throw Error("GLB verification failed");
-    models.push({...t,digest,...(g.additional.length?{uvSets:g.additional.length+1}:{}),vertices:g.count,triangles:g.indexCount/3,bytes:bytes.length});
+    models.push({...t,digest,...(g.uvSets>1?{uvSets:g.uvSets}:{}),vertices:g.vertices,triangles:g.triangles,bytes:bytes.length});
     if(g.zeroNormals.length)warnings.push(t.path+" · нулевые нормали на вырожденных гранях "+g.zeroNormals.length);
   }
   return {rows,data:raw.data};
@@ -203,7 +195,7 @@ export async function compilePackage(root,workspace,client,group){
   const source=clientFile(entry.file,client);
   if(!source||!fs.lstatSync(source).isFile()||fs.statSync(source).size!==entry.bytes)
     throw Error("Изменился исходный файл "+entry.file);
-  const {rows}=encodePackage(source,entry.hash,null,dir,models,errors,warnings);
+  const {rows}=encodePackage(root,source,entry.hash,null,dir,models,errors,warnings);
   if(models.length+errors.length!==entry.mesh)throw Error("Число моделей отличается от плана");
   if(!models.length)return {models,errors,warnings};
   try{
@@ -252,7 +244,7 @@ function importModels(root,workspace,client,dir){
     const selected=[...targets.values()].filter(t=>t.packageHash===sha);
     if(!selected.length)continue;
     if(retained+fs.statSync(file).size>48*1024*1024)flush();
-    const {rows,data}=encodePackage(file,sha,selected,dir,models,errors,warnings);
+    const {rows,data}=encodePackage(root,file,sha,selected,dir,models,errors,warnings);
     if(rows.length){
       inputs.push({file:path.basename(file),sha,rows,data});
       retained+=data.length;
