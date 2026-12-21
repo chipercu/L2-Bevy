@@ -253,7 +253,7 @@ function clipRows(root,clip){
   return images;
 }
 
-export function materialApi(root,run,lookup){
+export function materialApi(root,run,lookup,stream=withMaterialStream){
   let writing=false,rendering=0;
   return async (req,reply)=>{
     const route=req.url.slice("/asset-compiler/materials".length);
@@ -353,7 +353,7 @@ export function materialApi(root,run,lookup){
           for(let i=0;i<total;i++)frames.push(await bake(frame(i)));
           return reply(200,Buffer.concat(map?(layers?[...frames,map]:frames.flatMap(f=>[f,map])):frames));
         }
-        const baked=await withMaterialStream(root,async request=>{
+        const baked=await stream(root,async request=>{
           const result=await request.texture(w,total,!!layers,frame);
           result.detail=normal?(await request.texture(w,1,false,()=>encode(normal))).bytes:null;
           return result;

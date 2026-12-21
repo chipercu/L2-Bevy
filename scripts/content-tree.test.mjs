@@ -214,11 +214,16 @@ test("edit Content in place, honor slot overrides, reject stale input and restor
   const graph=fresh("Floor");graph.sourceId=b.id;graph.size=256;
   const source={id:b.id,hash:b.packageHash,ref:12};
   const payload={source,graph,id:b.id,revision:0};
-  const run=async()=>Buffer.alloc(4*256*256,235);
+  const {texture2D}=await import("./terrain-mips.mjs");
+  const stream=async(_,job)=>job({texture(w,count,firstAlpha,frame){
+    assert.equal(count,1);
+    assert.equal(frame(0).toString("ascii",0,4),"MAT1");
+    return {bytes:texture2D([{w,h:w,pixels:Buffer.alloc(4*w*w,235)}]),alpha:true};
+  }});
   async function post(route,data){
     const req=Readable.from([Buffer.from(JSON.stringify(data))]);
     req.url="/asset-compiler/materials/"+route;req.method="POST";
-    return materialApi(root,run)(req,(status,data)=>({status,data}));
+    return materialApi(root,undefined,undefined,stream)(req,(status,data)=>({status,data}));
   }
   const bad=await post("save",{...payload,source:{...source,hash:"0".repeat(64)}});
   assert.equal(bad.status,422);
