@@ -748,6 +748,17 @@ pub(crate) struct CanonicalLayer {
     probe: Option<(Vec3, Vec3, bool)>,
     walker: Option<l2_bevy::bsp::collision_world::Walker>,
 }
+impl CanonicalLayer {
+    pub(crate) fn play_space(
+        &self,
+    ) -> Option<(
+        &l2_bevy::bsp::collision_world::CollisionWorld,
+        &l2_bevy::bsp::collision::CollisionMesh,
+    )> {
+        Some((self.world.as_ref()?, self.draft.as_deref()?))
+    }
+}
+
 fn canonical_update(
     keys: Res<ButtonInput<KeyCode>>,
     server: Res<AssetServer>,

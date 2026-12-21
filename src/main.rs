@@ -17,6 +17,8 @@ mod bsp_game;
 mod bsp_viewport;
 mod bsp_zones;
 #[cfg(not(feature = "game-client"))]
+mod character;
+#[cfg(not(feature = "game-client"))]
 mod editor;
 mod environment;
 mod gpu_terrain;
@@ -161,7 +163,12 @@ fn main() {
         MaterialPlugin::<gpu_terrain::HeightMaterial>::default(),
     ));
     #[cfg(not(feature = "game-client"))]
-    app.init_resource::<benchmark::Benchmark>();
+    app.init_resource::<benchmark::Benchmark>().add_systems(
+        Update,
+        character::update
+            .before(editor_input)
+            .run_if(resource_exists::<TerrainState>),
+    );
     #[cfg(feature = "game-client")]
     bsp_game::runtime::register(&mut app);
     #[cfg(feature = "game-client")]

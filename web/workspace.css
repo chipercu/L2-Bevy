@@ -333,3 +333,14 @@
 #l2-editor .bsp-atlas canvas {display:block;width:100%;height:auto;background:#0e131a;margin-top:8px;image-rendering:pixelated;cursor:crosshair}
 #l2-editor .bsp-atlas button {width:100%}
 #l2-editor .bsp-atlas p {overflow-wrap:anywhere}
+
+#l2-editor:not([data-workspace=world]) #character-mode,
+#l2-editor.playing #scene :is(.bsp-overlay,.lamp-overlay,.mesh-markers,.selection-tag) {display:none}
+#l2-editor #character-mode {color:#84ebd4;white-space:nowrap}
+#l2-editor #character-mode[aria-pressed=true] {color:#ffceba;background:#4c302c}
+#l2-editor.playing [inert] {opacity:0.62}
+#scene .character-mode {position:absolute;inset:0;z-index:20;cursor:crosshair;touch-action:none;outline:none;user-select:none}
+#scene .character-mode > div {position:absolute;display:flex;align-items:center;gap:14px;left:50%;transform:translateX(-50%);bottom:14px;max-width:95%;width:max-content;padding:6px 8px 6px 14px;border:1px solid #395054;border-radius:8px;background:#111c23eb;font-size:12px;cursor:default}
+#scene .character-mode strong {color:#84ebd4}
+#scene .character-mode button {white-space:nowrap}
+@media(max-width:1100px){#scene .character-mode span {display:none}}

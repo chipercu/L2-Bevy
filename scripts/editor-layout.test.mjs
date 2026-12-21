@@ -1,10 +1,18 @@
 import test from "node:test";
+import {playPoint} from "../web/character.mjs";
 import assert from "node:assert/strict";
 import {mediaFolders,packageObjects} from "../web/media-browser.mjs";
 import {modelDrag,modelSlots} from "../web/model-studio.mjs";
 import {sectionItems} from "../web/content-browser.mjs";
 import {cardLayout} from "../web/material-studio.mjs";
 import { layout } from "../web/layout.mjs";
+
+test("character clicks use scene bounds after docking or fullscreen",()=>{
+  const scene={left:240,top:80,width:900,height:600};
+  assert.deepEqual(playPoint(scene,690,380),[0,0]);
+  assert.deepEqual(playPoint(scene,240,80),[-1,1]);
+  assert.deepEqual(playPoint({left:0,top:0,width:1800,height:1200},1800,1200),[1,-1]);
+});
 
 import {startupPolicy} from "../web/startup-policy.mjs";
 import {skyTime,packagesFor,matchesAsset,materialsOf,workspaceHeader,dockHeader} from "../web/workspace.mjs";

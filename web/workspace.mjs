@@ -1,3 +1,4 @@
+import {mountCharacter} from "./character.mjs";
 import {mountLights} from "./light-editor.mjs";
 import {mediaBrowser,packageTable} from "./media-browser.mjs";
 import {modelStudio} from "./model-studio.mjs";
@@ -352,6 +353,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     '<button id="editor-hide" aria-label="Обзор" title="Развернуть сцену · F2">'+icon("focus")+'<span>Обзор · F2</span></button>'+
     button("action","import","import","Импорт"));
   header.after(toolbar);
+  const closeCharacter=mountCharacter(root,toolbar);
   const mode=find("#pick-mode");
   for(const b of bspTools.querySelectorAll("[data-mode]")){
     mode.add(new Option(b.textContent.slice(1)+" · "+b.textContent[0],b.dataset.mode));
@@ -555,6 +557,7 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     const mode=page==="texture"?"material":page;
     const changed=root.dataset.workspace!==mode;
     if(!changed)return;
+    closeCharacter();
     if(root.dataset.workspace==="light")pauseSky();
     if(root.dataset.workspace==="model")modelView.close();
     media.stop();

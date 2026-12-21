@@ -36,12 +36,18 @@ impl SectionMaterial {
 pub(super) struct Isolated;
 #[derive(Default)]
 pub(super) struct SharedParts {
+    #[cfg(not(feature = "game-client"))]
+    treads: Option<crate::character::Treads>,
     sections: Vec<(Handle<Mesh>, SectionMaterial)>,
     billboard: bool,
 }
 
 impl SharedParts {
     pub(super) fn attach(&self, commands: &mut Commands, actor: Entity, origin: Vec3) {
+        #[cfg(not(feature = "game-client"))]
+        if let Some(treads) = &self.treads {
+            commands.entity(actor).insert(treads.clone());
+        }
         if self.billboard {
             commands.entity(actor).insert(Billboard { origin });
         }
@@ -146,6 +152,12 @@ impl Preview<'_, '_> {
 
     fn upload(&mut self, model: Placed, studio: bool) -> SharedParts {
         SharedParts {
+            #[cfg(not(feature = "game-client"))]
+            treads: if studio || model.billboard {
+                None
+            } else {
+                crate::character::Treads::detect(model.parts.iter().map(|(mesh, _)| mesh))
+            },
             billboard: model.billboard,
             sections: model
                 .parts
@@ -254,7 +266,7 @@ impl Preview<'_, '_> {
 
 // The isolated model studio keeps its own preview material. Plain world
 // sections must receive the same occluded local lights as authored graphs.
-fn plain_world(material: StandardMaterial) -> MeshFx {
+pub(crate) fn plain_world(material: StandardMaterial) -> MeshFx {
     let mut profile = [Vec4::ZERO; 7];
     profile[3] = Vec4::from_array(material.base_color.to_linear().to_f32_array());
     let (mode, threshold) = match material.alpha_mode {

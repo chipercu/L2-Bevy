@@ -173,7 +173,7 @@ export function mountLights(root,right,sync){
     finish();
   };
   window.addEventListener("keydown",e=>{
-    if(!active||root.classList.contains("game")||e.altKey)return;
+    if(!active||root.classList.contains("playing")||root.classList.contains("game")||e.altKey)return;
     if(e.key==="Escape"){gizmo.end(true);return}
     const mod=e.ctrlKey||e.metaKey;
     if(!(mod&&e.code==="KeyS")&&e.target.closest?.("input,select,textarea,[contenteditable]"))return;

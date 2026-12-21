@@ -175,7 +175,7 @@ export function mountBspEdit(panel,tools,root) {
     root.querySelector("#scene-canvas").focus();
   };
   window.addEventListener("keydown",e=>{
-    if(!enabled() || e.altKey || e.target.closest?.("input, select, textarea, [contenteditable]"))return;
+    if(root.classList.contains("playing") || !enabled() || e.altKey || e.target.closest?.("input, select, textarea, [contenteditable]"))return;
     const history=(e.ctrlKey||e.metaKey) && e.code==="KeyZ";
     const digit=!e.ctrlKey && !e.metaKey && /^Digit[1-5]$/.test(e.code);
     const focus=e.code==="KeyF" && !e.ctrlKey && !e.metaKey;
