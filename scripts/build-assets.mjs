@@ -5,11 +5,11 @@ import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {exportFile} from "./export-temp.mjs";
-import {restoreLibrary} from "./asset-library.mjs";
+import {buildLibrary} from "./asset-library.mjs";
 import {placementSnapshot} from "./mesh-placements.mjs";
 import {openProject} from "./bsp-project.mjs";
 
-export function restoreHeights(root){
+export function buildHeights(root){
   const {regions}=JSON.parse(fs.readFileSync(path.join(root,"content/Maps/placements.json")));
   const jobs=["17_22","17_23"].map(id=>{
     const bytes=fs.readFileSync(path.join(root,"content/Maps",id,"Terrain/height.bin"));
@@ -25,7 +25,7 @@ export function restoreHeights(root){
 }
 
 // Startup uses this cheap presence check. A manual rebuild still verifies digests.
-export function needsRestore(root){
+export function needsBuild(root){
   const exists=name=>fs.existsSync(path.join(root,name));
   if(!exists("content/.registry/registry.json")||!exists("content/Maps/environment.json")||
      !exists("content/Maps/placements.json"))return false;
@@ -39,18 +39,18 @@ export function needsRestore(root){
   return needed.some(name=>!exists("assets/"+name));
 }
 
-async function restore(){
+async function build(){
   const root=fileURLToPath(new URL("../",import.meta.url));
   process.chdir(root);
   const startup=process.argv.includes("--if-missing");
-  if(startup&&!needsRestore(root))return;
+  if(startup&&!needsBuild(root))return;
   const run=(cmd,args)=>execFileSync(cmd,args,{stdio:"inherit",windowsHide:true});
   const powershell=name=>run("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File","scripts/"+name+".ps1"]);
   for(const name of ["Maps/environment.json","Maps/17_22/BSP/base/zones.bzp1",".registry/registry.json"])
     if(!fs.existsSync(path.join(root,"content",name)))throw Error("Missing Content input: "+name);
-  restoreHeights(root);
+  buildHeights(root);
   if(!startup||!fs.existsSync(".local/editor-tools/asset-index.exe"))powershell("build-asset-index");
-  console.log("Restored manifest",restoreLibrary(root));
+  console.log("Built manifest",buildLibrary(root));
   const snapshot=placementSnapshot(root);
   console.log("Models",snapshot.models.length,"regions",snapshot.regions.map(r=>r.id));
   run(process.execPath,["scripts/prepare-terrain-materials.mjs"]);
@@ -63,4 +63,4 @@ async function restore(){
   console.log("BSP",scene.length,"bytes");
 }
 
-if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)await restore();
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)await build();

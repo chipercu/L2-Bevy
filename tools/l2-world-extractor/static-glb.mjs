@@ -1,3 +1,4 @@
+import {exportTemp} from "../../scripts/export-temp.mjs";
 import fs from "node:fs";
 import {spawnSync} from "node:child_process";
 import {clientFile,clientRoot} from "../../scripts/client-sources.mjs";
@@ -222,8 +223,12 @@ export async function compilePackage(root,workspace,client,group){
 }
 
 export function compileModels(root,workspace=root,client=clientRoot(root)){
-  migrateLibrary(root,workspace);
-  const dir=meshFolder(workspace);
+  const job=exportTemp(workspace,"models");
+  try{return importModels(root,workspace,client,job.dir);}
+  finally{job.close();}
+}
+
+function importModels(root,workspace,client,dir){
   const sources=new Map();
   const inventory=loadInventory(root,sources,client);
   const targets=new Map();
@@ -260,6 +265,12 @@ export function compileModels(root,workspace=root,client=clientRoot(root)){
   const registry=mergeGraphs(graphs);
   if(registry.issues)warnings.push("Проверьте связи ресурсов · "+registry.issues);
   const catalog={schema:1,models,errors,warnings,unlinked,registry};
+  const dest=meshFolder(workspace);
+  fs.mkdirSync(dest,{recursive:true});
+  for(const name of fs.readdirSync(dir)){
+    const file=path.join(dest,name);
+    if(!fs.existsSync(file))fs.renameSync(path.join(dir,name),file);
+  }
   publishMeshes(root,workspace,catalog);
   return libraryCatalog(workspace);
 }
@@ -313,10 +324,8 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
       const summary=[
         "Готово "+(report.ready+report.added)+" из "+report.total+" · новых "+report.added+
         " · ранее готовых "+report.ready+" · без материалов "+lines.length,
-        "Разобрано пакетов "+report.packages+" · обработано ресурсов "+report.decoded+" · собрано файлов "+report.built+
-        " · известных пропусков "+report.skipped,
-        "За "+((performance.now()-started)/1000).toFixed(2)+" с · версия "+report.revision.slice(0,12),
-        "Отчёт · target/editor-cache/mesh-batch/report.json"
+        "Разобрано пакетов "+report.packages+" · обработано ресурсов "+report.decoded+" · собрано файлов "+report.built,
+        "За "+((performance.now()-started)/1000).toFixed(2)+" с · версия "+report.revision.slice(0,12)
       ];
       console.log([...summary,...lines].join("\n"));
       if(lines.length)process.exitCode=2;

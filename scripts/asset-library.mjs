@@ -305,14 +305,21 @@ export async function fillTextures(root,client,revision,progress=()=>{},verify=(
   const generated=JSON.parse(verified(buildFile(root,state.build),state.build));
   const outputs=new Map(generated.assets.filter(a=>a.file).map(a=>[a.id,a]));
   check(missing.every(a=>!outputs.has(a.id)));
-  const dir=textureDir(root);
-  const {results,packages}=await runBatch(root,client,byId,new Map(),new Map(),
-    (_,pixels,s)=>storeLevels(dir,s,pixels),progress,missing.map(a=>a.id));
-  for(const a of missing){
-    a.surface=results.get(a.id);
-    check(a.surface?.type==="texture");
-    verify(a,workingKtx(dir,a.surface));
-  }
+  const job=exportTemp(root,"textures");
+  let packages;
+  try{
+    const dir=job.dir;
+    const batch=await runBatch(root,client,byId,new Map(),new Map(),
+      (_,pixels,s)=>storeLevels(dir,s,pixels),progress,missing.map(a=>a.id));
+    packages=batch.packages;
+    for(const a of missing){
+      a.surface=batch.results.get(a.id);
+      check(a.surface?.type==="texture");
+      verify(a,workingKtx(dir,a.surface));
+    }
+    check(history(root).current===revision,"Изменилась версия библиотеки");
+    for(const a of missing)promoteLevels(dir,textureDir(root),a.surface);
+  }finally{job.close();}
   writeSurfaces(root,missing,outputs,byId);
   const report=placementFile(root);
   const saved=fs.existsSync(report)?fs.readFileSync(report):null;
@@ -389,16 +396,23 @@ export function importSurfaces(root,workspace,client,revision,id){
   const {mesh:geometry}=glbProfile(Uint8Array.from(bytes).buffer,m);
   const slots=geometry.primitives.map(p=>p.extras.sourceSlot);
   const result=readSurfaces(root,client,byId,mesh,slots);
-  for(const [key,{pixels,...surface}] of result){
-    if(pixels){
-      const alpha=surface.hasAlpha;
-      delete surface.hasAlpha;
-      surface.digest=hash(pixels);
-      if(alpha)surface.hasAlpha=true;
-      storeLevels(textureDir(workspace),surface,pixels);
+  const job=exportTemp(workspace,"surfaces");
+  try{
+    const textures=[];
+    for(const [key,{pixels,...surface}] of result){
+      if(pixels){
+        const alpha=surface.hasAlpha;
+        delete surface.hasAlpha;
+        surface.digest=hash(pixels);
+        if(alpha)surface.hasAlpha=true;
+        storeLevels(job.dir,surface,pixels);
+        textures.push(surface);
+      }
+      byId.get(key).surface=surface;
     }
-    byId.get(key).surface=surface;
-  }
+    check(history(workspace).current===revision,"Версия изменилась. Обновите библиотеку.");
+    for(const texture of textures)promoteLevels(job.dir,textureDir(workspace),texture);
+  }finally{job.close();}
   mesh.surface={slots};
   check(history(workspace).current===revision,"Версия изменилась. Обновите библиотеку.");
   return rebuildSnapshot(root,workspace,state);
@@ -464,7 +478,7 @@ export function rebuildLibrary(root,workspace=root){
 }
 
 // Restore the active build without publishing a new revision or modifying edits.
-export function restoreLibrary(root){
+export function buildLibrary(root){
   const {current}=history(root);
   const state=snapshot(root,current);
   check(Object.keys(state.imports).length===1&&digest.test(state.build),"Unsupported Content collections");
@@ -504,18 +518,6 @@ export function migrateLibrary(root,workspace=root){
     store(path.join(meshFolder(workspace),name),bytes,m.digest);
   }
   return publishMeshes(root,workspace,catalog);
-}
-
-// The negative cache belongs to one immutable snapshot and one decoder profile.
-// Missing or unreadable reports trigger a fresh attempt, never a library change.
-const profile="mesh-materials-5";
-function previousFailures(file,revision,missing){
-  try{
-    const data=JSON.parse(fs.readFileSync(file));
-    const ids=new Set(missing);
-    if(data.profile===profile&&data.revision===revision&&data.rejected.length===ids.size&&
-       data.rejected.every(r=>typeof r.reason==="string"&&ids.delete(r.id)))return data.rejected;
-  }catch{}
 }
 
 export async function importBatch(root,workspace,client,revision,progress=()=>{},observe){
@@ -558,14 +560,10 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
     if(mesh.surface){ready++;continue;}
     pending.set(id,null);
   }
-  const folder=path.join(workspace,"target/editor-cache/mesh-batch");
-  fs.mkdirSync(folder,{recursive:true});
-  const reportPath=path.join(folder,"report.json");
-  const previous=previousFailures(reportPath,revision,pending.keys());
   const job=exportTemp(workspace,"stage"),stage=job.dir;
   try{
-    let result={accepted:[],rejected:previous??[],results:new Map(),packages:0,requested:new Set()};
-    if(!previous&&pending.size){
+    let result={accepted:[],rejected:[],results:new Map(),packages:0,requested:new Set()};
+    if(pending.size){
       for(const id of pending.keys()){
         const model=byId.get(id).working;
         const bytes=verified(path.join(meshFolder(workspace),model.digest+".glb"),model.digest);
@@ -613,11 +611,10 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
     writeSurfaces(workspace,missing,outputs,byId,observe?.checkDisk);
     check(history(workspace).current===revision,"Версия изменилась. Обновите библиотеку.");
     const current=result.accepted.length?publish(workspace,state.assets,state.imports,outputs):revision;
-    const report={profile,revision:current,total:models.length,ready,added:result.accepted.length,
+    const report={revision:current,total:models.length,ready,added:result.accepted.length,
       packages:result.packages,decoded:result.results.size,built:missing.length,
-      skipped:previous?.length??0,rejected:result.rejected.map(r=>({...r,
+      rejected:result.rejected.map(r=>({...r,
         path:byId.get(r.id).path,input:byId.get(r.asset)?.path}))};
-    atomic(reportPath,json(report));
     observe?.checkpoint?.();
     return report;
   }finally{

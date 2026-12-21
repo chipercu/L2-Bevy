@@ -50,7 +50,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
   const origin="http://127.0.0.1:"+port;
   let task={state:"idle",log:"",exit:null};
   let child=null;
-  let plannedSource;
+  let plannedSource,plan,trialReport;
   let scan;
   let changing=false;
   async function index(args=[]){
@@ -151,8 +151,18 @@ export function assetCompiler(project,port,onExport=()=>{}){
     const args=kind==="attributes"?["scripts/import-attributes.mjs",selection[1]]:kind==="animations"?["scripts/import-animations.mjs",selection[1]]:kind==="trial"?["scripts/import-trial.mjs",...selection]:kind==="plan"?["scripts/plan-import.mjs"]:mesh?["tools/l2-world-extractor/static-glb.mjs",...options]:
       ["-NoProfile","-ExecutionPolicy","Bypass","-File","scripts/prepare-chunks.ps1"];
     const command=mesh?process.execPath:"powershell.exe";
-    const job=spawn(command,args,{cwd:project,windowsHide:true,shell:false,env:{...process.env,L2_EDITOR_IMPORT_ROOT:source??""}});
-    plannedSource=["plan","trial"].includes(kind)?source:undefined;
+    const reporting=kind==="plan"||kind==="trial";
+    const job=spawn(command,args,{stdio:reporting?["ignore","pipe","pipe","ipc"]:"pipe",cwd:project,windowsHide:true,shell:false,env:{...process.env,L2_EDITOR_IMPORT_ROOT:source??""}});
+    if(kind!=="trial")plan=undefined;
+    trialReport=undefined;
+    plannedSource=reporting?source:undefined;
+    if(reporting){
+      job.once("message",doc=>{
+        if(kind==="plan")plan=doc;
+        else trialReport=doc;
+      });
+      if(kind==="trial")job.send(plan);
+    }
     task={kind,state:"running",log:"",exit:null};
     child=job;
     const append=data=>{task.log=(task.log+data).slice(-65536);};
@@ -207,19 +217,9 @@ export function assetCompiler(project,port,onExport=()=>{}){
       }
       if(req.url==="/asset-compiler/plan-report"){
         if(!["plan","trial"].includes(task.kind)||!["done","partial"].includes(task.state)||changing)return reply(404);
-        const current=task;
-        try{
-          const file=await resolveStatic({base:project,file:path.join(project,"target/editor-cache/import-plan/report.json")});
-          if(!file)return reply(404);
-          const report=JSON.parse(await fs.readFile(file,"utf8"));
-          if(current.kind==="trial"){
-            const result=await resolveStatic({base:project,file:path.join(project,"target/editor-cache/import-plan/trial.json")});
-            if(!result)return reply(404);
-            report.trial=JSON.parse(await fs.readFile(result,"utf8"));
-          }
-          if(current!==task||changing||plannedSource!==handle.activeRoot())return reply(409);
-          return reply(200,report);
-        }catch{return reply(404);}
+        if(!plan||task.kind==="trial"&&!trialReport)return reply(404);
+        if(plannedSource!==handle.activeRoot())return reply(409);
+        return reply(200,trialReport?{...plan,trial:trialReport}:plan);
       }
       if(req.url==="/asset-compiler/status")return reply(200,{...task,token});
       if(req.url==="/asset-compiler/sources"){
@@ -299,7 +299,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
         return reply(400,{error:"Выберите не более 16 пакетов USX"});
       selection=ids?ids.split(","):[];
       if(selection.length!==new Set(selection).size)return reply(400,{error:"Повтор пакета"});
-      if(plannedSource!==source||!["done","partial"].includes(task.state))
+      if(!plan||plannedSource!==source||!["done","partial"].includes(task.state))
         return reply(409,{error:"Повторите расчёт для активного источника"});
     }else if(kind==="attributes"||kind==="animations"||kind==="batch"||kind==="textures"||kind==="placements"){
       const revision=req.headers["x-l2-revision"];

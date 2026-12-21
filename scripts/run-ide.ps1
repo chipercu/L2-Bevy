@@ -35,8 +35,8 @@ try {
     }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-asset-index.ps1
     if ($LASTEXITCODE) { throw 'Asset index failed' }
-    & $node scripts/restore-content.mjs --if-missing
-    if ($LASTEXITCODE) { throw 'Restoring assets from Content failed' }
+    & $node scripts/build-assets.mjs --if-missing
+    if ($LASTEXITCODE) { throw 'Building assets from Content failed' }
     if (!$Only) {
         try {
             & (Join-Path $PSScriptRoot 'maintain-build-cache.ps1') -Apply -Daily

@@ -128,6 +128,7 @@ test("Khronos encodes real BC, ASTC and ETC2 blocks with complete mip chains",{s
     assert.deepEqual(files.map(([,b])=>b.readUInt32LE(12)),[bc,158,152]);
     assert(files.every(([,b])=>b.readUInt32LE(40)===4&&b.readUInt32LE(44)===0));
     assert.deepEqual(run(),files);
+    assert(!fs.existsSync(path.join(root,"target/editor-cache")));
   }
 });
 

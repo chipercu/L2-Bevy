@@ -34,7 +34,7 @@ test("a replaced work directory is never swept",t=>{
   assert(fs.existsSync(job.dir));
 });
 
-test("editor prefers content and can read older projects",t=>{
+test("editor reads only content even when obsolete exports exist",t=>{
   const root=fixture(t);
   for(const [old,next,read] of [
     ["data/characters/MFighter.glb","content/characters/MFighter.glb",
@@ -46,7 +46,7 @@ test("editor prefers content and can read older projects",t=>{
       const file=path.join(root,name);
       fs.mkdirSync(path.dirname(file),{recursive:true});
       fs.writeFileSync(file,"test");
-      assert.equal(read(),file);
+      assert.equal(read(),path.join(root,next));
     }
   }
   assert.equal(bspLocalFile(root,"/assets/characters/other.glb"),null);

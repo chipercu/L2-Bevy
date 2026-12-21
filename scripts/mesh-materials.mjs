@@ -13,7 +13,7 @@ import {lower} from "../web/material-model.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const digest=/^[a-f0-9]{64}$/;
-const cache=root=>path.join(root,"content/.registry/mesh-materials");
+const cache=root=>path.join(root,"assets/textures");
 const pending=new Map();
 function check(ok){if(!ok)throw Error("Повреждена сборка материалов Static Mesh");}
 function write(file,bytes){
@@ -271,23 +271,10 @@ export async function withMeshMaterials(root,snapshot){
   const attributes=path.join(root,"content/.registry/attributes",revision+".json");
   const animations=(library(root).animations??[]).filter(c=>c.source?.length);
   const key=sha(JSON.stringify([6,revision,fs.existsSync(attributes)?sha(fs.readFileSync(attributes)):null,animations]));
-  const dir=cache(root),file=path.join(dir,key+".index");
-  async function ensure(){
-    fs.mkdirSync(dir,{recursive:true});
-    if(fs.existsSync(file)){
-      const raw=fs.readFileSync(file);
-      if(raw.length>65&&sha(raw.subarray(65))===raw.toString("ascii",0,64)){
-        const data=JSON.parse(raw.subarray(65));
-        if(data.key===key&&data.generated.every(id=>digest.test(id)&&fs.existsSync(path.join(dir,id+".ktx2"))))return data;
-      }
-    }
-    const index=await build(root,snapshot,animations,key);
-    const bytes=Buffer.from(JSON.stringify(index));
-    write(file,Buffer.concat([Buffer.from(sha(bytes)+"\n"),bytes]));
-    return index;
-  }
-  if(!pending.has(file))pending.set(file,ensure().finally(()=>pending.delete(file)));
-  const index=await pending.get(file);
+  const dir=cache(root),job=path.join(dir,key);
+  fs.mkdirSync(dir,{recursive:true});
+  if(!pending.has(job))pending.set(job,build(root,snapshot,animations,key).finally(()=>pending.delete(job)));
+  const index=await pending.get(job);
   applyMeshDefaults(snapshot,index);
   const edits=library(root).materials.filter(m=>m.source);
   if(edits.length)await applyNested(root,snapshot,edits,animations);

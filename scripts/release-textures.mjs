@@ -1,12 +1,8 @@
 // Offline only. Keep the lossless fallback and build native GPU blocks from
 // the same authored levels. The browser never receives intermediate UASTC.
 import {zstdDecompressSync} from "node:zlib";
-import fs from "node:fs";
 import path from "node:path";
 import {spawnSync} from "node:child_process";
-import {createHash,randomUUID} from "node:crypto";
-
-const hash=b=>createHash("sha256").update(b).digest("hex");
 const formats={bc1:[131,132],bc5:[141,141],bc7:[145,146],astc:[157,158],"etc-rgba":[151,152]};
 const profiles={bc1:"desktop/bc",bc7:"desktop/bc",bc5:"desktop/bc5",astc:"mobile/astc","etc-rgba":"mobile/etc2"};
 
@@ -38,17 +34,6 @@ function valid(data,source,target){
   }
   return true;
 }
-function cached(file,source,target){
-  try{
-    const bytes=fs.readFileSync(file);
-    if(hash(bytes)===fs.readFileSync(file+".sha","utf8")&&valid(bytes,source,target))return bytes;
-  }catch(e){if(e.code!=="ENOENT")throw e;}
-}
-function put(file,bytes){
-  const temp=file+"-"+randomUUID();
-  fs.writeFileSync(temp,bytes,{flag:"wx"});
-  fs.renameSync(temp,file);
-}
 function opaque(source){
   if(source.readUInt32LE(44)!==2)return false;
   for(let i=0;i<source.readUInt32LE(40);i++){
@@ -67,20 +52,12 @@ export function* gpuVariants(project,exe,name,source,usage="color"){
     throw Error("Неподдерживаемый KTX2 "+name);
   // WebGPU requires block-aligned base dimensions on baseline devices.
   if(field(20)%4||field(24)%4)return;
-  const folder=path.join(project,"target/editor-cache/gpu-ktx-4.4.2-v1");
-  fs.mkdirSync(folder,{recursive:true});
-  const id=hash(source);
   const desktop=usage==="normal"?"bc5":usage==="color"&&opaque(source)?"bc1":"bc7";
   let intermediate;
   for(const target of [desktop,"astc","etc-rgba"]){
-    const file=path.join(folder,id+"-"+target+".ktx2");
-    let bytes=cached(file,source,target);
-    if(!bytes){
-      intermediate??=run(exe,["encode","--codec","uastc","--uastc-quality","1"],source);
-      bytes=run(exe,["transcode","--target",target],intermediate);
-      if(!valid(bytes,source,target))throw Error("Ошибочный профиль "+target+" · "+name);
-      put(file,bytes);put(file+".sha",hash(bytes));
-    }
+    intermediate??=run(exe,["encode","--codec","uastc","--uastc-quality","1"],source);
+    const bytes=run(exe,["transcode","--target",target],intermediate);
+    if(!valid(bytes,source,target))throw Error("Ошибочный профиль "+target+" · "+name);
     yield [profiles[target]+"/"+name,bytes];
   }
 }

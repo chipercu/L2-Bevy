@@ -1,9 +1,10 @@
+import {exportFile} from "./export-temp.mjs";
 // Supplemental attributes are tied to the immutable mesh/texture snapshot.
 import fs from "node:fs";
 import {proceduralAttributes} from "./material-procedural.mjs";
 import {sequenceAttributes} from "./material-sequences.mjs";
 import path from "node:path";
-import {createHash,randomUUID} from "node:crypto";
+import {createHash} from "node:crypto";
 import {clientRoot,clientFile} from "./client-sources.mjs";
 import {openRanges,streamAttributes,streamGraph} from "./package-ranges.mjs";
 
@@ -97,9 +98,7 @@ async function recoverBillboards(root,revision,client,assets,verify,progress){
     progress("Билборды USX · пакетов "+Math.min(i+16,groups.length)+" / "+groups.length);
   }
   verify();
-  const tmp=file+"."+randomUUID()+".tmp";
-  fs.writeFileSync(tmp,JSON.stringify({schema:1,revision,ids}),{flag:"wx"});
-  fs.renameSync(tmp,file);
+  exportFile(root,file,JSON.stringify({schema:1,revision,ids}));
   return ids.length;
 }
 
@@ -146,7 +145,7 @@ export async function importAttributes(root,revision,client,progress=()=>{}){
             check(row.vertices===a.working.vertices);
             const data=source.read(row.offset,row.vertices*4),digest=hash(data);
             const dest=path.join(dir,digest+".bgra");
-            if(!fs.existsSync(dest))fs.writeFileSync(dest,data,{flag:"wx"});
+            if(!fs.existsSync(dest))exportFile(root,dest,data);
             else check(hash(fs.readFileSync(dest))===digest);
             meshes[a.id]=digest;
           }
@@ -156,8 +155,6 @@ export async function importAttributes(root,revision,client,progress=()=>{}){
     progress("Потоки материалов · "+(done+=list.length)+" / "+targets.length);
   }
   verify();
-  const tmp=path.join(dir,randomUUID()+".tmp");
-  fs.writeFileSync(tmp,JSON.stringify({schema:1,revision,cubes,meshes,sequences,procedural,missing}),{flag:"wx"});
-  fs.renameSync(tmp,path.join(dir,revision+".json"));
+  exportFile(root,path.join(dir,revision+".json"),JSON.stringify({schema:1,revision,cubes,meshes,sequences,procedural,missing}));
   return {billboards,cubes:Object.keys(cubes).length,meshes:Object.keys(meshes).length,missing};
 }

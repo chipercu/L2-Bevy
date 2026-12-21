@@ -8,7 +8,7 @@ import {createHash} from "node:crypto";
 import {clientRoot} from "./client-sources.mjs";
 import {compilePackage} from "../tools/l2-world-extractor/static-glb.mjs";
 import {importBatch} from "./asset-library.mjs";
-import {planFolder,save} from "./plan-inventory.mjs";
+import {planImport} from "./plan-import.mjs";
 
 const MiB=1024*1024;
 const hash=b=>createHash("sha256").update(b).digest("hex");
@@ -88,11 +88,9 @@ function reserve(dir){
   if(available(dir)<512*MiB)throw Error("Осталось менее 512 МиБ. Пробная сборка остановлена.");
 }
 
-export async function trial(root,client,selection=[],progress=console.log){
+export async function trial(root,client,selection=[],progress=console.log,plan){
   if(!client||client!==clientRoot(root))throw Error("Проверьте активный источник");
-  const folder=planFolder(root),file=path.join(folder,"report.json");
-  if(!fs.lstatSync(file,{throwIfNoEntry:false})?.isFile())throw Error("Сначала рассчитайте план импорта");
-  const plan=JSON.parse(fs.readFileSync(file,"utf8"));
+  if(!plan)throw Error("Сначала рассчитайте план импорта");
   const batches=groups(plan.packages,selection);
   const registry=path.join(root,"content/.registry/registry.json");
   const revision=()=>fs.existsSync(registry)?hash(fs.readFileSync(registry)):null;
@@ -105,7 +103,7 @@ export async function trial(root,client,selection=[],progress=console.log){
   for(const [i,group] of batches.entries()){
     const p=group[0];
     progress((i+1)+" / "+batches.length+" · "+p.file+" · "+"моделей "+p.mesh);
-    reserve(folder);
+    reserve(root);
     if(clientRoot(root)!==client||revision()!==before)throw Error("Источник или проект изменился");
     const job=exportTemp(root,"trial"),workspace=job.dir;
     const row={file:p.file,hash:p.hash,source:sum(group,r=>r.bytes),packages:group.length,
@@ -117,7 +115,7 @@ export async function trial(root,client,selection=[],progress=console.log){
       row.stage=Math.max(row.stage,sum(entries,([file,n])=>file.includes("/stage-")?n:0));
       peak=Math.max(peak,row.peak);
       staging=Math.max(staging,row.stage);
-      reserve(folder);
+      reserve(root);
     };
     try{
       const built=await compilePackage(root,workspace,client,group);
@@ -128,7 +126,7 @@ export async function trial(root,client,selection=[],progress=console.log){
       checkpoint();
       if(!row.models)continue;
       const result=await importBatch(root,workspace,client,built.revision,()=>{},{
-        checkpoint,checkDisk:()=>reserve(folder)
+        checkpoint,checkDisk:()=>reserve(root)
       });
       row.rejected=result.rejected;
       row.ready=result.added+result.ready;
@@ -143,7 +141,7 @@ export async function trial(root,client,selection=[],progress=console.log){
       }
     }catch(e){
       if(["ENOSPC","EIO","EPERM","EACCES"].includes(e.code))throw e;
-      reserve(folder);
+      reserve(root);
       row.error=e.message;
       progress("Пропуск · "+e.message);
     }finally{
@@ -154,7 +152,6 @@ export async function trial(root,client,selection=[],progress=console.log){
   const bytes=footprint(outputs);
   const totals={selected:sum(rows,r=>r.selected),models:sum(rows,r=>r.models),ready:sum(rows,r=>r.ready),
     failed:rows.filter(r=>r.error).length,bytes,peak,staging,elapsedMs:Date.now()-started};
-  save(path.join(folder,"trial.json"),{schema:1,revision:current,totals,rows});
   progress([
     "Пробная сборка · пакетов "+rows.length+" · ошибок "+totals.failed,
     "Геометрия "+totals.models+" из "+totals.selected+" · с материалами "+totals.ready+" · без полного комплекта "+(totals.models-totals.ready),
@@ -162,14 +159,17 @@ export async function trial(root,client,selection=[],progress=console.log){
     "Игровые модели "+mib(bytes.mesh)+" · карты KTX2 "+mib(bytes.ktx),
     "Прочие файлы "+mib(bytes.other)+" · суммарно без повторов "+mib(bytes.total),
     "Наибольший объём одного пакета при замерах "+mib(peak)+" · промежуточные текстуры до "+mib(staging),
-    "Библиотека сохранена без изменений. Подробности в target/editor-cache/import-plan/trial.json"
+    "Библиотека сохранена без изменений."
   ].join("\n"));
   return {totals,rows};
 }
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   try{
-    const {totals}=await trial(process.cwd(),process.env.L2_EDITOR_IMPORT_ROOT,process.argv.slice(2));
+    const plan=process.send?await new Promise(resolve=>process.once("message",resolve)):await planImport();
+    const report=await trial(process.cwd(),process.env.L2_EDITOR_IMPORT_ROOT,process.argv.slice(2),console.log,plan);
+    process.send?.(report);
+    const {totals}=report;
     if(totals.failed||totals.selected!==totals.ready)process.exitCode=2;
   }catch(e){console.error(e.message);process.exitCode=1;}
 }

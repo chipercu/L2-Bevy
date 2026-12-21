@@ -4,31 +4,18 @@ import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {exportFile} from "./export-temp.mjs";
 import {execFileSync} from "node:child_process";
-import {clientFile,clientRoot} from "./client-sources.mjs";
 import {worldIndex} from "./world-content.mjs";
 import {diffuseChain,textureArray} from "./terrain-mips.mjs";
-import {openPackage} from "../tools/l2-world-extractor/legacy/unreal-package.mjs";
-import {lamps} from "./bsp-lightmaps.mjs";
 
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const maps=["17_22","17_23"];
-const source=clientRoot(project);
-function level(name){
-  const file=clientFile("Maps/"+name+".unr",source);
-  if(!file)throw Error("Укажите источник карт в настройках редактора");
-  return openPackage(file);
-}
 const snapshot=path.join(project,"content/Maps/environment.json");
-function fromClient(){
-  const sky=level("SkyLevel");
-  const names=sky.imports.map((_,i)=>sky.objectName(-1-i));
-  if(!["L2_Skies.Shaders.Cloud_Final","L2_Skies.Shaders.StarField_Final02","L2_Skies.moon.Default_Moon"]
-    .every(n=>names.includes(n)))throw Error("Неподдерживаемый набор неба");
-  const rows=maps.flatMap(name=>lamps(level(name)));
-  return {schema:1,maps,rows};
+if(process.argv.includes("--import")){
+  const {exportWorld}=await import("./export-world.mjs");
+  exportWorld(project,{environmentOnly:true});
 }
-const importing=process.argv.includes("--import")||!fs.existsSync(snapshot);
-const doc=importing?fromClient():JSON.parse(fs.readFileSync(snapshot));
+if(!fs.existsSync(snapshot))throw Error("Сначала выполните node scripts/export-world.mjs");
+const doc=JSON.parse(fs.readFileSync(snapshot));
 const {rows}=doc;
 if(doc.schema!==1||JSON.stringify(doc.maps)!==JSON.stringify(maps)||!Array.isArray(rows)||
    !rows.length||rows.some(row=>typeof row!=="string"||row.split(" ").length!==11||
@@ -49,10 +36,6 @@ const atlas=textureArray(512,sources.map(({name})=>{
 }),true);
 
 const folder=path.join(project,"assets/world/environment");
-if(importing){
-  fs.mkdirSync(path.dirname(snapshot),{recursive:true});
-  exportFile(project,snapshot,JSON.stringify(doc)+"\n");
-}
 fs.mkdirSync(folder,{recursive:true});
 for(const [name,data] of [["sky.ktx2",atlas],["lights.l2e",lights]]){
   const dest=path.join(folder,name);

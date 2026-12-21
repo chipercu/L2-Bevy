@@ -53,7 +53,7 @@ function compileRegion(root,workspace,region,models){
   const id=name.slice(0,5);
   const prefix=id.split("_").map(n=>Number(n).toString(16).padStart(4,"0")).join("");
   const targets=new Map(region.models.map(m=>[m.ref,m.target]));
-  const height=fs.readFileSync(path.join(workspace,"assets/world/regions",id,"terrain/height.bin"));
+  const height=fs.readFileSync(path.join(workspace,"content/Maps",id,"Terrain/height.bin"));
   const inputs=[],sources=[],rejected=[],chunks=new Map();
   const seen=new Set();
   for(const actor of region.actors){
@@ -120,7 +120,7 @@ export function placementSnapshot(workspace){
   const ids=new Set(["17_22","17_23"]);
   const regions=report.regions.map(({id,heightHash,chunks})=>{
     check(ids.delete(id));
-    check(heightHash===hash(fs.readFileSync(path.join(workspace,"assets/world/regions",id,"terrain/height.bin"))));
+    check(heightHash===hash(fs.readFileSync(path.join(workspace,"content/Maps",id,"Terrain/height.bin"))));
     return {id,chunks:chunks.map(({index,origin,instances})=>({index,origin,
       instances:instances.map(({instanceId,assetId,position,rotation,scale})=>
         ({instanceId,assetId,position,rotation,scale}))}))};

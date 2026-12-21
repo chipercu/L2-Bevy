@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
-import {randomUUID} from "node:crypto";
+import {exportFile} from "./export-temp.mjs";
 import {worldIndex,config} from "./world-content.mjs";
 import {terrainFiles} from "./terrain-world.mjs";
 import {assignments,library,overrideImage} from "./material-store.mjs";
@@ -31,8 +31,6 @@ for(const [rel,bytes] of jobs){
   const file=path.join(out,rel);
   if(fs.existsSync(file)&&fs.readFileSync(file).equals(bytes))continue;
   fs.mkdirSync(path.dirname(file),{recursive:true});
-  const tmp=file+"."+randomUUID()+".tmp";
-  fs.writeFileSync(tmp,bytes,{flag:"wx"});
-  fs.renameSync(tmp,file);
+  exportFile(project,file,bytes);
 }
 console.log(jobs.size+" terrain files verified from Content");

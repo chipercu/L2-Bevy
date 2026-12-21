@@ -107,7 +107,7 @@ export function analyze(packages,library,free){
   const absent=[...library.entries.keys()].filter(key=>!present.has(key));
   return {schema:1,revision:library.revision,free,total,packages:rows,meshes,absent,
     source:rows.reduce((n,r)=>n+r.bytes,0),unreadable:packages.filter(p=>p.error).length,
-    cached:packages.filter(p=>p.cached).length,large:rows.filter(r=>r.large).length,
+    large:rows.filter(r=>r.large).length,
     imports:packages.reduce((n,p)=>n+(p.imports?.length??0),0),
     issues:rows.reduce((n,p)=>n+p.issues.length,0),review:blocked.size,recheck:dirty.size};
 }
@@ -116,7 +116,7 @@ const gib=n=>(n/1024**3).toFixed(2).replace(".",",")+" ГиБ";
 export function summary(doc){
   const t=doc.total,m=doc.meshes;
   const lines=[
-    "План импорта · "+doc.packages.length+" пакетов ("+gib(doc.source)+") · таблиц из кэша "+doc.cached,
+    "План импорта · "+doc.packages.length+" пакетов ("+gib(doc.source)+")",
     "Текстуры "+t.texture+" · материалы "+t.material+" · модели "+t.mesh+" · прочие объекты "+t.other,
     "Новые "+t.new+" · изменены "+t.changed+" · проверены файлы "+t.verified+" · только в реестре "+t.registered+" · восстановить "+t.repair+" · конфликты ID "+t.conflict,
     "Нет среди прочитанных объектов текущего источника "+doc.absent.length+" · старые записи сохранены",
@@ -125,7 +125,7 @@ export function summary(doc){
     "Свободно "+gib(doc.free)+" · исходные уровни до сжатия "+gib(t.working)+" · KTX2 до сжатия "+gib(t.runtime),
     "USX со связями · "+m.count+" пакетов · RGBA "+gib(m.working)+" · KTX2 до сжатия "+gib(m.runtime)+" · без оценки "+m.unsupported+" текстур",
     "Оценка новых данных текстур без дедупликации, геометрии и временных файлов. Итог зависит от сжатия.",
-    "Библиотека не изменена. Отчёт по пакетам сохранён в target/editor-cache/import-plan/report.json"
+    "Библиотека не изменена. План доступен до конца текущего сеанса."
   ];
   if(t.runtime>doc.free)lines.push("Рабочие текстуры до сжатия превышают свободное место. Требуется выборочная подготовка.");
   else if(2*t.runtime>doc.free)lines.push("Без сжатия две копии KTX2 превышают свободное место. Рекомендуется выборочная подготовка.");

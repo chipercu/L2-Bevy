@@ -334,8 +334,8 @@ async function compareBatch(dir,client,current,prior,built){
   const again=await importBatch(".",dir,client,first.revision);
   assert.equal(again.revision,first.revision);
   assert.deepEqual(again.rejected,first.rejected);
-  assert.equal(again.skipped,first.rejected.length);
-  assert.deepEqual([again.added,again.decoded,again.built,again.packages],[0,0,0,0]);
+  assert.equal(again.added,0);
+  assert.equal(again.built,0);
   assert.deepEqual(libraryCatalog(dir),after);
   const digest=prepared.flatMap(m=>m.game.surfaces).find(s=>s.digest).digest;
   const readTexture=textureReader(dir,syncTree(dir));
@@ -346,15 +346,15 @@ async function compareBatch(dir,client,current,prior,built){
   const file="assets/materials/"+output.material+".json",before=load(file);
   fs.unlinkSync(path.join(dir,file));
   const repair=await importBatch(".",dir,client,again.revision);
-  assert.deepEqual([repair.revision,repair.decoded,repair.built],[again.revision,0,1]);
+  assert.deepEqual([repair.revision,repair.built],[again.revision,1]);
   assert.ok(before.equals(load(file)));
   fs.writeFileSync(path.join(dir,file),"bad");
   assert.equal((await importBatch(".",dir,client,again.revision)).built,1);
   assert.ok(before.equals(load(file)));
   assert.ok(readTexture(digest).equals(expected));
-  fs.writeFileSync(path.join(dir,"target/editor-cache/mesh-batch/report.json"),"{");
+  assert(!fs.existsSync(path.join(dir,"target/editor-cache")));
   const retry=await importBatch(".",dir,client,again.revision);
-  assert.equal(retry.skipped,0);
+  assert.equal(retry.added,0);
   assert.equal(retry.revision,again.revision);
   assert.deepEqual(retry.rejected,again.rejected);
   assert.equal(rebuildLibrary(".",dir),again.revision);
@@ -445,7 +445,7 @@ function placementErrors(report){
 
 function checkPlacements(dir,catalog){
   for(const region of ["17_22","17_23"]){
-    const name="assets/world/regions/"+region+"/terrain/height.bin";
+    const name="content/Maps/"+region+"/Terrain/height.bin";
     fs.mkdirSync(path.dirname(path.join(dir,name)),{recursive:true});
     fs.copyFileSync(name,path.join(dir,name));
   }
@@ -483,7 +483,7 @@ function checkPlacements(dir,catalog){
   assert(!next.changed);
   assert.equal(next.digest,first.digest);
   assert.throws(()=>buildPlacements(".",dir,clientRoot(),"stale"),/Версия/);
-  const height=path.join(dir,"assets/world/regions/17_23/terrain/height.bin");
+  const height=path.join(dir,"content/Maps/17_23/Terrain/height.bin");
   const previous=fs.readFileSync(height);
   fs.writeFileSync(height,previous.subarray(0,39));
   assert.throws(build,/расчёта размещений/);

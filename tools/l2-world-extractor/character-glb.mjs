@@ -1,3 +1,4 @@
+import {clientRoot,clientFile} from "../../scripts/client-sources.mjs";
 // Private editor export. The only output is a self-contained glTF 2.0 binary.
 import {readFileSync, mkdirSync} from "node:fs";
 import {pathToFileURL} from "node:url";
@@ -247,7 +248,9 @@ export function build(file){
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
-  const bytes=build(process.argv[2]??"../Eternity Salvation/Animations/Fighter.ukx");
+  const source=process.argv[2]??clientFile("Animations/Fighter.ukx",clientRoot());
+  check(source,"Выберите оригинальный клиент в настройках редактора");
+  const bytes=build(source);
   const dir="content/characters",file=dir+"/MFighter.glb";
   mkdirSync(dir,{recursive:true});
   exportFile(".",file,bytes);

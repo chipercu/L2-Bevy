@@ -1,19 +1,11 @@
 import path from "node:path";
 import fs from "node:fs";
-import {randomUUID,createHash} from "node:crypto";
+import {createHash} from "node:crypto";
 import {clientRoot,clientFile} from "./client-sources.mjs";
 import {openRanges,streamAnimations} from "./package-ranges.mjs";
 
 function check(ok,msg="Неверная запись анимации"){if(!ok)throw Error(msg);}
 const hash=b=>createHash("sha256").update(b).digest("hex");
-function put(file,data){
-  fs.mkdirSync(path.dirname(file),{recursive:true});
-  const next=file+"."+randomUUID()+".tmp";
-  try{
-    fs.writeFileSync(next,JSON.stringify(data),{flag:"wx"});
-    fs.renameSync(next,file);
-  }finally{if(fs.existsSync(next))fs.unlinkSync(next);}
-}
 export async function scanAnimations(root,assets,client=clientRoot(root),progress=()=>{}){
   const files=new Map(),rows=[];
   for(const a of assets){
@@ -26,16 +18,10 @@ export async function scanAnimations(root,assets,client=clientRoot(root),progres
     const full=clientFile(file,client),stem=path.parse(file).name;
     const stat=full&&fs.lstatSync(full,{throwIfNoEntry:false});
     check(stat?.isFile(),"Нет исходного пакета "+file);
-    const cache=path.join(root,"target/editor-cache/texture-animations",hash(JSON.stringify([1,digest,stem]))+".json");
     const source=openRanges(full,file,stat.size);
     try{
       check(source.hash===digest,"Изменился исходный пакет "+file);
-      let entry;
-      if(fs.existsSync(cache))entry=JSON.parse(fs.readFileSync(cache));
-      else{
-        entry=await streamAnimations(path.resolve(root,".local/editor-tools/asset-index.exe"),stem,source);
-        put(cache,entry);
-      }
+      const entry=await streamAnimations(path.resolve(root,".local/editor-tools/asset-index.exe"),stem,source);
       for(const row of entry.objects)rows.push({...row,file});
     }finally{source.close();}
     if(++i%25===0||i===files.size)progress("AnimNext · "+i+" / "+files.size+" · "+rows.length+" записей");
@@ -150,7 +136,6 @@ export async function importAnimations(root,revision,client,progress=()=>{}){
   check(client===clientRoot(root)&&current()===revision,"Источник изменился за время импорта");
   if(JSON.stringify(old.animations??[])!==JSON.stringify(animations))
     syncTree(root,null,{...old,animations,revision:old.revision+1},true);
-  put(path.join(root,"target/diagnostics/asset-export",revision.slice(0,12),"animations.json"),report);
   progress("Анимации · "+clips.length+" · циклов "+report.loops+" · проблем "+issues.length);
   return report;
 }

@@ -186,7 +186,7 @@ function cacheSample(root,w,frames,map,profile,animation,layers,channels){
 }
 export function overrideImage(root,id){
   let p=file(root,id,".ktx2");
-  if(!fs.existsSync(p))p=path.join(root,"content/.registry/mesh-materials",id+".ktx2");
+  if(!fs.existsSync(p))p=path.join(root,"assets/textures",id+".ktx2");
   if(!fs.existsSync(p))return;
   const b=fs.readFileSync(p);
   check(sha(b)===id,"Повреждена текстура материала");

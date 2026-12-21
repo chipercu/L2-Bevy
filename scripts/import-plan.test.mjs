@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {analyze,summary} from "./import-plan.mjs";
-import {metadata} from "./plan-inventory.mjs";
 
 const library={revision:null,entries:new Map()};
 const texture={kind:"texture",classPath:"Engine.Texture",ref:1,path:"A.Wood",working:16,runtime:20};
@@ -178,18 +177,4 @@ test("USX estimate includes transitive dependencies once, even with cycles and o
   assert.equal(report.packages[2].issues.length,0);
   assert.equal(report.packages[2].meshScope,true);
   assert.equal(report.packages[3].meshScope,undefined);
-});
-
-test("inventory cache keys include package name and digest and detect corrupt metadata",async t=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"l2-plan-"));
-  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-  let reads=0;
-  const read=()=>({count:++reads});
-  assert.equal((await metadata(dir,"P","a",read)).cached,false);
-  assert.equal((await metadata(dir,"P","a",read)).cached,true);
-  fs.writeFileSync(path.join(dir,fs.readdirSync(dir)[0]),"{}");
-  assert.equal((await metadata(dir,"P","a",read)).cached,false);
-  assert.equal((await metadata(dir,"P","b",read)).cached,false);
-  assert.equal((await metadata(dir,"Q","b",read)).cached,false);
-  assert.equal(reads,4);
 });

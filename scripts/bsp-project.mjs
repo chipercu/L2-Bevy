@@ -13,10 +13,9 @@ const read=file=>Uint8Array.from(fs.readFileSync(file)).buffer;
 
 // Edits are durable. Compiled preview cells may be regenerated from the same source.
 export function projectPaths(root,override){
-  if(override)return {dir:override,cache:path.join(override,"cache"),legacy:override};
+  if(override)return {dir:override,legacy:override};
   return {
     dir:path.join(root,"content/Maps/17_22/BSP"),
-    cache:path.join(root,"target/editor-cache/bsp/17_22"),
     legacy:path.join(root,"data/bsp-project/17_22")
   };
 }
@@ -71,7 +70,7 @@ function compileFiles(mesh,draft,bindings){
 }
 
 export async function openProject(root,override){
-  const {dir,cache,legacy}=projectPaths(root,override);
+  const {dir,legacy}=projectPaths(root,override);
   const activeDir=()=>fs.existsSync(path.join(dir,"current.json"))?dir:legacy;
   const source=bspBase(root);
   const output=override?path.join(override,"runtime/scene.l2b"):path.join(root,"assets/world/regions/17_22/bsp/scene.l2b");
@@ -145,12 +144,7 @@ export async function openProject(root,override){
     const version=randomUUID(),data=path.join(dir,version);
     fs.mkdirSync(data,{recursive:true});
     fs.writeFileSync(path.join(data,"edits.json"),json);
-    const files={},folder=path.join(cache,version);
-    fs.mkdirSync(folder,{recursive:true});
-    for(const [name,bytes] of compiled){
-      fs.writeFileSync(path.join(folder,name),bytes,{flag:"wx"});
-      files[name]=hash(bytes);
-    }
+    const files=Object.fromEntries([...compiled].map(([name,bytes])=>[name,hash(bytes)]));
     const manifest={layout:2,sourceRevision,walls:!!mesh.walls,bindings,edits:hash(json),files,shown,textured,chunks,game:game&&hash(game)};
     fs.writeFileSync(path.join(data,"manifest.json"),JSON.stringify(manifest,null,2));
     const temp=path.join(dir,version+".tmp");
@@ -167,22 +161,12 @@ export async function openProject(root,override){
     const {files}=state.manifest;
     const entries=Object.entries(files);
     if(entries[0]?.[0]!=="vertices.bin")throw Error("Нет таблицы вершин");
-    const split=state.manifest.layout===2;
-    const folder=path.join(split?cache:activeDir(),version);
-    let rebuilt;
+    const rebuilt=state.manifest.layout===2?compileFiles(mesh,state.draft,state.manifest.bindings).files:null;
+    if(rebuilt&&rebuilt.size!==entries.length)throw Error("Изменилось число чанков BSP");
     const chunks=entries.map(([name,digest])=>{
       if(!/^(vertices|-?\d+_-?\d+)\.bin$/.test(name))throw Error("Неверный чанк");
-      const file=path.join(folder,name);
-      if(split&&!fs.existsSync(file)){
-        if(!rebuilt){
-          rebuilt=compileFiles(mesh,state.draft,state.manifest.bindings).files;
-          if(rebuilt.size!==entries.length||entries.some(([key,h])=>!rebuilt.has(key)||hash(rebuilt.get(key))!==h))
-            throw Error("Исходные данные BSP изменились. Проверьте проект и сохраните новую версию.");
-          fs.mkdirSync(folder,{recursive:true});
-        }
-        fs.writeFileSync(file,rebuilt.get(name),{flag:"wx"});
-      }
-      const bytes=fs.readFileSync(file);
+      const bytes=rebuilt?rebuilt.get(name):fs.readFileSync(path.join(activeDir(),version,name));
+      if(!bytes)throw Error("Нет чанка "+name);
       if(hash(bytes)!==digest)throw Error("Повреждён чанк "+name);
       return bytes;
     });

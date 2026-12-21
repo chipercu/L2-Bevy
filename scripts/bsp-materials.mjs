@@ -79,7 +79,7 @@ export async function materials(root,mesh){
   if(!world)throw Error("Импортируйте библиотеку Content");
   const {names,byId,files}=world;
   const textures=new Map(),graphs={nodes:[],roots:{}},images=new Map(),visited=new Set();
-  fs.mkdirSync(path.join(root,"content/.registry/mesh-materials"),{recursive:true});
+  fs.mkdirSync(path.join(root,"assets/textures"),{recursive:true});
   const clips=new Map((library(root).animations??[]).filter(c=>c.source?.length).map(c=>[c.entry,c]));
   function visit(a){
     if(!a||visited.has(a.id))return;
