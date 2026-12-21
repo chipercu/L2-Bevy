@@ -126,3 +126,17 @@ test("editor draft and saved material match the original standalone graph",optio
     }
   }finally{job.close();}
 });
+
+test("sky array preserves four distinct layers and their sRGB mip chains",options,async()=>{
+  const {textureArray}=await import("./material-stream.mjs");
+  const legacy=await import("./terrain-mips.mjs");
+  const frames=[13,57,101,207].map((v,i)=>{
+    const pixels=Buffer.alloc(512*512*4,v);
+    for(let j=0;j<pixels.length;j+=4)pixels[j]=(v+(j>>2)*(i+1))&255;
+    return {w:512,h:512,pixels};
+  });
+  const expected=legacy.textureArray(512,frames.map(m=>legacy.diffuseChain([m])),true);
+  const actual=await textureArray(".",512,frames);
+  assert.ok(actual.equals(expected));
+  await assert.rejects(textureArray(".",256,frames),/dimensions/);
+});

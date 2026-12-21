@@ -104,13 +104,24 @@ export async function withMaterialStream(root,job){
   }
 }
 
-export async function completeLevels(request,levels){
-  const {w,h,pixels}=levels.at(-1);
-  if(w===1&&h===1)return levels;
+function baseLevel({w,h,pixels}){
   if(w!==h||pixels.length!==w*h*4)throw Error("Invalid material level");
   const header=Buffer.alloc(8);
   header.write("MIP1");
   header.writeUInt32LE(w,4);
-  const tail=await request(Buffer.concat([header,pixels]),w);
+  return Buffer.concat([header,pixels]);
+}
+
+export async function textureArray(root,side,frames){
+  if(frames.length<2||frames.some(m=>m.w!==side||m.h!==side))throw Error("Invalid texture array dimensions");
+  const {bytes}=await withMaterialStream(root,request=>
+    request.texture(side,frames.length,false,i=>baseLevel(frames[i])));
+  return bytes;
+}
+
+export async function completeLevels(request,levels){
+  const last=levels.at(-1);
+  if(last.w===1&&last.h===1)return levels;
+  const tail=await request(baseLevel(last),last.w);
   return [...levels,...tail.slice(1)];
 }

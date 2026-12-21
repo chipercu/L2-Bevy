@@ -5,7 +5,7 @@ import {fileURLToPath} from "node:url";
 import {exportFile} from "./export-temp.mjs";
 import {execFileSync} from "node:child_process";
 import {worldIndex} from "./world-content.mjs";
-import {diffuseChain,textureArray} from "./terrain-mips.mjs";
+import {textureArray} from "./material-stream.mjs";
 
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const maps=["17_22","17_23"];
@@ -27,13 +27,13 @@ const sources=["Textures.WhiteCloud","Textures.Cloud_Final04","Textures.StarFiel
   .map(name=>({name:"L2_Skies."+name}));
 const world=worldIndex(project,sources);
 if(!world)throw Error("Импортируйте каталог Content");
-const atlas=textureArray(512,sources.map(({name})=>{
+const atlas=await textureArray(project,512,sources.map(({name})=>{
   const item=world.names.get(name.toLowerCase());
   if(!item)throw Error("Не найдена текстура "+name);
   const mip=world.image(item).levels.find(m=>m.w===512&&m.h===512);
   if(!mip)throw Error("Нет уровня 512 × 512 для "+name);
-  return diffuseChain([mip]);
-}),true);
+  return mip;
+}));
 
 const folder=path.join(project,"assets/world/environment");
 fs.mkdirSync(folder,{recursive:true});
