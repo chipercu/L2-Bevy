@@ -1,6 +1,25 @@
 //! Editor RGBA8 KTX2 profile. Frames contain full mip chains, largest first.
 //! KTX2 payloads are stored smallest first with all layers of a level together.
 use std::io::{self, Error};
+use zstd::zstd_safe::{CCtx, InBuffer, OutBuffer, get_error_name, zstd_sys::ZSTD_EndDirective};
+
+// Keep the Node zlib output chunk size. With a larger destination Zstd can
+// switch to a one-shot path, changing the bytes and the content address.
+fn compress(ctx: &mut CCtx<'_>, raw: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
+    let mut input = InBuffer { src: raw, pos: 0 };
+    let mut chunk = [0; 16384];
+    loop {
+        let mut buffer = OutBuffer::around(&mut chunk[..]);
+        let remaining = ctx
+            .compress_stream2(&mut buffer, &mut input, ZSTD_EndDirective::ZSTD_e_end)
+            .map_err(|code| Error::other(get_error_name(code)))?;
+        let used = buffer.pos();
+        out.extend_from_slice(&chunk[..used]);
+        if remaining == 0 {
+            return Ok(());
+        }
+    }
+}
 
 pub fn chain_size(side: usize) -> io::Result<usize> {
     if !side.is_power_of_two() || side > 1024 {
@@ -51,7 +70,7 @@ pub fn encode(side: usize, frames: &[Vec<u8>], srgb: bool) -> io::Result<Vec<u8>
     }
     let mut end = size;
     let mut raw = Vec::new();
-    let mut compressor = zstd::bulk::Compressor::new(3)?;
+    let mut compressor = CCtx::create();
     for i in (0..count).rev() {
         let w = side >> i;
         let start = end - w * w * 4;
@@ -59,13 +78,13 @@ pub fn encode(side: usize, frames: &[Vec<u8>], srgb: bool) -> io::Result<Vec<u8>
         for frame in frames {
             raw.extend_from_slice(&frame[start..end]);
         }
-        let compressed = compressor.compress(&raw)?;
+        let offset = out.len();
+        compress(&mut compressor, &raw, &mut out)?;
         let at = 80 + 24 * i;
-        let index = [out.len(), compressed.len(), raw.len()];
+        let index = [offset, out.len() - offset, raw.len()];
         for (dst, value) in out[at..].chunks_exact_mut(8).zip(index) {
             dst.copy_from_slice(&(value as u64).to_le_bytes());
         }
-        out.extend_from_slice(&compressed);
         end = start;
     }
     Ok(out)
@@ -84,7 +103,8 @@ mod tests {
             assert_eq!(data[32], 2);
             for (i, n) in [(0, 16), (1, 4)] {
                 let at = 80 + i * 24;
-                let field = |p: usize| u64::from_le_bytes(data[p..p + 8].try_into().unwrap()) as usize;
+                let field =
+                    |p: usize| u64::from_le_bytes(data[p..p + 8].try_into().unwrap()) as usize;
                 let start = field(at);
                 let raw = &data[start..start + field(at + 8)];
                 let pixels = zstd::bulk::decompress(raw, field(at + 16)).unwrap();

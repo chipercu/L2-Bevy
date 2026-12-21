@@ -56,3 +56,44 @@ test("bad frames terminate the job and the next job can start",options,async()=>
     assert.equal(result.length,2);
   });
 });
+
+test("native KTX2 matches Node byte for byte across Zstd block boundaries",options,async()=>{
+  await withMaterialStream(".",async request=>{
+    for(const side of [128,512,1024]){
+      const header=Buffer.alloc(8);
+      header.write("MIP1");
+      header.writeUInt32LE(side,4);
+      const pixels=Buffer.alloc(side*side*4);
+      let seed=43;
+      for(let i=0;i<pixels.length;i++){
+        seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+        pixels[i]=seed>>>24;
+      }
+      const frame=Buffer.concat([header,pixels]);
+      const levels=[{w:side,h:side,pixels}];
+      for(const count of [1,2]){
+        const result=await request.texture(side,count,false,()=>frame);
+        const expected=count===1?texture2D(levels):animationArray([levels,levels]);
+        assert.equal(result.alpha,true);
+        assert.ok(result.bytes.equals(expected),"KTX2 mismatch "+side+" x "+count);
+      }
+    }
+  });
+});
+
+test("native array preserves authored mips and layer alpha policy",options,async()=>{
+  await withMaterialStream(".",async request=>{
+    const frames=[255,64].map(alpha=>[
+      {w:2,h:2,pixels:Buffer.alloc(16,alpha)},
+      {w:1,h:1,pixels:Buffer.alloc(4,88)}
+    ]);
+    const get=i=>Buffer.concat([Buffer.from("RAW1"),Buffer.from([2,0,0,0]),...frames[i].map(m=>m.pixels)]);
+    for(const first of [true,false]){
+      const output=await request.texture(2,2,first,get);
+      assert.equal(output.alpha,!first);
+      assert.deepEqual(output.bytes,animationArray(frames));
+    }
+  });
+  await assert.rejects(withMaterialStream(".",request=>request.texture(2,1,false,
+    ()=>Buffer.from([82,65,87,49,2,0,0,0]))));
+});

@@ -88,7 +88,9 @@ fn texture(input: &mut impl Read, side: usize, count: usize, flags: usize) -> io
         let data = read_frame(input)?.ok_or_else(|| io::Error::other("missing frame"))?;
         let frame = levels(data, side)?;
         if flags == 0 || i == 0 {
-            alpha |= frame[..4 * side * side].chunks_exact(4).any(|p| p[3] != 255);
+            alpha |= frame[..4 * side * side]
+                .chunks_exact(4)
+                .any(|p| p[3] != 255);
         }
         frames.push(frame);
     }

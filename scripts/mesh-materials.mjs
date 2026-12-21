@@ -2,12 +2,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
-import {withMaterialStream,completeLevels} from "./material-stream.mjs";
+import {withMaterialStream} from "./material-stream.mjs";
 import {meshInputs,slotSurface} from "./asset-library.mjs";
 import {library,encodeMap,withBindings,editorInput} from "./material-store.mjs";
 import {directMode,unassigned} from "./mesh-surfaces.mjs";
 import {levelFile,textureDir,decodeLevels} from "./texture-levels.mjs";
-import {animationArray,texture2D} from "./terrain-mips.mjs";
 import {importGraph} from "../web/material-import.mjs";
 import {lower} from "../web/material-model.mjs";
 
@@ -99,16 +98,17 @@ async function compileMap(root,asset,byId,files,clips,edits,world,request){
       head.writeUInt32LE(w);head.writeUInt32LE(h,4);
       return Buffer.concat([head,pixels]);
     };
-    const maps=[];
-    for(let i=0;i<count;i++){
+    const {bytes,alpha:transparent}=await request.texture(side,count,!!layers,i=>{
       const order=extra&&i?extra[i-1]:color;
       const source=single(order),key=source?.image??source?.frames?.[i];
       const meta=inputs.get(key);
-      if(meta?.width===side&&meta.height===side)maps.push(await completeLevels(request,levels(key)));
-      else maps.push(await request(encodeMap(order,side,i,read),side));
-      if(!layers||!i)alpha||=maps[i][0].pixels.some((v,k)=>k%4===3&&v!==255);
-    }
-    const bytes=count>1?animationArray(maps):texture2D(maps[0]);
+      if(meta?.width!==side||meta.height!==side)return encodeMap(order,side,i,read);
+      const header=Buffer.alloc(8);
+      header.write("RAW1");
+      header.writeUInt32LE(side,4);
+      return Buffer.concat([header,...levels(key).map(m=>m.pixels)]);
+    });
+    alpha||=transparent;
     hash=sha(bytes);
     const file=path.join(cache(root),hash+".ktx2");
     if(!fs.existsSync(file)||sha(fs.readFileSync(file))!==hash)write(file,bytes);

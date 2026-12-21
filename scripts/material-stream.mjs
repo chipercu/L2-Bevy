@@ -19,41 +19,76 @@ export async function withMaterialStream(root,job){
     child.stdout.on("error",stop);
     child.stdout.on("data",chunk=>{
       const a=active;
-      if(!a||chunk.length>a.buffer.length-a.used)return stop(Error("Unexpected material response"));
-      chunk.copy(a.buffer,a.used);
+      if(!a||chunk.length>a.limit+4-a.used)return stop(Error("Unexpected material response"));
+      if(a.used<4)chunk.copy(a.prefix,a.used,0,4-a.used);
+      a.chunks.push(chunk);
       a.used+=chunk.length;
-      if(a.used>=4&&a.buffer.readUInt32LE()!==a.buffer.length-4)return stop(Error("Invalid material size"));
-      if(a.used===a.buffer.length)a.resolve();
+      if(a.used<4)return;
+      const n=a.prefix.readUInt32LE();
+      if(!n||n>a.limit||a.used>n+4)return stop(Error("Invalid material size"));
+      if(a.used===n+4)a.resolve(Buffer.concat(a.chunks,a.used).subarray(4));
     });
     closed=new Promise(resolve=>child.once("close",code=>{
       if(code!==0||active||!child.stdin.writableEnded)stop(Error(stderr||"Material stream closed"));
       resolve();
     }));
   }
-  async function request(data,side){
+  async function exchange(limit,packets,timeout){
     if(failure)throw failure;
-    if(active||!Number.isInteger(side)||side<1||side>1024||(side&(side-1))||data.length>64*1024*1024)
-      throw Error("Invalid material request");
+    if(active)throw Error("Concurrent material request");
     if(!child)start();
-    const buffer=Buffer.allocUnsafe(4+4*(4*side*side-1)/3);
-    const header=Buffer.alloc(4);
-    header.writeUInt32LE(data.length);
-    const timer=setTimeout(()=>stop(Error("Material timeout")),30000);
+    const timer=setTimeout(()=>stop(Error("Material timeout")),timeout);
     try{
-      await new Promise((resolve,reject)=>{
-        active={resolve,reject,buffer,used:0};
-        child.stdin.write(header);
-        child.stdin.write(data);
+      const response=new Promise((resolve,reject)=>{
+        active={resolve,reject,limit,chunks:[],prefix:Buffer.alloc(4),used:0};
       });
-      const levels=[];
-      for(let w=side,pos=4;w;w>>=1){
-        const end=pos+w*w*4;
-        levels.push({w,h:w,pixels:buffer.subarray(pos,end)});
-        pos=end;
+      async function send(){
+        for(const data of packets){
+          if(failure)throw failure;
+          if(data.length>64*1024*1024)throw Error("Material too large");
+          const header=Buffer.alloc(4);
+          header.writeUInt32LE(data.length);
+          child.stdin.write(header);
+          await new Promise((resolve,reject)=>child.stdin.write(data,e=>e?reject(e):resolve()));
+        }
       }
-      return levels;
+      const [result]=await Promise.all([response,send()]);
+      return result;
     }finally{clearTimeout(timer);active=null;}
   }
+  const size=side=>{
+    if(!Number.isInteger(side)||side<1||side>1024||(side&(side-1)))throw Error("Invalid material size");
+    return 4*(4*side*side-1)/3;
+  };
+  async function request(data,side){
+    const length=size(side);
+    const buffer=await exchange(length,[data],30000);
+    if(buffer.length!==length)throw Error("Incomplete material response");
+    const levels=[];
+    for(let w=side,pos=0;w;w>>=1){
+      const end=pos+w*w*4;
+      levels.push({w,h:w,pixels:buffer.subarray(pos,end)});
+      pos=end;
+    }
+    return levels;
+  }
+  request.texture=async(side,count,firstAlpha,frame)=>{
+    const raw=size(side)*count;
+    if(!Number.isInteger(count)||count<1||count>256||count*side*side*4>64*1024*1024)
+      throw Error("Invalid texture array");
+    function* packets(){
+      const header=Buffer.alloc(16);
+      header.write("KTX1");
+      header.writeUInt32LE(side,4);
+      header.writeUInt32LE(count,8);
+      header.writeUInt32LE(firstAlpha?1:0,12);
+      yield header;
+      for(let i=0;i<count;i++)yield frame(i);
+    }
+    const bytes=await exchange(raw+Math.ceil(raw/64)+4096,packets(),120000);
+    if(bytes.length<173||bytes.at(-1)>1)throw Error("Invalid KTX2 response");
+    return {bytes:bytes.subarray(0,-1),alpha:!!bytes.at(-1)};
+  };
   try{
     const result=await job(request);
     if(child){
