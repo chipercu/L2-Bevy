@@ -105,8 +105,8 @@ mod tests {
     #[test]
     fn windowed_reference_matches_every_visible_triangle() {
         for data in [
-            include_bytes!("../../assets/world/regions/17_22/terrain/height.bin").as_slice(),
-            include_bytes!("../../assets/world/regions/17_23/terrain/height.bin").as_slice(),
+            include_bytes!("../../../../assets/world/regions/17_22/terrain/height.bin").as_slice(),
+            include_bytes!("../../../../assets/world/regions/17_23/terrain/height.bin").as_slice(),
         ] {
             let field = Heightfield::decode(data).unwrap();
             let opts = GeometryOptions {

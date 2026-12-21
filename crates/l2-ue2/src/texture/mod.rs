@@ -16,10 +16,8 @@ impl Reader<'_> {
     }
 }
 
-#[path = "asset_animation.rs"]
 pub mod animation;
 
-#[path = "asset_attributes.rs"]
 pub mod attributes;
 #[derive(Default)]
 struct Properties {
@@ -775,9 +773,7 @@ fn preview_profiles_require_one_shared_texture_and_known_tags() {
     p.alpha_test = Some(true);
     assert!(shader_descriptor(&p).is_err());
 }
-#[path = "asset_batch.rs"]
 pub mod batch;
-#[path = "material_preview.rs"]
 pub mod swatch;
 
 // Preserve the verified colour layer of a richer shader. The descriptor names
@@ -852,7 +848,6 @@ struct SurfaceRecord {
     pixels: Vec<u8>,
 }
 
-#[path = "asset_plan.rs"]
 pub mod plan;
 
 fn source_levels<'a>(mut r: Reader<'a>, p: &Package, end: usize) -> Result<(Format, Vec<Mip<'a>>)> {

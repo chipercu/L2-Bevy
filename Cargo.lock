@@ -3281,8 +3281,25 @@ name = "l2-bevy"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "l2-world",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "l2-editor-tools"
+version = "0.1.0"
+dependencies = [
+ "l2-ue2",
+ "l2-world",
+]
+
+[[package]]
+name = "l2-ue2"
+version = "0.1.0"
+
+[[package]]
+name = "l2-world"
+version = "0.1.0"
 
 [[package]]
 name = "lazy_static"

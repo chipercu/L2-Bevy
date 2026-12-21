@@ -1,6 +1,4 @@
-pub mod terrain;
-
-pub mod streaming;
+pub use l2_world::{streaming, terrain};
 
 pub mod static_mesh;
 

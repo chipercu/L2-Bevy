@@ -11,7 +11,7 @@ const NODE_LIMIT: usize = 100_000;
 
 // Stable FNV-1a over a versioned, case-folded package.object path. This is
 // a compact logical key, never a content digest or integrity check.
-pub(crate) fn asset_id(path: &str) -> u64 {
+pub fn asset_id(path: &str) -> u64 {
     b"l2:asset:1\0"
         .iter()
         .chain(path.to_lowercase().as_bytes())
@@ -22,7 +22,7 @@ pub(crate) fn asset_id(path: &str) -> u64 {
 
 // Only repeated paths use an export-scoped key. Index alone is unstable
 // across package revisions, so include the verified source digest as well.
-pub(crate) fn qualified_id(path: &str, sha: &str, reference: i32) -> u64 {
+pub fn qualified_id(path: &str, sha: &str, reference: i32) -> u64 {
     asset_id(&format!("{path}\0{sha}\0{reference}"))
 }
 

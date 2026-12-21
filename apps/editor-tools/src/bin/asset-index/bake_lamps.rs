@@ -1,5 +1,5 @@
 //! Release lighting is baked against the same compiled cells as the client.
-use crate::lamp_depth::{self, LIMIT, STRIDE};
+use l2_world::lamp_depth::{self, LIMIT, STRIDE};
 use std::io::{self, Read, Write};
 
 fn compile(input: &[u8]) -> Option<Vec<u8>> {

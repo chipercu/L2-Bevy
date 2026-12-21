@@ -1,0 +1,11 @@
+[package]
+name = "l2-editor-tools"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+l2-world.workspace = true
+l2-ue2.workspace = true

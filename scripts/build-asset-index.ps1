@@ -4,9 +4,7 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 $dir = '.local/editor-tools'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 if ($Test) {
-    rustc --edition=2024 --test tools/asset-index.rs -o "$dir/asset-index-test.exe"
-    if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    & "$dir/asset-index-test.exe"
+    cargo test --locked -p l2-ue2 -p l2-world -p l2-editor-tools
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 # Never let link.exe truncate the live worker during a long import.
@@ -14,8 +12,12 @@ $directory = (Resolve-Path -LiteralPath $dir).Path
 $worker = Join-Path $directory 'asset-index.exe'
 $stage = Join-Path $directory ('index-' + [guid]::NewGuid().ToString('N') + '.exe')
 try {
-    rustc --edition=2024 tools/asset-index.rs -o $stage
+    $messages = cargo build --locked -p l2-editor-tools --bin asset-index --message-format=json-render-diagnostics
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    $binary = $messages | ForEach-Object { ConvertFrom-Json -InputObject $_ } |
+        Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'asset-index' -and $_.executable }
+    if (!$binary) { throw 'Cargo did not report the asset-index executable' }
+    [System.IO.File]::Copy($binary.executable, $stage)
     for ($attempt = 0; ; $attempt++) {
         try {
             if ([System.IO.File]::Exists($worker)) {

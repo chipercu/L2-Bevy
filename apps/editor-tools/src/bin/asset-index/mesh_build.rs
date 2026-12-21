@@ -1,6 +1,6 @@
 //! Build L2M1 from the verified, tightly packed GLB render stream.
 //! Frames arrive over stdin. No source filename is opened by this command.
-use crate::asset_package::registry::{asset_id, qualified_id};
+use l2_ue2::registry::{asset_id, qualified_id};
 use std::io::{self, Error, Read, Write};
 
 fn word(input: &mut impl Read) -> io::Result<u32> {

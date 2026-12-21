@@ -1,5 +1,5 @@
 //! Run via scripts/prepare-chunks.ps1 (standalone Rust compiler, no Bevy).
-use l2_bevy::terrain::{
+use l2_world::terrain::{
     chunk::{CELLS, Window},
     chunk_asset,
     format::Heightfield,

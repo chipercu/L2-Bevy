@@ -1,3 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+default-members = ["."]
+exclude = ["tools/bsp-worker"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+l2-world = { path = "crates/l2-world" }
+l2-ue2 = { path = "crates/l2-ue2" }
+
 [package]
 name = "l2-bevy"
 version = "0.1.0"
@@ -8,6 +24,7 @@ publish = false
 description = "Клон клиента Lineage II на Bevy (WebGPU / WASM), новый пайплайн рендера"
 
 [dependencies]
+l2-world.workspace = true
 # 0.20+ требует rustc 1.97; workspace/toolchain здесь — 1.95.
 bevy = { version = "0.19", default-features = false, features = ["default_app", "std", "async_executor", "multi_threaded", "bevy_winit", "x11", "bevy_asset", "bevy_camera", "bevy_color", "bevy_image", "bevy_mesh", "bevy_shader", "bevy_window", "bevy_light", "bevy_mikktspace", "bevy_material", "bevy_core_pipeline", "bevy_render", "bevy_pbr", "bevy_text", "bevy_ui", "bevy_ui_render", "bevy_sprite", "bevy_sprite_render", "bevy_anti_alias", "bevy_post_process", "default_font", "bevy_gizmos_render", "free_camera", "ktx2", "zstd_rust", "png", "tonemapping_luts", "smaa_luts", "hdr"] }
 
@@ -30,6 +47,12 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+
+[profile.dev.package.l2-editor-tools]
+opt-level = 2
+
+[profile.dev.package.l2-world]
+opt-level = 2
 
 [profile.release]
 codegen-units = 1

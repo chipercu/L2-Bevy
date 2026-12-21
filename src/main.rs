@@ -24,8 +24,7 @@ mod environment;
 #[cfg(any(target_arch = "wasm32", test))]
 mod gpu_memory;
 mod gpu_terrain;
-#[cfg_attr(feature = "game-client", allow(dead_code))]
-mod lamp_depth;
+use l2_world::lamp_depth;
 mod residency;
 mod static_preview;
 mod static_world;

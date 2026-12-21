@@ -1,18 +1,10 @@
 //! Local editor sources. Only the settings commands return OS paths.
+use l2_ue2 as asset_package;
 use std::{env, fs, io, path::Path};
-mod asset_package;
 mod bake_lamps;
-#[allow(dead_code)]
-#[path = "../src/terrain/format.rs"]
-mod format;
-#[path = "../src/lamp_depth.rs"]
-mod lamp_depth;
 mod material_map;
 mod mesh_build;
 mod mesh_placements;
-#[allow(dead_code)]
-#[path = "../src/terrain/reference.rs"]
-mod reference;
 mod scene_lights;
 
 fn classify(ext: &str) -> Option<&'static str> {

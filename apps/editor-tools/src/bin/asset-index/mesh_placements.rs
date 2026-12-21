@@ -1,6 +1,6 @@
 //! Local placement audit. One L2H1 frame, then numeric actor rows on stdin.
 //! No paths from the client or the editor are interpreted by this tool.
-use crate::{
+use l2_world::terrain::{
     format::Heightfield,
     reference::{self, CHUNK_CELLS, REFERENCE_ORIGIN},
 };
@@ -111,7 +111,7 @@ fn compile(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
     let mut length = [0; 4];
     input.read_exact(&mut length)?;
     let length = u32::from_le_bytes(length) as usize;
-    if !(40..=crate::format::MAX_FILE_BYTES).contains(&length) {
+    if !(40..=l2_world::terrain::format::MAX_FILE_BYTES).contains(&length) {
         return Err(invalid());
     }
     let mut bytes = vec![0; length];

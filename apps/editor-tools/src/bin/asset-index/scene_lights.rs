@@ -1,5 +1,5 @@
 //! Offline conversion only. Keep source units and class defaults out of the shader.
-use crate::reference::REFERENCE_ORIGIN;
+use l2_world::terrain::reference::REFERENCE_ORIGIN;
 use std::io::{self, Read, Write};
 
 fn invalid() -> io::Error {
