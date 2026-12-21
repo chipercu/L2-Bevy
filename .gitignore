@@ -5,6 +5,7 @@
 .idea/
 .vscode/
 /data/
+/temp/
 /content/
 /assets/terrain/materials/**/*.png
 

@@ -449,7 +449,7 @@ function checkPlacements(dir,catalog){
     fs.mkdirSync(path.dirname(path.join(dir,name)),{recursive:true});
     fs.copyFileSync(name,path.join(dir,name));
   }
-  const output=path.join(dir,"data/diagnostics/static-mesh/placements.json");
+  const output=path.join(dir,"content/Maps/placements.json");
   const build=()=>buildPlacements(".",dir,clientRoot(),catalog.current);
   const first=build();
   assert(first.changed);

@@ -44,7 +44,7 @@ test("GLB accessors use aligned views and reject bad indices",()=>{
   assert.deepEqual(bin.json.accessors[1].min,[1,2,3]);
 });
 
-const file="data/characters/MFighter.glb";
+const file="content/characters/MFighter.glb";
 test("local GLB has seven skinned parts, embedded images and complete animation channels",
   {skip:!existsSync(file)},()=>{
     const bytes=readFileSync(file);

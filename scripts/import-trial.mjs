@@ -1,3 +1,4 @@
+import {exportTemp} from "./export-temp.mjs";
 // Compile one USX at a time with its planned dependencies. Never publish to
 // the editor project. The only persistent output is a numeric/diagnostic report.
 import fs from "node:fs";
@@ -106,7 +107,7 @@ export async function trial(root,client,selection=[],progress=console.log){
     progress((i+1)+" / "+batches.length+" · "+p.file+" · "+"моделей "+p.mesh);
     reserve(folder);
     if(clientRoot(root)!==client||revision()!==before)throw Error("Источник или проект изменился");
-    const workspace=fs.mkdtempSync(path.join(folder,"trial-"));
+    const job=exportTemp(root,"trial"),workspace=job.dir;
     const row={file:p.file,hash:p.hash,source:sum(group,r=>r.bytes),packages:group.length,
       selected:p.mesh,models:0,ready:0,peak:0,stage:0};
     rows.push(row);
@@ -146,9 +147,7 @@ export async function trial(root,client,selection=[],progress=console.log){
       row.error=e.message;
       progress("Пропуск · "+e.message);
     }finally{
-      if(path.dirname(workspace)!==folder||!path.basename(workspace).startsWith("trial-")||
-         !fs.lstatSync(workspace).isDirectory())throw Error("Не удалось проверить временную папку");
-      fs.rmSync(workspace,{recursive:true,maxRetries:3});
+      job.close();
     }
   }
   if(before!==revision()||clientRoot(root)!==client)throw Error("Проект изменился во время проверки");

@@ -1,3 +1,5 @@
+import {placementFile} from "./placement-file.mjs";
+import {exportTemp} from "./export-temp.mjs";
 // Storage for immutable editor snapshots and their generated files.
 // A single atomic pointer selects all resource types and the matching build.
 import {applyAttributes} from "./material-attributes.mjs";
@@ -306,7 +308,7 @@ export async function fillTextures(root,client,revision,progress=()=>{},verify=(
     verify(a,workingKtx(dir,a.surface));
   }
   writeSurfaces(root,missing,outputs,byId);
-  const report=path.join(root,"data/diagnostics/static-mesh/placements.json");
+  const report=placementFile(root);
   const saved=fs.existsSync(report)?fs.readFileSync(report):null;
   const placements=saved&&JSON.parse(saved);
   check(history(root).current===revision,"Изменилась версия библиотеки");
@@ -545,7 +547,7 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
   fs.mkdirSync(folder,{recursive:true});
   const reportPath=path.join(folder,"report.json");
   const previous=previousFailures(reportPath,revision,pending.keys());
-  const stage=fs.mkdtempSync(path.join(folder,"stage-"));
+  const job=exportTemp(workspace,"stage"),stage=job.dir;
   try{
     let result={accepted:[],rejected:previous??[],results:new Map(),packages:0,requested:new Set()};
     if(!previous&&pending.size){
@@ -604,6 +606,6 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
     observe?.checkpoint?.();
     return report;
   }finally{
-    fs.rmSync(stage,{recursive:true,force:true});
+    job.close();
   }
 }

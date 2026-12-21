@@ -49,6 +49,8 @@ export function migrateContent(root){
   }
   assert.deepEqual(inventory(dest),expected);
   const doc=syncTree(stage);
+  const scratch=path.join(stage,"temp");
+  if(fs.existsSync(scratch))fs.rmdirSync(scratch);
   assert.deepEqual(inventory(content),before,"Content changed during migration");
   fs.renameSync(content,backup);
   try{

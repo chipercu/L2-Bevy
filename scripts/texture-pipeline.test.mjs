@@ -61,9 +61,12 @@ test("offline migration verifies old files, retains history and keeps an indepen
   const revision=publishCollection(root,"staticMesh",[asset],{},new Map([[asset.id,out]]));
   const before=syncTree(root);
   const stage=await stageTextures(root,1);
+  assert.equal(path.dirname(stage),path.join(root,"temp"));
   assert.equal(syncTree(root).generation,before.generation);
   assert.throws(()=>activateTextures(root,"../out"));
   const backup=activateTextures(root,path.basename(stage));
+  assert(!fs.existsSync(stage));
+  assert(fs.existsSync(path.join(backup,"migration.json")));
   assert(fs.existsSync(path.join(backup,".registry/textures",digest+".rgba.zst")));
   const tree=syncTree(root);
   assert.equal(tree.current,revision);

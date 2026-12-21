@@ -275,7 +275,7 @@ test('release preview excludes editor modules, source assets and local APIs', {t
 
 test('local BSP server needs no certificates and only accepts its own loopback host', {timeout:15000}, async t => {
   const {address,status,port}=await localServer(t,'--local-bsp');
-  const fighter="data/characters/MFighter.glb";
+  const fighter="content/characters/MFighter.glb";
   if(existsSync(fighter)){
     const response=await fetch(address+"assets/characters/MFighter.glb");
     assert.equal(response.status,200);

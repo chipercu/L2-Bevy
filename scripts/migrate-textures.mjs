@@ -143,7 +143,7 @@ function worker(root,stage,i){
 
 export async function stageTextures(root,jobs=6){
   check(Number.isInteger(jobs)&&jobs>0&&jobs<=12);
-  const stage=fs.mkdtempSync(path.join(folder(root,["data"],true),"ktx-stage-"));
+  const stage=fs.mkdtempSync(path.join(folder(root,["temp"],true),"ktx-stage-"));
   console.log("KTX2",stage);
   prepare(root,stage,jobs);
   const done=await Promise.all(Array.from({length:jobs},(_,i)=>new Promise((resolve,reject)=>{
@@ -172,7 +172,8 @@ export async function stageTextures(root,jobs=6){
 
 function stagePath(root,name){
   check(/^ktx-stage-[A-Za-z0-9]{6}$/.test(name));
-  return folder(root,["data",name]);
+  const parent=fs.existsSync(path.join(root,"temp",name))?"temp":"data";
+  return folder(root,[parent,name]);
 }
 
 export function activateTextures(root,name){
@@ -190,7 +191,7 @@ export function activateTextures(root,name){
     }
   }
   const paths=[...report.roots,".registry/textures",".registry/tree.json"];
-  const backup=fs.mkdtempSync(path.join(root,"data","ktx-backup-"));
+  const backup=fs.mkdtempSync(path.join(folder(root,["data","backups"],true),"ktx-backup-"));
   const undo=[];
   function move(from,to){
     check(!fs.existsSync(to)&&!fs.lstatSync(from).isSymbolicLink());
@@ -203,8 +204,13 @@ export function activateTextures(root,name){
       move(src,old);move(path.join(stage,"content",item),src);
     }
     check(state(root).tree.generation===report.generation);
-    write(path.join(stage,"installed.json"),{backup});
+    write(path.join(backup,"migration.json"),{generation:report.generation});
   }catch(e){for(const [from,to] of undo.reverse())fs.renameSync(from,to);throw e;}
+  // The two CLI steps share this directory until activation commits.
+  if(path.dirname(stage)===path.join(root,"temp")){
+    check(stagePath(root,name)===stage);
+    fs.rmSync(stage,{recursive:true,maxRetries:3});
+  }
   console.log("Резервная копия",backup);return backup;
 }
 

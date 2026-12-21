@@ -1,7 +1,9 @@
 // Local placement report for the current library. Nothing in this file is
 // served to the game. The native tool owns grid assignment and pose conversion.
 import {spawnSync} from "node:child_process";
-import {createHash,randomUUID} from "node:crypto";
+import {placementFile} from "./placement-file.mjs";
+import {exportFile} from "./export-temp.mjs";
+import {createHash} from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {loadInventory} from "../tools/l2-world-extractor/static-mesh.mjs";
@@ -111,7 +113,7 @@ function compileRegion(root,workspace,region,models){
 // The editor reads a prepared local snapshot. It must work even if the source
 // client has since been disconnected. Keep paths and source tags server-side.
 export function placementSnapshot(workspace){
-  const file=path.join(workspace,"data/diagnostics/static-mesh/placements.json");
+  const file=placementFile(workspace);
   const report=JSON.parse(fs.readFileSync(file,"utf8"));
   const catalog=libraryCatalog(workspace);
   check(report.schema===2&&report.revision&&report.revision===catalog.current);
@@ -151,17 +153,11 @@ export function buildPlacements(root,workspace,client,revision){
   }).sort((a,b)=>b.count-a.count);
   const report={schema:2,transformsReviewed:false,revision,missingByPackage,regions};
   const bytes=Buffer.from(JSON.stringify(report)+"\n");
-  const folder=path.join(workspace,"data/diagnostics/static-mesh");
+  const folder=path.join(workspace,"content/Maps");
   const file=path.join(folder,"placements.json");
   fs.mkdirSync(folder,{recursive:true});
   check(libraryCatalog(workspace).current===revision,"Версия изменилась. Обновите библиотеку.");
   const changed=!fs.existsSync(file)||!fs.readFileSync(file).equals(bytes);
-  if(changed){
-    const tmp=file+"."+randomUUID()+".tmp";
-    try{
-      fs.writeFileSync(tmp,bytes,{flag:"wx"});
-      fs.renameSync(tmp,file);
-    }finally{fs.rmSync(tmp,{force:true});}
-  }
+  if(changed)exportFile(workspace,file,bytes);
   return {report,changed,digest:hash(bytes)};
 }

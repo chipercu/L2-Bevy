@@ -1,3 +1,4 @@
+import {exportTemp} from "./export-temp.mjs";
 // Human-readable working files for the active editor revision. Keep archived
 // blobs isolated from external edits. Never accept an absolute path from HTTP.
 import path from "node:path";
@@ -230,7 +231,7 @@ export function syncTree(root,change=null,pending=null,animationsOnly=false){
   }
   if(old.layout===layout&&!pending&&!change&&!changes.length&&!remove.length&&old.current===current&&old.materials===custom.revision)return old;
   const doc={schema:1,layout:animationsOnly?old.layout:layout,current,materials:custom.revision,generation:randomUUID(),rows};
-  const stage=fs.mkdtempSync(path.join(db,"tree-")),saved=[],added=[];
+  const job=exportTemp(root,"tree"),stage=job.dir,saved=[],added=[];
   try{
     for(const [i,c] of changes.entries()){
       if(c.move!==undefined)continue;
@@ -274,10 +275,10 @@ export function syncTree(root,change=null,pending=null,animationsOnly=false){
   }catch(e){
     for(const p of added)fs.unlinkSync(p);
     for(const [backup,p] of saved)fs.renameSync(backup,p);
-    fs.rmSync(stage,{recursive:true});
+    job.close();
     throw e;
   }
-  fs.rmSync(stage,{recursive:true});
+  job.close();
   return doc;
 }
 

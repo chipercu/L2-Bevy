@@ -236,14 +236,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires data/characters/MFighter.glb"]
+    #[ignore = "requires content/characters/MFighter.glb"]
     fn local_fighter_scene() {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
             TransformPlugin,
             AssetPlugin {
-                file_path: format!("{}/data", env!("CARGO_MANIFEST_DIR")),
+                file_path: format!("{}/content", env!("CARGO_MANIFEST_DIR")),
                 ..default()
             },
             WorldSerializationPlugin,

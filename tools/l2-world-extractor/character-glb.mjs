@@ -1,9 +1,10 @@
 // Private editor export. The only output is a self-contained glTF 2.0 binary.
-import {readFileSync, mkdirSync, writeFileSync, renameSync} from "node:fs";
+import {readFileSync, mkdirSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {scanPackage} from "./materials/package-tables.mjs";
 import {Reader, mesh, animation, auditMotion, compareBones} from "./character-audit.mjs";
 import {decodeLevels} from "../../scripts/texture-levels.mjs";
+import {exportFile} from "../../scripts/export-temp.mjs";
 import {png} from "./textures.mjs";
 
 const check=(ok,message)=>{if(!ok)throw Error(message);};
@@ -247,9 +248,8 @@ export function build(file){
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const bytes=build(process.argv[2]??"../Eternity Salvation/Animations/Fighter.ukx");
-  const dir="data/characters",file=dir+"/MFighter.glb";
+  const dir="content/characters",file=dir+"/MFighter.glb";
   mkdirSync(dir,{recursive:true});
-  writeFileSync(file+".tmp",bytes);
-  renameSync(file+".tmp",file);
+  exportFile(".",file,bytes);
   console.log(file,bytes.length);
 }

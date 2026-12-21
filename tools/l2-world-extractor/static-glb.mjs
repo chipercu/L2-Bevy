@@ -282,7 +282,7 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
       for(const {file,version,license,count} of report.missingByPackage.slice(0,5)){
         console.log(file+" ("+version+"/"+license+") · без сборки "+count);
       }
-      console.log("Черновик · data/diagnostics/static-mesh/placements.json");
+      console.log("Черновик · content/Maps/placements.json");
     }catch(error){console.error("Проверка размещений прервана · "+error.message);process.exitCode=1;}
   }else if(process.argv[2]==="--textures"){
     try{
