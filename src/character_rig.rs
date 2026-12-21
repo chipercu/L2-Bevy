@@ -333,7 +333,7 @@ impl Skin {
 #[derive(SystemParam)]
 pub(crate) struct RigAssets<'w> {
     meshes: ResMut<'w, Assets<Mesh>>,
-    materials: ResMut<'w, Assets<MeshFx>>,
+    pub(super) materials: ResMut<'w, Assets<MeshFx>>,
     inverse: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
 }
 impl RigAssets<'_> {

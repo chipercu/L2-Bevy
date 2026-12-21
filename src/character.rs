@@ -7,6 +7,9 @@ use l2_bevy::bsp::{
     collision::CollisionMesh,
     collision_world::{CapsuleQuery, CollisionWorld, Walker},
 };
+#[cfg(feature = "editor-character")]
+#[path = "character_fighter.rs"]
+mod fighter;
 #[path = "character_rig.rs"]
 mod rig;
 #[path = "character_stairs.rs"]
@@ -243,6 +246,8 @@ pub(super) struct Session {
     saved: (Transform, FreeCameraState),
     walker: Walker,
     root: Entity,
+    #[cfg(feature = "editor-character")]
+    model: fighter::Fighter,
     yaw: f32,
     pitch: f32,
     distance: f32,
@@ -269,6 +274,7 @@ pub(super) fn update(
     mut session: Local<Option<Session>>,
     mut commands: Commands,
     mut assets: rig::RigAssets,
+    #[cfg(feature = "editor-character")] mut models: fighter::Models,
     mut bones: Query<(&rig::Bone, &mut Transform), Without<Camera3d>>,
     mut camera: Query<(&Camera, &mut Transform, &mut FreeCameraState), With<Camera3d>>,
     stairs_query: Query<(&GlobalTransform, &Treads)>,
@@ -326,6 +332,15 @@ pub(super) fn update(
             let facing = Quat::from_rotation_y(yaw);
             let saved = (*eye, std::mem::take(&mut *controller));
             controller.enabled = false;
+            let root = assets.spawn(&mut commands, point, facing);
+            #[cfg(feature = "editor-character")]
+            let (root, model) = {
+                let anchor = commands
+                    .spawn((Transform::default(), Visibility::default()))
+                    .add_child(root)
+                    .id();
+                (anchor, models.load(root))
+            };
             *session = Some(Session {
                 saved,
                 walker: Walker {
@@ -333,7 +348,9 @@ pub(super) fn update(
                     grounded: true,
                     vertical_speed: 0.,
                 },
-                root: assets.spawn(&mut commands, point, facing),
+                root,
+                #[cfg(feature = "editor-character")]
+                model,
                 yaw,
                 pitch: 0.26,
                 distance: 3.5,
@@ -412,6 +429,8 @@ pub(super) fn update(
         "idle"
     };
     s.report(status);
+    #[cfg(feature = "editor-character")]
+    models.update(&mut commands, &mut assets.materials, s, p, gesture);
     for (joint, mut pose) in &mut bones {
         *pose = joint.pose(
             p,

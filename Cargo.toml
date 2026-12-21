@@ -17,6 +17,7 @@ wasm-bindgen = "0.2.130"
 [features]
 default = []
 full-bevy = ["bevy/default"]
+editor-character = ["bevy/bevy_gltf", "bevy/gltf_animation"]
 terrain-low = []
 game-client = []
 # Сборка под браузер: только WebGPU (без WebGL2).

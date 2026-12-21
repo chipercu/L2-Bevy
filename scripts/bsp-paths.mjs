@@ -9,6 +9,10 @@ export function bspBase(root){
 // Preserve Bevy asset URLs without exposing drafts, backups or the content tree.
 export function bspLocalFile(root,url){
   const name=url.split("?")[0];
+  if(name==="/assets/characters/MFighter.glb"){
+    const base=path.join(root,"data/characters");
+    return {base,file:path.join(base,"MFighter.glb")};
+  }
   const match=/^\/assets\/world\/bsp\/(?:visual-preview\/(visual-(?:solids|surfaces)\.bsv1|diagnostic-collision\.bci1|surface-triangles\.bscsv|zones\.bzp1)|chunks\/(index\.bsi1|-?\d+_-?\d+\.(?:bsm1|bcol)))$/.exec(name);
   if(!match)return null;
   const diagnostics=path.join(root,"data/diagnostics/bsp/17_22/chunks");

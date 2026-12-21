@@ -1,4 +1,4 @@
-// Read-only structural audit of the Fighter m007 sample. No geometry or keys leave the reader.
+// Bounded Fighter reader. The audit CLI emits summary data only.
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { scanPackage } from "./materials/package-tables.mjs";
@@ -124,7 +124,7 @@ export function sampleLocal({ rotations, positions, times }, frame, duration) {
   return { rotation: q.map(v => v / norm), position };
 }
 
-export function auditMotion(r, frames, boneCount) {
+export function auditMotion(r, frames, boneCount, capture) {
   check(Number.isInteger(frames) && frames > 0 && frames <= 256, "unsupported frame count");
   const speed = [r.float(), r.float(), r.float()];
   check(speed.every(v => v === 0) && r.float() === frames && r.int() === 0 && r.int() === 0,
@@ -151,6 +151,7 @@ export function auditMotion(r, frames, boneCount) {
   check(tracks.length === boneCount, "track count");
   check(r.int() === 0 && !r.count() && !r.count() && !r.count(), "nonempty root track");
   check(r.pos === r.end, "motion tail");
+  capture?.(tracks);
   for (const track of tracks) {
     for (let frame = 0; frame <= frames; frame += 0.5) sampleLocal(track, frame, frames);
   }
@@ -158,16 +159,24 @@ export function auditMotion(r, frames, boneCount) {
     sampledPoses: frames * 2 + 1 };
 }
 
-export function weights(r, maps) {
+export function weights(r, maps, output) {
   let maxError = 0, blended = 0;
   const used = new Set();
   for (const map of maps) {
     check(map, "unreferenced vertex");
-    for (let i = 0; i < 8; i++) r.float(); // position, normal, UV
+    const vertex = output && { attributes: [], joints: [], weights: [] };
+    for (let i = 0; i < 8; i++) {
+      const value = r.float();
+      if (vertex) vertex.attributes.push(value);
+    }
     const slots = [r.byte(), r.byte(), r.byte(), r.byte()];
     let sum = 0, active = 0;
     for (const slot of slots) {
       const w = r.float();
+      if (vertex) {
+        vertex.weights.push(w);
+        vertex.joints.push(w ? map[slot] : 0);
+      }
       check(w >= 0 && w <= 1, "weight range");
       if (w > 0) {
         check(slot !== 255 && slot < map.length, "invalid bone slot");
@@ -177,13 +186,17 @@ export function weights(r, maps) {
       sum += w;
     }
     check(Math.abs(sum - 1) <= 0.0001, "weight sum");
+    if (vertex) {
+      vertex.weights = vertex.weights.map(w => w / sum);
+      output.push(vertex);
+    }
     maxError = Math.max(maxError, Math.abs(sum - 1));
     if (active > 1) blended++;
   }
   return { vertices: maps.length, blended, maxError, used: [...used] };
 }
 
-function lod(r, boneCount) {
+function lod(r, boneCount, geometry) {
   r.skipArray(4);
   r.skipArray(16);
   const vertices = r.int();
@@ -222,7 +235,8 @@ function lod(r, boneCount) {
   }
   r.take(28); // LOD parameters and stream flag
   check(r.count() === vertices, "soft stream size");
-  return weights(r, maps);
+  if (geometry) Object.assign(geometry, { indices, vertices: [] });
+  return weights(r, maps, geometry?.vertices);
 }
 
 function meshHeader(r) {
@@ -243,7 +257,7 @@ function meshHeader(r) {
   return { bones, ref };
 }
 
-function mesh(r) {
+export function mesh(r, geometry) {
   const { bones, ref } = meshHeader(r);
   r.take(4);
   r.list(() => { r.skipArray(2); r.take(4); });
@@ -252,7 +266,7 @@ function mesh(r) {
   const targets = r.list(() => r.name());
   check(aliases.length === targets.length && r.count() === aliases.length, "alias count");
   r.take(48 * aliases.length);
-  const levels = r.list(() => lod(r, bones.length), 16);
+  const levels = r.list(i => lod(r, bones.length, i === 0 ? geometry : null), 16);
   check(levels.length, "missing LOD");
   return { bones, ref, levels };
 }

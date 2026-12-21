@@ -32,6 +32,7 @@ export function mountCharacter(root,toolbar){
     </section></details><button data-exit>Выйти · Esc</button></div>`;
   scene.append(layer);
   const label=layer.querySelector("strong");
+  let model="";
   const keys=new Set();
   const statuses={loading:"Загрузка BSP…",miss:"Выберите пол или землю",blocked:"Здесь мало места",idle:"Ожидание",walk:"Ходьба",run:"Бег",air:"В воздухе",attack:"Удар",cast:"Магия"};
   const ranges=[...layer.querySelectorAll("input")];
@@ -66,6 +67,7 @@ export function mountCharacter(root,toolbar){
     button.setAttribute("aria-pressed",String(active));
     button.textContent=active?"■ Завершить":"▶ Персонаж";
     if(active){
+      model="";
       label.textContent="Щёлкните по земле или полу";
       globalThis.l2CharacterInput=read;
       layer.focus();
@@ -116,7 +118,12 @@ export function mountCharacter(root,toolbar){
     if(type==="keydown")keys.add(e.code);else keys.delete(e.code);
   },true);
   window.addEventListener("l2-editor",({detail:{channel,value}})=>{
-    if(!layer.hidden&&channel==="character"&&statuses[value])label.textContent=statuses[value];
+    if(layer.hidden)return;
+    if(channel==="character-model"){
+      model=value==="fighter"?"MFighter":"Тестовая модель";
+      label.textContent=model+" · "+label.textContent.split(" · ").at(-1);
+    }
+    if(channel==="character"&&statuses[value])label.textContent=(model?model+" · ":"")+statuses[value];
   });
   return close;
 }

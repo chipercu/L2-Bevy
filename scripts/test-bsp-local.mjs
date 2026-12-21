@@ -265,6 +265,7 @@ test("local graph saves, previews, reloads, assigns and clears a material", {tim
 
 test('release preview excludes editor modules, source assets and local APIs', {timeout:15000}, async t=>{
   const {address,status}=await localServer(t,'--local-release');
+  assert.equal(await status("assets/characters/MFighter.glb"),404);
   assert.equal(await status(''),200);
   assert.match(await (await fetch(address+'release-trust.mjs')).text(),/localMode='release'/);
   for(const route of ['editor.mjs','static-world.mjs','model-studio.mjs','material-graph.mjs','material-studio.mjs','material-model.mjs','material-preview.mjs','material-import.mjs','asset-compiler/materials','bsp-local/graphs','asset-compiler/placements.json','workspace.css','workspace.mjs','content-browser.mjs','media-browser.mjs','asset-compiler/content','asset-compiler/content.json','asset-compiler/sources','asset-compiler/tables','asset-compiler/source-root','asset-compiler/status',
@@ -274,6 +275,13 @@ test('release preview excludes editor modules, source assets and local APIs', {t
 
 test('local BSP server needs no certificates and only accepts its own loopback host', {timeout:15000}, async t => {
   const {address,status,port}=await localServer(t,'--local-bsp');
+  const fighter="data/characters/MFighter.glb";
+  if(existsSync(fighter)){
+    const response=await fetch(address+"assets/characters/MFighter.glb");
+    assert.equal(response.status,200);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),readFileSync(fighter));
+  }
+  assert.equal(await status("assets/characters/MFighter.ukx"),404);
   assert.match(await (await fetch(address+'release-trust.mjs')).text(),/localMode='editor'/);
   assert.equal(await status(''),200);
   for(const file of ['workspace.mjs','workspace.css','content-browser.mjs','model-studio.mjs','media-browser.mjs','bsp-edit.mjs'])assert.equal(await status(file),200);
