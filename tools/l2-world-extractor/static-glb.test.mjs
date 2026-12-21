@@ -179,7 +179,7 @@ function checkRecovered(result,g,reference){
 const packages=["GL_V_S.usx","FX_E_S.usx","gludio_tree_S.usx"];
 test("native USX batches preserve GLB bytes, UV sets, normals and section references",{
   skip:!fs.existsSync(".local/editor-tools/asset-index.exe")||!packages.every(f=>fs.existsSync(clientFile("StaticMeshes/"+f)))
-},t=>{
+},async t=>{
   const selected=process.env.L2_VERIFY_ALL_USX==="1"?
     fs.readdirSync(clientFile("StaticMeshes")).filter(f=>/\.usx$/i.test(f)):packages;
   let checked=0,recovered=0,ranges=0,partial=0,models=0,short=0,generated=0;
@@ -208,6 +208,9 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
       const source={file,packageHash:pkg.sha256,ref:e.ref,path:e.path,classPath:e.classPath};
       if(repaired){
         checkRecovered(result,g,glb(g,source));
+        await packet(result.bytes,{...source,vertices:g.count,triangles:g.indexCount/3,
+          uvSets:1+g.additional.length,bytes:result.bytes.length,
+          digest:createHash("sha256").update(result.bytes).digest("hex")});
         recovered++;
         if(g.sections.some(s=>s.sourceBounds))ranges++;
         if(g.partialUV.length)partial++;

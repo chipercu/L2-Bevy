@@ -3,12 +3,7 @@ fn square(v: [f64; 3]) -> f64 {
     v.iter().map(|x| x * x).sum()
 }
 
-pub fn fill(
-    normals: &mut [u8],
-    stream: &[u8],
-    indices: &[u8],
-    missing: &[usize],
-) -> Vec<usize> {
+pub fn fill(normals: &mut [u8], stream: &[u8], indices: &[u8], missing: &[usize]) -> Vec<usize> {
     if missing.is_empty() {
         return Vec::new();
     }
@@ -59,4 +54,18 @@ pub fn fill(
         generated.push(id);
     }
     generated
+}
+
+#[test]
+fn collinear_source_points_stay_degenerate_before_rounding_to_metres() {
+    let mut stream = [0; 72];
+    for (i, x) in [0f32, 1., 7.].into_iter().enumerate() {
+        let at = i * 24;
+        stream[at..at + 4].copy_from_slice(&x.to_le_bytes());
+        stream[at + 4..at + 8].copy_from_slice(&(3. * x).to_le_bytes());
+    }
+    let mut normals = [0; 36];
+    let generated = fill(&mut normals, &stream, &[0, 0, 1, 0, 2, 0], &[1]);
+    assert!(generated.is_empty());
+    assert_eq!(normals, [0; 36]);
 }
