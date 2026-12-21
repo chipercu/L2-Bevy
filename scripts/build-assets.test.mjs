@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import {createHash} from "node:crypto";
-import {exportHeight,exportWorld} from "./export-world.mjs";
+import {exportEnvironment,exportHeight,exportWorld,levelLamps} from "./export-world.mjs";
 import {buildHeights,needsBuild} from "./build-assets.mjs";
 import {publishCollection,buildLibrary} from "./asset-library.mjs";
 
@@ -108,5 +108,49 @@ test("native terrain export preserves original heights and rejects mismatched so
   put(root,placements,JSON.stringify({regions}));
   exportWorld(root);
   for(const [i,id] of maps.entries())assert.deepEqual(fs.readFileSync(path.join(root,name(id))),expected[i]);
+  assert.deepEqual(fs.readdirSync(path.join(root,"temp")),[]);
+});
+
+test("native environment agrees with Level order and rejects invalid sky or swapped maps",async t=>{
+  const {clientRoot,clientFile}=await import("./client-sources.mjs");
+  const client=clientRoot(),exe=".local/editor-tools/asset-index.exe",maps=["17_22","17_23"];
+  const files=["SkyLevel",...maps].map(id=>"Maps/"+id+".unr");
+  if(!client||!fs.existsSync(exe)||!files.every(f=>fs.existsSync(clientFile(f,client))))
+    return t.skip("Original UNR packages and asset-index required");
+  const {openPackage}=await import("../tools/l2-world-extractor/legacy/unreal-package.mjs");
+  const {readLevelActors}=await import("../tools/l2-world-extractor/legacy/bsp-level.mjs");
+  const {readExportObject}=await import("../tools/l2-world-extractor/legacy/unreal-props.mjs");
+  const [sky,...levels]=files.map(f=>openPackage(clientFile(f,client)));
+  const payloads=levels.map(p=>p.data);
+  const rows=[];
+  for(const pkg of levels){
+    const ref=pkg.exports.findIndex(e=>pkg.objectName(e.classRef)==="Engine.Level")+1;
+    const actors=readLevelActors(pkg,ref).actorRefs.flatMap(id=>{
+      const e=pkg.exports[id-1];
+      if(!["Engine.Light","Engine.ZoneInfo"].includes(pkg.objectName(e.classRef)))return [];
+      return [{...readExportObject(pkg,e),id}];
+    });
+    const zones=new Map(actors.filter(a=>a.shortClass==="ZoneInfo").map(a=>[a.name,a.props]));
+    const expected=actors.filter(a=>a.shortClass==="Light").map(({id,props:p})=>{
+      const zone=zones.get(p.Region.Zone);
+      assert.equal(zone.Region.ZoneNumber,p.Region.ZoneNumber);
+      const {x,y,z}=p.Location;
+      const line=[x,y,z,p.LightRadius??64,p.LightBrightness??64,p.LightHue??0,p.LightSaturation??255,
+        p.LightType??1,p.Region.ZoneNumber,zone.AmbientBrightness??0,+!!p.bCorona].join(" ");
+      rows.push(line);
+      return [id,line];
+    });
+    assert.deepEqual(levelLamps(".",pkg.data),expected);
+  }
+  const expected=Buffer.from(JSON.stringify({schema:1,maps,rows})+"\n");
+  assert.deepEqual(exportEnvironment(".",sky.data,payloads),expected);
+  assert.throws(()=>exportEnvironment(".",payloads[0],payloads),/SkyLevel/);
+  assert.throws(()=>exportEnvironment(".",sky.data,payloads.toReversed()),/region mismatch/);
+  const root=fixture(t);
+  put(root,exe,fs.readFileSync(exe));
+  put(root,".local/editor-settings.ini","[sources]\nroot="+client+"\n");
+  put(root,"content/Maps/placements.json","unrelated");
+  assert.deepEqual(exportWorld(root,{environmentOnly:true}),["environment.json"]);
+  assert.deepEqual(fs.readFileSync(path.join(root,"content/Maps/environment.json")),expected);
   assert.deepEqual(fs.readdirSync(path.join(root,"temp")),[]);
 });

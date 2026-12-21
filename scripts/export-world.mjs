@@ -7,46 +7,44 @@ import {clientFile,clientRoot} from "./client-sources.mjs";
 import {exportTemp} from "./export-temp.mjs";
 import {openPackage} from "../tools/l2-world-extractor/legacy/unreal-package.mjs";
 import {execFileSync} from "node:child_process";
-import {lamps} from "./bsp-lightmaps.mjs";
 
 const maps=["17_22","17_23"];
 const digest=b=>createHash("sha256").update(b).digest("hex");
 function level(client,name){
   const file=clientFile("Maps/"+name+".unr",client);
   if(!file)throw Error("Укажите источник карт в настройках редактора");
-  return openPackage(file);
+  return openPackage(file).data;
 }
 // Only decoded package payloads enter the worker. It never receives client paths.
-export function exportHeight(root,id,map,texture){
+function run(root,args,packages,label){
   const worker=path.join(root,".local/editor-tools/asset-index.exe");
   if(!fs.existsSync(worker))throw Error("Сначала запустите scripts/build-asset-index.ps1");
   const input=[];
-  for(const data of [map,texture]){
-    if(!Buffer.isBuffer(data)||data.length<36||data.length>256*1024*1024)throw Error("Размер пакета "+id);
+  for(const data of packages){
+    if(!Buffer.isBuffer(data)||data.length<36||data.length>256*1024*1024)throw Error("Размер пакета · "+label);
     const header=Buffer.alloc(4);
     header.writeUInt32LE(data.length);
     input.push(header,data);
   }
   try{
-    return execFileSync(worker,["--export-height",id],{
+    return execFileSync(worker,args,{
       input:Buffer.concat(input),maxBuffer:1024*1024,windowsHide:true,timeout:30000,stdio:"pipe"
     });
   }catch(e){
-    throw Error("Ошибка экспорта высот "+id+" · "+(e.stderr?.toString().trim()||e.message),{cause:e});
+    throw Error("Ошибка экспорта · "+label+" · "+(e.stderr?.toString().trim()||e.message),{cause:e});
   }
 }
 
-function fromClient(client,onMap){
-  const sky=level(client,"SkyLevel");
-  const names=sky.imports.map((_,i)=>sky.objectName(-1-i));
-  if(!["L2_Skies.Shaders.Cloud_Final","L2_Skies.Shaders.StarField_Final02","L2_Skies.moon.Default_Moon"]
-    .every(n=>names.includes(n)))throw Error("Неподдерживаемый набор неба");
-  const rows=maps.flatMap(name=>{
-    const map=level(client,name);
-    onMap(name,map);
-    return lamps(map);
-  });
-  return {schema:1,maps,rows};
+export function exportHeight(root,id,map,texture){
+  return run(root,["--export-height",id],[map,texture],"высоты "+id);
+}
+
+export function exportEnvironment(root,sky,levels){
+  return run(root,["--export-environment"],[sky,...levels],"окружение");
+}
+
+export function levelLamps(root,map){
+  return JSON.parse(run(root,["--level-lamps"],[map],"освещение BSP"));
 }
 
 export function exportWorld(root,{environmentOnly=false}={}){
@@ -64,18 +62,17 @@ export function exportWorld(root,{environmentOnly=false}={}){
   }
   try{
     const placements=path.join(root,"content/Maps/placements.json");
-    const regions=fs.existsSync(placements)?JSON.parse(fs.readFileSync(placements)).regions:[];
-    const doc=fromClient(client,(id,map)=>{
-      if(environmentOnly)return;
+    const regions=!environmentOnly&&fs.existsSync(placements)?JSON.parse(fs.readFileSync(placements)).regions:[];
+    const levels=maps.map(id=>level(client,id));
+    if(!environmentOnly)for(const [index,id] of maps.entries()){
       const file=clientFile("Textures/T_"+id+".utx",client);
       if(!file)throw Error("Нет исходников "+id);
-      const bin=exportHeight(root,id,map.data,openPackage(file).data);
+      const bin=exportHeight(root,id,levels[index],openPackage(file).data);
       const expected=regions.find(r=>r.id===id)?.heightHash;
       if(expected&&digest(bin)!==expected)throw Error("Высоты не соответствуют размещениям "+id);
       stage(id+"/Terrain/height.bin",bin);
-    });
-    if(!doc.rows.length)throw Error("Нет данных освещения");
-    stage("environment.json",JSON.stringify(doc)+"\n");
+    }
+    stage("environment.json",exportEnvironment(root,level(client,"SkyLevel"),levels));
     if(clientRoot(root)!==client)throw Error("Источник изменился");
     const saved=[],added=[];
     try{

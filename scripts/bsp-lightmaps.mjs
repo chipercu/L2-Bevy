@@ -8,26 +8,7 @@ import {origin} from "../tools/l2-world-extractor/legacy/bsp-direct-geometry.mjs
 import {png,rgba} from "../tools/l2-world-extractor/textures.mjs";
 import {replay} from "../web/bsp-selection.mjs";
 import {visible} from "../web/bsp-scene.mjs";
-import {readExportObject} from "../tools/l2-world-extractor/legacy/unreal-props.mjs";
-import {readLevelActors} from "../tools/l2-world-extractor/legacy/bsp-level.mjs";
-
-export function lamps(pkg,names=[]){
-  const level=pkg.exports.findIndex(a=>pkg.objectName(a.classRef)==="Engine.Level")+1;
-  const actors=readLevelActors(pkg,level).actorRefs.map(r=>pkg.exports[r-1])
-    .filter(a=>["Engine.ZoneInfo","Engine.Light"].includes(pkg.objectName(a.classRef)))
-    .map(a=>readExportObject(pkg,a));
-  if(actors.some(a=>a.error))throw Error("Некорректные свойства освещения");
-  const zones=new Map(actors.filter(a=>a.shortClass==="ZoneInfo").map(a=>[a.name,a.props]));
-  return actors.filter(a=>a.shortClass==="Light").map(({props:p,name})=>{
-    names.push(name);
-    const z=zones.get(p.Region?.Zone);
-    if(!z||z.Region?.ZoneNumber!==p.Region?.ZoneNumber)throw Error("Неизвестная зона источника света");
-    const {x,y,z:height}=p.Location;
-    // Light.uc defaults. Preserve LT_None, backdrop and corona metadata.
-    return [x,y,height,p.LightRadius??64,p.LightBrightness??64,p.LightHue??0,
-      p.LightSaturation??255,p.LightType??1,p.Region.ZoneNumber,z.AmbientBrightness??0,+!!p.bCorona].join(" ");
-  });
-}
+import {levelLamps} from "./export-world.mjs";
 
 export function projectChart({matrix:m,rect},p){
   return [0,1].map(k=>rect[k]+m[12+k]+p[0]*m[k]+p[1]*m[k+4]+p[2]*m[k+8]);
@@ -84,7 +65,10 @@ export function inspectLightmaps(root,region,scene){
     const run=(args,input)=>execFileSync(exe,args,{input,windowsHide:true,maxBuffer:4*1024*1024});
     const {charts,variants}=JSON.parse(run(["--bsp-lightmaps",region],pkg.data));
     const bySurface=new Map(),fragments=new Map(),names=[];
-    const rows=lamps(pkg,names);
+    const rows=levelLamps(root,pkg.data).map(([ref,row])=>{
+      names.push(pkg.names[pkg.exports[ref-1].name]);
+      return row;
+    });
     const installed=path.join(root,"assets/world/environment/lights.l2e");
     const linked=region==="17_22"&&fs.existsSync(installed)&&
       run(["--environment"],rows.join("\n")).equals(fs.readFileSync(installed));
