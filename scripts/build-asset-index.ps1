@@ -4,7 +4,7 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 $dir = '.local/editor-tools'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 if ($Test) {
-    cargo test --locked -p l2-materials -p l2-ue2 -p l2-world -p l2-editor-tools
+    cargo test --locked -p l2-textures -p l2-materials -p l2-ue2 -p l2-world -p l2-editor-tools
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 # Never let link.exe truncate the live worker during a long import.

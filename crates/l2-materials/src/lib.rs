@@ -1,7 +1,5 @@
-//! Bounded editor graph evaluator. Inputs are topologically ordered. All file
-//! access and KTX2 packaging stay with the local asset service.
-mod mips;
-pub use mips::pyramid;
+//! Bounded editor graph evaluator. Inputs are topologically ordered.
+
 type Pixel = [f32; 4];
 struct Op<'a> {
     code: u8,

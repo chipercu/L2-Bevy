@@ -1,0 +1,10 @@
+[package]
+name = "l2-textures"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+zstd = { version = "=0.13.3", default-features = false }

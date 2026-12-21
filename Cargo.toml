@@ -11,6 +11,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+l2-textures = { path = "crates/l2-textures" }
 l2-materials = { path = "crates/l2-materials" }
 l2-world = { path = "crates/l2-world" }
 l2-ue2 = { path = "crates/l2-ue2" }
@@ -53,6 +54,9 @@ debug = false
 opt-level = 2
 
 [profile.dev.package.l2-materials]
+opt-level = 2
+
+[profile.dev.package.l2-textures]
 opt-level = 2
 
 [profile.dev.package.l2-world]
