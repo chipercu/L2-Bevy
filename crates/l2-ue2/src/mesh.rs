@@ -78,7 +78,11 @@ impl<'a> Source<'a> {
         if id == 0 {
             return Ok(());
         }
-        let export = self.table.exports.get((id as usize).wrapping_sub(1)).ok_or("model reference")?;
+        let export = self
+            .table
+            .exports
+            .get((id as usize).wrapping_sub(1))
+            .ok_or("model reference")?;
         if self.table.path(self.stem, export.class)? != "Engine.Model" {
             return Err("model reference class");
         }

@@ -126,6 +126,11 @@ test("USX rejects unknown revisions, truncated streams and unsupported sections"
   assert.throws(()=>geometry(pkg,{...raw,data},e),/section mode/);
   if(fs.existsSync(".local/editor-tools/asset-index.exe")){
     const native=bytes=>[...nativeMeshes(".",pkg.file,pkg.sha256,bytes,[e])][0];
+    const wrong=Buffer.from(raw.data);
+    for(const ref of [129,e.ref]){
+      wrong[e.offset+g.renderEnd-1]=ref;
+      assert.match(native(wrong).error,/model reference/);
+    }
     assert.match(native(data).error,/section mode/);
     const unknown=Buffer.from(raw.data);
     unknown.writeUInt16LE(0,6);
@@ -134,13 +139,51 @@ test("USX rejects unknown revisions, truncated streams and unsupported sections"
   }
 });
 
+function checkRecovered(result,g,reference){
+  const expected=json(reference);
+  const extras=expected.meshes[0].extras;
+  if(g.modelRef)extras.modelRef=g.modelRef;
+  if(g.partialUV.length)extras.partialUV=g.partialUV;
+  if(g.shortNormals.length)extras.shortNormals=g.shortNormals;
+  const bin=b=>b.subarray(28+b.readUInt32LE(12));
+  const actual=bin(result.bytes),original=bin(reference);
+  const directions=new Map(g.zeroNormals.map(i=>[i,{sum:[0,0,0],largest:[0,0,0]}]));
+  const length=v=>Math.hypot(...v);
+  for(let j=0;directions.size&&j<g.indexCount;j+=3){
+    const ids=[0,1,2].map(k=>g.indices.readUInt16LE((j+k)*2));
+    if(!ids.some(i=>directions.has(i)))continue;
+    const [a,b,c]=ids.map(i=>[0,4,8].map(k=>original.readFloatLE(i*12+k)));
+    const [x,y,z]=b.map((v,k)=>v-a[k]),[u,v,w]=c.map((n,k)=>n-a[k]);
+    const cross=[y*w-z*v,z*u-x*w,x*v-y*u];
+    for(const id of ids){
+      const d=directions.get(id);
+      if(!d)continue;
+      d.sum=d.sum.map((n,k)=>n+cross[k]);
+      if(length(cross)>length(d.largest))d.largest=cross;
+    }
+  }
+  const generated=[];
+  for(const [id,{sum,largest}] of directions){
+    if(!length(largest))continue;
+    generated.push(id);
+    const dir=length(sum)>1e-10*length(largest)?sum:largest;
+    const offset=(g.count+id)*12;
+    dir.forEach((v,k)=>assert.ok(Math.abs(actual.readFloatLE(offset+4*k)-v/length(dir))<1e-6));
+    actual.copy(original,offset,offset,offset+12);
+  }
+  if(generated.length)extras.faceNormals=generated;
+  assert.deepEqual(json(result.bytes),expected);
+  assert.ok(actual.equals(original),"Unexpected BIN changes "+extras.source.path);
+}
+
 const packages=["GL_V_S.usx","FX_E_S.usx","gludio_tree_S.usx"];
 test("native USX batches preserve GLB bytes, UV sets, normals and section references",{
   skip:!fs.existsSync(".local/editor-tools/asset-index.exe")||!packages.every(f=>fs.existsSync(clientFile("StaticMeshes/"+f)))
 },t=>{
   const selected=process.env.L2_VERIFY_ALL_USX==="1"?
     fs.readdirSync(clientFile("StaticMeshes")).filter(f=>/\.usx$/i.test(f)):packages;
-  let checked=0,rejected=0;
+  let checked=0,recovered=0,ranges=0,partial=0,models=0,short=0,generated=0;
+  const rejected=[];
   for(const file of selected){
     let raw;
     const pkg=scanPackage(fs.readFileSync(clientFile("StaticMeshes/"+file)),file,
@@ -149,16 +192,29 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
     let i=0;
     for(const result of nativeMeshes(".",file,pkg.sha256,raw.data,meshes)){
       const e=meshes[i++];
-      let g;
+      let g,repaired=false;
       try{g=geometry(pkg,raw,e);}
       catch{
-        assert.ok(result.error,"Unexpected native acceptance "+e.path);
-        rejected++;
-        continue;
+        try{g=geometry(pkg,raw,e,true);}
+        catch(reason){
+          assert.match(String(reason),/UV value/);
+          assert.match(result.error,/non-finite UV/);
+          rejected.push(e.path);
+          continue;
+        }
+        repaired=true;
       }
       assert.ok(!result.error,e.path+" "+result.error);
       const source={file,packageHash:pkg.sha256,ref:e.ref,path:e.path,classPath:e.classPath};
-      assert.ok(result.bytes.equals(glb(g,source)),"GLB mismatch "+e.path);
+      if(repaired){
+        checkRecovered(result,g,glb(g,source));
+        recovered++;
+        if(g.sections.some(s=>s.sourceBounds))ranges++;
+        if(g.partialUV.length)partial++;
+        if(g.modelRef)models++;
+        if(g.shortNormals.length)short++;
+        if(result.faceNormals.length)generated++;
+      }else assert.ok(result.bytes.equals(glb(g,source)),"GLB mismatch "+e.path);
       assert.deepEqual(result.sections,g.sections);
       assert.deepEqual(result.zeroNormals,g.zeroNormals);
       assert.equal(result.vertices,g.count);
@@ -169,7 +225,7 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
     assert.equal(i,meshes.length);
   }
   assert.ok(checked>0);
-  t.diagnostic(JSON.stringify({packages:selected.length,checked,rejected}));
+  t.diagnostic(JSON.stringify({packages:selected.length,checked,recovered,ranges,partial,models,short,generated,rejected}));
 });
 
 const skip=![...packages.map(f=>clientFile("StaticMeshes/"+f)),clientFile("Maps/17_22.unr"),clientFile("Maps/17_23.unr")].every(f=>fs.existsSync(f));

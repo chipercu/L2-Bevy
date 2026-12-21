@@ -17,9 +17,8 @@ pub fn fill(bin: &mut [u8], indices: &[u8], missing: &[usize]) -> Vec<usize> {
     let mut sums = vec![[0.; 3]; missing.len()];
     let mut largest = sums.clone();
     for tri in indices.chunks_exact(6) {
-        let ids: [usize; 3] = std::array::from_fn(|k| {
-            u16::from_le_bytes([tri[2 * k], tri[2 * k + 1]]) as usize
-        });
+        let ids: [usize; 3] =
+            std::array::from_fn(|k| u16::from_le_bytes([tri[2 * k], tri[2 * k + 1]]) as usize);
         let [a, b, c] = ids.map(point);
         let face = std::array::from_fn(|k| {
             let j = (k + 1) % 3;

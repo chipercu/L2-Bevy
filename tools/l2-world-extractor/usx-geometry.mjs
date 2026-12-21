@@ -32,7 +32,8 @@ function materialRefs(tags,names,pkg){
   return slots;
 }
 
-export function geometry(pkg,{data,names},e){
+export function geometry(pkg,{data,names},e,recover=false){
+  const partialUV=[],shortNormals=[];
   requireValue(observedLicenses.get(pkg.version)?.includes(pkg.license),"version");
   requireValue(e?.classPath==="Engine.StaticMesh"&&e.size<=64*1024*1024,"export");
   const {tagBytes,tags}=readMaterialProperties(data,names,e);
@@ -62,8 +63,11 @@ export function geometry(pkg,{data,names},e){
   const channels=c.compact();
   requireValue(channels>=1&&channels<=4,"UV layout");
   const [uv,...additional]=Array.from({length:channels},(_,i)=>{
-    requireValue(c.compact()===count,"UV count");
-    const data=c.take(count*8);
+    const n=c.compact();
+    requireValue(n===count||(recover&&i>0&&n>0&&n<count),"UV count");
+    if(n<count)partialUV.push([i,n]);
+    else requireValue(!partialUV.length,"UV gap");
+    const data=c.take(n*8);
     requireValue(c.take(4).readUInt32LE()===i,"UV channel");
     c.take(4);
     for(let at=0;at<data.length;at+=4)requireValue(Number.isFinite(data.readFloatLE(at)),"UV value");
@@ -76,7 +80,8 @@ export function geometry(pkg,{data,names},e){
   const secondary=c.compact();
   requireValue(secondary>=0&&secondary<=6_000_000,"secondary count");
   c.take(2*secondary+4);
-  requireValue(c.compact()===0,"stream end");
+  const modelRef=c.compact();
+  requireValue(!modelRef||(recover&&pkg.exports[modelRef-1]?.classPath==="Engine.Model"),"stream end");
   const min=[Infinity,Infinity,Infinity],max=min.map(x=>-x);
   const position=i=>[0,4,8].map(k=>stream.readFloatLE(24*i+k));
   const normal=i=>[12,16,20].map(k=>stream.readFloatLE(24*i+k));
@@ -85,6 +90,7 @@ export function geometry(pkg,{data,names},e){
     const p=position(i),len=Math.hypot(...normal(i));
     requireValue(p.every(Number.isFinite),"attributes");
     if(len===0)zero.add(i);
+    else if(recover&&len<0.01)shortNormals.push(i);
     else requireValue(Math.abs(1-len)<0.001,"normal");
     for(let k=0;k<3;k++){
       min[k]=Math.min(min[k],p[k]);
@@ -100,7 +106,7 @@ export function geometry(pkg,{data,names},e){
     for(let j=0;j<s.faces;j++){
       const ids=[0,1,2].map(k=>indices.readUInt16LE(2*(offset+k)));
       low=Math.min(low,...ids);high=Math.max(high,...ids);
-      if(ids.some(i=>zero.has(i))){
+      if(!recover&&ids.some(i=>zero.has(i))){
         const [a,b,d]=ids.map(position);
         // A zero normal is allowed only on a triangle with exactly zero area.
         for(let k=0;k<3;k++){
@@ -110,9 +116,14 @@ export function geometry(pkg,{data,names},e){
       }
       offset+=3;
     }
+    if(recover&&s.lo<=low&&s.hi<high&&high<count&&s.aux===s.faces){
+      s.sourceBounds=[s.lo,s.hi];
+      s.lo=low;s.hi=high;
+    }
     requireValue(low===s.lo&&high===s.hi,"section extrema");
   }
   requireValue(offset===indexCount,"section coverage");
-  return {count,indexCount,position,normal,indices,uv,additional,sections,zeroNormals:[...zero],
+  additional.length-=partialUV.length;
+  return {modelRef,partialUV,shortNormals,count,indexCount,position,normal,indices,uv,additional,sections,zeroNormals:[...zero],
     renderEnd:c.pos()-e.offset,opaqueBytes:c.left()};
 }
