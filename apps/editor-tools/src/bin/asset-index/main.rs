@@ -194,6 +194,12 @@ fn update_sources(config: &Path, value: &str, remove: bool) -> io::Result<Vec<St
 fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["--export-environment"] {
+        return l2_export::environment::export(io::stdin().lock(), io::stdout().lock());
+    }
+    if args == ["--level-lamps"] {
+        return l2_export::environment::lamps(io::stdin().lock(), io::stdout().lock());
+    }
     if let [flag, region] = args.as_slice()
         && flag == "--export-height"
     {

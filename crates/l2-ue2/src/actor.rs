@@ -1,0 +1,55 @@
+//! Bounded actor state frame and tagged properties shared by terrain and lights.
+use super::{Export, Package, Reader, Result};
+
+pub(super) fn body<'a>(data: &'a [u8], e: &Export) -> Result<&'a [u8]> {
+    data.get(e.offset as usize..)
+        .and_then(|b| b.get(..e.size as usize))
+        .ok_or("invalid actor export extent")
+}
+
+pub(super) struct Tag<'a> {
+    pub ty: u8,
+    pub flag: bool,
+    pub structure: Option<&'a str>,
+    pub data: &'a [u8],
+}
+
+pub(super) fn frame<'a>(mut r: Reader<'a>) -> Result<Reader<'a>> {
+    r.compact()?;
+    r.compact()?;
+    r.take(12)?;
+    r.compact()?;
+    Ok(r)
+}
+
+pub(super) fn fields<'a>(
+    mut r: Reader<'a>,
+    p: &'a Package,
+    mut visit: impl FnMut(&str, Tag<'a>) -> Result<()>,
+) -> Result<&'a [u8]> {
+    for _ in 0..4096 {
+        let name = p.names[r.id(p.names.len())?].as_str();
+        if name == "None" {
+            return Ok(r.data);
+        }
+        let tag = r.take(1)?[0];
+        let ty = tag & 15;
+        let structure = if ty == 10 {
+            Some(p.names[r.id(p.names.len())?].as_str())
+        } else {
+            None
+        };
+        let size = match (tag >> 4) & 7 {
+            n @ 0..=4 => [1, 2, 4, 12, 16][n as usize],
+            5 => r.take(1)?[0] as usize,
+            6 => u16::from_le_bytes(r.take(2)?.try_into().unwrap()) as usize,
+            _ => r.word()? as usize,
+        };
+        if ty != 3 && tag & 128 != 0 {
+            r.take(1)?;
+        }
+        let data = r.take(size)?;
+        visit(name, Tag { ty, flag: tag & 128 != 0, structure, data })?;
+    }
+    Err("actor property limit")
+}

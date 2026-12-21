@@ -2,6 +2,8 @@
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 
+mod actor;
+pub mod environment;
 pub mod lightmaps;
 mod material_ir;
 pub mod registry;

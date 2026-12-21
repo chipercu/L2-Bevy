@@ -1,4 +1,6 @@
 //! Original package payloads in, editable L2H1 bytes out. No filesystem access.
+pub mod environment;
+
 use l2_world::terrain::{
     format::{FLAG_EDGE_TURN, FLAG_VISIBILITY, Heightfield},
     layers::START_REGIONS,
