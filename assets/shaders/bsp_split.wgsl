@@ -197,6 +197,13 @@ fn surface(pixel:vec2f, relative:vec3f, original:vec2f, normal:vec3f, vertex_col
             n = normalize(normal*max(m.z,0.01) + abs(fx[5].w)*(tangent*m.x+bitangent*m.y));
         }
     }
+    // Only the masked pipeline may discard. Opaque draws retain early depth tests.
+    let mode = fx[6].z;
+#ifdef MAY_DISCARD
+    if mode==1.0 && tex.a<fx[6].w {discard;}
+#endif
+    // Mode 4 is alpha blended with depth writes disabled.
+    if mode==4.0 && tex.a<fx[6].w {return vec4f(0.);}
     let base = tex.rgb * tint;
     let light = lighting::key_direction();
     let nl = max(dot(n,light),0.);
@@ -207,10 +214,8 @@ fn surface(pixel:vec2f, relative:vec3f, original:vec2f, normal:vec3f, vertex_col
         let rough = fx[5].x;
         spec = base*metal*pow(nh,mix(128.,3.,rough))*(1.-rough*0.8);
     }
-    let incoming = lighting::irradiance(n,relative,pixel,lamp_depth);
+    let incoming = lighting::irradiance(n,relative,pixel,lamp_depth,tex_sampler);
     let rgb = (base*(1.-metal) + spec*nl)*incoming + base*fx[5].z;
-    let mode = fx[6].z;
-    if (mode==1.0 || mode==4.0) && tex.a<fx[6].w {discard;}
     // Bevy 0.19 uses One / OneMinusSrcAlpha for AlphaMode::Add.
     // Leave the destination intact, including behind opaque black flame frames.
     if mode == 3.0 {
@@ -232,9 +237,11 @@ fn fragment(input:VertexOutput,@builtin(front_facing) front:bool) -> @location(0
         let relative = input.world_position.xyz - view.world_position;
         let n = normalize(select(-input.world_normal,input.world_normal,front));
         let texel = textureSample(diffuse,tex_sampler,input.uv) * fx[3] * vertex_color;
-        let incoming = lighting::irradiance_transmitted(n,relative,input.position.xy,lamp_depth,clip.y);
         let mode = fx[6].z;
+#ifdef MAY_DISCARD
         if mode == 1. && texel.a < fx[6].w {discard;}
+#endif
+        let incoming = lighting::irradiance_transmitted(n,relative,input.position.xy,lamp_depth,tex_sampler,clip.y);
         let rgb = texel.rgb * incoming;
         if mode == 3. {return vec4f(lighting::haze(rgb*texel.a,relative,true),0.);}
         return vec4f(lighting::haze(rgb,relative,false),select(1.,texel.a,mode==2.));
@@ -303,7 +310,7 @@ fn fragment(input: VertexOut) -> @location(0) vec4f {
         let unlit=texel*color;
         return vec4f(lighting::haze(unlit.rgb,input.relative,false),unlit.a);
     }
-    let incoming = lighting::irradiance(normal,input.relative,input.clip.xy,lamp_depth);
+    let incoming = lighting::irradiance(normal,input.relative,input.clip.xy,lamp_depth,tex_sampler);
     return vec4f(lighting::haze(texel.rgb * color.rgb * incoming,input.relative,false), color.a);
 }
 #endif

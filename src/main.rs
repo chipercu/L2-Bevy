@@ -814,20 +814,50 @@ fn controls(
     }
 }
 #[cfg(not(feature = "game-client"))]
+#[derive(Default)]
+struct FrameWindow {
+    seconds: f32,
+    frames: u32,
+}
+#[cfg(not(feature = "game-client"))]
+impl FrameWindow {
+    fn sample(&mut self, delta: f32) -> Option<f32> {
+        if delta <= 0. {
+            return None;
+        }
+        self.seconds += delta;
+        self.frames += 1;
+        if self.seconds < 0.25 {
+            return None;
+        }
+        let mean = self.seconds / self.frames as f32;
+        *self = Self::default();
+        Some(mean)
+    }
+}
+#[cfg(all(test, not(feature = "game-client")))]
+#[test]
+fn fps_uses_all_frames_in_the_window() {
+    let mut window = FrameWindow::default();
+    for dt in [0., 0.01, 0.09, 0.01, 0.09] {
+        assert_eq!(window.sample(dt), None);
+    }
+    assert!((window.sample(0.05).unwrap() - 0.05).abs() < 1e-6);
+    assert_eq!(window.sample(0.01), None);
+}
+#[cfg(not(feature = "game-client"))]
 fn hud(
     bench: Res<benchmark::Benchmark>,
     state: Res<TerrainState>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     cameras: Query<&Transform, With<Camera3d>>,
     mut labels: Query<(&mut Text, &mut Visibility), (With<Hud>, Without<Region>)>,
-    mut elapsed: Local<f32>,
+    mut frames: Local<FrameWindow>,
     patches: Res<Residency>,
 ) {
-    *elapsed += time.delta_secs();
-    if *elapsed < 0.25 && !state.is_changed() {
+    let Some(mean) = frames.sample(time.delta_secs()) else {
         return;
-    }
-    *elapsed = 0.;
+    };
     let Some(t) = cameras.iter().next() else {
         return;
     };
@@ -889,8 +919,8 @@ fn hud(
         "metrics",
         &format!(
             "{:.1}|{:.2}|{}|{}|{}|{:.1}, {:.1}, {:.1}|{}|{}|{}|{}|{}|{}",
-            1. / time.delta_secs().max(0.000001),
-            time.delta_secs() * 1000.,
+            1. / mean,
+            mean * 1000.,
             patches.counts().0,
             patches.counts().1,
             state.distance_culling,
@@ -920,7 +950,7 @@ fn hud(
             },
             state.options.apply_yaw,
             state.options.show_hidden,
-            time.delta_secs() * 1000.,
+            mean * 1000.,
             p.x,
             p.y,
             p.z,

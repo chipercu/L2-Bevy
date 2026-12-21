@@ -169,6 +169,6 @@ fn region_color(region: u32, xy: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, mask_y
         col = region_color(u32(p.region.z),xy,dx,dy,xy.y);
     }
     if p.debug.y>0. {return vec4f(col,1.);}
-    let incoming=lighting::irradiance(normalize(in.world_normal),relative,in.position.xy,lamp_depth);
+    let incoming=lighting::irradiance(normalize(in.world_normal),relative,in.position.xy,lamp_depth,mask_sampler);
     return vec4f(lighting::haze(col*incoming,relative,false),1.);
 }

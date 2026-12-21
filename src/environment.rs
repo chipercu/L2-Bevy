@@ -161,6 +161,21 @@ struct Lamp {
     intensity: f32,
     color: Color,
 }
+impl Lamp {
+    fn point_light(&self, index: usize, strength: f32) -> PointLight {
+        // Bevy 0.19 copies shadow_depth_bias unchanged into ClusteredLight.
+        // Our lamps never use Bevy shadow maps. A negative value carries
+        // the baked layer through cluster sorting (see world_light.wgsl).
+        PointLight {
+            color: self.color,
+            intensity: strength,
+            range: self.range,
+            shadow_maps_enabled: false,
+            shadow_depth_bias: -((index + 1) as f32),
+            ..default()
+        }
+    }
+}
 fn decode(data: &[u8]) -> Result<Lamps> {
     let invalid = || Error::other("Invalid light data");
     let baked = data.starts_with(b"L2E2");
@@ -508,13 +523,7 @@ fn nearby(
         }
         let item = (
             Transform::from_translation(lamp.position),
-            PointLight {
-                color: lamp.color,
-                intensity: strength,
-                range: lamp.range,
-                shadow_maps_enabled: false,
-                ..default()
-            },
+            lamp.point_light(i, strength),
         );
         if k == pool.entities.len() {
             pool.entities.push(commands.spawn(item).id())
@@ -534,6 +543,24 @@ fn nearby(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cluster_order_does_not_change_baked_layers() {
+        let lamp = Lamp {
+            position: Vec3::ZERO,
+            range: 7.5,
+            intensity: 30.,
+            color: Color::WHITE,
+        };
+        for index in [crate::lamp_depth::LIMIT - 1, 0, MAX_LAMPS, 2] {
+            let light = lamp.point_light(index, 10.);
+            assert!(!light.shadow_maps_enabled);
+            assert_eq!(-light.shadow_depth_bias, (index + 1) as f32);
+            assert_eq!(light.intensity, 10.);
+            assert_eq!(light.range, lamp.range);
+        }
+        assert!(PointLight::default().shadow_depth_bias >= 0.);
+    }
+
     #[test]
     fn time_wrap_and_sky_are_continuous() {
         assert_eq!(local_hour(0.), local_hour(14400.));

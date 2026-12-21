@@ -45,16 +45,20 @@ impl Atlas {
             self.positions.clear();
             return;
         }
+        #[cfg(not(feature = "game-client"))]
         let positions: Vec<_> = map.0.iter().map(|l| l.position.to_array()).collect();
         #[cfg(not(feature = "game-client"))]
         if !dirty && self.positions == positions && self.handle.is_some() {
             return;
         }
+        // Layer zero is reserved. The fallback binding when disabled has
+        // just one layer, so no positive layer index can sample it.
         let mut pixels = vec![0; STRIDE * (n + 1)];
         #[cfg(feature = "game-client")]
         {
             let _ = walls;
             if map.1.len() != n * STRIDE {
+                self.handle = None;
                 return;
             }
             pixels[STRIDE..].copy_from_slice(&map.1);
@@ -78,13 +82,9 @@ impl Atlas {
             } else if map.1.len() == n * STRIDE {
                 pixels[STRIDE..].copy_from_slice(&map.1);
             } else {
+                self.handle = None;
                 return;
             }
-        }
-        if !lamp_depth::lookup(&mut pixels, &positions) {
-            warn!("Lamp shadow lookup collision");
-            self.handle = None;
-            return;
         }
         self.handle = Some(images.add(Image::new(
             Extent3d {

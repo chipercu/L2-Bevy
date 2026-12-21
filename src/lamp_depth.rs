@@ -191,43 +191,6 @@ pub fn bake(dst: &mut [u8], walls: &[Triangle], eye: Point, radius: f32) {
     }
 }
 
-// Match by world position, independent of Bevy's cluster ordering. The first
-// layer is a sparse table. A zero entry is an unshadowed light.
-pub fn lookup(atlas: &mut [u8], positions: &[Point]) -> bool {
-    atlas[..STRIDE].fill(0);
-    for (i, p) in positions.iter().enumerate() {
-        let [x, y, z] = p.map(|v| if v == 0. { 0 } else { v.to_bits() });
-        let mut h = x.wrapping_mul(73856093) ^ y.wrapping_mul(19349663) ^ z.wrapping_mul(83492791);
-        h ^= h >> 16;
-        h = h.wrapping_mul(0x7feb352d);
-        h ^= h >> 15;
-        let tag = (h >> 16) as u8;
-        let mut found = false;
-        for j in 0..8 {
-            let slot = (h.wrapping_add(j) & 16383) as usize;
-            let k = 2 * (slot % 128 + slot / 128 * WIDTH);
-            if atlas[k] == 0 {
-                atlas[k] = i as u8 + 1;
-                atlas[k + 1] = tag;
-                found = true;
-                break;
-            }
-            if atlas[k + 1] == tag {
-                let other = atlas[k] as usize - 1;
-                if p != &positions[other] {
-                    return false;
-                }
-                found = true;
-                break;
-            }
-        }
-        if !found {
-            return false;
-        }
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
