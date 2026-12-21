@@ -309,6 +309,9 @@ test("mesh materials recover independent slots, reuse KTX2 and keep edits above 
   assert.equal(model.overrides[0].digest,map);
   assert.equal(model.overrides[0].profile[0],0.5);
   assert.deepEqual(first,other);
+  other.models[0].game.missing.push(999);
+  other.models[0].overrides[0].profile[0]=999;
+  assert.deepEqual(await load(),first);
   const packet=await preparedPacket(Uint8Array.from(bytes).buffer,model,[0,0,0]);
   const tail=Buffer.from(packet.bytes).subarray(20+32*3+20);
   assert.equal(tail.toString("ascii",0,4),"SUR2");

@@ -15,6 +15,7 @@ const sha=b=>createHash("sha256").update(b).digest("hex");
 const digest=/^[a-f0-9]{64}$/;
 const cache=root=>path.join(root,"assets/textures");
 const pending=new Map();
+let lastIndex;
 function check(ok){if(!ok)throw Error("Повреждена сборка материалов Static Mesh");}
 function write(file,bytes){
   const tmp=file+"."+randomUUID()+".tmp";
@@ -273,9 +274,14 @@ export async function withMeshMaterials(root,snapshot){
   const key=sha(JSON.stringify([6,revision,fs.existsSync(attributes)?sha(fs.readFileSync(attributes)):null,animations]));
   const dir=cache(root),job=path.join(dir,key);
   fs.mkdirSync(dir,{recursive:true});
-  if(!pending.has(job))pending.set(job,build(root,snapshot,animations,key).finally(()=>pending.delete(job)));
-  const index=await pending.get(job);
-  applyMeshDefaults(snapshot,index);
+  let index=lastIndex?.job===job?lastIndex.index:null;
+  if(!index||index.generated.some(hash=>!fs.existsSync(path.join(dir,hash+".ktx2")))){
+    if(!pending.has(job))pending.set(job,build(root,snapshot,animations,key).finally(()=>pending.delete(job)));
+    index=await pending.get(job);
+    lastIndex={job,index};
+  }
+  // Overrides and missing slots can be edited independently on each request.
+  applyMeshDefaults(snapshot,structuredClone(index));
   const edits=library(root).materials.filter(m=>m.source);
   if(edits.length)await applyNested(root,snapshot,edits,animations);
   return withBindings(root,snapshot);
