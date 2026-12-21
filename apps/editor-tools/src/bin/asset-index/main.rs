@@ -205,6 +205,9 @@ fn main() -> io::Result<()> {
         {
             return asset_package::texture::attributes::inspect(stem, size, selection);
         }
+        if args == ["--material-stream"] {
+            return material_map::stream();
+        }
         if args == ["--material-map"] {
             return material_map::export();
         }

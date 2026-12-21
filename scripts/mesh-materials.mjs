@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
-import {execFile} from "node:child_process";
+import {withMaterialStream,completeLevels} from "./material-stream.mjs";
 import {meshInputs,slotSurface} from "./asset-library.mjs";
 import {library,encodeMap,withBindings,editorInput} from "./material-store.mjs";
 import {directMode,unassigned} from "./mesh-surfaces.mjs";
@@ -41,21 +41,14 @@ export function meshSlots(bytes,mesh){
   }
   return slots;
 }
-function render(root,bytes,size){
-  return new Promise((resolve,reject)=>{
-    const run=execFile(path.join(root,".local/editor-tools/asset-index.exe"),["--material-map"],
-      {windowsHide:true,timeout:30000,encoding:"buffer",maxBuffer:4*size*size+1024},(error,out)=>{
-        if(error||out.length!==4*size*size)reject(error??Error("Неверный размер карты"));
-        else resolve(out);
-      });
-    run.stdin.on("error",()=>{});
-    run.stdin.end(bytes);
-  });
-}
 const single=nodes=>nodes.length===2&&["texture","animated"].includes(nodes[0].type)&&
   nodes[1].inputs[1]===null&&[1,1,0,0,0].every((v,i)=>nodes[0].values[i]===v)?nodes[0]:null;
 
 export async function compile(root,asset,byId,files,clips,edits,world=false){
+  return withMaterialStream(root,request=>compileMap(root,asset,byId,files,clips,edits,world,request));
+}
+
+async function compileMap(root,asset,byId,files,clips,edits,world,request){
   const inputs=new Map();
   function image(id){
     const t=byId.get(id),key=files.get(id)?.sha256;
@@ -111,8 +104,8 @@ export async function compile(root,asset,byId,files,clips,edits,world=false){
       const order=extra&&i?extra[i-1]:color;
       const source=single(order),key=source?.image??source?.frames?.[i];
       const meta=inputs.get(key);
-      if(meta?.width===side&&meta.height===side)maps.push(levels(key));
-      else maps.push([{w:side,h:side,pixels:await render(root,encodeMap(order,side,i,read),side)}]);
+      if(meta?.width===side&&meta.height===side)maps.push(await completeLevels(request,levels(key)));
+      else maps.push(await request(encodeMap(order,side,i,read),side));
       if(!layers||!i)alpha||=maps[i][0].pixels.some((v,k)=>k%4===3&&v!==255);
     }
     const bytes=count>1?animationArray(maps):texture2D(maps[0]);
@@ -151,9 +144,9 @@ async function build(root,snapshot,animations,key){
   }
   // Limit concurrent Rust jobs and retain only the small descriptors.
   const queue=requests.values(),results=new Map();
-  async function worker(){
-    for(const t of queue)results.set(t.id,await compile(root,t,byId,files,clips));
-  }
+  const worker=()=>withMaterialStream(root,async request=>{
+    for(const t of queue)results.set(t.id,await compileMap(root,t,byId,files,clips,null,false,request));
+  });
   await Promise.all([worker(),worker()]);
   for(const {a,m,slot,t} of needed){
     const entry=meshes[a.id]??={slots:{},surfaces:[],missing:[]};

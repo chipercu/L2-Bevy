@@ -1,0 +1,58 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {execFileSync} from "node:child_process";
+import {withMaterialStream,completeLevels} from "./material-stream.mjs";
+import {texture2D,animationArray} from "./terrain-mips.mjs";
+
+const exe=".local/editor-tools/asset-index.exe";
+const options={skip:!fs.existsSync(exe)&&"Build asset-index before running native tests"};
+
+test("Rust preserves authored mips and matches KTX2 bytes for missing levels",options,async()=>{
+  await withMaterialStream(".",async request=>{
+    let seed=42;
+    function level(w){
+      const pixels=Buffer.alloc(w*w*4);
+      for(let i=0;i<pixels.length;i++){
+        seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+        pixels[i]=seed>>>24;
+      }
+      return {w,h:w,pixels};
+    }
+    for(const w of [2,8,64,256,1024]){
+      const source=[level(w),level(w/2)];
+      const complete=await completeLevels(request,source);
+      assert.deepEqual(complete.slice(0,2),source);
+      assert.deepEqual(texture2D(complete),texture2D(source));
+    }
+    const frames=[[level(128)],[level(128)]],result=[];
+    for(const frame of frames)result.push(await completeLevels(request,frame));
+    assert.deepEqual(animationArray(result),animationArray(frames));
+  });
+});
+
+test("repeated framed graphs match standalone maps and compressed pyramids",options,async()=>{
+  await withMaterialStream(".",async request=>{
+    for(const side of [128,256,128]){
+      const data=Buffer.alloc(12+2*32);
+      data.write("MAT1");
+      data.writeUInt32LE(side,4);
+      data.writeUInt32LE(2,8);
+      data.set([0,255,255,255],12);
+      data.set([51,0,204,32],36);
+      data.set([7,0,255,255],44);
+      const pixels=execFileSync(exe,["--material-map"],{input:data,windowsHide:true});
+      const levels=await request(data,side);
+      assert.deepEqual(levels[0].pixels,pixels);
+      assert.deepEqual(texture2D(levels),texture2D([{w:side,h:side,pixels}]));
+    }
+  });
+});
+
+test("bad frames terminate the job and the next job can start",options,async()=>{
+  await assert.rejects(withMaterialStream(".",request=>request(Buffer.alloc(8),128)));
+  await withMaterialStream(".",async request=>{
+    const result=await completeLevels(request,[{w:2,h:2,pixels:Buffer.alloc(16)}]);
+    assert.equal(result.length,2);
+  });
+});

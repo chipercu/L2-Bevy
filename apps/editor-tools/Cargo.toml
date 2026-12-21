@@ -7,5 +7,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+l2-materials.workspace = true
 l2-world.workspace = true
 l2-ue2.workspace = true
