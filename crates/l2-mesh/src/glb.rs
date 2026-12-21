@@ -83,7 +83,10 @@ pub fn encode(
             .path
             .as_deref()
             .map_or_else(|| "null".to_owned(), quoted);
-        sections.push(format!(r#"{{"slot":{slot},"material":{{"ref":{reference},"path":{path}}},"first":{},"lo":{},"hi":{},"aux":{},"faces":{}}}"#, s.first,s.lo,s.hi,s.aux,s.faces));
+        let original = s.original.map_or_else(String::new, |[lo, hi]| {
+            format!(r#","sourceBounds":[{lo},{hi}]"#)
+        });
+        sections.push(format!(r#"{{"slot":{slot},"material":{{"ref":{reference},"path":{path}}},"first":{},"lo":{},"hi":{},"aux":{},"faces":{}{original}}}"#, s.first,s.lo,s.hi,s.aux,s.faces));
         if s.faces == 0 {
             continue;
         }
@@ -113,8 +116,21 @@ pub fn encode(
         .map(usize::to_string)
         .collect::<Vec<_>>()
         .join(",");
+    let mut notes = String::new();
+    if g.model_ref != 0 {
+        write!(notes, r#","modelRef":{}"#, g.model_ref).unwrap();
+    }
+    if !g.partial_uv.is_empty() {
+        write!(notes, r#","partialUV":{:?}"#, g.partial_uv).unwrap();
+    }
+    if !g.generated.is_empty() {
+        write!(notes, r#","faceNormals":{:?}"#, g.generated).unwrap();
+    }
+    if !g.short_normals.is_empty() {
+        write!(notes, r#","shortNormals":{:?}"#, g.short_normals).unwrap();
+    }
     let extras = format!(
-        r#"{{"source":{source},"sections":[{}],"zeroNormals":[{zeros}],"renderEnd":{},"opaqueBytes":{}}}"#,
+        r#"{{"source":{source},"sections":[{}],"zeroNormals":[{zeros}],"renderEnd":{},"opaqueBytes":{}{notes}}}"#,
         sections.join(","),
         mesh.size - g.opaque,
         g.opaque

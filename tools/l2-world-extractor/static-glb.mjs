@@ -42,10 +42,10 @@ export function* nativeMeshes(root,file,sha,data,selected){
       if(bytes.toString("ascii",0,4)==="glTF"){
         if(n<28||bytes.readUInt32LE(8)!==n||bytes.readUInt32LE(12)>n-28)throw Error("Invalid GLB response");
         const doc=JSON.parse(bytes.toString("utf8",20,20+bytes.readUInt32LE(12)));
-        const {source,sections,zeroNormals}=doc.meshes[0].extras;
+        const {source,sections,zeroNormals,faceNormals=[],partialUV=[],shortNormals=[]}=doc.meshes[0].extras;
         if(source.file!==file||source.packageHash!==sha||source.ref!==selected[i].ref||
            source.path!==selected[i].path||source.classPath!=="Engine.StaticMesh")throw Error("USX identity mismatch");
-        yield {bytes,sections,zeroNormals,vertices:doc.accessors[0].count,uvSets:doc.bufferViews.length-3,
+        yield {bytes,sections,zeroNormals,faceNormals,partialUV,shortNormals,vertices:doc.accessors[0].count,uvSets:doc.bufferViews.length-3,
           triangles:sections.reduce((sum,s)=>sum+s.faces,0)};
       }else{
         const reason=bytes.toString("utf8");
@@ -181,7 +181,13 @@ function encodePackage(root,file,sha,selected,dir,models,errors,warnings){
     if(!fs.existsSync(dest))fs.writeFileSync(dest,bytes,{flag:"wx"});
     if(hash(fs.readFileSync(dest))!==digest)throw Error("GLB verification failed");
     models.push({...t,digest,...(g.uvSets>1?{uvSets:g.uvSets}:{}),vertices:g.vertices,triangles:g.triangles,bytes:bytes.length});
-    if(g.zeroNormals.length)warnings.push(t.path+" · нулевые нормали на вырожденных гранях "+g.zeroNormals.length);
+    const corrected=g.sections.filter(s=>s.sourceBounds).length;
+    if(corrected)warnings.push(t.path+" · границы секций по индексам: "+corrected);
+    if(g.partialUV.length)warnings.push(t.path+" · пропущены неполные UV: "+g.partialUV.map(([i,n])=>"UV"+i+" ("+n+"/"+g.vertices+")").join(", "));
+    if(g.shortNormals.length)warnings.push(t.path+" · нормализованы короткие нормали: "+g.shortNormals.length);
+    if(g.faceNormals.length)warnings.push(t.path+" · нормали по треугольникам: "+g.faceNormals.length);
+    const unused=g.zeroNormals.length-g.faceNormals.length;
+    if(unused)warnings.push(t.path+" · нулевые нормали без треугольников ненулевой площади: "+unused);
   }
   return {rows,data:raw.data};
 }

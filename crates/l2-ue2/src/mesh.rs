@@ -74,6 +74,17 @@ impl<'a> Source<'a> {
         Ok(slots)
     }
 
+    pub fn check_model(&self, id: i32) -> Result<()> {
+        if id == 0 {
+            return Ok(());
+        }
+        let export = self.table.exports.get((id as usize).wrapping_sub(1)).ok_or("model reference")?;
+        if self.table.path(self.stem, export.class)? != "Engine.Model" {
+            return Err("model reference class");
+        }
+        Ok(())
+    }
+
     pub fn mesh(&self, reference: i32) -> Result<Mesh<'a>> {
         let p = &self.table;
         if !supported(p.version) {

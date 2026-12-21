@@ -27,11 +27,14 @@ fn streams(r: &mut Reader<'_>, n: usize) -> Result<(usize, usize)> {
     if !(1..=4).contains(&channels) {
         return Err("invalid UV stream count");
     }
+    let mut partial = false;
     for channel in 0..channels {
-        if r.compact()? != n as i32 {
+        let size = r.compact()? as usize;
+        if size == 0 || size > n || (channel == 0 && size != n) || (partial && size == n) {
             return Err("UV count mismatch");
         }
-        r.take(8 * n)?;
+        partial = size < n;
+        r.take(8 * size)?;
         if r.word()? != channel as u32 {
             return Err("wrong UV stream order");
         }

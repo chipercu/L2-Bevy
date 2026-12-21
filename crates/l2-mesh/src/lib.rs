@@ -1,6 +1,7 @@
 //! Static mesh conversion for the native asset tool. No renderer or filesystem dependency.
 mod geometry;
 mod glb;
+mod normals;
 pub mod runtime;
 
 use l2_ue2::mesh::Source;
@@ -51,6 +52,7 @@ pub fn export(file: &str, hash: &str, mut r: impl Read, mut out: impl Write) -> 
             .mesh(id)
             .and_then(|mesh| {
                 let g = geometry::decode(&mesh)?;
+                source.check_model(g.model_ref)?;
                 glb::encode(file, hash, id, &mesh, g)
             })
             .unwrap_or_else(|err| format!("Invalid USX {err}").into_bytes());
