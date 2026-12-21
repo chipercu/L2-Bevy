@@ -83,7 +83,8 @@ export function animation(r) {
   const motions = r.list(() => {
     const next = r.int();
     check(next > r.pos && next <= end, "motion extent");
-    r.take(next - r.pos); // Track payload remains opaque.
+    const size = next - r.pos;
+    return { offset: r.take(size), size };
   });
   check(r.pos === end, "motion table end");
   const clips = r.list(() => {
@@ -103,7 +104,58 @@ export function animation(r) {
     return { name, start, frames, rate };
   });
   check(r.pos === r.end && clips.length === motions.length, "sequence table mismatch");
-  return { bones, clips };
+  return { bones, clips, motions };
+}
+
+// Diagnostic interpolation in the stored local basis. No engine axis or root-motion assumptions.
+export function sampleLocal({ rotations, positions, times }, frame, duration) {
+  const t = frame % duration;
+  const next = times.findIndex(time => time > t);
+  const right = next < 0 ? 0 : next;
+  const left = right ? right - 1 : times.length - 1;
+  const fraction = (t - times[left]) / ((right ? times[right] : duration) - times[left]);
+  const a = rotations[left], b = rotations[right];
+  const sign = a.reduce((sum, value, i) => sum + value * b[i], 0) < 0 ? -1 : 1;
+  const q = a.map((v, i) => v + fraction * (sign * b[i] - v));
+  const norm = Math.hypot(...q);
+  const position = positions.length === 1 ? positions[0] :
+    positions[left].map((v, i) => v + fraction * (positions[right][i] - v));
+  check(norm > 0 && Number.isFinite(norm) && position.every(Number.isFinite), "invalid pose");
+  return { rotation: q.map(v => v / norm), position };
+}
+
+export function auditMotion(r, frames, boneCount) {
+  check(Number.isInteger(frames) && frames > 0 && frames <= 256, "unsupported frame count");
+  const speed = [r.float(), r.float(), r.float()];
+  check(speed.every(v => v === 0) && r.float() === frames && r.int() === 0 && r.int() === 0,
+    "unsupported motion header");
+  const indices = r.list(() => r.int(), boneCount);
+  check(indices.length === boneCount && indices.every((value, i) => value === i), "bone index order");
+  const vector = n => Array.from({ length: n }, () => r.float());
+  let rotationKeys = 0, positionKeys = 0, sparse = 0, maxNormError = 0;
+  const tracks = r.list(() => {
+    check(r.int() === 0, "track flags");
+    const rotations = r.list(() => vector(4), frames);
+    const positions = r.list(() => vector(3), frames);
+    const times = r.list(() => r.float(), frames);
+    check(times.length && rotations.length === times.length &&
+      (positions.length === 1 || positions.length === times.length), "key counts");
+    check(times[0] === 0 && times.every((t, i) => t < frames && (!i || t > times[i - 1])), "key times");
+    for (const q of rotations) maxNormError = Math.max(maxNormError, Math.abs(Math.hypot(...q) - 1));
+    check(maxNormError <= 0.0001, "rotation norm");
+    rotationKeys += rotations.length;
+    positionKeys += positions.length;
+    if (times.length > 1 && times.length < frames) sparse++;
+    return { rotations, positions, times };
+  }, boneCount);
+  check(tracks.length === boneCount, "track count");
+  check(r.int() === 0 && !r.count() && !r.count() && !r.count(), "nonempty root track");
+  check(r.pos === r.end, "motion tail");
+  for (const track of tracks) {
+    for (let frame = 0; frame <= frames; frame += 0.5) sampleLocal(track, frame, frames);
+  }
+  return { tracks: tracks.length, rotationKeys, positionKeys, sparse, maxNormError,
+    sampledPoses: frames * 2 + 1 };
 }
 
 export function weights(r, maps) {
@@ -173,7 +225,7 @@ function lod(r, boneCount) {
   return weights(r, maps);
 }
 
-function mesh(r) {
+function meshHeader(r) {
   check(r.name() === "None", "mesh properties");
   r.take(41); // bounds
   check(r.int() === 5, "mesh version");
@@ -188,6 +240,11 @@ function mesh(r) {
   r.skipArray(12);
   const bones = skeleton(r, true);
   const ref = r.compact();
+  return { bones, ref };
+}
+
+function mesh(r) {
+  const { bones, ref } = meshHeader(r);
   r.take(4);
   r.list(() => { r.skipArray(2); r.take(4); });
   r.skipArray(4);
@@ -237,11 +294,13 @@ export function audit(file) {
   const reader = e => new Reader(pkg.data, e, pkg.names);
   return ["MFighter", "FFighter"].map(actor => {
     const anim = entry(actor + "_anim", "MeshAnimation");
-    const { bones, clips } = animation(reader(anim));
+    const { bones, clips, motions } = animation(reader(anim));
     const selected = ["wait", "walk", "run"].map(action => {
       const matches = clips.filter(c => c.name === action + "_Hand_" + actor);
       check(matches.length === 1 && matches[0].frames > 0 && matches[0].rate > 0, action);
-      return matches[0];
+      const clip = matches[0];
+      const index = clips.indexOf(clip);
+      return { ...clip, index, motion: auditMotion(reader(motions[index]), clip.frames, bones.length) };
     });
     let base;
     const parts = ["b", "g", "l", "u"].map(id => {
@@ -262,13 +321,21 @@ export function audit(file) {
     const repeated = bones.flatMap(({ name, parent }, index) =>
       bones.some((b, j) => j !== index && b.name === name) ? [{ name, index, parent }] : []);
     const comparison = compareBones(base, bones);
+    const links = {};
+    for (const e of pkg.exports) {
+      if (e.classPath !== "Engine.SkeletalMesh") continue;
+      const candidate = meshHeader(reader(e));
+      if (candidate.bones.length !== base.length || !candidate.bones.every((b, i) =>
+        b.name === base[i].name && b.parent === base[i].parent)) continue;
+      links[candidate.ref] = (links[candidate.ref] ?? 0) + 1;
+    }
     for (const part of parts) {
       part.levels = part.levels.map(({ used, ...stats }) => ({
         ...stats, unresolvedWeightedBones: used.filter(i => comparison.unresolved.some(b => b.index === i))
       }));
     }
     return { actor, meshBones: base.length, animationBones: bones.length, repeated,
-      ...comparison, sequences: clips.length, selected, parts };
+      ...comparison, animationRef: anim.ref, sameHierarchyLinks: links, sequences: clips.length, selected, parts };
   });
 }
 

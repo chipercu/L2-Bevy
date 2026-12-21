@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { animation, compareBones, Reader, weights } from "./character-audit.mjs";
+import { animation, auditMotion, compareBones, Reader, sampleLocal, weights } from "./character-audit.mjs";
 
 const reader = (data, size = data.length) =>
   new Reader(data, { offset: 0, size }, ["None", "root", "idle"]);
@@ -55,4 +55,51 @@ test("compact values stop at export boundary", () => {
   const bytes = Buffer.from([0x46, 1]);
   assert.equal(reader(bytes).compact(), 70);
   assert.throws(() => reader(bytes, 1).compact(), /bounds/);
+});
+
+test("sparse local keys interpolate across the loop, including opposite quaternion signs", () => {
+  const track = {
+    times: [0, 3], rotations: [[0, 0, 0, 1], [0, 0, 0, -1]],
+    positions: [[0, 0, 0], [6, 0, 0]]
+  };
+  assert.deepEqual(sampleLocal(track, 1.5, 4), { position: [3, 0, 0], rotation: [0, 0, 0, 1] });
+  assert.equal(sampleLocal(track, 3.5, 4).position[0], 3);
+  assert.deepEqual(sampleLocal(track, 4, 4), sampleLocal(track, 0, 4));
+  track.positions = [[1, 2, 3]];
+  track.rotations[1] = [1, 0, 0, 0];
+  const mid = sampleLocal(track, 1.5, 4);
+  assert.deepEqual(mid.position, [1, 2, 3]);
+  assert.ok(Math.abs(mid.rotation[0] - Math.SQRT1_2) < 1e-12);
+});
+
+function motionFixture() {
+  const bytes = Buffer.alloc(96);
+  bytes.writeFloatLE(4, 12);
+  bytes[24] = bytes[29] = 1; // one bone, one track
+  bytes[34] = 2;
+  bytes.writeFloatLE(1, 47);
+  bytes.writeFloatLE(1, 63);
+  bytes[67] = 1; // constant translation
+  bytes[80] = 2;
+  bytes.writeFloatLE(3, 85);
+  return bytes;
+}
+
+test("motion validation consumes one bounded block and checks sequence duration", () => {
+  const bytes = motionFixture();
+  assert.deepEqual(auditMotion(reader(bytes), 4, 1), {
+    tracks: 1, rotationKeys: 2, positionKeys: 1, sparse: 1, maxNormError: 0, sampledPoses: 9
+  });
+  assert.throws(() => auditMotion(reader(bytes), 3, 1), /header/);
+  assert.throws(() => auditMotion(reader(bytes, 95), 4, 1), /bounds/);
+  assert.throws(() => auditMotion(reader(Buffer.concat([bytes, Buffer.alloc(1)])), 4, 1), /tail/);
+});
+
+test("inconsistent tracks fail before sampling", () => {
+  for (const [offset, value, reason] of [[25, 1, /index/], [47, 0, /norm/], [85, 0, /times/],
+    [85, 4, /times/], [85, NaN, /nonfinite/], [89, 1, /root/]]) {
+    const bytes = motionFixture();
+    bytes.writeFloatLE(value, offset);
+    assert.throws(() => auditMotion(reader(bytes), 4, 1), reason);
+  }
 });
