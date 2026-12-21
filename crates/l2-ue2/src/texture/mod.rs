@@ -69,7 +69,8 @@ fn properties(r: &mut Reader<'_>, p: &Package, material: bool) -> Result<Propert
         if material && name.len() > 256 {
             return Err("property name limit");
         }
-        if !material && name.eq_ignore_ascii_case("bUseBillBoard")
+        if !material
+            && name.eq_ignore_ascii_case("bUseBillBoard")
             && (ty != 3 || props.billboard.replace(flag).is_some())
         {
             return Err("invalid or repeated bUseBillBoard");

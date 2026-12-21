@@ -1,17 +1,17 @@
 # Инструменты проекта и перенос импорта на Rust
 
-[К запуску](../README.md) · [Настройки источников](EDITOR.md) · [Задачи](TASKS.md)
+[К запуску](../README.md) · [Модули Rust](RUST_WORKSPACE.md) · [Настройки источников](EDITOR.md) · [Задачи](TASKS.md)
 
 ## Что запускает редактор
 
 | Операция | Откуда начинается | Где выполняется работа |
 |---|---|---|
 | Запустить локальный клиент | [run-ide.ps1](../scripts/run-ide.ps1) | Сборка WASM и нативного каталога, [локальный сервер](../scripts/serve.mjs) |
-| Добавить источник или обновить список файлов | [Панель импорта](../web/asset-compiler.mjs) → [локальный API](../scripts/asset-tools.mjs) | [Rust](../tools/asset-index.rs) проверяет папку, сохраняет настройки и перечисляет файлы. [Чтение настроек из Node](../scripts/client-sources.mjs) нужно остальным инструментам |
-| Посмотреть текстуру или свойства материала | [Предпросмотр](EDITOR.md#текстуры-и-свойства-материалов) → `/asset-compiler/preview` | [Декодер Rust](../tools/asset_texture.rs) в составе `asset-index`, один выбранный уровень за запрос |
-| Посмотреть объекты и ссылки | [Состав пакета](EDITOR.md#просмотр-состава-пакета) → `/asset-compiler/tables` | [Таблицы Rust](../tools/asset_package.rs) внутри [asset-index](../tools/asset-index.rs). Интерфейс работает по запросу, без записи результата на диск |
+| Добавить источник или обновить список файлов | [Панель импорта](../web/asset-compiler.mjs) → [локальный API](../scripts/asset-tools.mjs) | [Rust](../apps/editor-tools/src/bin/asset-index/main.rs) проверяет папку, сохраняет настройки и перечисляет файлы. [Чтение настроек из Node](../scripts/client-sources.mjs) нужно остальным инструментам |
+| Посмотреть текстуру или свойства материала | [Предпросмотр](EDITOR.md#текстуры-и-свойства-материалов) → `/asset-compiler/preview` | [Декодер Rust](../crates/l2-ue2/src/texture/mod.rs) в составе `asset-index`, один выбранный уровень за запрос |
+| Посмотреть объекты и ссылки | [Состав пакета](EDITOR.md#просмотр-состава-пакета) → `/asset-compiler/tables` | [Таблицы Rust](../crates/l2-ue2/src/lib.rs) внутри [asset-index](../apps/editor-tools/src/bin/asset-index/main.rs). Интерфейс работает по запросу, без записи результата на диск |
 | Получить размещения | [Инспектор](../web/static-mesh.mjs) → `/static-mesh/inventory` | [Карты и ссылки USX](../tools/l2-world-extractor/static-mesh.mjs) |
-| Экспортировать GLB | **Импорт → Экспорт USX → GLB** | [Чтение геометрии](../tools/l2-world-extractor/usx-geometry.mjs) → [рабочий GLB](../tools/l2-world-extractor/static-glb.mjs) → [библиотека](../scripts/asset-library.mjs) → [сборка Rust](../tools/mesh_build.rs) → [просмотр](../web/static-glb.mjs) |
+| Экспортировать GLB | **Импорт → Экспорт USX → GLB** | [Чтение геометрии](../tools/l2-world-extractor/usx-geometry.mjs) → [рабочий GLB](../tools/l2-world-extractor/static-glb.mjs) → [библиотека](../scripts/asset-library.mjs) → [сборка Rust](../apps/editor-tools/src/bin/asset-index/mesh_build.rs) → [просмотр](../web/static-glb.mjs) |
 | Открыть материалы BSP | [Локальный проект](../scripts/bsp-project.mjs) | [Материалы BSP](../scripts/bsp-materials.mjs) используют [чтение текстур](../tools/l2-world-extractor/textures.mjs) и модули пакетов из `legacy/` |
 | Подготовить рельеф | [Подготовка материалов](../scripts/prepare-terrain-materials.mjs) · [чанки](../scripts/prepare-chunks.ps1) | [Материалы регионов](TERRAIN_ENGINE.md#региональные-ресурсы-v241) — общая `diffuse.ktx2`, отдельно `weights.ktx2` и `layers.l2t` для каждого региона. [Рабочие и игровые файлы](ARCHITECTURE.md#ресурсы-клиента-и-редактора) |
 | Проверить выпуск | [Политика состава выпуска](../scripts/production-policy.mjs) | Модули `web/` отвечают за браузерную загрузку и OPFS. Изменения импорта не должны открывать локальные API в релизе |

@@ -346,7 +346,12 @@ impl<'a> Registry<'a> {
             );
             if kind == "mesh" {
                 // Only USX files that name this property can contain a true tag.
-                let billboard = if source.package.names.iter().any(|s| s.eq_ignore_ascii_case("bUseBillBoard")) {
+                let billboard = if source
+                    .package
+                    .names
+                    .iter()
+                    .any(|s| s.eq_ignore_ascii_case("bUseBillBoard"))
+                {
                     let e = &source.package.exports[id as usize - 1];
                     let bytes = read(i, e.offset as usize, e.size as usize)?;
                     texture::billboard(&bytes, &source.package)?
@@ -537,7 +542,9 @@ mod tests {
     #[test]
     fn camera_facing_requires_an_explicit_boolean_on_the_mesh() {
         let mut s = fixture();
-        s.package.names.extend(["None".into(), "bUseBillBoard".into()]);
+        s.package
+            .names
+            .extend(["None".into(), "bUseBillBoard".into()]);
         s.roots.insert(1, vec![]);
         s.package.exports[0].size = 3;
         for (tag, expected) in [(0x83, "true"), (3, "false")] {

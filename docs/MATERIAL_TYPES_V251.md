@@ -72,7 +72,7 @@ Fire.FluidTexture | Fire.WaterTexture | Fire.u | 0
 
 ## Что использует редактор
 
-В `Engine.u` проверены таблицы перечислений `EOutputBlending`, `EFrameBufferBlending`, `EColorOperation`, `EAlphaOperation`, `ETexOscillationType`, `ETexRotationType`, `EColorFadeType`. Расшифровки в `tools/material_ir.rs` соответствуют проверенному варианту Salvation. У другого клиента порядок может отличаться. Числовые значения остаются в данных. Перечисления не доказывают формулы шейдеров или значения пропущенных свойств.
+В `Engine.u` проверены таблицы перечислений `EOutputBlending`, `EFrameBufferBlending`, `EColorOperation`, `EAlphaOperation`, `ETexOscillationType`, `ETexRotationType`, `EColorFadeType`. Расшифровки в `crates/l2-ue2/src/material_ir.rs` соответствуют проверенному варианту Salvation. У другого клиента порядок может отличаться. Числовые значения остаются в данных. Перечисления не доказывают формулы шейдеров или значения пропущенных свойств.
 
 - У `Shader` значение `OutputBlending=1` обозначает `OB_Masked`. Порог `AlphaRef` проверяется отдельно.
 - У `FinalBlend` поле `FrameBufferBlending` имеет собственное перечисление. Режимы 0, 2 и 8 обозначают `FB_Overwrite`, `FB_AlphaBlend` и `FB_Add`.
