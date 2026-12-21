@@ -152,7 +152,7 @@ function checkRecovered(result,g,reference){
   for(let j=0;directions.size&&j<g.indexCount;j+=3){
     const ids=[0,1,2].map(k=>g.indices.readUInt16LE((j+k)*2));
     if(!ids.some(i=>directions.has(i)))continue;
-    const [a,b,c]=ids.map(i=>[0,4,8].map(k=>original.readFloatLE(i*12+k)));
+    const [a,b,c]=ids.map(i=>[0,2,1].map(k=>g.position(i)[k]));
     const [x,y,z]=b.map((v,k)=>v-a[k]),[u,v,w]=c.map((n,k)=>n-a[k]);
     const cross=[y*w-z*v,z*u-x*w,x*v-y*u];
     for(const id of ids){

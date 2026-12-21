@@ -3,15 +3,20 @@ fn square(v: [f64; 3]) -> f64 {
     v.iter().map(|x| x * x).sum()
 }
 
-pub fn fill(bin: &mut [u8], indices: &[u8], missing: &[usize]) -> Vec<usize> {
+pub fn fill(
+    normals: &mut [u8],
+    stream: &[u8],
+    indices: &[u8],
+    missing: &[usize],
+) -> Vec<usize> {
     if missing.is_empty() {
         return Vec::new();
     }
-    let (positions, normals) = bin.split_at_mut(bin.len() / 2);
+    // Use source centimetres before rounding to metres to keep collinear points collinear.
     let point = |id: usize| -> [f64; 3] {
-        std::array::from_fn(|k| {
-            let at = id * 12 + k * 4;
-            f32::from_le_bytes(positions[at..at + 4].try_into().unwrap()) as f64
+        [0, 2, 1].map(|k| {
+            let at = id * 24 + k * 4;
+            f32::from_le_bytes(stream[at..at + 4].try_into().unwrap()) as f64
         })
     };
     let mut sums = vec![[0.; 3]; missing.len()];

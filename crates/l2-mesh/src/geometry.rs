@@ -202,7 +202,7 @@ pub fn decode(mesh: &Mesh<'_>) -> Result<Geometry> {
         }
     }
     validate(&mut sections, faces, count)?;
-    let generated = super::normals::fill(&mut bin, faces, &zero);
+    let generated = super::normals::fill(&mut bin[12 * count..], stream, faces, &zero);
     bin.extend_from_slice(uv[0]);
     bin.extend_from_slice(faces);
     bin.resize(bin.len().next_multiple_of(4), 0);
