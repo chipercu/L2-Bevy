@@ -1311,6 +1311,7 @@ fn split_update(
                                         .as_ref()
                                         .map(|s| s.load_builder().with_settings(|settings:&mut bevy::image::ImageLoaderSettings|{
                                             settings.sampler=super::bsp_game::surface_sampler();
+                                            settings.asset_usage=bevy::asset::RenderAssetUsages::RENDER_WORLD;
                                             settings.is_srgb=true;
                                         }).load(format!("bsp-local/{i}.ktx2")))
                                 };

@@ -210,6 +210,7 @@ impl Preview<'_, '_> {
                 self.server
                     .load_builder()
                     .with_settings(move |s: &mut ImageLoaderSettings| {
+                        s.asset_usage = RenderAssetUsages::RENDER_WORLD;
                         s.is_srgb = srgb;
                         s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                             address_mode_u: ImageAddressMode::Repeat,
@@ -703,7 +704,7 @@ fn decode(bytes: &[u8], actor: ActorPlacement) -> Result<Placed, &'static str> {
         }
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
-            RenderAssetUsages::default(),
+            RenderAssetUsages::RENDER_WORLD,
         );
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vertices);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, directions);
@@ -829,6 +830,12 @@ fn preview_checks_size_indices_and_coordinates() {
     bytes[48..52].copy_from_slice(&1_f32.to_le_bytes());
     bytes[118] = 1;
     bytes[120] = 2;
+    let mut placed = decode(&bytes, ActorPlacement::default()).unwrap();
+    let mesh = &mut placed.parts[0].0;
+    assert_eq!(mesh.asset_usage, RenderAssetUsages::RENDER_WORLD);
+    let uploaded = mesh.take_gpu_data().unwrap();
+    assert_eq!(uploaded.count_vertices(), 3);
+    assert!(mesh.take_gpu_data().is_err());
     assert_eq!(
         decode(&bytes, ActorPlacement::default()).unwrap().parts[0]
             .0

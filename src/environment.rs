@@ -317,7 +317,14 @@ fn setup(
     let enabled = has_environment();
     let sky = skies.add(Sky {
         params: [Vec4::ZERO; 4],
-        atlas: enabled.then(|| server.load("world/environment/sky.ktx2")),
+        atlas: enabled.then(|| {
+            server
+                .load_builder()
+                .with_settings(|s: &mut bevy::image::ImageLoaderSettings| {
+                    s.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+                })
+                .load("world/environment/sky.ktx2")
+        }),
     });
     commands.spawn((
         Mesh3d(meshes.add(Rectangle::new(2., 2.))),

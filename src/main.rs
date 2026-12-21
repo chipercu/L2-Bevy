@@ -21,6 +21,8 @@ mod character;
 #[cfg(not(feature = "game-client"))]
 mod editor;
 mod environment;
+#[cfg(any(target_arch = "wasm32", test))]
+mod gpu_memory;
 mod gpu_terrain;
 #[cfg_attr(feature = "game-client", allow(dead_code))]
 mod lamp_depth;
@@ -176,6 +178,8 @@ fn main() {
     app.add_plugins(MaterialPlugin::<l2_bevy::bsp_render::precision::MeshFx>::default());
     environment::register(&mut app);
     l2_bevy::bsp_render::precision::register_clip_clocks(&mut app);
+    #[cfg(target_arch = "wasm32")]
+    gpu_memory::register(&mut app);
     app.add_systems(
         PostUpdate,
         static_preview::orient_billboards.before(TransformSystems::Propagate),
@@ -248,7 +252,7 @@ fn geometry(
 fn render_mesh(d: reference::ReferenceMesh) -> Mesh {
     Mesh::new(
         PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
+        RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, d.positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, d.normals)

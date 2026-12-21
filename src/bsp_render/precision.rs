@@ -431,7 +431,7 @@ pub(super) fn build(
     }
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
+        RenderAssetUsages::RENDER_WORLD,
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, high);
     mesh.insert_attribute(POSITION_LOW, low);

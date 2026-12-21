@@ -107,6 +107,7 @@ impl Inputs {
             diffuse: server
                 .load_builder()
                 .with_settings(|s: &mut ImageLoaderSettings| {
+                    s.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
                     s.is_srgb = true;
                     s.sampler = palette_sampler();
                 })
@@ -115,6 +116,7 @@ impl Inputs {
                 server
                     .load_builder()
                     .with_settings(|s: &mut ImageLoaderSettings| {
+                        s.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
                         s.is_srgb = false;
                         s.sampler = ImageSampler::linear();
                     })
