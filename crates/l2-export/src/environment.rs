@@ -14,8 +14,14 @@ fn row(light: &Light) -> io::Result<String> {
     }
     Ok(format!(
         "{x} {y} {z} {} {} {} {} {} {} {} {}",
-        light.radius, light.brightness, light.hue, light.saturation, light.kind,
-        light.zone, light.ambient, u8::from(light.corona)
+        light.radius,
+        light.brightness,
+        light.hue,
+        light.saturation,
+        light.kind,
+        light.zone,
+        light.ambient,
+        u8::from(light.corona)
     ))
 }
 
@@ -69,7 +75,10 @@ fn numeric_rows_preserve_coordinates_and_flags() {
         ambient: 80,
         corona: true,
     };
-    assert_eq!(row(&lamp).unwrap(), "-80553.328125 150809.515625 -2878.943115234375 50 150 26 153 0 13 80 1");
+    assert_eq!(
+        row(&lamp).unwrap(),
+        "-80553.328125 150809.515625 -2878.943115234375 50 150 26 153 0 13 80 1"
+    );
     lamp.radius = -1.;
     assert!(row(&lamp).is_err());
 }

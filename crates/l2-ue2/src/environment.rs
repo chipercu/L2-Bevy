@@ -35,7 +35,7 @@ fn refs(r: &mut Reader<'_>, exports: usize) -> Result<Vec<usize>> {
         .collect()
 }
 
-fn scalar<const N: usize>(tag: &Tag<'_>, ty: u8) -> Result<[u8; N]> {
+fn scalar<const N: usize>(tag: &Tag<'_, '_>, ty: u8) -> Result<[u8; N]> {
     if tag.ty != ty || tag.flag {
         return Err("invalid light property");
     }
@@ -50,7 +50,7 @@ fn number(bytes: [u8; 4]) -> Result<f64> {
     Ok(if n == 0.0 { 0.0 } else { f64::from(n) })
 }
 
-fn region(tag: Tag<'_>, p: &Package) -> Result<(usize, u8)> {
+fn region(tag: Tag<'_, '_>, p: &Package) -> Result<(usize, u8)> {
     if tag.ty != 10 || tag.structure != Some("PointRegion") || tag.flag {
         return Err("invalid PointRegion");
     }
@@ -61,8 +61,11 @@ fn region(tag: Tag<'_>, p: &Package) -> Result<(usize, u8)> {
             "Zone" => {
                 let mut r = Reader { data: field.data };
                 let id = r.compact()? as usize;
-                if field.ty != 5 || field.flag || !r.data.is_empty()
-                    || !(1..=p.exports.len()).contains(&id) || zone.replace(id).is_some()
+                if field.ty != 5
+                    || field.flag
+                    || !r.data.is_empty()
+                    || !(1..=p.exports.len()).contains(&id)
+                    || zone.replace(id).is_some()
                 {
                     return Err("invalid Zone reference");
                 }
@@ -79,7 +82,10 @@ fn region(tag: Tag<'_>, p: &Package) -> Result<(usize, u8)> {
     if !tail.is_empty() {
         return Err("trailing PointRegion data");
     }
-    Ok((zone.ok_or("missing Zone")?, index.ok_or("missing ZoneNumber")?))
+    Ok((
+        zone.ok_or("missing Zone")?,
+        index.ok_or("missing ZoneNumber")?,
+    ))
 }
 
 #[derive(Default)]
@@ -178,7 +184,9 @@ pub fn lights(data: &[u8], tile: Option<[u32; 2]>) -> Result<Vec<Light>> {
             return Err("ambiguous Level");
         }
     }
-    let mut r = Reader { data: body(data, level.ok_or("missing Level")?)? };
+    let mut r = Reader {
+        data: body(data, level.ok_or("missing Level")?)?,
+    };
     if p.names[r.id(p.names.len())?] != "None" {
         return Err("unsupported Level properties");
     }
@@ -189,7 +197,10 @@ pub fn lights(data: &[u8], tile: Option<[u32; 2]>) -> Result<Vec<Light>> {
     for id in refs(&mut r, p.exports.len())? {
         let e = &p.exports[id - 1];
         let class = p.path("", e.class)?;
-        if !matches!(class.as_str(), "Engine.ZoneInfo" | "Engine.Light" | "Engine.Brush") {
+        if !matches!(
+            class.as_str(),
+            "Engine.ZoneInfo" | "Engine.Light" | "Engine.Brush"
+        ) {
             continue;
         }
         if !seen.insert(id) {
@@ -204,7 +215,10 @@ pub fn lights(data: &[u8], tile: Option<[u32; 2]>) -> Result<Vec<Light>> {
             lamps.push((id, actor(body(data, e)?, &p)?));
         }
     }
-    lamps.into_iter().map(|(id, a)| resolve(id, a, &zones)).collect()
+    lamps
+        .into_iter()
+        .map(|(id, a)| resolve(id, a, &zones))
+        .collect()
 }
 
 #[test]
@@ -220,7 +234,10 @@ fn zone_references_and_light_defaults() {
         ..Actor::default()
     };
     let l = resolve(9, lamp(2, 7), &zones).unwrap();
-    assert_eq!((l.kind, l.ambient, l.saturation, l.radius), (0, 80, 255, 64.));
+    assert_eq!(
+        (l.kind, l.ambient, l.saturation, l.radius),
+        (0, 80, 255, 64.)
+    );
     assert!(resolve(9, lamp(2, 8), &zones).is_err());
     assert!(resolve(9, lamp(1, 7), &zones).is_err());
     assert!(number(f32::NAN.to_le_bytes()).is_err());

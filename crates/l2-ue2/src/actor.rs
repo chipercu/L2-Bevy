@@ -7,10 +7,10 @@ pub(super) fn body<'a>(data: &'a [u8], e: &Export) -> Result<&'a [u8]> {
         .ok_or("invalid actor export extent")
 }
 
-pub(super) struct Tag<'a> {
+pub(super) struct Tag<'a, 'p> {
     pub ty: u8,
     pub flag: bool,
-    pub structure: Option<&'a str>,
+    pub structure: Option<&'p str>,
     pub data: &'a [u8],
 }
 
@@ -22,10 +22,10 @@ pub(super) fn frame<'a>(mut r: Reader<'a>) -> Result<Reader<'a>> {
     Ok(r)
 }
 
-pub(super) fn fields<'a>(
+pub(super) fn fields<'a, 'p>(
     mut r: Reader<'a>,
-    p: &'a Package,
-    mut visit: impl FnMut(&str, Tag<'a>) -> Result<()>,
+    p: &'p Package,
+    mut visit: impl FnMut(&str, Tag<'a, 'p>) -> Result<()>,
 ) -> Result<&'a [u8]> {
     for _ in 0..4096 {
         let name = p.names[r.id(p.names.len())?].as_str();
@@ -49,7 +49,15 @@ pub(super) fn fields<'a>(
             r.take(1)?;
         }
         let data = r.take(size)?;
-        visit(name, Tag { ty, flag: tag & 128 != 0, structure, data })?;
+        visit(
+            name,
+            Tag {
+                ty,
+                flag: tag & 128 != 0,
+                structure,
+                data,
+            },
+        )?;
     }
     Err("actor property limit")
 }

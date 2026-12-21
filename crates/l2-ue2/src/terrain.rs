@@ -22,7 +22,7 @@ fn bitmap(mut r: Reader<'_>) -> Result<&[u8]> {
 
 fn properties<'a>(
     r: Reader<'a>,
-    p: &'a Package,
+    p: &Package,
 ) -> Result<std::collections::HashMap<String, &'a [u8]>> {
     let mut values = std::collections::HashMap::new();
     fields(frame(r)?, p, |name, tag| {
@@ -118,7 +118,7 @@ fn bitmap_words_must_match_the_serialized_length() {
 
 pub(super) fn region_fields<'a>(
     map: &'a [u8],
-    p: &'a Package,
+    p: &Package,
     tile: [u32; 2],
 ) -> Result<std::collections::HashMap<String, &'a [u8]>> {
     let mut actor = None;
