@@ -3,6 +3,15 @@ export function playPoint(rect,x,y){
   return [2*(x-rect.left)/rect.width-1,1-2*(y-rect.top)/rect.height];
 }
 
+// Local timing preview for a basic attack and a non-channelled type 1 spell.
+// The spell has zero base cancel time, no shot and no cooldown in this preview.
+export function previewTiming(run,attack,magic){
+  if(![run,attack,magic].every(v=>Number.isFinite(v)&&v>0)||!Number.isInteger(attack))
+    throw new RangeError("Invalid preview speed");
+  return {run,attackMs:Math.max(50,Math.floor(500000/attack)),
+    castMs:500+Math.floor(Math.max(0,2000/Math.max(0.01,magic)-500))};
+}
+
 export function mountCharacter(root,toolbar){
   const button=document.createElement("button");
   button.id="character-mode";
@@ -12,20 +21,41 @@ export function mountCharacter(root,toolbar){
   const layer=document.createElement("div");
   layer.className="character-mode";
   layer.tabIndex=0;
-  layer.innerHTML='<div><strong></strong><span>ЛКМ · идти　 WASD · движение　 Shift · бег　 ПКМ · камера　 Колесо · масштаб</span><button>Выйти · Esc</button></div>';
+  layer.innerHTML=`<div><strong></strong><span>ЛКМ · идти　 WASD · движение　 Shift · бег　 ПКМ · камера</span>
+    <button data-action="1">Удар · Q</button><button data-action="2">Магия · E</button>
+    <details><summary>Темп</summary><section>
+      <b>Проверка анимаций</b>
+      <label>Бег × <output></output><input type="range" min="0.5" max="2" step="0.05" value="1"></label>
+      <label>Скорость атаки <output></output><input type="range" min="200" max="2000" step="10" value="500"></label>
+      <label>Магия × <output></output><input type="range" min="0.5" max="4" step="0.05" value="1"></label>
+      <small>Тестовое заклинание · 2 с без усиления</small>
+    </section></details><button data-exit>Выйти · Esc</button></div>`;
   scene.append(layer);
   const label=layer.querySelector("strong");
   const keys=new Set();
-  const statuses={loading:"Загрузка BSP…",miss:"Выберите пол или землю",blocked:"Здесь мало места",idle:"Ожидание",walk:"Ходьба",run:"Бег",air:"В воздухе"};
-  let drag,point,dx,dy,wheel;
+  const statuses={loading:"Загрузка BSP…",miss:"Выберите пол или землю",blocked:"Здесь мало места",idle:"Ожидание",walk:"Ходьба",run:"Бег",air:"В воздухе",attack:"Удар",cast:"Магия"};
+  const ranges=[...layer.querySelectorAll("input")];
+  let timing,action,drag,point,dx,dy,wheel;
+  function refresh(){
+    const values=ranges.map(r=>r.valueAsNumber);
+    timing=previewTiming(...values);
+    const texts=[values[0].toFixed(2),values[1]+" · "+timing.attackMs+" мс",values[2].toFixed(2)+" · "+timing.castMs+" мс"];
+    layer.querySelectorAll("output").forEach((el,i)=>el.value=texts[i]);
+  }
+  ranges.forEach(r=>r.oninput=refresh);
+  refresh();
+  for(const el of layer.querySelectorAll("[data-action]"))el.onclick=()=>{
+    action=Number(el.dataset.action);layer.focus();
+  };
   function reset(){
-    keys.clear();drag=null;point=null;dx=dy=wheel=0;
+    keys.clear();drag=null;point=null;dx=dy=wheel=action=0;
   }
   function read(){
     const pressed=k=>Number(keys.has(k));
     const result=new Float32Array([pressed("KeyD")-pressed("KeyA"),pressed("KeyS")-pressed("KeyW"),
-      pressed("ShiftLeft")||pressed("ShiftRight"),dx,dy,wheel,point?1:0,...(point||[0,0])]);
-    point=null;dx=dy=wheel=0;
+      pressed("ShiftLeft")||pressed("ShiftRight"),dx,dy,wheel,point?1:0,...(point||[0,0]),
+      timing.run,action,action===1?timing.attackMs:timing.castMs]);
+    point=null;dx=dy=wheel=action=0;
     return result;
   }
   function set(active){
@@ -48,7 +78,7 @@ export function mountCharacter(root,toolbar){
   }
   set(false);
   button.onclick=()=>layer.hidden?set(true):close();
-  layer.querySelector("button").onclick=close;
+  layer.querySelector("[data-exit]").onclick=close;
   layer.oncontextmenu=e=>e.preventDefault();
   layer.onpointerdown=e=>{
     if(e.target!==layer||drag)return;
@@ -71,11 +101,16 @@ export function mountCharacter(root,toolbar){
     drag=null;
   };
   layer.onlostpointercapture=()=>{drag=null};
-  layer.onwheel=e=>{e.preventDefault();wheel+=Math.sign(e.deltaY)*120};
+  layer.onwheel=e=>{if(e.target===layer){e.preventDefault();wheel+=Math.sign(e.deltaY)*120}};
   window.addEventListener("blur",reset);
   for(const type of ["keydown","keyup"])window.addEventListener(type,e=>{
     if(layer.hidden||type==="keydown"&&(e.ctrlKey||e.metaKey||e.altKey))return;
     if(e.code==="Escape"){e.preventDefault();e.stopImmediatePropagation();close();return}
+    if(e.code==="KeyQ"||e.code==="KeyE"){
+      e.preventDefault();e.stopImmediatePropagation();
+      if(type==="keydown"&&!e.repeat)action=e.code==="KeyQ"?1:2;
+      return;
+    }
     if(!/^(Key[WASD]|ShiftLeft|ShiftRight)$/.test(e.code))return;
     e.preventDefault();e.stopImmediatePropagation();
     if(type==="keydown")keys.add(e.code);else keys.delete(e.code);

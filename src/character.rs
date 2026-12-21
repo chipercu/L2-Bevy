@@ -201,6 +201,44 @@ fn velocity(keys: Vec2, yaw: f32, goal: Option<Vec2>, speed: f32, dt: f32) -> Ve
     delta.clamp_length_max(speed * dt) / dt
 }
 
+#[derive(Clone, Copy)]
+struct Gesture {
+    casting: bool,
+    start: f64,
+    duration: f64,
+}
+
+fn gesture_at(
+    active: &mut Option<Gesture>,
+    now: f64,
+    request: f32,
+    millis: f32,
+    still: bool,
+) -> (f32, f32) {
+    if !still || active.is_some_and(|g| now - g.start >= g.duration) {
+        *active = None;
+    }
+    if still
+        && active.is_none()
+        && matches!(request, 1.0 | 2.0)
+        && (50.0..=4000.0).contains(&millis)
+    {
+        *active = Some(Gesture {
+            casting: request == 2.,
+            start: now,
+            duration: f64::from(millis) / 1000.,
+        });
+    }
+    active.map_or((0., 0.), |g| {
+        let progress = ((now - g.start) / g.duration) as f32;
+        if g.casting {
+            (0., progress)
+        } else {
+            (progress, 0.)
+        }
+    })
+}
+
 pub(super) struct Session {
     saved: (Transform, FreeCameraState),
     walker: Walker,
@@ -212,6 +250,7 @@ pub(super) struct Session {
     goal: Option<Vec2>,
     phase: f32,
     blend: f32,
+    gesture: Option<Gesture>,
     status: &'static str,
 }
 impl Session {
@@ -246,7 +285,7 @@ pub(super) fn update(
     };
     let request = input
         .as_deref()
-        .filter(|a| a.len() == 9 && a.iter().all(|x| x.is_finite()));
+        .filter(|a| a.len() == 12 && a.iter().all(|x| x.is_finite()));
     let (Some(input), Some((world, mesh))) = (request, layer.play_space()) else {
         if let Some(s) = session.take() {
             commands.entity(s.root).despawn();
@@ -302,6 +341,7 @@ pub(super) fn update(
                 goal: None,
                 phase: 0.,
                 blend: 0.,
+                gesture: None,
                 status: "",
             });
         }
@@ -311,7 +351,12 @@ pub(super) fn update(
     s.pitch = (s.pitch + input[4] * 0.005).clamp(-0.15, 1.28);
     s.distance = (s.distance * (input[5] * 0.001).exp()).clamp(1.4, 10.);
     let keys = Vec2::new(input[0], input[1]);
-    let speed = if input[2] > 0. { 3.6 } else { 1.65 };
+    let running = input[2] > 0.;
+    let speed = if running {
+        3.6 * input[9].clamp(0.5, 2.)
+    } else {
+        1.65
+    };
     let before = s.position();
     if keys != Vec2::ZERO || s.goal.is_some_and(|p| p.distance(before.xz()) < 0.035) {
         s.goal = None
@@ -339,21 +384,30 @@ pub(super) fn update(
     if moving {
         let look = Quat::from_rotation_y((-motion.x).atan2(-motion.y));
         s.facing = s.facing.slerp(look, 1. - (-18. * dt).exp());
-        s.phase = (s.phase + moved * std::f32::consts::TAU / if speed > 2. { 2.3 } else { 1.55 })
+        s.phase = (s.phase + moved * std::f32::consts::TAU / if running { 2.3 } else { 1.55 })
             % std::f32::consts::TAU;
     } else if v != Vec2::ZERO {
         s.goal = None
     }
     let target = if moving && s.walker.grounded {
-        (moved / dt / 3.6).min(1.)
+        (moved / dt / speed).min(1.) * if running { 1. } else { 1.65 / 3.6 }
     } else {
         0.
     };
     s.blend += (target - s.blend) * (1. - (-14. * dt).exp());
+    let gesture = gesture_at(
+        &mut s.gesture,
+        time.elapsed_secs_f64(),
+        input[10],
+        input[11],
+        !moving && s.walker.grounded && keys == Vec2::ZERO && s.goal.is_none(),
+    );
     let status = if !s.walker.grounded {
         "air"
     } else if moving {
-        if speed > 2. { "run" } else { "walk" }
+        if running { "run" } else { "walk" }
+    } else if let Some(g) = s.gesture {
+        if g.casting { "cast" } else { "attack" }
     } else {
         "idle"
     };
@@ -366,6 +420,7 @@ pub(super) fn update(
             s.blend,
             time.elapsed_secs(),
             s.walker.grounded,
+            gesture,
         );
     }
     let focus = p + Vec3::Y * 1.04;
@@ -378,6 +433,18 @@ pub(super) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gesture_time_is_latched_and_movement_cancels() {
+        let mut active = None;
+        gesture_at(&mut active, 0., 1., 500., true);
+        assert_eq!(gesture_at(&mut active, 0.25, 2., 2000., true), (0.5, 0.));
+        assert_eq!(gesture_at(&mut active, 0.5, 0., 0., true), (0., 0.));
+        assert!(active.is_none());
+        gesture_at(&mut active, 1., 2., 2000., true);
+        assert_eq!(gesture_at(&mut active, 2., 0., 0., true), (0., 0.5));
+        gesture_at(&mut active, 2.1, 1., 500., false);
+        assert!(active.is_none());
+    }
     #[test]
     fn camera_relative_and_target_limited() {
         assert!(

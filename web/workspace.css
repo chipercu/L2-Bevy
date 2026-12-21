@@ -343,4 +343,10 @@
 #scene .character-mode > div {position:absolute;display:flex;align-items:center;gap:14px;left:50%;transform:translateX(-50%);bottom:14px;max-width:95%;width:max-content;padding:6px 8px 6px 14px;border:1px solid #395054;border-radius:8px;background:#111c23eb;font-size:12px;cursor:default}
 #scene .character-mode strong {color:#84ebd4}
 #scene .character-mode button {white-space:nowrap}
+#scene .character-mode summary {cursor:pointer;color:#a7d8f6;padding:6px}
+#scene .character-mode section {position:absolute;bottom:calc(100% + 8px);right:0;width:min(260px,86vw);display:grid;gap:12px;padding:14px;background:#111c23fa;border:1px solid #395054;border-radius:8px;color:#dfe9ef}
+#scene .character-mode output {float:right;color:#84ebd4;font-variant-numeric:tabular-nums}
+#scene .character-mode input[type=range] {display:block;width:100%;margin:6px 0 0;accent-color:#84ebd4}
+#scene .character-mode small {color:#b4c6cf}
+@media(max-width:600px){#scene .character-mode > div {flex-wrap:wrap;justify-content:center;gap:4px;padding:6px}#scene .character-mode strong {width:100%;text-align:center}}
 @media(max-width:1100px){#scene .character-mode span {display:none}}

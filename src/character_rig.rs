@@ -53,6 +53,7 @@ impl Bone {
         blend: f32,
         time: f32,
         grounded: bool,
+        gesture: (f32, f32),
     ) -> Transform {
         let (joint, parent, bind) = BONES[self.0];
         let swing = phase.sin() * blend;
@@ -62,17 +63,33 @@ impl Bone {
         let x = Quat::from_rotation_x;
         let y = Quat::from_rotation_y;
         let z = Quat::from_rotation_z;
+        let (hit, spell) = gesture;
+        let pulse = |t: f32| (std::f32::consts::PI * t).sin().powi(2);
+        let windup = pulse((hit / 0.45).min(1.));
+        let strike = pulse(((hit - 0.23) / 0.77).max(0.));
+        let cast = pulse(spell);
         let rot = match joint {
             Root => {
                 let bob = 0.004 * breath + 0.029 * phase.cos().abs() * blend;
                 return Transform::from_translation(p + bind + Vec3::Y * bob)
                     .with_rotation(facing * y(swing * 0.10));
             }
-            Chest => y(-swing * 0.27) * x(-blend * 0.17 + breath * 0.016),
+            Chest => {
+                y(-swing * 0.27 + 0.42 * (strike - windup))
+                    * x(-blend * 0.17 + breath * 0.016 - 0.15 * strike)
+            }
             Head => y(swing * 0.17) * x(blend * 0.14 - breath * 0.02),
             Cloak => x(-0.12 - blend * 0.43 + breath * 0.028) * z(swing * 0.06),
-            Arm(k) => z(k * (0.09 + 0.48 * air)) * x(-k * swing * 0.85 - 0.16 - blend * 0.30),
-            Elbow => x(0.32 + blend * 0.82),
+            Arm(k) => {
+                let punch = if k > 0. {
+                    1.65 * strike - 0.45 * windup
+                } else {
+                    0.48 * pulse(hit)
+                };
+                z(k * (0.09 + 0.48 * air + 0.58 * cast))
+                    * x(-k * swing * 0.85 - 0.16 - blend * 0.30 + punch + 2.1 * cast)
+            }
+            Elbow => x(0.32 + blend * 0.82 + windup - 0.3 * strike + 0.5 * cast),
             Thigh(k) => {
                 x(k * swing * 0.81 + lift(k) * 0.46 + 0.09 * blend + air * (0.35 + k * 0.25))
             }
@@ -324,7 +341,7 @@ impl RigAssets<'_> {
         let mut joints = Vec::new();
         for (i, (_, parent, _)) in BONES.iter().enumerate() {
             let joint = Bone(i);
-            let pose = joint.pose(p, facing, 0., 0., 0., true);
+            let pose = joint.pose(p, facing, 0., 0., 0., true, (0., 0.));
             let id = commands.spawn((joint, pose, Visibility::default())).id();
             if i > 0 {
                 commands.entity(joints[*parent]).add_child(id);

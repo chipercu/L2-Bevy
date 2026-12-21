@@ -1,11 +1,18 @@
 import test from "node:test";
-import {playPoint} from "../web/character.mjs";
+import {playPoint,previewTiming} from "../web/character.mjs";
 import assert from "node:assert/strict";
 import {mediaFolders,packageObjects} from "../web/media-browser.mjs";
 import {modelDrag,modelSlots} from "../web/model-studio.mjs";
 import {sectionItems} from "../web/content-browser.mjs";
 import {cardLayout} from "../web/material-studio.mjs";
 import { layout } from "../web/layout.mjs";
+
+test("preview separates run rate, integer attack interval and spell launch floor",()=>{
+  assert.deepEqual(previewTiming(1,500,1),{run:1,attackMs:1000,castMs:2000});
+  assert.deepEqual(previewTiming(2,750,2),{run:2,attackMs:666,castMs:1000});
+  assert.deepEqual(previewTiming(0.5,12000,5),{run:0.5,attackMs:50,castMs:500});
+  assert.throws(()=>previewTiming(1,0,1),RangeError);
+});
 
 test("character clicks use scene bounds after docking or fullscreen",()=>{
   const scene={left:240,top:80,width:900,height:600};
