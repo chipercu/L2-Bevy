@@ -17,7 +17,7 @@ const sources = new Map([
 ]);
 const sha = b => createHash('sha256').update(b).digest('hex');
 
-function readSource(region,onTables) {
+export function readSource(region,onTables) {
   const source = sources.get(region);
   if (!source) throw Error('Unsupported direct BSP region');
   const file = clientFile("Maps/"+region+".unr");
@@ -44,7 +44,7 @@ function readSource(region,onTables) {
   const tree = readModelTables(data,positions,model,(r,f,m)=>
     r>0 && pkg.resolve(r)?.className==='Engine.Brush' && f>=0 && (m===0 || !!pkg.objectName(m)));
   edgeTable(tree.polygons);
-  onTables?.(model,tree);
+  onTables?.(model,tree,pkg);
   const zones = table(data,pkg,model);
   const {portals} = inspectZones(tree.nodes,tree.surfaces,zones);
   const skyZone = zones.findIndex(r=>r.name==='SkyZoneInfo0');

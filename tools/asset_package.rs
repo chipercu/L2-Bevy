@@ -2,6 +2,8 @@
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 
+#[path = "bsp_lightmaps.rs"]
+pub mod lightmaps;
 #[path = "material_ir.rs"]
 mod material_ir;
 #[path = "asset_registry.rs"]

@@ -327,3 +327,9 @@
 #l2-editor [data-panel=world-light] [data-status] {color:#ffda8a}
 #l2-editor [data-panel=world-light] [aria-pressed=true] {background:#16453f;border-color:#6ae1c2}
 #l2-editor [data-panel=world-light] [data-tint] {float:right;width:52%;height:14px;border-radius:4px}
+
+#l2-editor .bsp-atlas {border-top:1px solid var(--edge);padding:12px 0}
+#l2-editor .bsp-atlas summary {font-weight:600;cursor:pointer}
+#l2-editor .bsp-atlas canvas {display:block;width:100%;height:auto;background:#0e131a;margin-top:8px;image-rendering:pixelated;cursor:crosshair}
+#l2-editor .bsp-atlas button {width:100%}
+#l2-editor .bsp-atlas p {overflow-wrap:anywhere}

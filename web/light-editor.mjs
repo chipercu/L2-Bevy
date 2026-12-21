@@ -1,3 +1,4 @@
+import {mountLightmaps} from "./lightmaps.mjs";
 import {mountLampGizmo} from "./light-gizmo.mjs";
 import {readLights,compileLights,range,lumens,tint} from "./light-model.mjs";
 
@@ -38,10 +39,12 @@ export function mountLights(root,right,sync){
   const dirty=()=>JSON.stringify(changes)!==saved;
   const enabled=key=>({save:dirty()&&!saving,undo:!!undo.length,redo:!!redo.length,
     reset:!!changes[id],focus:id>=0,move:id>=0,scale:id>=0})[key]??false;
+  const atlas=mountLightmaps(panel,()=>id);
   const gizmo=mountLampGizmo(root,{state:()=>({active,id,lights,op}),select,change,finish});
 
   function refresh(){
     const l=lights[id];
+    atlas();
     list.value=String(id);
     get("[data-properties]").hidden=!l;
     if(l){

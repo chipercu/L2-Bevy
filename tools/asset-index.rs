@@ -7,10 +7,10 @@ mod format;
 mod material_map;
 mod mesh_build;
 mod mesh_placements;
-mod scene_lights;
 #[allow(dead_code)]
 #[path = "../src/terrain/reference.rs"]
 mod reference;
+mod scene_lights;
 
 fn classify(ext: &str) -> Option<&'static str> {
     match ext.to_ascii_lowercase().as_str() {
@@ -235,6 +235,11 @@ fn main() -> io::Result<()> {
         }
         if args == ["--batch-materials"] {
             return asset_package::texture::batch::export();
+        }
+        if let [flag, region] = args.as_slice()
+            && flag == "--bsp-lightmaps"
+        {
+            return asset_package::lightmaps::inspect(region);
         }
         if args == ["--environment"] {
             return scene_lights::export();

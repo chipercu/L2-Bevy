@@ -419,3 +419,36 @@ test("previous BSP project is read in place and next save uses content and cache
   assert.deepEqual(reopened.get().draft,pending);
   assert.deepEqual(reopened.recover(),{token:null});
 });
+
+import {projectChart,containsTriangle,inspectLightmaps} from "../scripts/bsp-lightmaps.mjs";
+
+test("lightmap mapping uses world coordinates, atlas offsets and all triangle corners",()=>{
+  const chart={matrix:[2,0,0,0,0,0,0,0,0,-3,0,0,4,8,0,1],rect:[12,24,16,16]};
+  assert.deepEqual(projectChart(chart,[1,99,2]),[18,26]);
+  const node={p:[0,0,1,5]};
+  const loop=[[0,0,5],[4,0,5],[4,4,5],[0,4,5]];
+  const triangle=[[0,0,5],[2,2,5],[0,4,5]];
+  assert.ok(containsTriangle(node,loop,triangle));
+  assert.ok(containsTriangle(node,[...loop].reverse(),triangle));
+  assert.ok(!containsTriangle(node,loop,[...triangle.slice(1),[1,5,5]]));
+  assert.ok(!containsTriangle(node,loop,[...triangle.slice(1),[1,1,6]]));
+  assert.ok(!containsTriangle(node,[loop[0],loop[1],loop[1],loop[3]],triangle));
+});
+
+test("installed BSP lightmaps bind by zone and match the saved UV channels",{
+  skip:skip||!["17_22","17_23"].every(r=>fs.existsSync(clientFile("Maps/"+r+".unr")))||
+    !fs.existsSync("data/editor-tools/asset-index.exe")
+},async()=>{
+  const result=await (await openProject(process.cwd())).lightmaps();
+  const {charts,images,nodes,corners,error,local,sun,comparison}=result;
+  assert.deepEqual([charts.length,nodes,corners,local,sun],[764,1299,6111,1768,1173]);
+  assert.ok(error<0.000016);
+  assert.equal(new Set(images).size,8);
+  assert.equal(new Set(charts.map(c=>c.key)).size,689);
+  assert.equal(new Set(charts.flatMap(c=>c.sources.map(([id])=>id))).size,59);
+  assert.equal(comparison.total,comparison.matched+comparison.uncertain+comparison.withoutChart);
+  assert.equal(comparison.matched,charts.reduce((n,c)=>n+c.triangles,0));
+  const control=inspectLightmaps(process.cwd(),"17_23");
+  assert.deepEqual([control.charts.length,control.corners,control.local,control.sun],[1,4,0,8]);
+  assert.equal(new Set(control.images).size,8);
+});

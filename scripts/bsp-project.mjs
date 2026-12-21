@@ -212,7 +212,11 @@ export async function openProject(root,override){
     const bindings=targets();
     return prepare(compileFiles(mesh,get().draft,bindings).files,bindings);
   }
-  return {catalog,textures,graphs,get,save,build,game,release,autosave,recover};
+  async function lightmaps(){
+    const {inspectLightmaps}=await import("./bsp-lightmaps.mjs");
+    return inspectLightmaps(root,"17_22",{mesh,moves:get().draft.moves});
+  }
+  return {catalog,textures,graphs,get,save,build,game,release,autosave,recover,lightmaps};
 }
 
 export function localBsp(root,port,dir) {
@@ -241,6 +245,7 @@ export function localBsp(root,port,dir) {
         return reply(200,p.save(data.draft,data.previous,data.token));
       }
       if(route==="/bsp-project")return reply(200,{...p.get(),recovery:p.recover()});
+      if(route==="/bsp-local/lightmaps")return reply(200,await p.lightmaps());
       if(route==="/bsp-local/graphs")return reply(200,p.graphs);
       if(route==="/bsp-local/catalog")return reply(200,p.catalog);
       if(route==="/bsp-local/game")return reply(200,p.game(url.searchParams.get("version")),"application/octet-stream");
