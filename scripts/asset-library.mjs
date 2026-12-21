@@ -9,7 +9,7 @@ import {createHash,randomUUID} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {runBatch,verifySources} from "./asset-batch.mjs";
 import {readSurfaces,shaderSurface,unassigned,directMode,maskThreshold} from "./mesh-surfaces.mjs";
-import {decodeLevels,workingKtx,readLevels,storeLevels,promoteLevels,textureDir} from "./texture-levels.mjs";
+import {decodeLevels,workingKtx,levelFile,readLevels,storeLevels,promoteLevels,textureDir} from "./texture-levels.mjs";
 import {syncTree} from "./content-tree.mjs";
 import {glbProfile} from "../web/static-glb.mjs";
 
@@ -185,8 +185,7 @@ export function libraryCatalog(root,revision,{textures=false}={}){
   const index=history(root);
   if(!index){
     if(revision)throw Error("Нет такой версии");
-    const file=path.join(legacy(root),"catalog.json");
-    return fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{schema:1,models:[]};
+    return {schema:1,models:[]};
   }
   revision??=index.current;
   check(index.versions.includes(revision),"Нет такой версии");
@@ -212,7 +211,7 @@ export function libraryCatalog(root,revision,{textures=false}={}){
 }
 
 export function glbFolder(root){
-  return fs.existsSync(pointer(root))?meshFolder(root):legacy(root);
+  return meshFolder(root);
 }
 
 function compile(root,workspace,models,byId){
@@ -300,11 +299,12 @@ export async function fillTextures(root,client,revision,progress=()=>{},verify=(
   const index=history(root);
   check(revision&&revision===index?.current,"Изменилась версия библиотеки");
   const state=snapshot(root,revision),byId=new Map(state.assets.map(a=>[a.id,a]));
-  const missing=state.assets.filter(a=>a.kind==="texture"&&!a.surface);
+  const missing=state.assets.filter(a=>a.kind==="texture"&&
+    (!a.surface||!fs.existsSync(levelFile(textureDir(root),a.surface))));
   if(!missing.length)return {current:revision,added:0};
   const generated=JSON.parse(verified(buildFile(root,state.build),state.build));
   const outputs=new Map(generated.assets.filter(a=>a.file).map(a=>[a.id,a]));
-  check(missing.every(a=>!outputs.has(a.id)));
+  check(missing.every(a=>a.surface||!outputs.has(a.id)));
   const job=exportTemp(root,"textures");
   let packages;
   try{
@@ -313,8 +313,10 @@ export async function fillTextures(root,client,revision,progress=()=>{},verify=(
       (_,pixels,s)=>storeLevels(dir,s,pixels),progress,missing.map(a=>a.id));
     packages=batch.packages;
     for(const a of missing){
-      a.surface=batch.results.get(a.id);
-      check(a.surface?.type==="texture");
+      const original=batch.results.get(a.id);
+      check(original?.type==="texture");
+      if(a.surface)check(original.digest===a.surface.digest,"Данные оригинального клиента изменились");
+      a.surface=original;
       verify(a,workingKtx(dir,a.surface));
     }
     check(history(root).current===revision,"Изменилась версия библиотеки");

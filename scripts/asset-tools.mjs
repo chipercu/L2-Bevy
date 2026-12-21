@@ -87,6 +87,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
       const paths=await index([input.remove===true?"--remove-root":"--set-root",name]);
       catalogId=randomBytes(16).toString("hex");
       scan=undefined;
+      plan=trialReport=plannedSource=undefined;
       if(["plan","trial"].includes(task.kind))task={state:"idle",log:"",exit:null};
       onExport();
       return reply(200,{paths});
@@ -161,7 +162,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
         if(kind==="plan")plan=doc;
         else trialReport=doc;
       });
-      if(kind==="trial")job.send(plan);
+      if(kind==="trial")job.send(plan,err=>{if(err)job.kill();});
     }
     task={kind,state:"running",log:"",exit:null};
     child=job;

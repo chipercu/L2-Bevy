@@ -178,3 +178,42 @@ test("USX estimate includes transitive dependencies once, even with cycles and o
   assert.equal(report.packages[2].meshScope,true);
   assert.equal(report.packages[3].meshScope,undefined);
 });
+
+test("plan and trial use IPC and leave no reports in the project",async t=>{
+  const {assetCompiler}=await import("./asset-tools.mjs");
+  const root=fs.realpathSync(temporary(t)),port=8137,host="127.0.0.1:"+port;
+  fs.mkdirSync(path.join(root,".local"));
+  fs.writeFileSync(path.join(root,".local/editor-settings.ini"),"[sources]\nroot="+root+"\n");
+  const scripts=path.join(root,"scripts");
+  fs.mkdirSync(scripts);
+  fs.writeFileSync(path.join(scripts,"plan-import.mjs"),'process.send({packages:[{file:"A.usx"}]});');
+  fs.writeFileSync(path.join(scripts,"import-trial.mjs"),
+    'process.once("message",plan=>process.send({rows:plan.packages}));');
+  let handle=assetCompiler(root,port);
+  const request=async (name,token)=>{
+    const headers={host,origin:"http://"+host,"x-l2-token":token,"x-l2-source":encodeURIComponent(root)};
+    let code,body;
+    await handle({headers,url:"/asset-compiler/"+name,method:token?"POST":"GET"},
+      {writeHead(status){code=status;},end(bytes){body=JSON.parse(bytes);}});
+    return {code,body};
+  };
+  const {token}=(await request("status")).body;
+  for(const kind of ["plan","trial"]){
+    assert.equal((await request(kind,token)).code,202);
+    let state;
+    for(let i=0;i<300;i++){
+      state=(await request("status")).body;
+      if(state.state!=="running")break;
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    assert.equal(state.state,"done",state.log);
+    const report=await request("plan-report");
+    assert.equal(report.code,200);
+    assert.equal(report.body.packages[0].file,"A.usx");
+    if(kind==="trial")assert.deepEqual(report.body.trial.rows,report.body.packages);
+  }
+  handle=assetCompiler(root,port);
+  assert.equal((await request("plan-report")).code,404);
+  assert(!fs.existsSync(path.join(root,"target")));
+  assert(!fs.existsSync(path.join(root,"data")));
+});

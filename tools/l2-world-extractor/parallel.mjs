@@ -12,11 +12,21 @@ export async function parallelRun(a,progress=()=>{}){
  const job=exportTemp(output,'extract');
  try{
    const result=await extractPackages({...a,output:job.dir},progress);
+   for(const report of result.reports??[result]){
+     const old=report.output;
+     report.output=path.join(output,path.relative(job.dir,old));
+     const file=path.join(old,"report.json");
+     const doc=JSON.parse(fs.readFileSync(file));
+     fs.writeFileSync(file,JSON.stringify({...doc,output:report.output},null,2));
+   }
    for(const file of fs.readdirSync(job.dir,{recursive:true,withFileTypes:true})){
      if(!file.isFile())continue;
      const src=path.join(file.parentPath,file.name),relative=path.relative(job.dir,src);
      if(relative==='texture-registry.json')continue;
      const dest=path.join(output,relative);
+     for(let dir=path.dirname(dest);dir!==output;dir=path.dirname(dir)){
+       if(path.dirname(dir)===dir||fs.lstatSync(dir,{throwIfNoEntry:false})?.isSymbolicLink())throw Error("Invalid export directory");
+     }
      fs.mkdirSync(path.dirname(dest),{recursive:true});
      fs.renameSync(src,dest);
    }
@@ -29,7 +39,6 @@ export async function parallelRun(a,progress=()=>{}){
      fs.writeFileSync(registry,JSON.stringify([...other,...fresh]));
      fs.renameSync(registry,target);
    }
-   for(const report of result.reports??[result])report.output=path.join(output,path.relative(job.dir,report.output));
    return result;
  }finally{job.close();}
 }

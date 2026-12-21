@@ -4,7 +4,7 @@ import {spawnSync} from "node:child_process";
 import {clientFile,clientRoot} from "../../scripts/client-sources.mjs";
 import path from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
-import {fillTextures,importBatch,importSurfaces,meshFolder,migrateLibrary,publishMeshes,libraryCatalog,rebuildLibrary} from "../../scripts/asset-library.mjs";
+import {fillTextures,importBatch,importSurfaces,meshFolder,publishMeshes,libraryCatalog,rebuildLibrary} from "../../scripts/asset-library.mjs";
 import {createHash} from "node:crypto";
 import {scanPackage} from "./materials/package-tables.mjs";
 import {openRanges,streamGraph} from "../../scripts/package-ranges.mjs";
@@ -336,7 +336,7 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
       console.log("Материалы модели готовы · версия "+revision.slice(0,12));
     }catch(error){console.error(error.message);process.exitCode=1;}
   }else if(process.argv[2]==="--rebuild"){
-    const revision=migrateLibrary(root)||rebuildLibrary(root);
+    const revision=rebuildLibrary(root);
     console.log("Сборка из локальных GLB · "+revision.slice(0,12));
     console.log("Моделей · "+libraryCatalog(root).models.length);
   }else{

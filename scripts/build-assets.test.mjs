@@ -64,3 +64,14 @@ test("a different generated manifest cannot become the active version",t=>{
   assert.equal(fs.readFileSync(path.join(root,"content/.registry/registry.json"),"utf8"),index);
   assert(!fs.existsSync(path.join(root,"assets/registry")));
 });
+
+test("an unavailable source never falls back to game files or leaves export scratch",t=>{
+  const root=fixture(t);
+  put(root,".local/editor-settings.ini","[sources]\nroot="+root+"\n");
+  put(root,"assets/world/regions/17_22/terrain/height.bin","obsolete");
+  put(root,"content/Maps/17_22/Terrain/height.bin","editor");
+  assert.throws(()=>exportWorld(root));
+  assert.equal(fs.readFileSync(path.join(root,"content/Maps/17_22/Terrain/height.bin"),"utf8"),"editor");
+  assert.deepEqual(fs.readdirSync(path.join(root,"temp")),[]);
+  assert(!fs.existsSync(path.join(root,"data")));
+});

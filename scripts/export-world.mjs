@@ -31,6 +31,7 @@ export function exportWorld(root,{environmentOnly=false}={}){
   if(!client)throw Error("Выберите оригинальный клиент в настройках редактора");
   const job=exportTemp(root,"world");
   const files=[];
+  let rollbackFailed=false;
   function stage(name,data){
     const file=path.join(job.dir,"input"+files.length);
     fs.writeFileSync(file,data,{flag:"wx"});
@@ -56,6 +57,10 @@ export function exportWorld(root,{environmentOnly=false}={}){
     const saved=[],added=[];
     try{
       for(const {file,dest} of files){
+        for(let parent=path.dirname(dest);parent!==root;parent=path.dirname(parent)){
+          if(parent===path.dirname(parent)||fs.lstatSync(parent,{throwIfNoEntry:false})?.isSymbolicLink())
+            throw Error("Неверный каталог Content: "+parent);
+        }
         fs.mkdirSync(path.dirname(dest),{recursive:true});
         if(fs.existsSync(dest)){
           if(!fs.lstatSync(dest).isFile())throw Error("Неверный путь "+dest);
@@ -66,12 +71,17 @@ export function exportWorld(root,{environmentOnly=false}={}){
         fs.renameSync(file,dest);added.push(dest);
       }
     }catch(e){
-      for(const dest of added)fs.unlinkSync(dest);
-      for(const {backup,dest} of saved)fs.renameSync(backup,dest);
+      try{
+        for(const dest of added)fs.unlinkSync(dest);
+        for(const {backup,dest} of saved)fs.renameSync(backup,dest);
+      }catch(rollback){
+        rollbackFailed=true;
+        throw new AggregateError([e,rollback],"Не удалось вернуть исходники. Копии в "+job.dir);
+      }
       throw e;
     }
     return files.map(f=>f.name);
-  }finally{job.close();}
+  }finally{if(!rollbackFailed)job.close();}
 }
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)
