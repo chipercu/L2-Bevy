@@ -207,3 +207,85 @@ pub fn decode(mesh: &Mesh<'_>) -> Result<Geometry> {
         bin,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use l2_ue2::mesh::Material;
+
+    fn triangle() -> Vec<u8> {
+        let mut b = Vec::new();
+        for x in [0f32, 0., 0., 100., 200., 0.] {
+            b.extend(x.to_le_bytes());
+        }
+        b.push(1);
+        let bounds = b.clone();
+        b.extend([0; 16]);
+        b.push(1);
+        b.extend([0; 4]);
+        for v in [0u16, 0, 2, 0, 1] {
+            b.extend(v.to_le_bytes());
+        }
+        b.extend(bounds);
+        b.push(3);
+        for (x, y) in [(0f32, 0f32), (100., 0.), (0., 200.)] {
+            for f in [x, y, 0., 0., 0., 1.] {
+                b.extend(f.to_le_bytes());
+            }
+        }
+        b.extend([0; 14]);
+        b.push(2);
+        for channel in 0..2u32 {
+            b.push(3);
+            for uv in [0f32, 0., 1., 0., 0., 1.] {
+                b.extend((uv + channel as f32).to_le_bytes());
+            }
+            b.extend(channel.to_le_bytes());
+            b.extend([0; 4]);
+        }
+        b.push(3);
+        b.extend([0, 0, 1, 0, 2, 0]);
+        b.extend([0; 10]);
+        b
+    }
+
+    fn read(native: &[u8]) -> Result<Geometry> {
+        decode(&Mesh {
+            path: "Test.Triangle".into(),
+            slots: vec![Material {
+                reference: None,
+                path: None,
+            }],
+            size: native.len(),
+            native,
+        })
+    }
+
+    #[test]
+    fn preserves_winding_uv_alignment_and_opaque_tail() {
+        let mut bytes = triangle();
+        for end in 0..bytes.len() {
+            assert!(read(&bytes[..end]).is_err());
+        }
+        bytes.extend([1, 2, 3]);
+        let g = read(&bytes).unwrap();
+        assert_eq!(g.max, [1., 0., 2.]);
+        assert_eq!((g.channels, g.opaque, g.bin.len()), (2, 3, 128));
+        assert_eq!(vector(&g.bin[36..]), [0., 1., 0.]);
+        assert_eq!(&g.bin[96..104], &[0, 0, 1, 0, 2, 0, 0, 0]);
+        assert_eq!(float(&g.bin[104..]), 1.);
+    }
+
+    #[test]
+    fn zero_normals_require_exact_degeneracy_and_indices_must_exist() {
+        let mut bytes = triangle();
+        let vertex = 25 + 16 + 1 + 14 + 25 + 1;
+        bytes[vertex + 12..vertex + 24].fill(0);
+        assert_eq!(read(&bytes).err(), Some("zero normal on face"));
+        let end = bytes.len();
+        bytes[end - 14] = 0;
+        assert_eq!(read(&bytes).unwrap().zero, [0]);
+        bytes[end - 14] = 3;
+        assert_eq!(read(&bytes).err(), Some("vertex index"));
+    }
+}
