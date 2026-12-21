@@ -309,8 +309,24 @@ impl Walker {
         horizontal: [f64; 2],
         dt: f64,
     ) -> Result<(), &'static str> {
+        self.step_capsule(world, horizontal, dt, Self::HALF, Self::RADIUS)
+    }
+
+    /// Half-length of the capsule axis excludes the two hemispheres.
+    pub fn step_capsule(
+        &mut self,
+        world: &CollisionWorld,
+        horizontal: [f64; 2],
+        dt: f64,
+        half: f64,
+        radius: f64,
+    ) -> Result<(), &'static str> {
         use super::collision::{Sweep, constrain_motion};
-        if !dt.is_finite()
+        if !half.is_finite()
+            || half < 0.
+            || !radius.is_finite()
+            || radius <= 0.
+            || !dt.is_finite()
             || dt <= 0.
             || dt > 0.05
             || !horizontal.iter().all(|v| v.is_finite() && v.abs() <= 10.)
@@ -330,32 +346,27 @@ impl Walker {
             if length < 1e-8 {
                 break;
             }
-            let fraction =
-                match world.sweep(next.center, Self::HALF, Self::RADIUS, delta, 100_000)? {
-                    WorldSweep::Unknown(_) => return Err("walker collision unavailable"),
-                    WorldSweep::Known(Sweep::Clear) => {
-                        for k in 0..3 {
-                            next.center[k] += delta[k];
-                        }
-                        break;
+            let fraction = match world.sweep(next.center, half, radius, delta, 100_000)? {
+                WorldSweep::Unknown(_) => return Err("walker collision unavailable"),
+                WorldSweep::Known(Sweep::Clear) => {
+                    for k in 0..3 {
+                        next.center[k] += delta[k];
                     }
-                    WorldSweep::Known(
-                        Sweep::Blocked { fraction, .. } | Sweep::Unresolved { fraction },
-                    ) => fraction,
-                };
+                    break;
+                }
+                WorldSweep::Known(
+                    Sweep::Blocked { fraction, .. } | Sweep::Unresolved { fraction },
+                ) => fraction,
+            };
             let safe = (fraction - Self::SKIN / length).max(0.);
             for k in 0..3 {
                 next.center[k] += delta[k] * safe;
             }
-            let contacts = match world.capsule(
-                next.center,
-                Self::HALF,
-                Self::RADIUS + Self::SKIN * 2.,
-                100_000,
-            )? {
-                CapsuleQuery::Unknown(_) => return Err("walker contacts unavailable"),
-                CapsuleQuery::Known(c) => c,
-            };
+            let contacts =
+                match world.capsule(next.center, half, radius + Self::SKIN * 2., 100_000)? {
+                    CapsuleQuery::Unknown(_) => return Err("walker contacts unavailable"),
+                    CapsuleQuery::Known(c) => c,
+                };
             let normals: Vec<_> = contacts.iter().map(|(_, c)| c.normal).collect();
             if normals.is_empty() {
                 break;
@@ -412,6 +423,24 @@ fn walker_floor_and_wall() {
     assert!(w.center[1] >= 0.849);
     assert!(w.center[2] > 1.);
     assert!(w.grounded);
+    let mut fighter = Walker {
+        center: [0., 0.5, 0.],
+        vertical_speed: 0.,
+        grounded: false,
+    };
+    for _ in 0..120 {
+        fighter
+            .step_capsule(&world, [1.32, 0.], 1. / 60., 0.14, 0.09)
+            .unwrap();
+    }
+    assert!(fighter.grounded);
+    assert!((fighter.center[1] - 0.23).abs() < 0.005);
+    assert!((fighter.center[0] - 1.91).abs() < 0.005);
+    assert!(
+        fighter
+            .step_capsule(&world, [0.; 2], 0.01, -1., 0.09)
+            .is_err()
+    );
 }
 
 impl CollisionWorld {

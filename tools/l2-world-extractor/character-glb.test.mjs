@@ -1,7 +1,15 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {existsSync, readFileSync} from "node:fs";
-import {Binary, inverseBind, mapping, orientation, worldPose} from "./character-glb.mjs";
+import {Binary, fighterScale, inverseBind, mapping, orientation, worldPose} from "./character-glb.mjs";
+
+test("master scale is in map units and independent of outfit bounds",()=>{
+  const master={origin:[0,0,25.2],rotation:[0,49152,0],scale:[1.03,1.03,1.03]};
+  assert.equal(fighterScale(master),1.03/100);
+  assert.equal(fighterScale({...master,scale:[2,2,2]}),0.02);
+  assert.throws(()=>fighterScale({...master,scale:[1,2,1]}),/scale/);
+  assert.throws(()=>fighterScale({...master,rotation:[0,0,0]}),/basis/);
+});
 
 test("inverse bind takes a child origin back to zero after a rotated parent",()=>{
   const q=Math.SQRT1_2;
@@ -45,6 +53,10 @@ test("local GLB has seven skinned parts, embedded images and complete animation 
     assert.equal(d.buffers[0].byteLength+length+28,bytes.length);
     assert.equal(d.skins[0].joints.length,70);
     assert.equal(d.meshes[0].primitives.length,7);
+    const bounds=d.meshes[0].primitives.map(p=>d.accessors[p.attributes.POSITION]);
+    assert.equal(Math.min(...bounds.map(a=>a.min[1])),0);
+    assert.ok(Math.abs(Math.max(...bounds.map(a=>a.max[1]))-0.45913827)<1e-6);
+    assert.ok(Math.abs(d.nodes[0].translation[1]-0.26)<0.002);
     assert.equal(d.images.length,7);
     for(const image of d.images){
       const offset=28+length+d.bufferViews[image.bufferView].byteOffset;

@@ -71,7 +71,9 @@ impl Bone {
         let rot = match joint {
             Root => {
                 let bob = 0.004 * breath + 0.029 * phase.cos().abs() * blend;
-                return Transform::from_translation(p + bind + Vec3::Y * bob)
+                let scale = super::STANDING_HEIGHT / 1.70;
+                return Transform::from_translation(p + (bind + Vec3::Y * bob) * scale)
+                    .with_scale(Vec3::splat(scale))
                     .with_rotation(facing * y(swing * 0.10));
             }
             Chest => {

@@ -286,7 +286,7 @@ mod tests {
         assert!(
             poses[5..]
                 .iter()
-                .all(|p| p.is_finite() && p.y > 0. && p.y < 2.)
+                .all(|p| p.is_finite() && p.y > 0. && p.y < 1.4 * super::super::STANDING_HEIGHT)
         );
         for (i, group) in poses.chunks_exact(40).enumerate() {
             assert!(

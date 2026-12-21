@@ -28,7 +28,16 @@ export function worldPose(nodes,parents){
 
 // Original +Y goes to character forward (-Z), +Z goes up. Reflect X to keep left on the left.
 const basis=([x,y,z])=>[-x,z,-y];
-const translate=(v,scale)=>basis(v).map(x=>scale*x);
+const translate=([x,y,z],scale,sole=0)=>basis([x,y,z-sole]).map(n=>n*scale);
+// Same scene units as terrain::reference::UNITS_PER_METER. The controller places
+// the actor by its feet, so the common master origin cancels in relative positions.
+export function fighterScale({scale,origin,rotation}){
+  check(scale.length===3 && scale[0]>0 && scale.every(n=>n===scale[0]&&Number.isFinite(n)),
+    "unsupported master scale");
+  check(origin[0]===0 && origin[1]===0 && Number.isFinite(origin[2]) &&
+    rotation.join(",")==="0,49152,0","unsupported master basis");
+  return scale[0]/100;
+}
 export function orientation(q,index){
   const [x,y,z]=basis(q);
   return unit(index?[x,y,z,q[3]]:[-x,-y,-z,q[3]]);
@@ -135,10 +144,10 @@ export function mapping(bones,anim,reference){
   return map;
 }
 
-function primitive(bin,part,scale,material){
+function primitive(bin,part,scale,sole,material){
   const {vertices,indices}=part;
   const attr=(start,n)=>vertices.map(v=>v.attributes.slice(start,start+n));
-  const positions=attr(0,3).map(v=>translate(v,scale));
+  const positions=attr(0,3).map(v=>translate(v,scale,sole));
   const normals=attr(3,3).map(v=>unit(basis(v)));
   // Verify winding against supplied normals after the change of basis.
   let score=0;
@@ -160,7 +169,7 @@ function primitive(bin,part,scale,material){
   }};
 }
 
-function clip(bin,name,seq,tracks,map,scale,loop){
+function clip(bin,name,seq,tracks,map,scale,sole,loop){
   const samplers=[],channels=[];
   for(const [node,index] of map.entries()){
     const {times,positions,rotations}=tracks[index];
@@ -168,7 +177,7 @@ function clip(bin,name,seq,tracks,map,scale,loop){
     const input=bin.accessor(seconds,"SCALAR",false,true);
     for(const path of ["translation","rotation"]){
       const values=path==="rotation"?rotations.map(q=>orientation(q,node)):
-        times.map((_,k)=>translate(positions.length===1?positions[0]:positions[k],scale));
+        times.map((_,k)=>translate(positions.length===1?positions[0]:positions[k],scale,node===0?sole:0));
       values.push(loop?values[0]:values.at(-1));
       const output=bin.accessor(values,path==="rotation"?"VEC4":"VEC3");
       const sampler=samplers.push({input,output,interpolation:"LINEAR"})-1;
@@ -193,19 +202,22 @@ export function build(file){
   const geometry=parts.map(([suffix])=>{
     const g={},part=mesh(reader(entry("MFighter_"+suffix)),g);
     check(!part.ref||part.ref===animEntry.ref,"unexpected animation");
-    return {...g,bones:part.bones};
+    return {...g,bones:part.bones,transform:part.transform};
   });
   const bones=geometry[0].bones;
   for(const g of geometry)check(g.bones.length===bones.length && g.bones.every((b,i)=>
     b.name===bones[i].name&&b.parent===bones[i].parent&&b.pose.every((x,j)=>Math.abs(x-bones[i].pose[j])<0.02)),
     "incompatible part");
   const map=mapping(bones,anim.bones,mesh(reader(entry("MFighter_m000_h"))).bones);
-  const heights=geometry.flatMap(g=>g.vertices.map(v=>v.attributes[2]));
-  const scale=1.70/(Math.max(...heights)-Math.min(...heights)); // provisional editor capsule fit
+  const master=geometry[parts.findIndex(([name])=>name==="m007_u")].transform;
+  const scale=fighterScale(master);
+  const boots=geometry[parts.findIndex(([name])=>name==="m007_b")];
+  const sole=Math.min(...boots.vertices.map(v=>v.attributes[2]));
   const bin=new Binary(),d=bin.json;
+  d.asset.extras={master:"MFighter_m007_u",...master,unitsPerSceneUnit:100,soleZ:sole};
   const joints=bones.map((_,i)=>i);
   d.nodes=bones.map(({name,pose},i)=>({
-    name,translation:translate(pose.slice(4),scale),rotation:orientation(pose,i)
+    name,translation:translate(pose.slice(4),scale,i===0?sole:0),rotation:orientation(pose,i)
   }));
   bones.forEach(({parent},i)=>{if(i)(d.nodes[parent].children??=[]).push(i);});
   const bind=worldPose(d.nodes,bones.map(b=>b.parent));
@@ -218,7 +230,7 @@ export function build(file){
     return {name,doubleSided:true,alphaMode:transparent?"MASK":"OPAQUE",alphaCutoff:cutoff,
       pbrMetallicRoughness:{baseColorTexture:{index},metallicFactor:0,roughnessFactor:0.85}};
   });
-  d.meshes=[{name:"MFighter",primitives:geometry.map((g,i)=>primitive(bin,g,scale,i))}];
+  d.meshes=[{name:"MFighter",primitives:geometry.map((g,i)=>primitive(bin,g,scale,sole,i))}];
   const body=d.nodes.push({name:"Body",skin:0,mesh:0})-1;
   d.scenes=[{nodes:[0,body]}]; d.scene=0;
   d.animations=actions.map((action,i)=>{
@@ -228,7 +240,7 @@ export function build(file){
     check(seq?.rate>0&&seq.start===0,"unsupported clip "+name);
     let tracks;
     auditMotion(reader(anim.motions[index]),seq.frames,bones.length,value=>{tracks=value;});
-    return clip(bin,name,seq,tracks,map,scale,i<3);
+    return clip(bin,name,seq,tracks,map,scale,sole,i<3);
   });
   return bin.finish();
 }

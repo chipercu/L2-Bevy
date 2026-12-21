@@ -117,7 +117,7 @@ pub(super) fn support(faces: &[[Vec3; 3]], xz: Vec2, foot: f32) -> Option<f32> {
         if [Vec2::ZERO, Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y]
             .iter()
             .any(|offset| {
-                let p = xz + *offset * 0.127;
+                let p = xz + *offset * super::RADIUS as f32;
                 (v - u).perp_dot(p - u) <= 1e-5
                     && (w - v).perp_dot(p - v) <= 1e-5
                     && (u - w).perp_dot(p - w) <= 1e-5

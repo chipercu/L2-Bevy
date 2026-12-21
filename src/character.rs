@@ -16,7 +16,13 @@ mod rig;
 mod stairs;
 pub(crate) use stairs::Treads;
 
-const FOOT: f64 = Walker::HALF + Walker::RADIUS;
+// Salvation HumanFighter.xml, collisionMale. UE2 height is the centre-to-floor distance.
+const FOOT: f64 = 23. / reference::UNITS_PER_METER;
+const RADIUS: f64 = 9. / reference::UNITS_PER_METER;
+const HALF: f64 = FOOT - RADIUS;
+const WALK: f32 = 82. / reference::UNITS_PER_METER as f32;
+const RUN: f32 = 132. / reference::UNITS_PER_METER as f32;
+const STANDING_HEIGHT: f32 = (2. * FOOT) as f32;
 const BUDGET: usize = 100_000;
 
 #[cfg(target_arch = "wasm32")]
@@ -125,7 +131,7 @@ fn pick(
         return None;
     }
     for a in [Vec3::X, -Vec3::X, Vec3::Z, -Vec3::Z] {
-        let q = p + a * 0.1;
+        let q = p + a * RADIUS as f32;
         if (height(t, q.x.into(), q.z.into())? as f32 - h).abs() > 0.1 {
             return None;
         }
@@ -134,7 +140,7 @@ fn pick(
 }
 
 fn clear(world: &CollisionWorld, center: [f64; 3]) -> bool {
-    matches!(world.capsule(center,Walker::HALF,Walker::RADIUS,BUDGET),Ok(CapsuleQuery::Known(c)) if c.is_empty())
+    matches!(world.capsule(center,HALF,RADIUS,BUDGET),Ok(CapsuleQuery::Known(c)) if c.is_empty())
 }
 
 fn step(
@@ -158,7 +164,7 @@ fn step(
         }
     }
     if next
-        .step(world, v.to_array().map(f64::from), dt as f64)
+        .step_capsule(world, v.to_array().map(f64::from), dt as f64, HALF, RADIUS)
         .is_err()
     {
         return false;
@@ -353,7 +359,7 @@ pub(super) fn update(
                 model,
                 yaw,
                 pitch: 0.26,
-                distance: 3.5,
+                distance: 2.1 * STANDING_HEIGHT,
                 facing,
                 goal: None,
                 phase: 0.,
@@ -366,13 +372,13 @@ pub(super) fn update(
     let Some(s) = session.as_mut() else { return };
     s.yaw -= input[3] * 0.005;
     s.pitch = (s.pitch + input[4] * 0.005).clamp(-0.15, 1.28);
-    s.distance = (s.distance * (input[5] * 0.001).exp()).clamp(1.4, 10.);
+    s.distance = (s.distance * (input[5] * 0.001).exp()).clamp(0.85 * STANDING_HEIGHT, 10.);
     let keys = Vec2::new(input[0], input[1]);
     let running = input[2] > 0.;
     let speed = if running {
-        3.6 * input[9].clamp(0.5, 2.)
+        RUN * input[9].clamp(0.5, 2.)
     } else {
-        1.65
+        WALK
     };
     let before = s.position();
     if keys != Vec2::ZERO || s.goal.is_some_and(|p| p.distance(before.xz()) < 0.035) {
@@ -401,13 +407,18 @@ pub(super) fn update(
     if moving {
         let look = Quat::from_rotation_y((-motion.x).atan2(-motion.y));
         s.facing = s.facing.slerp(look, 1. - (-18. * dt).exp());
-        s.phase = (s.phase + moved * std::f32::consts::TAU / if running { 2.3 } else { 1.55 })
-            % std::f32::consts::TAU;
+        // Distance per loop at the template speed and the Hand clip's native rate.
+        let stride = if running {
+            RUN * 13. / 15.
+        } else {
+            WALK * 12. / 15.
+        };
+        s.phase = (s.phase + moved * std::f32::consts::TAU / stride) % std::f32::consts::TAU;
     } else if v != Vec2::ZERO {
         s.goal = None
     }
     let target = if moving && s.walker.grounded {
-        (moved / dt / speed).min(1.) * if running { 1. } else { 1.65 / 3.6 }
+        (moved / dt / speed).min(1.) * if running { 1. } else { WALK / RUN }
     } else {
         0.
     };
@@ -442,7 +453,7 @@ pub(super) fn update(
             gesture,
         );
     }
-    let focus = p + Vec3::Y * 1.04;
+    let focus = p + Vec3::Y * (0.61 * STANDING_HEIGHT);
     let offset = Quat::from_rotation_y(s.yaw) * Vec3::new(0., s.pitch.sin(), s.pitch.cos());
     let limit = trace(mesh, &terrain, focus, offset, s.distance).unwrap_or(Some(0.1));
     let distance = limit.map_or(s.distance, |d| (d - 0.12).max(0.05));

@@ -246,7 +246,9 @@ function meshHeader(r) {
   r.take(4);
   r.skipArray(4);
   r.list(() => r.compact());
-  r.take(36); // scale, origin, rotation
+  const scale = [r.float(), r.float(), r.float()];
+  const origin = [r.float(), r.float(), r.float()];
+  const rotation = [r.int(), r.int(), r.int()];
   for (const width of [2, 8, 2, 10, 8]) r.skipArray(width);
   r.take(28);
   r.compact();
@@ -254,11 +256,11 @@ function meshHeader(r) {
   r.skipArray(12);
   const bones = skeleton(r, true);
   const ref = r.compact();
-  return { bones, ref };
+  return { bones, ref, transform: { scale, origin, rotation } };
 }
 
 export function mesh(r, geometry) {
-  const { bones, ref } = meshHeader(r);
+  const { bones, ref, transform } = meshHeader(r);
   r.take(4);
   r.list(() => { r.skipArray(2); r.take(4); });
   r.skipArray(4);
@@ -268,7 +270,7 @@ export function mesh(r, geometry) {
   r.take(48 * aliases.length);
   const levels = r.list(i => lod(r, bones.length, i === 0 ? geometry : null), 16);
   check(levels.length, "missing LOD");
-  return { bones, ref, levels };
+  return { bones, ref, transform, levels };
 }
 
 // Compare full ancestry, preserving duplicate names and reporting unresolved paths.
