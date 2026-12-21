@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
 import {lower,timeline,sampleUV} from "../web/material-model.mjs";
-import {texture2D,animationArray} from "./terrain-mips.mjs";
+import {animationArray} from "./terrain-mips.mjs";
+import {withMaterialStream} from "./material-stream.mjs";
 import {applyAttributes} from "./material-attributes.mjs";
 import {syncTree,treeInfo} from "./content-tree.mjs";
 import {sourceCatalog,terrainSlots,validTerrainKey,worldIndex} from "./world-content.mjs";
@@ -168,15 +169,8 @@ export function sceneImage(root,id){
     if(draft.detail&&(id===draft.ref+0x10000000||id===draft.normal))return draft.detail;
   }
 }
-function compileColor(w,frames){
-  const layers=frames.map(pixels=>[{w,h:w,pixels}]);
-  return layers.length>1?animationArray(layers):texture2D(layers[0]);
-}
-function cacheSample(root,w,frames,map,profile,animation,layers,channels){
-  const alpha=(layers?frames.slice(0,1):frames).some(pixels=>pixels.some((v,i)=>i%4===3&&v!==255));
+function cacheSample(root,w,{bytes:color,detail,alpha},profile,animation,layers,channels){
   if(profile?.[26]===-1)profile[26]=alpha?2:0;
-  const bake=pixels=>texture2D([{w,h:w,pixels}]);
-  const color=compileColor(w,frames),detail=map?bake(map):null;
   const digest=sha(color),normal=detail?sha(detail):null;
   const ref=0x10000000+parseInt(sha(JSON.stringify(["sample",digest,normal,profile,animation??layers,channels])).slice(0,7),16);
   const entry={digest,normal,profile,ref,size:w,alpha,animation,layers,...channels};
@@ -344,19 +338,27 @@ export function materialApi(root,run,lookup){
         const w=route==="/save"?graph.size:128;
         const {color,normal,profile,animation,layers,extra,uvChannel,secondaryUV,maskUV,missingUV}=lower(graph);
         check(!missingUV,"Эта комбинация слоёв с разными UV пока недоступна");
-        async function bake(nodes,frame=0){
-          const result=await run(root,["--material-map"],encodeMap(nodes,w,frame,id=>readInputImage(folder(root),id)));
-          check(result.length===4*w*w);
-          return result;
+        const count=animation?.count??1,total=count+(extra?.length??0);
+        check(total*w*w*4<=64*1024*1024,"Массив больше 64 МиБ. Уменьшите размер материала");
+        const encode=(nodes,i=0)=>encodeMap(nodes,w,i,id=>readInputImage(folder(root),id));
+        const frame=i=>i<count?encode(color,i):encode(extra[i-count]);
+        if(route==="/preview"){
+          const bake=async data=>{
+            const result=await run(root,["--material-map"],data);
+            check(result.length===4*w*w);
+            return result;
+          };
+          const map=normal?await bake(encode(normal)):null;
+          const frames=[];
+          for(let i=0;i<total;i++)frames.push(await bake(frame(i)));
+          return reply(200,Buffer.concat(map?(layers?[...frames,map]:frames.flatMap(f=>[f,map])):frames));
         }
-        const count=animation?.count??1;
-        check((count+(extra?.length??0))*w*w*4<=64*1024*1024,"Массив больше 64 МиБ. Уменьшите размер материала");
-        const map=normal?await bake(normal):null;
-        const frames=[];
-        for(let i=0;i<count;i++)frames.push(await bake(color,i));
-        if(extra)for(const nodes of extra)frames.push(await bake(nodes));
-        if(route==="/draft")return reply(200,cacheSample(root,w,frames,map,profile,animation,layers,{uvChannel,secondaryUV,maskUV}));
-        if(route==="/preview")return reply(200,Buffer.concat(map?(layers?[...frames,map]:frames.flatMap(f=>[f,map])):frames));
+        const baked=await withMaterialStream(root,async request=>{
+          const result=await request.texture(w,total,!!layers,frame);
+          result.detail=normal?(await request.texture(w,1,false,()=>encode(normal))).bytes:null;
+          return result;
+        });
+        if(route==="/draft")return reply(200,cacheSample(root,w,baked,profile,animation,layers,{uvChannel,secondaryUV,maskUV}));
         const old=state.materials.find(m=>m.id===id);
         const pin=source?checkSource(root,source):null;
         check(!old?.source||pin&&old.source.hash===pin.hash&&old.source.ref===pin.ref,"Исходный пакет изменился");
@@ -367,9 +369,9 @@ export function materialApi(root,run,lookup){
         graph.name=graph.name.trim();
         check(pin||!state.materials.some(m=>!m.source&&m!==old&&m.graph.name.toLowerCase()===graph.name.toLowerCase()),"Такое имя уже занято");
         check(![-4,-7,-10,-15,-16,-17].includes(layers?.[0])||!Object.entries(state.bindings).some(([k,v])=>k.startsWith("b:")&&v===id),"Сначала отвяжите материал от BSP");
-        const hash=blob(root,compileColor(w,frames),".ktx2");
-        const alpha=(layers?frames.slice(0,1):frames).some(pixels=>pixels.some((v,i)=>i%4===3&&v!==255));
-        const detail=map?blob(root,texture2D([{w,h:w,pixels:map}]),".ktx2"):null;
+        const hash=blob(root,baked.bytes,".ktx2");
+        const alpha=baked.alpha;
+        const detail=baked.detail?blob(root,baked.detail,".ktx2"):null;
         if(profile?.[26]===-1)profile[26]=alpha?2:0;
         const signature=(digest,fx,n,clip)=>fx?sha(JSON.stringify(clip?[digest,fx,n,clip]:[digest,fx,n])):digest;
         const key=signature(hash,profile,detail,animation??layers);

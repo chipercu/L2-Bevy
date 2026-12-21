@@ -97,3 +97,32 @@ test("native array preserves authored mips and layer alpha policy",options,async
   await assert.rejects(withMaterialStream(".",request=>request.texture(2,1,false,
     ()=>Buffer.from([82,65,87,49,2,0,0,0]))));
 });
+
+test("editor draft and saved material match the original standalone graph",options,async()=>{
+  const {materialApi,encodeMap,overrideImage}=await import("./material-store.mjs");
+  const {fresh,lower}=await import("../web/material-model.mjs");
+  const {exportTemp}=await import("./export-temp.mjs");
+  const path=await import("node:path");
+  const job=exportTemp(".","materialtest");
+  try{
+    fs.mkdirSync(path.join(job.dir,path.dirname(exe)),{recursive:true});
+    fs.copyFileSync(exe,path.join(job.dir,exe));
+    const api=materialApi(job.dir,()=>assert.fail("Unexpected standalone rendering"));
+    const graph=fresh();
+    graph.size=256;
+    for(const route of ["draft","save"]){
+      const req={method:"POST",url:"/asset-compiler/materials/"+route,
+        async *[Symbol.asyncIterator](){yield Buffer.from(JSON.stringify({graph,id:null,revision:0}));}};
+      const result=await api(req,(status,value)=>({status,value}));
+      assert.equal(result.status,200,result.value.error);
+      const side=route==="draft"?128:graph.size;
+      const input=encodeMap(lower(graph).color,side,0);
+      const pixels=execFileSync(exe,["--material-map"],{input,windowsHide:true});
+      const expected=texture2D([{w:side,h:side,pixels}]);
+      const entry=route==="draft"?result.value:result.value.materials[0];
+      const {createHash}=await import("node:crypto");
+      assert.equal(entry.digest,createHash("sha256").update(expected).digest("hex"));
+      if(route==="save")assert.deepEqual(overrideImage(job.dir,entry.digest),expected);
+    }
+  }finally{job.close();}
+});
