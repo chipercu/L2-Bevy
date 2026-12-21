@@ -31,7 +31,8 @@ pub fn height(region: &str, map: &[u8], texture: &[u8]) -> io::Result<Vec<u8>> {
         .into_iter()
         .find(|[x, y]| format!("{x}_{y}") == region)
         .ok_or_else(|| Error::other("unsupported starting region"))?;
-    let terrain = l2_ue2::terrain::read(map, texture, tile.map(|v| v as u32)).map_err(Error::other)?;
+    let terrain =
+        l2_ue2::terrain::read(map, texture, tile.map(|v| v as u32)).map_err(Error::other)?;
     let (w, h) = (terrain.height.w, terrain.height.h);
     if (w, h) != (256, 256) {
         return Err(Error::other("unexpected starting region dimensions"));

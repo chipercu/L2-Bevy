@@ -25,7 +25,10 @@ fn bitmap(mut r: Reader<'_>) -> Result<&[u8]> {
     Ok(r.data)
 }
 
-fn properties<'a>(mut r: Reader<'a>, p: &Package) -> Result<std::collections::HashMap<String, &'a [u8]>> {
+fn properties<'a>(
+    mut r: Reader<'a>,
+    p: &Package,
+) -> Result<std::collections::HashMap<String, &'a [u8]>> {
     r.compact()?;
     r.compact()?;
     r.take(12)?;
@@ -74,7 +77,10 @@ pub fn read<'a>(map: &'a [u8], utx: &'a [u8], tile: [u32; 2]) -> Result<Terrain<
     }
     let mut actor = None;
     for e in &p.exports {
-        if e.class != 0 && p.path("", e.class)? == "Engine.TerrainInfo" && actor.replace(e).is_some() {
+        if e.class != 0
+            && p.path("", e.class)? == "Engine.TerrainInfo"
+            && actor.replace(e).is_some()
+        {
             return Err("ambiguous TerrainInfo");
         }
     }
@@ -84,7 +90,9 @@ pub fn read<'a>(map: &'a [u8], utx: &'a [u8], tile: [u32; 2]) -> Result<Terrain<
     if get("MapX")? != tile[0].to_le_bytes() || get("MapY")? != tile[1].to_le_bytes() {
         return Err("terrain region mismatch");
     }
-    let mut reference = Reader { data: get("TerrainMap")? };
+    let mut reference = Reader {
+        data: get("TerrainMap")?,
+    };
     let id = reference.compact()?;
     let stem = format!("T_{}_{}", tile[0], tile[1]);
     let path = format!("{stem}.Height.{}_{}", tile[0], tile[1]);
@@ -100,10 +108,13 @@ pub fn read<'a>(map: &'a [u8], utx: &'a [u8], tile: [u32; 2]) -> Result<Terrain<
         }
     }
     let e = found.ok_or("no matching height texture")?;
-    let height = texture::height_mip(body(utx, e)?, &textures, e.offset as usize + e.size as usize)?;
-    let vector = |name| -> Result<[u8; 12]> {
-        get(name)?.try_into().map_err(|_| "terrain vector length")
-    };
+    let height = texture::height_mip(
+        body(utx, e)?,
+        &textures,
+        e.offset as usize + e.size as usize,
+    )?;
+    let vector =
+        |name| -> Result<[u8; 12]> { get(name)?.try_into().map_err(|_| "terrain vector length") };
     let yaw = if fields.contains_key("Rotation") {
         vector("Rotation")?[4..8].try_into().unwrap()
     } else {
@@ -113,15 +124,34 @@ pub fn read<'a>(map: &'a [u8], utx: &'a [u8], tile: [u32; 2]) -> Result<Terrain<
         location: vector("Location")?,
         scale: vector("TerrainScale")?,
         yaw,
-        visibility: bitmap(Reader { data: get("QuadVisibilityBitmap")? })?,
-        edge_turn: bitmap(Reader { data: get("EdgeTurnBitmap")? })?,
+        visibility: bitmap(Reader {
+            data: get("QuadVisibilityBitmap")?,
+        })?,
+        edge_turn: bitmap(Reader {
+            data: get("EdgeTurnBitmap")?,
+        })?,
         height,
     })
 }
 
 #[test]
 fn bitmap_words_must_match_the_serialized_length() {
-    assert_eq!(bitmap(Reader { data: &[1, 1, 2, 3, 4] }), Ok(&[1, 2, 3, 4][..]));
-    assert!(bitmap(Reader { data: &[2, 1, 2, 3, 4] }).is_err());
-    assert!(bitmap(Reader { data: &[1, 1, 2, 3, 4, 5] }).is_err());
+    assert_eq!(
+        bitmap(Reader {
+            data: &[1, 1, 2, 3, 4]
+        }),
+        Ok(&[1, 2, 3, 4][..])
+    );
+    assert!(
+        bitmap(Reader {
+            data: &[2, 1, 2, 3, 4]
+        })
+        .is_err()
+    );
+    assert!(
+        bitmap(Reader {
+            data: &[1, 1, 2, 3, 4, 5]
+        })
+        .is_err()
+    );
 }

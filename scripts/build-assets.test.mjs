@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import {createHash} from "node:crypto";
-import {exportWorld} from "./export-world.mjs";
+import {exportHeight,exportWorld} from "./export-world.mjs";
 import {buildHeights,needsBuild} from "./build-assets.mjs";
 import {publishCollection,buildLibrary} from "./asset-library.mjs";
 
@@ -74,4 +74,39 @@ test("an unavailable source never falls back to game files or leaves export scra
   assert.equal(fs.readFileSync(path.join(root,"content/Maps/17_22/Terrain/height.bin"),"utf8"),"editor");
   assert.deepEqual(fs.readdirSync(path.join(root,"temp")),[]);
   assert(!fs.existsSync(path.join(root,"data")));
+});
+
+test("native terrain export preserves original heights and rejects mismatched sources",async t=>{
+  const {clientRoot,clientFile}=await import("./client-sources.mjs");
+  const client=clientRoot(),exe=".local/editor-tools/asset-index.exe";
+  const maps=["17_22","17_23"];
+  if(!client||!fs.existsSync(exe)||!["Maps/SkyLevel.unr",...maps.flatMap(id=>[
+    "Maps/"+id+".unr","Textures/T_"+id+".utx"
+  ])].every(f=>fs.existsSync(clientFile(f,client))))return t.skip("Original regions and asset-index required");
+  const {openPackage}=await import("../tools/l2-world-extractor/legacy/unreal-package.mjs");
+  const {extractTerrainFromUnr}=await import("../tools/l2-world-extractor/legacy/height-from-unr.mjs");
+  const root=fixture(t);
+  put(root,".local/editor-settings.ini","[sources]\nroot="+client+"\n");
+  put(root,exe,fs.readFileSync(exe));
+  const expected=maps.map(id=>{
+    const result=extractTerrainFromUnr({client,unrFile:clientFile("Maps/"+id+".unr",client)});
+    assert.ok(result.ok,result.error);
+    return result.bin;
+  });
+  const read=name=>openPackage(clientFile(name,client)).data;
+  const map=read("Maps/17_22.unr"),wrong=read("Textures/T_17_23.utx");
+  assert.throws(()=>exportHeight(root,"17_22",map,wrong),/height texture/);
+  assert.throws(()=>exportHeight(root,"17_23",map,wrong),/region mismatch/);
+  const name=id=>"content/Maps/"+id+"/Terrain/height.bin";
+  put(root,name(maps[0]),"original");
+  const regions=maps.map((id,i)=>({id,heightHash:createHash("sha256").update(expected[i]).digest("hex")}));
+  const placements="content/Maps/placements.json";
+  put(root,placements,JSON.stringify({regions:[regions[0],{...regions[1],heightHash:"0".repeat(64)}]}));
+  assert.throws(()=>exportWorld(root),/17_23/);
+  assert.equal(fs.readFileSync(path.join(root,name(maps[0])),"utf8"),"original");
+  assert.deepEqual(fs.readdirSync(path.join(root,"temp")),[]);
+  put(root,placements,JSON.stringify({regions}));
+  exportWorld(root);
+  for(const [i,id] of maps.entries())assert.deepEqual(fs.readFileSync(path.join(root,name(id))),expected[i]);
+  assert.deepEqual(fs.readdirSync(path.join(root,"temp")),[]);
 });
