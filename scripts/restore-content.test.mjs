@@ -5,7 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import {createHash} from "node:crypto";
 import {migrateStorage} from "./migrate-storage.mjs";
-import {restoreHeights} from "./restore-content.mjs";
+import {restoreHeights,needsRestore} from "./restore-content.mjs";
 import {publishCollection,restoreLibrary} from "./asset-library.mjs";
 
 function fixture(t){
@@ -35,6 +35,10 @@ test("migration is additive, and both heights are verified before restoration",t
   put(root,"content/Maps/17_23/Terrain/height.bin","bad");
   assert.throws(()=>restoreHeights(root),/17_23/);
   assert(!fs.existsSync(path.join(root,"assets")));
+  assert.equal(needsRestore(root),false);
+  put(root,"content/Maps/environment.json","{}");
+  put(root,"content/.registry/registry.json","{}");
+  assert.equal(needsRestore(root),true);
   put(root,"content/Maps/17_23/Terrain/height.bin","17_23");
   restoreHeights(root);
   for(const {id} of regions)
@@ -53,4 +57,16 @@ test("rebuilding the manifest preserves the working revision without data or old
   assert.deepEqual(fs.readFileSync(path.join(root,"assets/registry",build+".json")),
                    fs.readFileSync(path.join(root,"previous/registry",build+".json")));
   assert(!fs.existsSync(path.join(root,"data")));
+});
+
+test("a different generated manifest cannot become the active version",t=>{
+  const root=fixture(t);
+  const hash=s=>createHash("sha256").update(s).digest("hex");
+  const version=JSON.stringify({schema:1,assets:[],imports:{staticMesh:{models:[]}},build:hash("other build")});
+  const current=hash(version),index=JSON.stringify({schema:1,current,versions:[current]});
+  put(root,"content/.registry/versions/"+current+".json",version);
+  put(root,"content/.registry/registry.json",index);
+  assert.throws(()=>restoreLibrary(root),/manifest differs/);
+  assert.equal(fs.readFileSync(path.join(root,"content/.registry/registry.json"),"utf8"),index);
+  assert(!fs.existsSync(path.join(root,"assets/registry")));
 });

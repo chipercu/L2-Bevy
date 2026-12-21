@@ -24,15 +24,32 @@ export function restoreHeights(root){
   }
 }
 
+// Startup uses this cheap presence check. A manual rebuild still verifies digests.
+export function needsRestore(root){
+  const exists=name=>fs.existsSync(path.join(root,name));
+  if(!exists("content/.registry/registry.json")||!exists("content/Maps/environment.json")||
+     !exists("content/Maps/placements.json"))return false;
+  const needed=["world/regions/17_22/bsp/scene.l2b","world/environment/lights.l2e",
+    "world/environment/sky.ktx2","textures/terrain/diffuse.ktx2","meshes","registry"];
+  for(const id of ["17_22","17_23"]){
+    if(!exists("content/Maps/"+id+"/Terrain/height.bin"))return false;
+    for(const file of ["height.bin","layers.l2t","weights.ktx2","chunks/manifest.json"])
+      needed.push("world/regions/"+id+"/terrain/"+file);
+  }
+  return needed.some(name=>!exists("assets/"+name));
+}
+
 async function restore(){
   const root=fileURLToPath(new URL("../",import.meta.url));
   process.chdir(root);
+  const startup=process.argv.includes("--if-missing");
+  if(startup&&!needsRestore(root))return;
   const run=(cmd,args)=>execFileSync(cmd,args,{stdio:"inherit",windowsHide:true});
   const powershell=name=>run("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File","scripts/"+name+".ps1"]);
   for(const name of ["Maps/environment.json","Maps/17_22/BSP/base/zones.bzp1",".registry/registry.json"])
     if(!fs.existsSync(path.join(root,"content",name)))throw Error("Missing Content input: "+name);
   restoreHeights(root);
-  powershell("build-asset-index");
+  if(!startup||!fs.existsSync(".local/editor-tools/asset-index.exe"))powershell("build-asset-index");
   console.log("Restored manifest",restoreLibrary(root));
   const snapshot=placementSnapshot(root);
   console.log("Models",snapshot.models.length,"regions",snapshot.regions.map(r=>r.id));

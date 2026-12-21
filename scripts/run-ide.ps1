@@ -33,6 +33,10 @@ try {
         & $node --check $module.FullName
         if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $($module.FullName)" }
     }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-asset-index.ps1
+    if ($LASTEXITCODE) { throw 'Asset index failed' }
+    & $node scripts/restore-content.mjs --if-missing
+    if ($LASTEXITCODE) { throw 'Restoring assets from Content failed' }
     if (!$Only) {
         try {
             & (Join-Path $PSScriptRoot 'maintain-build-cache.ps1') -Apply -Daily
@@ -45,8 +49,6 @@ try {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-web.ps1 -Profile $profileName
         if ($LASTEXITCODE -ne 0) { throw "Build failed (exit $LASTEXITCODE)" }
     }
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-asset-index.ps1
-    if ($LASTEXITCODE) { throw 'Asset index failed' }
     if ($Release) {
         & $node scripts/publish-assets.mjs --release --local-preview
         if ($LASTEXITCODE -ne 0) { throw 'Local release packaging failed' }
