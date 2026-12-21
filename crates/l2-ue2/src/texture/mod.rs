@@ -487,6 +487,18 @@ fn palette<'a>(
     }
     Ok(Some(r.data.try_into().map_err(|_| "palette length")?))
 }
+pub(super) fn height_mip<'a>(data: &'a [u8], p: &Package, end: usize) -> Result<Mip<'a>> {
+    let mut r = Reader { data };
+    let props = properties(&mut r, p, false)?;
+    if !matches!(texture_format(&props)?, Format::G16) {
+        return Err("terrain texture is not G16");
+    }
+    mips(r, p.version, end, props, Format::G16)?
+        .into_iter()
+        .next()
+        .ok_or("missing height mip")
+}
+
 fn texture_format(props: &Properties) -> Result<Format> {
     Ok(match props.format {
         None | Some(0) if props.palette.is_some_and(|id| id != 0) => {

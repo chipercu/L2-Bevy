@@ -194,6 +194,11 @@ fn update_sources(config: &Path, value: &str, remove: bool) -> io::Result<Vec<St
 fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
+    if let [flag, region] = args.as_slice()
+        && flag == "--export-height"
+    {
+        return l2_export::export_height(region, io::stdin().lock(), io::stdout().lock());
+    }
     if !args.is_empty() {
         if let [flag, stem, ids @ ..] = args.as_slice()
             && flag == "--surfaces"

@@ -3289,8 +3289,17 @@ dependencies = [
 name = "l2-editor-tools"
 version = "0.1.0"
 dependencies = [
+ "l2-export",
  "l2-materials",
  "l2-textures",
+ "l2-ue2",
+ "l2-world",
+]
+
+[[package]]
+name = "l2-export"
+version = "0.1.0"
+dependencies = [
  "l2-ue2",
  "l2-world",
 ]

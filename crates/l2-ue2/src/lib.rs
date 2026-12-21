@@ -5,6 +5,7 @@ use std::io::{self, Read, Write};
 pub mod lightmaps;
 mod material_ir;
 pub mod registry;
+pub mod terrain;
 pub mod texture;
 
 type Result<T> = std::result::Result<T, &'static str>;
