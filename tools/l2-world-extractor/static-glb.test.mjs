@@ -187,7 +187,7 @@ function nativeMaterials(root,workspace,client,args,progress=()=>{}){
   try{
     const result=spawnSync(indexPath(root),args,{
       cwd:workspace,env:{...process.env,PATH:process.env.SystemRoot+"\\System32",L2_EDITOR_IMPORT_ROOT:client,L2_IMPORT_JSON:"1"},
-      windowsHide:true,encoding:"utf8",timeout:180000,maxBuffer:16<<20
+      windowsHide:true,encoding:"utf8",timeout:180000,maxBuffer:256<<20
     });
     if(result.error)throw result.error;
     if(result.status!==0)throw Error(result.stderr);
@@ -931,6 +931,11 @@ async function compareBatch(dir,client,current,prior,built){
   const scan=nativeMaterials(".",dir,client,["--animations",again.revision]);
   assert.equal(scan.revision,again.revision);
   assert.ok(Array.isArray(scan.issues));
+  const native=nativeMaterials(".",dir,client,["--material-file","editor-catalog","-"]);
+  assert.equal(native.revision,again.revision);
+  assert.equal(native.models.length,again.total);
+  assert.ok(native.autoMaterials.slots>0);
+  assert.deepEqual(nativeMaterials(".",dir,client,["--material-file","editor-catalog","-"]).models,native.models);
 }
 
 test("batch frames preserve split UTF-8, binary data and boundaries, reject oversized or truncated data",async()=>{

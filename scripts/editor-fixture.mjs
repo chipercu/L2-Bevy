@@ -43,3 +43,17 @@ export function editorFixture(t,env={}){
     return "http://127.0.0.1:"+port;
   };
 }
+
+import {materialFile} from "./content-tree.mjs";
+import {randomUUID} from "node:crypto";
+// Thin adapter for standalone tool tests. HTTP requests go directly to asset-index.
+export function materialApi(root){
+  return (req,reply)=>{
+    try{
+      const op=req.action==="image"?"asset":req.action;
+      const data=materialFile(root,"editor-"+op,req.bytes,randomUUID());
+      const result=op==="draft"?JSON.parse(data.subarray(0,data.indexOf(10)))[0]:JSON.parse(data);
+      return reply(200,result);
+    }catch(e){return reply(e.message.includes("Библиотека изменилась")?409:422,{error:e.message});}
+  };
+}

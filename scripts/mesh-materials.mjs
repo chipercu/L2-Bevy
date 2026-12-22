@@ -3,17 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {withMaterialStream} from "./material-stream.mjs";
-import {meshInputs,bindingBatch,unassigned} from "./content-tree.mjs";
-import {library,compileGraph,encodeMap,withBindings,editorInput} from "./material-store.mjs";
+import {materialFile} from "./content-tree.mjs";
+import {compileGraph,encodeMap,editorInput} from "./material-store.mjs";
 import {materialOp,levelFile,textureDir,decodeLevels} from "./texture-levels.mjs";
 import {plan as validateGraph} from "../web/material-model.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const digest=/^[a-f0-9]{64}$/;
 const cache=root=>path.join(root,"assets/textures");
-const pending=new Map();
-// Bound retained descriptors to the latest scene and latest full catalog.
-const lastIndex=new Map();
 function check(ok){if(!ok)throw Error("Повреждена сборка материалов Static Mesh");}
 function write(file,bytes){
   const tmp=file+"."+randomUUID()+".tmp";
@@ -145,175 +142,6 @@ async function compileMap(root,asset,byId,files,clips,edits,world,request){
     generated:hash!==plan.original,notes:graph.notes};
 }
 
-async function build(root,snapshot,animations,key){
-  const {byId,files}=meshInputs(root,snapshot.revision);
-  const clips=new Map(animations.map(c=>[c.entry,c]));
-  const meshes={},materials={},issues={},notes={},generated=new Set(),requests=new Map();
-  const stats={slots:0,graphs:0,upgraded:0,recovered:0,unassigned:0,missing:0,rgb:0};
-  const needed=[];
-  for(const m of snapshot.models){
-    const a=byId.get(m.assetId);
-    check(a?.kind==="mesh"&&m.game?.digest===files.get(a.id)?.sha256&&digest.test(m.game.digest));
-    let slots=a.surface?.slots;
-    if(!slots){
-      const data=fs.readFileSync(path.join(root,"assets/meshes",m.game.digest+".l2m"));
-      check(sha(data)===m.game.digest);
-      slots=meshSlots(data,a);
-    }
-    for(const slot of slots){
-      const l=a.links[slot],t=byId.get(l.targetId);
-      stats.slots++;
-      if(unassigned(l)){stats.unassigned++;continue;}
-      if(a.surface&&t?.kind==="texture")continue;
-      needed.push({a,m,slot,t});
-      if(t?.kind==="material")requests.set(t.id,t);
-    }
-  }
-  // Limit concurrent Rust jobs and retain only the small descriptors.
-  const queue=requests.values(),results=new Map();
-  const worker=()=>withMaterialStream(root,async request=>{
-    for(const t of queue)results.set(t.id,await compileMap(root,t,byId,files,clips,null,false,request));
-  });
-  await Promise.all([worker(),worker()]);
-  const batch=bindingBatch(byId,files);
-  const decisions=materialOp("meshSlots",needed.map(({a,m,slot,t})=>{
-    const r=results.get(t?.id),binding=r?.binding;
-    const fallback=!!(t?.surface&&files.get(t.id)?.sha256&&t.surface.format!=="G16");
-    return {bound:!!binding,layer:binding?.layers?.[0],colors:!!m.game.colors,uvSets:m.uvSets,
-      channels:[binding?.uvChannel,binding?.secondaryUV,binding?.maskUV],existing:!!a.surface,
-      fallback,transparent:!!(fallback&&t.kind==="texture"&&t.surface.hasAlpha),
-      ir:fallback&&t.surface.hasAlpha?{direct:t.ir?.direct,tags:t.ir?.tags}:undefined,
-      reason:r?.reason??a.links[slot].status,message:r?.message};
-  }));
-  for(const [i,{a,slot,t}] of needed.entries()){
-    const entry=meshes[a.id]??={slots:{},surfaces:[],missing:[]};
-    const r=results.get(t?.id);
-    const {action,channel,reason,label}=decisions[i];
-    if(channel!==undefined)issues[a.id+":"+slot]={id:t.id,reason:"uv",channel};
-    if(action==="graph"){
-      materials[t.id]=r.binding;
-      if(r.generated)generated.add(r.binding.digest);
-      if(r.notes.length)notes[t.id]=r.notes;
-      entry.slots[slot]=t.id;
-      stats.graphs++;
-      if(a.surface)stats.upgraded++;
-      else stats.recovered++;
-    }else if(action!=="keep"){
-      if(action==="surface"||action==="rgb"){
-        if(action==="rgb"){
-          // Only RGB is known. The editor identifies this explicitly.
-          entry.surfaces.push({slot,id:t.id,texture:t.id,digest:files.get(t.id).sha256,preview:"textureRgb"});
-          stats.rgb++;
-        }else batch.add(entry.surfaces,a,slot);
-        stats.recovered++;
-      }else{
-        entry.missing.push(slot);
-        issues[a.id+":"+slot]={id:t?.id,reason,message:label};
-        stats.missing++;
-      }
-    }
-    if(!entry.surfaces.length&&!entry.missing.length&&!Object.keys(entry.slots).length)delete meshes[a.id];
-  }
-  batch.flush();
-  return {key,stats,meshes,materials,generated:[...generated],issues,notes};
-}
-
-export function applyMeshDefaults(snapshot,index){
-  for(const m of snapshot.models){
-    const row=index.meshes[m.assetId];
-    if(!row)continue;
-    if(row.surfaces.length){
-      m.game.surfaces=row.surfaces.map(s=>({...s}));
-      m.game.partial=true;
-    }
-    if(row.missing.length){
-      m.game.missing=row.missing;
-      for(const slot of row.missing){
-        const issue=index.issues?.[m.assetId+":"+slot];
-        if(issue){
-          (m.game.materialIssues??={})[slot]=issue.message??issue.reason;
-        }
-      }
-    }
-    for(const [slot,id] of Object.entries(row.slots)){
-      const binding=index.materials[id];
-      check(binding?.sourceId===id&&digest.test(binding.digest));
-      (m.overrides??={})[slot]??=binding;
-    }
-  }
-  snapshot.autoMaterials=index.stats;
-  return snapshot;
-}
-
-// Invalidate only the parents of edited Content nodes. Explicit assignments
-// and pinned parent documents take precedence in withBindings().
-async function applyNested(root,snapshot,entries,animations){
-  const {byId,files}=meshInputs(root,snapshot.revision);
-  const edits=new Map(entries.filter(m=>{
-    const node=byId.get(m.id);
-    return node?.kind==="material"&&node.packageHash===m.source.hash&&node.ref===m.source.ref;
-  }).map(m=>[m.id,m]));
-  if(!edits.size)return;
-  const parents=new Map();
-  for(const node of byId.values())if(node.kind==="material"&&!edits.has(node.id)){
-    for(const {targetId} of node.links){
-      if(!targetId)continue;
-      if(!parents.has(targetId))parents.set(targetId,new Set());
-      parents.get(targetId).add(node.id);
-    }
-  }
-  const affected=new Set(edits.keys());
-  for(const id of affected)for(const p of parents.get(id)??[])affected.add(p);
-  const results=new Map(),clips=new Map(animations.map(c=>[c.entry,c]));
-  const skipped={};
-  for(const m of snapshot.models){
-    const mesh=byId.get(m.assetId);
-    for(const {targetId:id,slot} of mesh.links){
-      if(!affected.has(id)||edits.has(id))continue;
-      if(!results.has(id))results.set(id,await compile(root,byId.get(id),byId,files,clips,edits));
-      const r=results.get(id);
-      if(r.reason==="unused")continue;
-      const problem=!r.binding?r.message??r.reason:
-        Math.max(r.binding.uvChannel??0,r.binding.secondaryUV??0,r.binding.maskUV??0)>=(m.uvSets??1)?"Нет подходящих UV":
-        [-4,-7,-10,-15,-16,-17].includes(r.binding.layers?.[0])&&!m.game.colors?"Нет цвета вершин":null;
-      if(problem){
-        skipped[id]=problem;
-        (m.game.materialIssues??={})[slot]="Вложенная правка не применена · "+problem;
-        continue;
-      }
-      if(m.game.materialIssues)delete m.game.materialIssues[slot];
-      (m.overrides??={})[slot]=r.binding;
-      if(m.game.missing)m.game.missing=m.game.missing.filter(k=>k!==slot);
-    }
-  }
-  if(Object.keys(skipped).length)snapshot.nestedIssues=skipped;
-}
-
-// A new snapshot, imported vertex streams or edited source sequence invalidates
-// the automatic profiles. Per-slot assignments never enter this cache.
 export async function withMeshMaterials(root,snapshot){
-  const revision=snapshot.revision;
-  if(!revision||!snapshot.models.some(m=>m.game))return withBindings(root,snapshot);
-  check(digest.test(revision));
-  const attributes=path.join(root,"content/.registry/attributes",revision+".json");
-  const animations=(library(root).animations??[]).filter(c=>c.source?.length);
-  const key=sha(JSON.stringify([6,revision,fs.existsSync(attributes)?sha(fs.readFileSync(attributes)):null,animations]));
-  // Even within one revision the set of maps can change. Separate in-flight
-  // builds as well as completed entries, regardless of request order.
-  const scope=snapshot.regions?"scene":"catalog";
-  const selection=sha(JSON.stringify(snapshot.models.map(m=>m.assetId).sort()));
-  const dir=cache(root),job=path.join(dir,key,scope,selection);
-  fs.mkdirSync(dir,{recursive:true});
-  const previous=lastIndex.get(scope);
-  let index=previous?.job===job?previous.index:null;
-  if(!index||index.generated.some(hash=>!fs.existsSync(path.join(dir,hash+".ktx2")))){
-    if(!pending.has(job))pending.set(job,build(root,snapshot,animations,key).finally(()=>pending.delete(job)));
-    index=await pending.get(job);
-    lastIndex.set(scope,{job,index});
-  }
-  // Overrides and missing slots can be edited independently on each request.
-  applyMeshDefaults(snapshot,structuredClone(index));
-  const edits=library(root).materials.filter(m=>m.source);
-  if(edits.length)await applyNested(root,snapshot,edits,animations);
-  return withBindings(root,snapshot);
+  return JSON.parse(materialFile(root,"editor-decorate",JSON.stringify(snapshot)));
 }

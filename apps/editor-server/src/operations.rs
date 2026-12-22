@@ -9,12 +9,16 @@ use tokio::{
 type Answer = (u16, Vec<u8>);
 pub struct Operations {
     port: u16,
+    renders: tokio::sync::Semaphore,
+    drafts: tokio::sync::Mutex<Vec<(Value, Bytes, Bytes)>>,
     worker: tokio::sync::OnceCell<mpsc::Sender<Call>>,
 }
 impl Operations {
     pub fn new(port: u16) -> Self {
         Self {
             port,
+            renders: tokio::sync::Semaphore::new(3),
+            drafts: Default::default(),
             worker: tokio::sync::OnceCell::new(),
         }
     }
@@ -53,11 +57,24 @@ impl Operations {
 }
 
 #[cfg(windows)]
-async fn material_files(action: &str, payload: &[u8]) -> Result<Reply, Error> {
+async fn material_files(owner: &Operations, action: &str, payload: &[u8]) -> Result<Reply, Error> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|_| "uuid")?;
+    random[6] = random[6] & 15 | 64;
+    random[8] = random[8] & 63 | 128;
+    let hex = format!("{:032x}", u128::from_be_bytes(random));
+    let uuid = format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    );
     let mut cmd = Command::new(std::env::current_exe()?.with_file_name("asset-index.exe"));
     cmd.creation_flags(0x08000000);
     let mut child = cmd
-        .args(["--material-file", action, "-"])
+        .args(["--material-file", action, &uuid])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -71,10 +88,40 @@ async fn material_files(action: &str, payload: &[u8]) -> Result<Reply, Error> {
         .await?;
     let result = child.wait_with_output().await?;
     if !result.status.success() {
+        let err = String::from_utf8_lossy(&result.stderr);
+        let status = if err.contains("Библиотека изменилась") || action == "editor-placements"
+        {
+            409
+        } else if action == "editor-catalog" {
+            if payload == b"null" { 503 } else { 404 }
+        } else {
+            422
+        };
         return Ok(api::error(
-            422,
-            "Проверьте данные материала и файлы библиотеки",
+            status,
+            err.trim().strip_prefix("Error: ").unwrap_or(err.trim()),
         ));
+    }
+    if action == "editor-preview" {
+        return Ok(binary(200, result.stdout, "application/octet-stream"));
+    }
+    if action == "editor-draft" {
+        let (header, data) = result
+            .stdout
+            .split_at(result.stdout.iter().position(|&b| b == 10).ok_or("draft")?);
+        let (entry, n): (Value, usize) = serde_json::from_slice(header)?;
+        let (color, detail) = data[1..].split_at_checked(n).ok_or("draft size")?;
+        let mut cache = owner.drafts.lock().await;
+        cache.retain(|(old, _, _)| old["ref"] != entry["ref"]);
+        if cache.len() >= 32 {
+            cache.remove(0);
+        }
+        cache.push((
+            entry.clone(),
+            Bytes::copy_from_slice(color),
+            Bytes::copy_from_slice(detail),
+        ));
+        return Ok(api::json_reply(200, entry));
     }
     let bytes = if action == "image" {
         serde_json::to_vec(&json!({"image":std::str::from_utf8(&result.stdout)?}))?
@@ -132,47 +179,83 @@ impl Operations {
     }
     pub async fn call(&self, op: &str, args: Value, payload: Bytes, kind: &'static str) -> Reply {
         #[cfg(windows)]
-        if op == "materials" {
-            let task = if args.get("action").is_none() {
-                Some((
-                    "state",
-                    include_bytes!("../../../scripts/terrain-reference.json").as_slice(),
-                ))
-            } else if args["action"] == "image" && args["json"] == false {
-                Some(("image", payload.as_ref()))
+        if matches!(op, "materials" | "catalog" | "placements") {
+            let _slot = if op == "materials"
+                && matches!(args["action"].as_str(), Some("draft" | "preview" | "save"))
+            {
+                let Ok(p) = self.renders.try_acquire() else {
+                    return api::error(422, "Дождитесь завершения расчёта");
+                };
+                Some(p)
             } else {
                 None
             };
-            if let Some((action, data)) = task {
-                return material_files(action, data)
-                    .await
-                    .unwrap_or_else(|_| api::error(422, "Ошибка библиотеки материалов"));
-            }
+            let (action, data) = match op {
+                "catalog" => ("editor-catalog".to_string(), Bytes::from(args.to_string())),
+                "placements" => ("editor-placements".to_string(), Bytes::new()),
+                _ => match args["action"].as_str() {
+                    None => (
+                        "state".into(),
+                        Bytes::from_static(include_bytes!(
+                            "../../../scripts/terrain-reference.json"
+                        )),
+                    ),
+                    Some("image") if args["json"] == false => ("image".into(), payload),
+                    Some("image") => ("editor-asset".into(), payload),
+                    Some(a) => (format!("editor-{a}"), payload),
+                },
+            };
+            return material_files(self, &action, &data)
+                .await
+                .unwrap_or_else(|_| api::error(422, "Ошибка библиотеки материалов"));
         }
         #[cfg(windows)]
-        if op == "catalog"
-            && let Some(revision) = args.as_str()
-        {
-            let revision = revision.to_owned();
-            // Historical views carry no live assignments or generated overrides.
-            let result = tokio::task::spawn_blocking(move || {
-                let root = std::env::current_dir().ok()?;
-                let raw = l2_assets::pointer(&root).ok()?;
-                let index = l2_assets::history(raw.as_deref()).ok()?;
-                if index["current"] == revision {
-                    return None;
+        let (args, payload) = if matches!(op, "image" | "ktx2" | "terrain") {
+            let cached = self.drafts.lock().await;
+            let mut pair = (args, payload);
+            for (entry, color, detail) in cached.iter().rev() {
+                if op == "terrain" {
+                    if pair.0["draft"].as_str().and_then(|s| s.parse::<u64>().ok())
+                        == entry["ref"].as_u64()
+                    {
+                        pair.0["sample"] = entry.clone();
+                        pair.0["split"] = json!(color.len());
+                        pair.1 = Bytes::from([color.as_ref(), detail.as_ref()].concat());
+                        break;
+                    }
+                } else if pair.0 == entry["digest"] || pair.0 == entry["ref"] {
+                    return binary(200, color.to_vec(), kind);
+                } else if !detail.is_empty()
+                    && (pair.0 == entry["normal"]
+                        || pair.0.as_u64() == entry["ref"].as_u64().map(|x| x + 0x10000000))
+                {
+                    return binary(200, detail.to_vec(), kind);
                 }
-                Some(l2_export::catalog::editor_view(&root, "editor-models", &revision).ok())
-            })
-            .await;
-            match result {
-                Ok(Some(Some(bytes))) => return binary(200, bytes, kind),
-                Ok(Some(None)) => {
-                    return api::error(404, "Проверьте реестр или пересоберите модели");
-                }
-                _ => {}
             }
-        }
+            drop(cached);
+            if op == "image" {
+                let id = pair.0.as_str().unwrap_or_default().to_owned();
+                return tokio::task::spawn_blocking(move || {
+                    let Ok(root) = std::env::current_dir() else {
+                        return small(500, "");
+                    };
+                    let folder = std::env::var_os("L2_BSP_PROJECT_DIR")
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_else(|| root.join("content/.registry"));
+                    match l2_export::catalog::material_file(&root, &root, &folder, "map", &id, &[])
+                    {
+                        Ok(bytes) if bytes.is_empty() => small(204, ""),
+                        Ok(bytes) => binary(200, bytes, kind),
+                        Err(_) => small(422, ""),
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| small(500, ""));
+            }
+            pair
+        } else {
+            (args, payload)
+        };
         let native = matches!(op, "sync" | "reload" | "content" | "move" | "refresh");
         if native {
             let reply = match self.content(op, &args).await {

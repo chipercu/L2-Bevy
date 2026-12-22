@@ -5,6 +5,8 @@ mod bake_lamps;
 #[cfg(windows)]
 mod bsp;
 #[cfg(windows)]
+mod editor;
+#[cfg(windows)]
 mod inventory;
 mod material_map;
 #[cfg(windows)]
@@ -235,7 +237,11 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         .filter(|s| !s.is_empty())
         .map(std::path::PathBuf::from);
     // Atomic publication requires the staging directory to share the destination volume.
-    let temp = if args.first().is_some_and(|s| s == "--material-file") {
+    let temp = if args.first().is_some_and(|s| s == "--material-file")
+        && !matches!(
+            args.get(1).map(String::as_str),
+            Some("editor-catalog" | "editor-placements" | "editor-decorate")
+        ) {
         bsp.clone().unwrap_or_else(|| root.join("temp"))
     } else {
         root.join("temp")
@@ -260,7 +266,11 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         let result = if input.len() > 160 << 20 {
             Err("material packet too large".into())
         } else {
-            l2_export::catalog::material_file(&root, &stage, &folder, op, id, &input)
+            if let Some(action) = op.strip_prefix("editor-") {
+                editor::run(&root, &stage, &folder, action, id, &input)
+            } else {
+                l2_export::catalog::material_file(&root, &stage, &folder, op, id, &input)
+            }
         };
         let _ = fs::remove_file(stage.join("write.tmp"));
         let _ = fs::remove_dir(stage);

@@ -174,7 +174,8 @@ test("editor restart restores moved names without changing imports and prevents 
   assert.equal((await fetch(url+"swatch/"+duplicate.id+"?file=tree.json")).status,404);
 });
 
-import {materialApi,library,withBindings} from "./material-store.mjs";
+import {materialApi} from "./editor-fixture.mjs";
+import {library} from "./material-store.mjs";
 import {fresh} from "../web/material-model.mjs";
 import {animated} from "../web/material-graph.mjs";
 
@@ -203,15 +204,9 @@ test("edit Content in place, honor slot overrides, reject stale input and restor
   const graph=fresh("Floor");graph.sourceId=b.id;graph.size=256;
   const source={id:b.id,hash:b.packageHash,ref:12};
   const payload={source,graph,id:b.id,revision:0};
-  const {texture2D}=await import("./texture-levels.mjs");
-  const stream=async(_,job)=>job({texture(w,count,firstAlpha,frame){
-    assert.equal(count,1);
-    assert.equal(frame(0).toString("ascii",0,4),"MAT1");
-    return {bytes:texture2D([{w,h:w,pixels:Buffer.alloc(4*w*w,235)}]),alpha:true};
-  }});
   async function post(route,data){
     const req={action:route,json:true,bytes:Buffer.from(JSON.stringify(data))};
-    return materialApi(root,undefined,undefined,stream)(req,(status,data)=>({status,data}));
+    return materialApi(root)(req,(status,data)=>({status,data}));
   }
   const bad=await post("save",{...payload,source:{...source,hash:"0".repeat(64)}});
   assert.equal(bad.status,422);
@@ -223,7 +218,11 @@ test("edit Content in place, honor slot overrides, reject stale input and restor
   assert.equal(libraryCatalog(root).revision,rev);
   assert.equal(library(root).materials.length,1);
   assert.equal((await post("save",payload)).status,409);
-  const model=()=>withBindings(root,{models:[{assetId:mesh.id}]}).models[0];
+  const {materialFile}=await import("./content-tree.mjs");
+  const model=()=>{
+    const {targets}=JSON.parse(materialFile(root,"state",fs.readFileSync("scripts/terrain-reference.json")));
+    return {overrides:Object.fromEntries(Object.entries(targets).map(([key,value])=>[key.split(":")[2],value]))};
+  };
   assert.equal(model().overrides[2].id,b.id);
   const saved=await post("save",{...payload,revision:1});
   assert.equal(saved.status,200);

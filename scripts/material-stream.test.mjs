@@ -99,7 +99,8 @@ test("native array preserves authored mips and layer alpha policy",options,async
 });
 
 test("editor draft and saved material match the original standalone graph",options,async()=>{
-  const {materialApi,encodeMap,overrideImage}=await import("./material-store.mjs");
+  const {materialApi}=await import("./editor-fixture.mjs");
+  const {encodeMap,overrideImage}=await import("./material-store.mjs");
   const {fresh,lower}=await import("../web/material-model.mjs");
   const {exportTemp}=await import("./export-temp.mjs");
   const path=await import("node:path");
@@ -107,7 +108,7 @@ test("editor draft and saved material match the original standalone graph",optio
   try{
     fs.mkdirSync(path.join(job.dir,path.dirname(exe)),{recursive:true});
     fs.copyFileSync(exe,path.join(job.dir,exe));
-    const api=materialApi(job.dir,()=>assert.fail("Unexpected standalone rendering"));
+    const api=materialApi(job.dir);
     const graph=fresh();
     graph.size=256;
     for(const route of ["draft","save"]){

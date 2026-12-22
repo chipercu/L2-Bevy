@@ -143,6 +143,24 @@ fn check_reference(dir: &Path, id: &str, rows: &[V]) -> R<()> {
     Ok(())
 }
 pub fn build(root: &Path, stage: &Path, args: &[String]) -> R<String> {
+    build_or_validate(root, stage, args, None)
+}
+/// Compile all candidate layers and check masks before committing an assignment.
+pub(super) fn validate(root: &Path, bindings: &V) -> R<()> {
+    // Reject incompatible slots before loading the full world snapshot.
+    for (key, b) in bindings.as_object().ok_or("terrain bindings")? {
+        if key.starts_with("t:") {
+            profile(b)?;
+        }
+    }
+    build_or_validate(root, root, &[], Some(bindings)).map(|_| ())
+}
+fn build_or_validate(
+    root: &Path,
+    stage: &Path,
+    args: &[String],
+    candidate: Option<&V>,
+) -> R<String> {
     let config: V = serde_json::from_str(include_str!(
         "../../../../../scripts/terrain-reference.json"
     ))?;
@@ -166,7 +184,9 @@ pub fn build(root: &Path, stage: &Path, args: &[String]) -> R<String> {
         .join("material-editor");
     let index = dir.join("library.json");
     safe(&index)?;
-    let bindings: V = if index.try_exists()? {
+    let bindings: V = if let Some(next) = candidate {
+        next.clone()
+    } else if index.try_exists()? {
         let state: V = serde_json::from_slice(&fs::read(index)?)?;
         if state["schema"] != 1 || !state["revision"].is_u64() {
             return Err("invalid material library".into());
@@ -179,11 +199,20 @@ pub fn build(root: &Path, stage: &Path, args: &[String]) -> R<String> {
     };
     let initial = l2_assets::pointer(root)?;
     let history = l2_assets::history(initial.as_deref())?;
-    let state: V = serde_json::from_slice(&l2_assets::read_catalog(
-        root,
-        "snapshot",
-        text(&history["current"])?,
-    )?)?;
+    let state: V = if candidate.is_some() {
+        // This check reads only referenced source layers. Verify the snapshot once.
+        l2_assets::verified(
+            root,
+            "content/.registry/versions",
+            text(&history["current"])?,
+        )?
+    } else {
+        serde_json::from_slice(&l2_assets::read_catalog(
+            root,
+            "snapshot",
+            text(&history["current"])?,
+        )?)?
+    };
     let mut names = HashMap::new();
     for a in state["assets"].as_array().ok_or("missing assets")? {
         if a["kind"] == "texture" || a["kind"] == "material" {
@@ -267,6 +296,10 @@ pub fn build(root: &Path, stage: &Path, args: &[String]) -> R<String> {
                 &group.concat(),
             )?)
         }
+        // Validation does not publish files, so skip container compression.
+        if candidate.is_some() {
+            continue;
+        }
         files.push((
             format!("{prefix}weights.ktx2"),
             op(&[0, 1024, 1024, 11, 2, 24], &packed)?,
@@ -282,12 +315,17 @@ pub fn build(root: &Path, stage: &Path, args: &[String]) -> R<String> {
             data[12..16].copy_from_slice(&depth.to_le_bytes())
         }
     }
-    files.push((
-        "textures/terrain/diffuse.ktx2".into(),
-        op(&[0, 256, 256, 9, depth, 16], &chains.concat())?,
-    ));
+    if candidate.is_none() {
+        files.push((
+            "textures/terrain/diffuse.ktx2".into(),
+            op(&[0, 256, 256, 9, depth, 16], &chains.concat())?,
+        ));
+    }
     if l2_assets::pointer(root)? != initial {
         return Err("Content changed during terrain build".into());
+    }
+    if candidate.is_some() {
+        return Ok(String::new());
     }
     for (name, data) in &files {
         store(stage, &out.join(name), data, true)?

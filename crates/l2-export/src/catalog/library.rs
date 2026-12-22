@@ -1,7 +1,7 @@
 //! Restore generated files without changing the active Content revision.
 use super::*;
 mod view;
-pub use view::editor_view;
+pub use view::{binding, editor_view};
 mod targets;
 pub use targets::targets;
 mod files;

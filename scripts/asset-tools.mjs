@@ -1,25 +1,8 @@
-import {initialTree,syncTree,treeInfo} from "./content-tree.mjs";
-import {materialApi} from "./material-store.mjs";
-import {withMeshMaterials} from "./mesh-materials.mjs";
-import {placementSnapshot} from "./content-tree.mjs";
-import {promisify} from "node:util";
-import {execFile} from "node:child_process";
 import path from "node:path";
-import {libraryCatalog} from "./content-tree.mjs";
-// The index receives a package buffer, never a path supplied by the browser.
-async function runIndex(project,args,bytes){
-  const exe=path.join(project,".local","editor-tools","asset-index.exe");
-  const pending=promisify(execFile)(exe,args,
-    {cwd:project,windowsHide:true,timeout:20000,encoding:"buffer",maxBuffer:33*1024*1024});
-  pending.child.stdin.on("error",()=>{}); // A rejected input can close stdin early. execFile reports the exit status.
-  pending.child.stdin.end(bytes);
-  return (await pending).stdout;
-}
-
 // Private editor operations. Only the Rust server handles HTTP.
 import {once} from "node:events";
 import {openProject} from "./bsp-project.mjs";
-import {library,liveTerrain,terrainAssets,overrideImage,sceneImage,overrideBsp,bspTargets} from "./material-store.mjs";
+import {library,liveTerrain,terrainAssets,overrideBsp,bspTargets} from "./material-store.mjs";
 import {clientRoot} from "./client-sources.mjs";
 import {existsSync} from "node:fs";
 
@@ -27,49 +10,16 @@ const project=process.cwd(),dir=process.env.L2_BSP_PROJECT_DIR;
 if(["registry.json","world/regions/17_22/bsp","material-editor","meshes"].some(n=>existsSync(path.join(project,"content",n))))
   throw Error("Старая структура Content. Закройте редактор и выполните node scripts/migrate-content.mjs");
 console.log=console.error;
-let tree,tiles,problem;
-function updateTree(startup=false){
-  try{
-    // An isolated test project may read the published catalog, but starting
-    // it must never launch a migration in the owner's working directory.
-    if(startup&&process.env.L2_BSP_PROJECT_DIR)tree=treeInfo(project);
-    else tree=startup?initialTree(project):syncTree(project)??treeInfo(project);
-    tiles=new Map(tree.rows.map(r=>[r.id,r]));
-    problem=null;
-  }catch(e){problem=e.code||e.message;console.warn("Content:",problem);}
-}
-updateTree(true);
 let inventory,bsp;
-const materials=materialApi(project,runIndex,id=>tiles?.get(id));
 const reply=(status,data={})=>({status,data});
 const ok=data=>reply(200,data);
 
 async function execute({op,args},bytes){
   switch(op){
     case "invalidate":
-      tree=treeInfo(project);
-      tiles=new Map(tree.rows.map(r=>[r.id,r]));
-      problem=null;
       inventory=null;
       return reply(204);
     case "source": inventory=null;return ok({});
-    case "placements":
-      try{return ok(await withMeshMaterials(project,placementSnapshot(project,true)));}
-      catch{return reply(409,{error:"Обновите размещения в редакторе"});}
-    case "catalog":
-      try{
-        const doc=libraryCatalog(project,args??undefined,{textures:!args});
-        return ok(doc.current===doc.revision?await withMeshMaterials(project,doc):doc);
-      }catch{return reply(args?404:503,{error:"Проверьте реестр или пересоберите модели"});}
-    case "materials":
-      return materials({action:args.action,json:args.json,bytes},(status,data)=>{
-        if(status===200&&["save","revert","animation"].includes(args.action)&&!dir){
-          tree=treeInfo(project);
-          tiles=new Map(tree.rows.map(r=>[r.id,r]));
-          problem=null;
-        }
-        return reply(status,data);
-      });
     case "inventory":{
       try{
         const source=clientRoot(project);
@@ -82,15 +32,10 @@ async function execute({op,args},bytes){
     }
     case "terrain":{
       try{
-        const data=args.path?terrainAssets(project)?.get(args.path):liveTerrain(project,args.slot,Number(args.draft));
+        const data=args.path?terrainAssets(project)?.get(args.path):liveTerrain(project,args.slot,Number(args.draft),args.sample&&{entry:args.sample,color:bytes.subarray(0,args.split),detail:bytes.subarray(args.split),root:project});
         return data?ok(data):reply(204);
       }catch(e){return reply(422,Buffer.from(e.code?"Content":e.message));}
     }
-    case "image":{
-      const data=overrideImage(project,args)??sceneImage(project,args);
-      return data?ok(data):reply(tree&&!problem?204:205);
-    }
-
   }
   try{
     const p=await (bsp??=openProject(project,dir));
@@ -104,7 +49,7 @@ async function execute({op,args},bytes){
       case "png":case "ktx2":{
         const image=p.textures.get(args);
         const data=op==="png"?image?.bytes:
-          (args>=0x10000000?(overrideBsp(project,bspTargets(project,library(project)),args)??sceneImage(project,args)):null)??image?.game();
+          (args>=0x10000000?(overrideBsp(project,bspTargets(project,library(project)),args)):null)??image?.game();
         return data?ok(data):reply(404);
       }
     }

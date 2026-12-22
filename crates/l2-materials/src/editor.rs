@@ -436,7 +436,9 @@ fn edit(mut state: V, command: &V, terrain: &V) -> R<V> {
 }
 
 mod slots;
+mod validate;
 pub use slots::bindings as catalog_bindings;
+pub use validate::order;
 pub fn process(bytes: &[u8]) -> R<Vec<u8>> {
     let q: V = serde_json::from_slice(bytes)?;
     let out = match text(&q[0])? {

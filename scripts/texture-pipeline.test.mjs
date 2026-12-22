@@ -260,7 +260,7 @@ test("array layers preserve authored mip bytes and GPU profiles",t=>{
 });
 
 test("sequence edits are atomic, enforce compatible frames and survive reload",async t=>{
-  const {materialApi,library}=await import("./material-store.mjs");
+  const {library}=await import("./material-store.mjs");
   const root=temp(t),dir=path.join(root,"content/.registry/textures");
   const assets=[1,2,3].map(i=>{
     const width=i===3?4:2,raw=Buffer.alloc(width*8,i);
@@ -269,10 +269,7 @@ test("sequence edits are atomic, enforce compatible frames and survive reload",a
     return {id:String(i).repeat(16),path:"Town.Flame"+i,kind:"texture",file:"Textures/Town.utx",dependencies:[],links:[],surface};
   });
   publishCollection(root,"staticMesh",assets,{});syncTree(root);
-  const post=(route,body)=>{
-    const req={action:route,json:true,bytes:Buffer.from(JSON.stringify(body))};
-    return materialApi(root)(req,(status,result)=>({status,...result}));
-  };
+  const post=(route,body)=>postMaterial(root,route,body);
   const [first,next,wrong]=assets.map(a=>a.id);
   const clip={frames:[first,next],name:"Flame",fps:20,loop:true,loopStart:0};
   const saved=await post("animation",{id:null,revision:0,clip});
@@ -398,6 +395,35 @@ test("mesh materials recover independent slots, reuse KTX2 and keep edits above 
   assert.equal(uv3.readFloatLE(33),0.75);
   assert.equal(uv3.toString("ascii",57,61),"SUR3");
   await assert.rejects(build({...dual,overrides:{0:{...dual.overrides[0],secondaryUV:3}}}),/UV3/);
+  // A source edit below the slot must invalidate its parent and the generated map.
+  const parent={...b,id:"4".repeat(16),path:"T.Parent",ref:12,dependencies:[mat],
+    links:[{property:"Material",targetId:mat,path:b.path}]};
+  const nestedMesh=structuredClone(mesh);
+  nestedMesh.dependencies=[tex,parent.id];
+  nestedMesh.links[0]={slot:0,targetId:parent.id,path:parent.path};
+  const data=Buffer.from(bytes);
+  data.writeBigUInt64LE(BigInt("0x"+parent.id),64);
+  const hash=sha(data),name="meshes/"+hash+".l2m";
+  fs.writeFileSync(path.join(root,"assets",name),data);
+  const rev=publishCollection(root,"staticMesh",[a,b,parent,nestedMesh],{models:[id]},new Map([
+    [id,{file:name,sha256:hash,bytes:data.length}],[tex,{file:"textures/"+map+".ktx2",sha256:map,bytes:image.length}]
+  ]));
+  const edited=fresh("Child");
+  state.materials=[{id:mat,graph:edited,digest:"c".repeat(64),source:{id:mat,hash:b.packageHash,ref:b.ref}}];
+  const nested=async()=>{
+    fs.writeFileSync(path.join(dir,"library.json"),JSON.stringify(state));
+    const result=await withMeshMaterials(root,{revision:rev,models:[{assetId:id,game:{digest:hash}}]});
+    assert.equal(result.nestedIssues,undefined,JSON.stringify(result.nestedIssues));
+    return result.models[0].overrides[0].digest;
+  };
+  const original=await nested();
+  assert.notEqual(original,map);
+  const generated=path.join(root,"assets/textures",original+".ktx2");
+  fs.unlinkSync(generated);
+  assert.equal(await nested(),original);
+  assert.equal(sha(fs.readFileSync(generated)),original);
+  edited.nodes[0].values[0]="#44cc11";
+  assert.notEqual(await nested(),original);
 });
 
 test("source UV channels survive alias removal and use separate samples for masked layers",()=>{
@@ -581,14 +607,9 @@ test("unknown Combiner operations require an explicit choice before saving",asyn
 });
 
 test("material saves, assignments and failed edits survive a fresh library read",async t=>{
-  const {materialApi,library,assignments}=await import("./material-store.mjs");
+  const {library,assignments}=await import("./material-store.mjs");
   const root=temp(t);
-  const {withMaterialStream}=await import("./material-stream.mjs");
-  const stream=(_root,job)=>withMaterialStream(".",job);
-  const post=(route,body,bake=stream)=>{
-    const req={action:route,json:true,bytes:Buffer.from(JSON.stringify(body))};
-    return materialApi(root,null,null,bake)(req,(status,result)=>({status,...result}));
-  };
+  const post=(route,body)=>postMaterial(root,route,body);
   const graph=fresh("Brick"),target="m:"+"a".repeat(16)+":1023";
   const saved=await post("save",{revision:0,id:null,graph});
   assert.equal(saved.status,200,saved.error);
@@ -601,10 +622,8 @@ test("material saves, assignments and failed edits survive a fresh library read"
   assert.equal((await post("assign",{revision:1,id,target})).status,200);
   assert.equal(assignments(library(root))[target].id,id);
   assert.equal((await post("assign",{revision:1,id:null,target})).status,409);
-  const stale=await post("save",{revision:2,id,graph:fresh("Stale")},async (...args)=>{
-    assert.equal((await post("assign",{revision:2,id:null,target})).status,200);
-    return stream(...args);
-  });
+  assert.equal((await post("assign",{revision:2,id:null,target})).status,200);
+  const stale=await post("save",{revision:2,id,graph:fresh("Stale")});
   assert.equal(stale.status,409);
   assert.equal(library(root).materials[0].graph.name,"Brick");
   assert.deepEqual(library(root).bindings,{});
@@ -625,4 +644,48 @@ test("native source graph preserves slot order, masks and repeated inputs",async
   assert.deepEqual(native.graph.notes,graph.notes);
   shader.links[0].targetId="s";
   assert.throws(()=>sourceGraph(shader,byId,files,new Map(),null,new Map()),/цикл/);
+});
+import {materialFile as invokeMaterial} from "./content-tree.mjs";
+import {randomUUID} from "node:crypto";
+function postMaterial(root,route,body){
+  try{
+    const command="editor-"+(route==="image"?"asset":route);
+    const result=JSON.parse(invokeMaterial(root,command,JSON.stringify(body),randomUUID()));
+    return {status:200,...result};
+  }catch(e){
+    return {status:e.message.includes("Библиотека изменилась")?409:422,error:e.message};
+  }
+}
+
+test("material commands work without Node on the editor PATH",async t=>{
+  const restart=(await import("./editor-fixture.mjs")).editorFixture(t,{PATH:process.env.SystemRoot+"\\System32"});
+  const root=temp(t);
+  fs.mkdirSync(path.join(root,".local/editor-tools"),{recursive:true});
+  fs.copyFileSync(".local/editor-tools/asset-index.exe",path.join(root,".local/editor-tools/asset-index.exe"));
+  const origin=await restart(root);
+  const base=origin+"/asset-compiler/";
+  const {token}=await (await fetch(base+"status")).json();
+  const post=(op,data)=>fetch(base+"materials/"+op,{method:"POST",headers:{origin,"x-l2-token":token,"content-type":"application/json"},body:JSON.stringify(data)});
+  const graph=fresh("Native");
+  const preview=await post("preview",{graph});
+  assert.equal(preview.status,200);
+  assert.equal((await preview.arrayBuffer()).byteLength,128*128*4);
+  const draft=await (await post("draft",{graph})).json();
+  assert.equal(draft.size,128);
+  assert.equal((await fetch(origin+"/assets/textures/"+draft.digest+".ktx2")).status,200);
+  const saved=await post("save",{graph,id:null,revision:0});
+  const state=await saved.json();
+  assert.equal(saved.status,200,state.error);
+  assert.equal(state.revision,1);
+  assert.equal((await post("assign",{id:state.selected,target:"m:aaaaaaaaaaaaaaaa:0",revision:1})).status,200);
+  assert.equal((await post("save",{id:state.selected,revision:1,graph})).status,409);
+  assert.equal((await fetch(base+"catalog.json")).status,200);
+  const invalid=structuredClone(graph);
+  invalid.nodes[1].inputs[0]=invalid.nodes[1].id;
+  assert.equal((await post("preview",{graph:invalid})).status,422);
+});
+test("native node constraints track the browser schema",async()=>{
+  const {types}=await import("../web/material-model.mjs");
+  const schema=Object.fromEntries(Object.entries(types).map(([kind,t])=>[kind,[t.ports.length,...t.params.map(([,v,l,h,c])=>typeof v==="string"?"color":[l,h,!!c])]]));
+  assert.deepEqual(schema,JSON.parse(fs.readFileSync("crates/l2-materials/src/editor/nodes.json")));
 });

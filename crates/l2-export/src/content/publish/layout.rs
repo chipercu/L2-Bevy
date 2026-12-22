@@ -228,7 +228,7 @@ fn describe(
 fn pretty(value: &V) -> R<String> {
     normalize_json(serde_json::to_string_pretty(value)?)
 }
-pub(crate) fn compact_json(value: &V) -> R<String> {
+pub fn compact_json(value: &V) -> R<String> {
     normalize_json(serde_json::to_string(value)?)
 }
 fn normalize_json(mut s: String) -> R<String> {

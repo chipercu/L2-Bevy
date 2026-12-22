@@ -58,7 +58,7 @@ fn read_frame(input: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(data))
 }
 
-fn levels(mut data: Vec<u8>, side: usize) -> io::Result<Vec<u8>> {
+pub(super) fn levels(mut data: Vec<u8>, side: usize) -> io::Result<Vec<u8>> {
     let size = ktx2::chain_size(side)?;
     if word(&data[4..8]) != side {
         return Err(io::Error::other("inconsistent frame dimensions"));

@@ -1,53 +1,17 @@
-// Local editor only. The browser supplies IDs, never paths or shader text.
-import {decodeLevels,levelFile,validSize,firstLevel,textureDir} from "./texture-levels.mjs";
-import fs from "node:fs";
-import path from "node:path";
-import {randomUUID,createHash} from "node:crypto";
 import {plan as validateGraph} from "../web/material-model.mjs";
 export function compileGraph(graph){return materialOp("lowerGraph",validateGraph(graph));}
-import {animationArray,materialOp} from "./texture-levels.mjs";
-import {withMaterialStream} from "./material-stream.mjs";
-import {applyAttributes,materialFile} from "./content-tree.mjs";
-import {syncTree,treeInfo} from "./content-tree.mjs";
+import {materialOp} from "./texture-levels.mjs";
+import {materialFile} from "./content-tree.mjs";
 import {terrainSlots,validTerrainKey} from "./world-content.mjs";
 import {terrainBuild,terrainPacket} from "./terrain-world.mjs";
-import {libraryCatalog} from "./content-tree.mjs";
 
-const sha=b=>createHash("sha256").update(b).digest("hex");
-const digest=/^[a-f0-9]{64}$/;
 function check(ok,msg="Неверные данные материала"){if(!ok)throw Error(msg);}
-const folder=root=>path.join(process.env.L2_BSP_PROJECT_DIR||path.join(root,"content/.registry"),"material-editor");
-function file(root,id,ext){
-  check(digest.test(id));
-  return path.join(folder(root),id+ext);
-}
-const blob=(root,bytes)=>materialFile(root,"blob",bytes).toString();
-const storeImage=(root,bytes)=>materialFile(root,"image",bytes).toString();
 export const editorInput=(root,id)=>materialFile(root,"input",undefined,id);
 export const library=root=>JSON.parse(materialFile(root,"library"));
 const terrainKeys=terrainSlots.map(row=>row.key);
 export function assignments({materials,bindings}){
   return materialOp("assignments",{materials,bindings},terrainKeys);
 }
-function editLibrary(state,command){
-  const {materials,bindings,selected}=state;
-  const updated=materialOp("edit",{materials,bindings,selected},command,terrainKeys);
-  state.materials=updated.materials;
-  state.bindings=updated.bindings;
-  if(updated.selected===undefined)delete state.selected;
-  else state.selected=updated.selected;
-}
-function matchesSource(node,source){
-  return node?.kind==="material"&&source?.id===node.id&&digest.test(node.packageHash)&&
-    source.hash===node.packageHash&&source.ref===node.ref;
-}
-function checkSource(root,source){
-  const node=libraryCatalog(root).registry?.assets.find(a=>a.id===source.id);
-  check(matchesSource(node,source),"Исходный материал изменился. Обновите каталог.");
-  return {id:node.id,hash:node.packageHash,ref:node.ref};
-}
-// A Content edit follows every matching source. Explicit assignments
-// always win, including when a user later edits the original graph.
 function targets(root,state,op){
   const {materials,bindings}=state;
   return JSON.parse(materialFile(root,op,JSON.stringify([{materials,bindings},terrainKeys])));
@@ -57,90 +21,16 @@ export const bspTargets=(root,state)=>targets(root,state,"bsp-targets");
 export function terrainAssets(root,state=library(root)){
   return terrainBuild(root,assignments(state),id=>overrideImage(root,id));
 }
-export function liveTerrain(root,slot,ref){
+export function liveTerrain(root,slot,ref,sample){
   const targets=assignments(library(root));
   if(slot){
-    const draft=drafts.get(ref);
+    const draft=sample;
     check(validTerrainKey(slot)&&draft?.root===root,"Обновите предпросмотр слоя");
     targets[slot]=draft.entry;
   }
-  return terrainPacket(terrainBuild(root,targets,id=>overrideImage(root,id)??sceneImage(root,id)));
+  return terrainPacket(terrainBuild(root,targets,id=>overrideImage(root,id)??(sample?.entry.digest===id?sample.color:sample?.entry.normal===id?sample.detail:undefined)));
 }
 
-const projectTargets=(root,state)=>targets(root,state,"targets");
-
-// Only the material slots actually selected by the model compiler consume
-// arrays. Reuse arrays by the ordered KTX2 hashes, independent of playback.
-const packed=new Map();
-function animateSlots(project,models,clips){
-  if(!clips?.length)return;
-  const starts=new Map(),members=new Map();
-  for(const c of clips)if(c.source?.length){
-    starts.set(c.entry,c);
-    for(const id of c.frames)members.set(id,members.has(id)?null:c);
-  }
-  let tree;
-  for(const model of models)for(const s of model.game?.surfaces??[]){
-    if(!s.texture||model.overrides?.[s.slot])continue;
-    const c=starts.get(s.texture)??members.get(s.texture);
-    if(!c)continue;
-    tree??=new Map(treeInfo(project).rows.map(row=>[row.id,row]));
-    if(tree.get(s.texture)?.sha!==s.digest)continue;
-    const ids=[...c.frames];
-    let loopStart=c.loop?c.loopStart:-1;
-    const index=ids.indexOf(s.texture);
-    if(index>0&&!starts.has(s.texture)){
-      if(loopStart===0)ids.push(...ids.splice(0,index));
-      else if(loopStart<0)ids.splice(0,index);
-      else continue;
-    }
-    if(ids.length<2)continue;
-    const rows=ids.map(id=>tree.get(id));
-    if(rows.some(r=>r?.ext!==".ktx2"||r.format==="G16"||r.width!==rows[0].width||r.height!==rows[0].height)||
-       rows[0].width*rows[0].height*rows.length>16777216)continue;
-    const key=sha(JSON.stringify([folder(project),rows.map(r=>r.sha)]));
-    let digest=packed.get(key);
-    if(!digest||!fs.existsSync(file(project,digest,".ktx2"))){
-      const layers=rows.map(row=>{
-        const data=fs.readFileSync(levelFile(textureDir(project),row));
-        check(sha(data)===row.sha,"Изменился кадр анимации");
-        return decodeLevels(data,row);
-      });
-      digest=blob(project,animationArray(layers),".ktx2");
-      packed.set(key,digest);
-    }
-    s.digest=digest;
-    s.animation={fps:c.fps,count:ids.length,loopStart};
-  }
-}
-export function withBindings(project,snapshot){
-  const state=library(project);
-  const models=new Map(snapshot.models.map(m=>[m.assetId,m]));
-  for(const [target,binding] of Object.entries(projectTargets(project,state))){
-    const [kind,id,slot]=target.split(":");
-    const model=models.get(id);
-    if(kind==="m"&&model)(model.overrides??={})[slot]=binding;
-  }
-  animateSlots(project,snapshot.models,state.animations);
-  return snapshot;
-}
-// Small, transient 128px scene samples. Never used by pack() or the publisher.
-const drafts=new Map();
-export function sceneImage(root,id){
-  for(const draft of drafts.values())if(draft.root===root){
-    if(id===draft.ref||id===draft.digest)return draft.color;
-    if(draft.detail&&(id===draft.ref+0x10000000||id===draft.normal))return draft.detail;
-  }
-}
-function cacheSample(root,w,{bytes:color,detail,alpha},profile,animation,layers,channels){
-  if(profile?.[26]===-1)profile[26]=alpha?2:0;
-  const digest=sha(color),normal=detail?sha(detail):null;
-  const ref=0x10000000+parseInt(sha(JSON.stringify(["sample",digest,normal,profile,animation??layers,channels])).slice(0,7),16);
-  const entry={digest,normal,profile,ref,size:w,alpha,animation,layers,...channels};
-  drafts.delete(ref);drafts.set(ref,{root,...entry,entry,color,detail});
-  if(drafts.size>32)drafts.delete(drafts.keys().next().value);
-  return entry;
-}
 export function overrideImage(root,id){
   const data=materialFile(root,"map",undefined,id);
   return data.length?data:undefined;
@@ -168,168 +58,4 @@ export function encodeMap(order,size,frame,readImage){
     check(bytes<=64*1024*1024,"Лимит текстур 64 МиБ");
   }
   return Buffer.concat(parts);
-}
-function clipRows(root,clip){
-  check(Array.isArray(clip.frames)&&clip.frames.length>=2&&clip.frames.length<=256,"Нужно от 2 до 256 кадров");
-  const by=new Map(treeInfo(root).rows.map(r=>[r.id,r]));
-  const images=clip.frames.map(id=>by.get(id));
-  const first=images[0];
-  check(images.every(r=>r?.ext===".ktx2"&&r.format!=="G16"&&r.width===first.width&&r.height===first.height),
-    "Нужны цветовые текстуры одинаковых размеров");
-  check(first.width*first.height*images.length<=16*1024*1024,"Кадры занимают больше 64 МиБ");
-  return images;
-}
-
-export function materialApi(root,run,lookup,stream=withMaterialStream){
-  let writing=false,rendering=0;
-  return async (req,reply)=>{
-    const route=req.action?"/"+req.action:"";
-    let locked=false,render=false;
-    try{
-      if(!req.action){
-        const state=library(root);
-        return reply(200,{...state,terrainSlots,targets:projectTargets(root,state)});
-      }
-      if(route==="/image"){
-        let bytes=req.bytes;
-        if(req.json){
-          check(bytes.length<=256);
-          const {asset,animation}=JSON.parse(bytes);
-          if(animation){
-            const clip=library(root).animations?.find(c=>c.id===animation);
-            check(clip,"Анимация не найдена");
-            const images=clipRows(root,clip);
-            const frames=images.map(row=>{
-              const pixels=firstLevel(textureDir(root),row);
-              const head=Buffer.alloc(8);head.writeUInt32LE(row.width);head.writeUInt32LE(row.height,4);
-              return storeImage(root,Buffer.concat([head,pixels]));
-            });
-            return reply(200,{frames,fps:clip.fps,loop:clip.loop,loopStart:clip.loopStart});
-          }
-          const row=lookup?.(asset);
-          const s=row?.ext===".ktx2"&&row.digest?row:libraryCatalog(root,undefined,{textures:true}).registry.assets.find(a=>a.id===asset&&a.kind==="texture")?.surface;
-          check(s?.format!=="G16","Карта G16 не подходит для цветового входа");
-          check(s&&digest.test(s.digest)&&validSize(s.width,s.height),"Сначала подготовьте эту текстуру");
-          const raw=firstLevel(textureDir(root),s);
-          bytes=Buffer.alloc(8+4*s.width*s.height);
-          bytes.writeUInt32LE(s.width);bytes.writeUInt32LE(s.height,4);
-          check(raw.copy(bytes,8)===bytes.length-8);
-        }
-        const w=bytes.readUInt32LE(),h=bytes.readUInt32LE(4);
-        check(validSize(w,h)&&bytes.length===8+w*h*4);
-        return reply(200,{image:storeImage(root,bytes)});
-      }
-      if(!["/draft","/preview","/save","/assign","/revert","/animation"].includes(route))return reply(404);
-      const {revision,id,graph,target,source,clip}=JSON.parse(req.bytes);
-      const state=library(root);
-      if(route!=="/preview"&&route!=="/draft"){
-        if(writing||revision!==state.revision)return reply(409,{error:"Библиотека изменилась. Обновите список перед сохранением."});
-        writing=locked=true;
-      }
-      if(route==="/animation"){
-        check(!process.env.L2_BSP_PROJECT_DIR,"Изменение доступно в основной библиотеке");
-        const clips=state.animations??=[];
-        const old=clips.find(c=>c.id===id);
-        check(old||id===null,"Анимация не найдена");
-        const {frames,fps,loop,loopStart,name}=clip;
-        check(typeof name==="string"&&name.trim()&&name.length<=70&&
-          Number.isFinite(fps)&&fps>=0.01&&fps<=240&&typeof loop==="boolean"&&Number.isInteger(loopStart)&&
-          loopStart>=0&&loopStart<frames.length,"Проверьте имя, FPS и начало цикла");
-        const entry={...old,schema:1,id:old?.id??"anim-"+randomUUID(),name:name.trim(),entry:old?.entry??frames[0],
-          edited:true,frames,fps,loop,loopStart};
-        clipRows(root,entry);
-        if(old)clips[clips.indexOf(old)]=entry;else clips.push(entry);
-        state.revision++;
-        syncTree(root,null,state,true);
-        return reply(200,{...state,terrainSlots,targets:projectTargets(root,state),clipId:entry.id});
-      }
-      if(route==="/revert"){
-        const old=state.materials.find(m=>m.id===id);
-        check(old?.source&&source?.id===id&&old.source.hash===source.hash&&old.source.ref===source.ref,"Нет правки этого материала");
-        checkSource(root,source);
-        editLibrary(state,{action:"revert",id,source});
-      }else if(route==="/assign"){
-        check(id===null||typeof id==="string"&&id.length);
-        editLibrary(state,{action:"assign",id:id??"",target});
-      }else{
-        check(rendering<3,"Дождитесь завершения расчёта");
-        rendering++;render=true;
-        const w=route==="/save"?graph.size:128;
-        const {color,normal,profile,animation,layers,extra,uvChannel,secondaryUV,maskUV,missingUV}=compileGraph(graph);
-        check(!missingUV,"Эта комбинация слоёв с разными UV пока недоступна");
-        const count=animation?.count??1,total=count+(extra?.length??0);
-        check(total*w*w*4<=64*1024*1024,"Массив больше 64 МиБ. Уменьшите размер материала");
-        const encode=(nodes,i=0)=>encodeMap(nodes,w,i,id=>editorInput(root,id));
-        const frame=i=>i<count?encode(color,i):encode(extra[i-count]);
-        if(route==="/preview"){
-          const bake=async data=>{
-            const result=await run(root,["--material-map"],data);
-            check(result.length===4*w*w);
-            return result;
-          };
-          const map=normal?await bake(encode(normal)):null;
-          const frames=[];
-          for(let i=0;i<total;i++)frames.push(await bake(frame(i)));
-          return reply(200,Buffer.concat(map?(layers?[...frames,map]:frames.flatMap(f=>[f,map])):frames));
-        }
-        const baked=await stream(root,async request=>{
-          const result=await request.texture(w,total,!!layers,frame);
-          result.detail=normal?(await request.texture(w,1,false,()=>encode(normal))).bytes:null;
-          return result;
-        });
-        if(route==="/draft")return reply(200,cacheSample(root,w,baked,profile,animation,layers,{uvChannel,secondaryUV,maskUV}));
-        // Baking yields to other editor operations. Refuse a stale write.
-        if(library(root).revision!==revision)return reply(409,{error:"Библиотека изменилась во время сборки."});
-        const old=state.materials.find(m=>m.id===id);
-        const pin=source?checkSource(root,source):null;
-        check(!old?.source||pin&&old.source.hash===pin.hash&&old.source.ref===pin.ref,"Исходный пакет изменился");
-        if(pin){
-          check(id===pin.id&&graph.sourceId===pin.id&&(!old||old.source),"Материал не совпадает с графом");
-        }else check(old||id===null,"Материал не найден");
-        graph.name=graph.name.trim();
-        const hash=blob(root,baked.bytes,".ktx2");
-        const alpha=baked.alpha;
-        const detail=baked.detail?blob(root,baked.detail,".ktx2"):null;
-        if(profile?.[26]===-1)profile[26]=alpha?2:0;
-        const signature=(digest,fx,n,clip)=>fx?sha(JSON.stringify(clip?[digest,fx,n,clip]:[digest,fx,n])):digest;
-        const key=signature(hash,profile,detail,animation??layers);
-        const ref=parseInt(key.slice(0,7),16)+0x10000000;
-        check(!state.materials.some(m=>m.ref===ref&&signature(m.digest,m.profile,m.normal,m.animation??m.layers)!==key),"Конфликт идентификаторов текстур");
-        const entry={id:id??randomUUID(),...(pin?{source:pin}:{}),graph,digest:hash,ref,alpha,...(maskUV!=null?{maskUV}:{}),...(secondaryUV!=null?{secondaryUV}:{}),...(uvChannel?{uvChannel}:{}),...(layers?{layers}:{}),...(animation?{animation}:{}),...(profile?{profile,normal:detail}:{})};
-        editLibrary(state,{action:"save",id:entry.id,entry});
-      }
-      const targets=projectTargets(root,state);
-      if(Object.keys(state.bindings).some(validTerrainKey)){
-        check(terrainAssets(root,state),"Террейн не импортирован в Content");
-      }
-      const uv=Object.entries(targets).filter(([,b])=>b.uvChannel||b.secondaryUV!=null||b.maskUV!=null);
-      if(uv.length){
-        const models=new Map(libraryCatalog(root).models.map(m=>[m.assetId,m]));
-        for(const [key,b] of uv){
-          const [kind,id]=key.split(":");
-          const channel=Math.max(b.uvChannel??0,b.secondaryUV??0,b.maskUV??0);
-          check(kind==="m"&&channel<(models.get(id)?.uvSets??1),"Для назначения нужен UV"+channel+" на модели");
-        }
-      }
-      const vertices=Object.entries(targets).filter(([,b])=>[-4,-7,-10,-15,-16,-17].includes(b.layers?.[0]));
-      if(vertices.length){
-        const revision=treeInfo(root).current;
-        const colors=revision?applyAttributes(root,revision,[]):{};
-        check(vertices.every(([key])=>key.startsWith("m:")&&colors[key.split(":")[1]]),
-          "Для одного из слотов нет цвета вершин. Проверьте импорт USX");
-      }
-      state.revision++;
-      if(!process.env.L2_BSP_PROJECT_DIR&&route!=="/assign"){
-        syncTree(root,null,state);
-      }else{
-        materialFile(root,"commit",JSON.stringify(state));
-      }
-      return reply(200,{...state,terrainSlots,targets});
-    }catch(err){
-      return reply(422,{error:err.code||err instanceof SyntaxError?"Проверьте граф, локальные файлы и сборку импортёра":err.message});
-    }finally{
-      if(locked)writing=false;
-      if(render)rendering--;
-    }
-  };
 }

@@ -4,8 +4,8 @@ use l2_ue2::inventory;
 mod library;
 mod publication;
 pub use library::{
-    Selection, animation_report, batch, carry, editor_view, import_attributes, import_batch,
-    material_file, plan_entries, restore_library, scan_animations, targets,
+    Selection, animation_report, batch, binding, carry, editor_view, import_attributes,
+    import_batch, material_file, plan_entries, restore_library, scan_animations, targets,
 };
 mod rebuild;
 pub use rebuild::rebuild_assets;

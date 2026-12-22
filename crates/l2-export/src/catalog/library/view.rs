@@ -38,7 +38,7 @@ pub(super) fn patch(root: &Path, revision: &str, assets: &mut V) -> R<V> {
     }
     Ok(doc["meshes"].clone())
 }
-fn binding(mesh: &V, slot: &V, by_id: &HashMap<&str, &V>, files: &HashMap<&str, &V>) -> R<V> {
+pub fn binding(mesh: &V, slot: &V, by_id: &HashMap<&str, &V>, files: &HashMap<&str, &V>) -> R<V> {
     let link = &mesh["links"][number(slot)?];
     if link["status"] == "null" && link["ref"] == 0 && link["targetId"].is_null() {
         return Ok(json!({"slot":slot,"empty":true}));

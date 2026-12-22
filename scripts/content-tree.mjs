@@ -2,39 +2,6 @@ import {createHash} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {firstLevel,levelFile,validSize} from "./texture-levels.mjs";
 import {fileURLToPath} from "node:url";
-import {materialOp} from "./texture-levels.mjs";
-// A null reference is distinct from an unresolved nonzero import.
-export const unassigned=link=>link?.status==="null"&&link.ref===0&&link.targetId==null;
-// Batch descriptors so a large catalog uses one native request per 4096 slots.
-export function bindingBatch(byId,files){
-  const rows=[],destinations=[];
-  function flush(){
-    if(!rows.length)return;
-    const values=materialOp("catalogBindings",rows);
-    check(values.length===rows.length,"Неполный каталог материалов");
-    destinations.forEach(([target,index],i)=>target[index]=values[i]);
-    rows.length=destinations.length=0;
-  }
-  function add(target,mesh,slot){
-    const link=mesh.links[slot];
-    destinations.push([target,target.length]);
-    target.push(null);
-    if(unassigned(link))rows.push({slot,empty:true});
-    else{
-      const id=link.targetId,resource=byId.get(id),shader=resource.kind==="material";
-      const {texture:source,type,mode,outputBlending,hasAlpha}=resource.surface;
-      const texture=shader?source:id,file=files.get(texture);
-      check(file?.kind==="texture","Нет сборки текстуры");
-      const ir=!shader&&hasAlpha?{direct:resource.ir?.direct,
-        tags:resource.ir?.tags?.filter(t=>["bMasked","bAlphaTexture","AlphaRef"].includes(t.name))}:undefined;
-      rows.push({slot,id,texture,digest:file.sha256,shader,type,mode,outputBlending,
-        material:shader?files.get(id)?.sha256:undefined,alpha:hasAlpha,ir});
-    }
-    if(rows.length===4096)flush();
-  }
-  return {add,flush};
-}
-
 // Human-readable working files for the active editor revision. Keep archived
 // blobs isolated from external edits. Never accept an absolute path from HTTP.
 import path from "node:path";
