@@ -2,6 +2,7 @@
 use super::{mesh_plan, usx};
 use l2_ue2::inventory;
 mod library;
+pub mod maps;
 mod publication;
 pub use library::{
     Selection, animation_report, batch, binding, carry, editor_view, import_attributes,

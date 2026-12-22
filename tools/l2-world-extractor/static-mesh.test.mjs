@@ -2,7 +2,19 @@ import {clientFile} from "../../scripts/client-sources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import {actorTags,inventory,loadInventory,inspectorData,scanMap} from "./static-mesh.mjs";
+import {execFileSync} from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+const run=(...args)=>execFileSync(".local/editor-tools/asset-index.exe",args,{maxBuffer:64<<20,windowsHide:true,stdio:["ignore","pipe","pipe"]});
+function loadInventory(){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"l2-unr-"));
+  const output=path.join(dir,"diagnostic.json");
+  try{
+    run("--map-diagnostics",output);
+    assert.throws(()=>run("--map-diagnostics",output));
+    return JSON.parse(fs.readFileSync(output));
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+}
 import {nearbyModels,placementCommand,placementIssue} from "../../web/static-glb.mjs";
 import {pickMarker,rowsFor} from "../../web/static-mesh.mjs";
 
@@ -17,59 +29,6 @@ test("preview keeps missing fields distinct from zero and rejects unsupported pl
   assert.match(placementIssue({prePivot:[0,1,0]}),/PrePivot/);
 });
 
-const names=["None","StaticMesh","Location","Vector","Rotation","Rotator","DrawScale","Unknown"];
-const frame=Buffer.from("8282ffffffffffffffff0000000081","hex");
-const float=v=>{const b=Buffer.alloc(4);b.writeFloatLE(v);return [...b];};
-const location=[2,0x3a,3,...float(1),...float(-2),...float(3)];
-const parse=(bytes,size=bytes.length)=>actorTags(Buffer.from(bytes),names,{classRef:-2,offset:0,size});
-
-test("bounded state frame and tags preserve signed refs, unknown payloads and absent transforms",()=>{
-  const row=parse([...frame,1,5,129,...location,7,0x09,42,0]);
-  assert.deepEqual(row.location,[1,-2,3]);
-  assert.equal(row.meshRef,-1);
-  assert.equal(row.drawScale,null);
-  assert.equal(row.drawScale3D,null);
-  assert.equal(row.rotation,null);
-  assert.equal(row.tags.at(-1).rawHex,"2a");
-  assert.equal(row.tags.at(-1).decoded.kind,"unsupported");
-  assert.equal(parse([...frame,...location,1,5,0,0]).meshRef,0);
-  assert.equal(parse([...frame,...location,0]).meshRef,null);
-  const rotation=Buffer.alloc(12);rotation.writeInt32LE(-12345,4);
-  const rotated=parse([...frame,...location,4,0x3a,5,...rotation,6,0x24,...float(0.5),0]);
-  assert.deepEqual(rotated.rotation,[0,-12345,0]);
-  assert.equal(rotated.drawScale,0.5);
-});
-test("reject truncated, ambiguous and malformed actor data",()=>{
-  const bytes=[...frame,...location,0];
-  for(let i=0;i<bytes.length;i++)assert.throws(()=>parse(bytes,i));
-  for(const broken of [[0,...bytes.slice(1)],[...bytes,0],
-    [...frame,...location,...location,0],[...frame,0],
-    [...frame,...location,6,0x24,...float(NaN),0],
-    [...frame,...location,1,0x15,1,1,0]])assert.throws(()=>parse(broken));
-});
-
-const map={file:"region.unr",package:"region",sha256:"region-hash",exports:[],issues:[],
-  imports:[{path:"Trees.Group.Elm",classPackage:"Engine",className:"StaticMesh",outer:-2}]};
-const model={file:"trees.usx",package:"trees",sha256:"trees-hash",imports:[],
-  exports:[{ref:1,path:"trees.group.elm",classPath:"Engine.StaticMesh",classRef:-1}]};
-const actors=[-1,-1,-2,0,null].map((meshRef,i)=>({levelIndex:i,name:"Actor"+i,ref:i+1,meshRef,instanceRef:null,location:[0,0,0]}));
-const region=(packages)=>inventory([{p:map,actors,levelRef:6}],packages).regions[0];
-test("identity, missing packages, duplicate paths, invalid imports and class mismatch",()=>{
-  const r=region([model]);
-  assert.equal(r.summary.resolved,2);
-  assert.notEqual(r.actors[0].id,r.actors[1].id);
-  assert.equal(r.models.length,4);
-  assert.deepEqual(r.actors.map(a=>a.status),["external","external","invalid","null","absent"]);
-  assert.equal(region([]).actors[0].status,"missing-package");
-  assert.equal(region([model,model]).actors[0].status,"ambiguous-package");
-  assert.equal(region([{...model,exports:[]}]).actors[0].status,"missing-object");
-  assert.equal(region([{...model,exports:[...model.exports,...model.exports]}]).actors[0].status,"ambiguous-object");
-  assert.equal(region([{...model,exports:[{...model.exports[0],classPath:"Engine.Texture"}]}]).actors[0].status,"class-mismatch");
-  const rows=rowsFor(r);
-  assert.equal(rows[0].path,"Trees.Group.Elm");
-  assert.equal(rows[0].mesh,rows[1].mesh);
-  assert.equal(rows[2].found,false);
-});
 test("screen picks use CSS distance and depth for coincident projections",()=>{
   const markers=[{x:12,y:10,row:1,depth:10},{x:12,y:10,row:2,depth:2},{x:16,y:10,row:3,depth:1}];
   assert.equal(pickMarker(markers,13,10),2);
@@ -79,9 +38,19 @@ test("screen picks use CSS distance and depth for coincident projections",()=>{
 const skip=![clientFile("Maps/17_22.unr"),clientFile("Maps/17_23.unr"),clientFile("StaticMeshes/GL_V_S.usx"),
   clientFile("StaticMeshes/FX_E_S.usx"),clientFile("StaticMeshes/gludio_tree_S.usx")].every(f=>fs.existsSync(f));
 test("two original Level arrays match every actor and preserve source properties",{skip},()=>{
-  const report=loadInventory(".");
-  const stable=JSON.stringify(report);
-  assert.equal(JSON.stringify(loadInventory(".")),stable);
+  const report=loadInventory();
+  const inspected=JSON.parse(run("--map-inventory"));
+  assert.deepEqual(JSON.parse(run("--map-inventory")),inspected);
+  for(const r of inspected.regions){
+    const rows=rowsFor(r);
+    assert.equal(rows.length,r.actors.length);
+    const seen=new Map();
+    for(const {actor,mesh} of rows){
+      if(seen.has(actor.meshRef))assert.equal(mesh,seen.get(actor.meshRef));
+      seen.set(actor.meshRef,mesh);
+    }
+    assert.equal(seen.size,r.models.length);
+  }
   const [a,b]=report.regions;
   compareLandmarks(a);
   assert.deepEqual(a.summary,{actors:1933,inLevel:1933,located:1933,resolved:a.summary.resolved,invalid:0,instances:1658});
@@ -95,7 +64,7 @@ test("two original Level arrays match every actor and preserve source properties
   assert.equal(a.actors.filter(x=>x.rotation!==null).length,1628);
   assert.equal(b.actors.filter(x=>x.rotation!==null).length,422);
   assert.equal(a.actors.filter(x=>x.drawScale3D!==null).length,40);
-  assert(!/rawHex|frameHex|"tags"/.test(JSON.stringify(inspectorData(report))));
+  assert(!/rawHex|frameHex|"tags"/.test(JSON.stringify(inspected)));
   for(const [region,moved,zero] of [[a,12,3118],[b,0,550]]){
     const tag=(actor,name)=>actor.tags.find(t=>t.name===name)?.decoded?.value??null;
     const mismatch=region.actors.filter(x=>!tag(x,"ColLocation")||
@@ -111,14 +80,13 @@ test("two original Level arrays match every actor and preserve source properties
   }
   assert.equal(a.actors.filter(x=>x.drawScale3D?.some(n=>n<0)).length,15);
   assert.equal(a.actors.filter(x=>x.drawScale3D&&x.drawScale!==null).length,16);
-  const raw=fs.readFileSync(clientFile("Maps/17_22.unr"));
-  assert.throws(()=>scanMap(raw.subarray(0,100),"17_22.unr"));
+  assert.throws(()=>run("--scan-map","../17_22.unr"));
 });
 
 test("18_16 retains source pivots and never previews them as origin pivots",{
   skip:skip||!fs.existsSync(clientFile("Maps/18_16.unr"))
 },()=>{
-  const {actors}=scanMap(fs.readFileSync(clientFile("Maps/18_16.unr")),"18_16.unr");
+  const {actors}=JSON.parse(run("--scan-map","18_16.unr"));
   const cases=actors.filter(a=>a.levelIndex!==null&&a.prePivot);
   assert.equal(cases.length,8);
   for(const actor of cases){

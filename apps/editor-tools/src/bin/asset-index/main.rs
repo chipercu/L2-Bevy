@@ -280,6 +280,44 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let result = (|| -> Result<String, Box<dyn std::error::Error>> {
         let input = io::stdin().lock();
         match args {
+            [cmd, tail @ ..]
+                if matches!(
+                    cmd.as_str(),
+                    "--placements" | "--check-placements" | "--map-inventory" | "--scan-map"
+                ) =>
+            {
+                use l2_export::catalog::maps;
+                let config = Path::new(".local/editor-settings.ini");
+                let roots = saved_roots(config)?;
+                let current = roots
+                    .first()
+                    .ok_or("Выберите клиент в настройках редактора")?;
+                let source = local_path(current)?;
+                let active = || saved_roots(config).is_ok_and(|v| v.first() == Some(current));
+                match (cmd.as_str(), tail) {
+                    ("--scan-map", [file]) => Ok(maps::diagnostic(source, file)?.to_string()),
+                    ("--map-inventory", []) => {
+                        let data = maps::inventory(source, maps::View::Inspector)?;
+                        if !active() {
+                            return Err("Источник изменился".into());
+                        }
+                        Ok(data.to_string())
+                    }
+                    ("--placements" | "--check-placements", [rev]) => {
+                        if env::var("L2_EDITOR_IMPORT_ROOT").as_ref() != Ok(current) {
+                            return Err("Источник изменился".into());
+                        }
+                        maps::placements(
+                            &root,
+                            source,
+                            rev,
+                            (cmd == "--placements").then_some(stage.as_path()),
+                            active,
+                        )
+                    }
+                    _ => Err("Неверная команда карт".into()),
+                }
+            }
             [cmd] if cmd == "--sync-content" => l2_export::content::sync(&root, &stage, input),
             [cmd, args @ ..] if cmd == "--build-terrain" && args.len() <= 2 => {
                 terrain::build(&root, &stage, args)
@@ -319,6 +357,11 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(windows)]
+    if args.first().is_some_and(|a| a == "--map-diagnostics") {
+        return inventory::diagnostics(config, &args[1..])
+            .map_err(|e| io::Error::other(e.to_string()));
+    }
     #[cfg(windows)]
     if let [cmd, revision] = args.as_slice()
         && cmd == "--scan-animations"
@@ -368,23 +411,28 @@ fn main() -> io::Result<()> {
         return Ok(());
     }
     #[cfg(windows)]
-    if matches!(
-        args.first().map(String::as_str),
-        Some(
-            "--asset-history"
-                | "--sync-content"
-                | "--build-terrain"
-                | "--restore-library"
-                | "--build-library"
-                | "--rebuild-assets"
-                | "--publish-collection"
-                | "--read-assets"
-                | "--material-file"
-                | "--publish-assets"
-                | "--restore-asset-manifest"
-                | "--rollback-assets"
+    if (args.len() == 2 && args[0] == "--placements")
+        || matches!(
+            args.first().map(String::as_str),
+            Some(
+                "--asset-history"
+                    | "--map-inventory"
+                    | "--check-placements"
+                    | "--scan-map"
+                    | "--sync-content"
+                    | "--build-terrain"
+                    | "--restore-library"
+                    | "--build-library"
+                    | "--rebuild-assets"
+                    | "--publish-collection"
+                    | "--read-assets"
+                    | "--material-file"
+                    | "--publish-assets"
+                    | "--restore-asset-manifest"
+                    | "--rollback-assets"
+            )
         )
-    ) {
+    {
         return registry_command(&args).map_err(|e| io::Error::other(e.to_string()));
     }
     if args == ["--texture-stream"] {

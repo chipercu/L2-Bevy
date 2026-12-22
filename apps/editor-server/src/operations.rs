@@ -11,6 +11,7 @@ pub struct Operations {
     port: u16,
     renders: tokio::sync::Semaphore,
     drafts: tokio::sync::Mutex<Vec<(Value, Bytes, Bytes)>>,
+    inventory: tokio::sync::Mutex<Option<(String, Bytes)>>,
     worker: tokio::sync::OnceCell<mpsc::Sender<Call>>,
 }
 impl Operations {
@@ -19,6 +20,7 @@ impl Operations {
             port,
             renders: tokio::sync::Semaphore::new(3),
             drafts: Default::default(),
+            inventory: Default::default(),
             worker: tokio::sync::OnceCell::new(),
         }
     }
@@ -256,20 +258,38 @@ impl Operations {
         } else {
             (args, payload)
         };
-        let native = matches!(op, "sync" | "reload" | "content" | "move" | "refresh");
-        if native {
+        if op == "inventory" {
+            let mut cache = self.inventory.lock().await;
+            let Ok(source) = api::index(&["--roots"]).await else {
+                return small(422, "");
+            };
+            if let Some((key, data)) = cache.as_ref()
+                && key == &source
+            {
+                return binary(200, data.clone(), kind);
+            }
+            let Ok(data) = api::index_with_limits(&["--map-inventory"], 120, 128 << 20).await
+            else {
+                return small(422, "");
+            };
+            let data = Bytes::from(data);
+            *cache = Some((source, data.clone()));
+            return binary(200, data, kind);
+        }
+        if op == "source" {
+            self.inventory.lock().await.take();
+            return small(204, "");
+        }
+        if matches!(op, "sync" | "reload" | "content" | "move" | "refresh") {
             let reply = match self.content(op, &args).await {
                 Ok(v) => v,
                 Err(e) => return api::error(409, &e.to_string()),
             };
-            if !reply.status().is_success() || self.worker.get().is_none() || op == "content" {
-                return reply;
+            if op != "content" && reply.status().is_success() {
+                self.inventory.lock().await.take();
             }
+            return reply;
         }
-        if op == "source" && self.worker.get().is_none() {
-            return small(204, "");
-        }
-        let op = if native { "invalidate" } else { op };
         let Ok(tx) = self.worker.get_or_try_init(|| Self::start(self.port)).await else {
             return api::error(503, "Не удалось запустить обработчик редактора");
         };
@@ -302,11 +322,11 @@ impl Operations {
         binary(code, data, mime)
     }
 }
-pub fn binary(code: u16, data: Vec<u8>, kind: &'static str) -> Reply {
+pub fn binary(code: u16, data: impl Into<Bytes>, kind: &'static str) -> Reply {
     let mut res = uncached(kind, "");
     *res.status_mut() = hyper::StatusCode::from_u16(code).unwrap();
     if code != 204 {
-        *res.body_mut() = Full::new(Bytes::from(data))
+        *res.body_mut() = Full::new(data.into())
             .map_err(|never| match never {})
             .boxed_unsync()
     }

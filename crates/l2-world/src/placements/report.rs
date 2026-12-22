@@ -257,7 +257,8 @@ fn validate(regions: &[V]) -> R<()> {
     }
     Ok(())
 }
-fn build(req: &V) -> R<V> {
+pub fn build(req: &V) -> R<V> {
+    hex(&req["revision"], 64)?;
     if !array(&req["warnings"])?.is_empty() || array(&req["regions"])?.len() != 2 {
         return Err("Проверьте карты и пакеты активного источника".into());
     }

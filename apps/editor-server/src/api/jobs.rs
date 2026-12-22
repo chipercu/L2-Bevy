@@ -175,15 +175,12 @@ impl Jobs {
 fn command(kind: &str) -> Command {
     let (program, arguments): (&str, &[&str]) = match kind {
         "terrain" => (".local/editor-tools/prepare-chunks.exe", &[]),
-        "batch" | "surfaces" | "textures" | "rebuild" => {
-            (".local/editor-tools/asset-index.exe", &[])
-        }
         "glb" => (".local/editor-tools/asset-index.exe", &["--import-usx"]),
         "trial" => (".local/editor-tools/asset-index.exe", &["--trial"]),
         "plan" => (".local/editor-tools/asset-index.exe", &["--plan-source"]),
         "animations" => (".local/editor-tools/asset-index.exe", &["--animations"]),
         "attributes" => (".local/editor-tools/asset-index.exe", &["--attributes"]),
-        _ => ("node", &["scripts/asset-batch.mjs"]),
+        _ => (".local/editor-tools/asset-index.exe", &[]),
     };
     let mut cmd = Command::new(program);
     cmd.args(arguments).kill_on_drop(true);
@@ -342,7 +339,11 @@ mod tests {
             selection("rebuild", &HeaderMap::new()).unwrap(),
             ["--restore-library"]
         );
-        for (kind, name) in [("rebuild", "asset-index"), ("terrain", "prepare-chunks")] {
+        for (kind, name) in [
+            ("placements", "asset-index"),
+            ("rebuild", "asset-index"),
+            ("terrain", "prepare-chunks"),
+        ] {
             assert_eq!(
                 command(kind).as_std().get_program(),
                 std::ffi::OsStr::new(&format!(".local/editor-tools/{name}.exe"))

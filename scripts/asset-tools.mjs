@@ -3,33 +3,18 @@ import path from "node:path";
 import {once} from "node:events";
 import {openProject} from "./bsp-project.mjs";
 import {library,liveTerrain,terrainAssets,overrideBsp,bspTargets} from "./material-store.mjs";
-import {clientRoot} from "./client-sources.mjs";
 import {existsSync} from "node:fs";
 
 const project=process.cwd(),dir=process.env.L2_BSP_PROJECT_DIR;
 if(["registry.json","world/regions/17_22/bsp","material-editor","meshes"].some(n=>existsSync(path.join(project,"content",n))))
   throw Error("Старая структура Content. Закройте редактор и выполните node scripts/migrate-content.mjs");
 console.log=console.error;
-let inventory,bsp;
+let bsp;
 const reply=(status,data={})=>({status,data});
 const ok=data=>reply(200,data);
 
 async function execute({op,args},bytes){
   switch(op){
-    case "invalidate":
-      inventory=null;
-      return reply(204);
-    case "source": inventory=null;return ok({});
-    case "inventory":{
-      try{
-        const source=clientRoot(project);
-        if(!inventory||inventory.source!==source){
-          const {loadInventory,inspectorData}=await import("../tools/l2-world-extractor/static-mesh.mjs");
-          inventory={source,bytes:Buffer.from(JSON.stringify(inspectorData(loadInventory(project,null,source))))};
-        }
-        return ok(inventory.bytes);
-      }catch{return reply(422,Buffer.alloc(0));}
-    }
     case "terrain":{
       try{
         const data=args.path?terrainAssets(project)?.get(args.path):liveTerrain(project,args.slot,Number(args.draft),args.sample&&{entry:args.sample,color:bytes.subarray(0,args.split),detail:bytes.subarray(args.split),root:project});

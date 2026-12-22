@@ -109,3 +109,43 @@ pub(super) fn plan(source: &Path) -> Result<(), Box<dyn std::error::Error>> {
     serde_json::to_writer(io::stdout().lock(), &result)?;
     Ok(())
 }
+
+pub(super) fn diagnostics(
+    config: &Path,
+    args: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    use l2_export::catalog::maps;
+    use std::io::Write;
+    if args.len() > 1 {
+        return Err("Ожидается один путь отчёта".into());
+    }
+    let roots = saved_roots(config)?;
+    let source = local_path(
+        roots
+            .first()
+            .ok_or("Выберите клиент в настройках редактора")?,
+    )?;
+    let report = maps::inventory(source, maps::View::Diagnostic)?;
+    let mut failed = false;
+    for r in report["regions"].as_array().unwrap() {
+        let s = &r["summary"];
+        println!("{} {}", r["map"]["file"], s);
+        failed |= s["invalid"] != 0
+            || s["inLevel"] != s["actors"]
+            || r["issues"] != serde_json::json!([]);
+    }
+    for w in report["warnings"].as_array().unwrap() {
+        eprintln!("{w}");
+        failed = true
+    }
+    if let Some(path) = args.first() {
+        let mut out = io::BufWriter::new(fs::File::create_new(path)?);
+        serde_json::to_writer(&mut out, &report)?;
+        out.write_all(b"\n")?;
+        out.flush()?;
+    }
+    if failed {
+        return Err("Проверьте предупреждения карт".into());
+    }
+    Ok(())
+}

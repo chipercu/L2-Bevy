@@ -2,12 +2,9 @@ import {materialOp} from "./texture-levels.mjs";
 
 import {createHash,randomUUID} from "node:crypto";
 
-import {loadInventory} from "../tools/l2-world-extractor/static-mesh.mjs";
-import {exportFile} from "./export-temp.mjs";
 import {workingKtx,textureDir} from "./texture-levels.mjs";
-import {placementFile,registry,history,meshFolder,publishCollection,libraryCatalog} from "./content-tree.mjs";
+import {registry,history,meshFolder,publishCollection} from "./content-tree.mjs";
 
-import {fileURLToPath,pathToFileURL} from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -184,53 +181,4 @@ export function migrateLibrary(root,workspace=root){
     store(path.join(meshFolder(workspace),name),bytes,m.digest);
   }
   return publishMeshes(root,workspace,catalog);
-}
-
-export function compilePlacements(root,workspace,client,revision){
-  const catalog=libraryCatalog(workspace);
-  check(revision&&catalog.current===revision,"Версия изменилась. Обновите библиотеку.");
-  const {regions,packages,warnings}=loadInventory(root,null,client);
-  const input={revision,warnings,packages:packages.map(({file,sha256,version,license})=>({file,sha256,version,license})),
-    models:catalog.models.map(({assetId,ref,file,path,packageHash,game})=>({assetId,ref,file,path,packageHash,game})),
-    regions:regions.map(({map,issues,models,actors})=>({map,issues,models:models.map(({ref,target})=>({ref,target})),
-      actors:actors.map(({ref,levelIndex,location,rotation,drawScale,drawScale3D,prePivot,meshRef,error,tags})=>
-        ({ref,levelIndex,location,rotation,drawScale,drawScale3D,prePivot,meshRef,invalid:!!error,
-          rotationRate:tags?.some(t=>t.name==="RotationRate")}))}))};
-  return JSON.parse(registry(workspace,["--world-report"],Buffer.from(JSON.stringify(input))));
-}
-
-export function buildPlacements(root,workspace,client,revision){
-  const report=compilePlacements(root,workspace,client,revision);
-  const bytes=Buffer.from(JSON.stringify(report)+"\n");
-  const folder=path.join(workspace,"content/Maps");
-  const file=placementFile(workspace);
-  fs.mkdirSync(folder,{recursive:true});
-  check(libraryCatalog(workspace).current===revision,"Версия изменилась. Обновите библиотеку.");
-  const changed=!fs.existsSync(file)||!fs.readFileSync(file).equals(bytes);
-  if(changed)exportFile(workspace,file,bytes);
-  return {report,changed,digest:hash(bytes)};
-}
-
-if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
-  const root=fileURLToPath(new URL("../",import.meta.url));
-  if(process.argv[2]==="--placements"){
-    try{
-      const {report,changed,digest}=buildPlacements(root,root,process.env.L2_EDITOR_IMPORT_ROOT,process.argv[3]);
-      console.log("Размещения · локальная проверка · "+(changed?"отчёт обновлён":"без изменений")+" · "+digest.slice(0,12));
-      for(const region of report.regions){
-        const {total,assigned,review,missingBuild=0,outside=0,scale=0,pivot=0}=region.counts;
-        const other=total-assigned-missingBuild-outside-scale-pivot;
-        console.log(region.id+" · в чанках "+assigned+" из "+total+" · чанков "+region.chunks.length+
-          " · из размещённых требуют сверки "+review);
-        console.log("Без сборки "+missingBuild+" · вне сетки "+outside+" · масштаб "+scale+
-          " · PrePivot "+pivot+" · прочие пропуски "+other);
-      }
-      for(const {file,version,license,count} of report.missingByPackage.slice(0,5)){
-        console.log(file+" ("+version+"/"+license+") · без сборки "+count);
-      }
-      console.log("Черновик · content/Maps/placements.json");
-    }catch(error){console.error("Проверка размещений прервана · "+error.message);process.exitCode=1;}
-  }else{
-    throw Error("Неизвестная операция библиотеки");
-  }
 }

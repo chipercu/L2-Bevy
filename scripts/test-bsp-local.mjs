@@ -56,7 +56,7 @@ test("native WASM encodings and lighting edits stay compatible with publication"
   assert.deepEqual(Buffer.from(bytes),Buffer.from(store.load().data));
 });
 
-async function localServer(t,mode){
+async function localServer(t,mode,withoutNode=false){
   const socket = createServer();
   socket.listen(0,'127.0.0.1');
   await once(socket,'listening');
@@ -65,8 +65,13 @@ async function localServer(t,mode){
   const sandbox=mkdtempSync(join(tmpdir(),"l2-local-server-"));
   t.after(()=>rmSync(sandbox,{recursive:true,force:true}));
   const editor=mode==="--local-bsp";
+  const env={...process.env};
+  if(withoutNode){
+    for(const key of Object.keys(env))if(key.toLowerCase()==="path")delete env[key];
+    env.PATH=sandbox;
+  }
   const server = spawn(editor?".local/editor-tools/l2-editor-server.exe":process.execPath,editor?[]:['scripts/serve.mjs',mode],{
-    windowsHide:true, env:{...process.env,L2_BSP_PROJECT_DIR:sandbox,VITE_SSL_DIR:'missing-test-directory',VITE_DEV_PORT:String(port)}
+    windowsHide:true, env:{...env,L2_BSP_PROJECT_DIR:sandbox,VITE_SSL_DIR:'missing-test-directory',VITE_DEV_PORT:String(port)}
   });
   t.after(() => server.kill());
   const address = 'http://127.0.0.1:'+port+'/';
@@ -85,6 +90,19 @@ async function localServer(t,mode){
   });
   return {address,status,port};
 }
+
+test("UNR inventory and cached HTTP response work without Node on PATH",{
+  skip:!existsSync(clientFile("Maps/17_22.unr"))||!existsSync(clientFile("Maps/17_23.unr"))
+},async t=>{
+  const {address}=await localServer(t,"--local-bsp",true);
+  const url=address+"static-mesh/inventory";
+  const response=await fetch(url);
+  assert.equal(response.status,200);
+  const body=await response.text();
+  assert.deepEqual(JSON.parse(body).regions.map(r=>r.summary.actors),[1933,473]);
+  assert(!/rawHex|frameHex|"tags"/.test(body));
+  assert.equal(await (await fetch(url)).text(),body);
+});
 
 import {importGraph} from "../web/material-import.mjs";
 import {fresh,make,connect,plan,lower,stages} from "../web/material-model.mjs";

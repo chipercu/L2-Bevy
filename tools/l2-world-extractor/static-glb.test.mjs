@@ -11,7 +11,12 @@ import os from "node:os";
 import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
-import {scanMap,loadInventory} from "./static-mesh.mjs";
+function scanMap(source,file){
+  const p=scanPackage(source,file,{textureMetadata:false});
+  const data=JSON.parse(runIndex(".",["--scan-map",file],null,"UNR",64));
+  assert.equal(data.map.sha256,p.sha256);
+  return {p,actors:data.actors};
+}
 // The scratch workspace is owned by this trial. Keep the editor source check
 // in the same native entry point as the regional import.
 export function compilePackage(root,workspace,client,group){
@@ -178,7 +183,7 @@ function runGraphQueue(root,queue,encode,flush){
 
 import {placementPacket} from "../../web/static-world.mjs";
 import {shaderSurface} from "../../scripts/asset-batch.mjs";
-import {buildPlacements,batchFrames} from "../../scripts/asset-batch.mjs";
+import {batchFrames} from "../../scripts/asset-batch.mjs";
 import {placementSnapshot,textureReader,syncTree} from "../../scripts/content-tree.mjs";
 function nativeMaterials(root,workspace,client,args,progress=()=>{}){
   const settings=path.join(workspace,".local/editor-settings.ini");
@@ -579,7 +584,14 @@ test("USX plan matches the original regional selection order",{
 },t=>{
   const sources=new Map();
   const sizes=new Map();
-  const {regions}=loadInventory(".",sources,clientRoot(),sizes);
+  const {regions,packages}=JSON.parse(runIndex(".",["--map-inventory"],null,"UNR",64));
+  for(const {sha256,file,bytes} of packages){
+    const source=clientFile("StaticMeshes/"+file);
+    const fd=fs.openSync(source,"r"),header=Buffer.alloc(4);
+    try{fs.readSync(fd,header);}finally{fs.closeSync(fd);}
+    sources.set(sha256,source);
+    sizes.set(sha256,{bytes,decoded:bytes-(header.readUInt32LE()===0x9e2a83c1?0:28)});
+  }
   assert.equal(regions.length,2);
   const targets=new Map();
   for(const r of regions)for(const m of r.models){
@@ -1027,7 +1039,19 @@ function checkPlacements(dir,catalog){
     fs.copyFileSync(name,path.join(dir,name));
   }
   const output=path.join(dir,"content/Maps/placements.json");
-  const build=()=>buildPlacements(".",dir,clientRoot(),catalog.current);
+  const build=(revision=catalog.current,source=clientRoot())=>{
+    const settings=path.join(dir,".local/editor-settings.ini");
+    fs.mkdirSync(path.dirname(settings),{recursive:true});
+    fs.writeFileSync(settings,"[sources]\nroot="+clientRoot()+"\n",{flag:"wx"});
+    try{
+      const result=spawnSync(indexPath("."),["--placements",revision],{
+        cwd:dir,windowsHide:true,env:{SystemRoot:process.env.SystemRoot,PATH:dir,L2_EDITOR_IMPORT_ROOT:source},encoding:"utf8",timeout:180000
+      });
+      if(result.error)throw result.error;
+      if(result.status!==0)throw Error(result.stderr);
+      return {...JSON.parse(result.stdout),report:JSON.parse(fs.readFileSync(output))};
+    }finally{fs.unlinkSync(settings);}
+  };
   const first=build();
   assert(first.changed);
   assert.equal(first.report.transformsReviewed,false);
@@ -1063,7 +1087,9 @@ function checkPlacements(dir,catalog){
   const next=build();
   assert(!next.changed);
   assert.equal(next.digest,first.digest);
-  assert.throws(()=>buildPlacements(".",dir,clientRoot(),"stale"),/Версия/);
+  assert.throws(()=>build("stale"),/Версия/);
+  assert.throws(()=>build(catalog.current,dir),/Источник изменился/);
+  assert(fs.readFileSync(output).equals(bytes));
   const height=path.join(dir,"content/Maps/17_23/Terrain/height.bin");
   const previous=fs.readFileSync(height);
   fs.writeFileSync(height,previous.subarray(0,39));
@@ -1126,8 +1152,8 @@ test("18_16 wagon pivot is parallel to the yaw axis, so transform order remains 
   }
 });
 
-test("editor GLB command publishes from the native worker in a separate workspace",{skip:skip||!fs.existsSync(".local/editor-tools/asset-index.exe"),timeout:180000},async t=>{
-  const start=(await import("../../scripts/editor-fixture.mjs")).editorFixture(t);
+test("editor GLB and placement jobs publish without Node in a separate workspace",{skip:skip||!fs.existsSync(".local/editor-tools/asset-index.exe"),timeout:180000},async t=>{
+  const start=(await import("../../scripts/editor-fixture.mjs")).editorFixture(t,Object.fromEntries(Object.keys(process.env).filter(k=>k.toLowerCase()==="path").map(k=>[k,""])));
   const project=fs.mkdtempSync(path.join(os.tmpdir(),"l2-native-"));
   t.after(()=>fs.rmSync(project,{recursive:true,force:true,maxRetries:3}));
   const worker=".local/editor-tools/asset-index.exe";
@@ -1151,5 +1177,21 @@ test("editor GLB command publishes from the native worker in a separate workspac
     ({body}=await request("GET","status"));
   }while(body.state==="running");
   assert.equal(body.state,"done",body.log);
-  assert.ok(libraryCatalog(project).models.length>0);
+  const catalog=libraryCatalog(project);
+  assert.ok(catalog.models.length>0);
+  for(const region of ["17_22","17_23"]){
+    const name="content/Maps/"+region+"/Terrain/height.bin";
+    fs.mkdirSync(path.dirname(path.join(project,name)),{recursive:true});
+    fs.copyFileSync(name,path.join(project,name));
+  }
+  headers["x-l2-revision"]=catalog.current;
+  assert.equal((await request("POST","placements")).code,202);
+  do{
+    await new Promise(resolve=>setTimeout(resolve,250));
+    ({body}=await request("GET","status"));
+  }while(body.state==="running");
+  assert.equal(body.state,"done",body.log);
+  const report=JSON.parse(fs.readFileSync(path.join(project,"content/Maps/placements.json")));
+  assert.equal(report.revision,catalog.current);
+  assert.deepEqual(report.regions.map(r=>r.counts.total),[1933,473]);
 });

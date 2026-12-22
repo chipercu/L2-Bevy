@@ -7,7 +7,10 @@ pub(super) fn body<'a>(data: &'a [u8], e: &Export) -> Result<&'a [u8]> {
         .ok_or("invalid actor export extent")
 }
 
-pub(super) struct Tag<'a, 'p> {
+pub struct Tag<'a, 'p> {
+    pub info: u8,
+    pub offset: usize,
+    pub index: Option<u8>,
     pub ty: u8,
     pub flag: bool,
     pub structure: Option<&'p str>,
@@ -47,6 +50,7 @@ pub(super) fn named_tags<'a, 'p>(
 ) -> Result<&'a [u8]> {
     let start = r.remaining();
     for _ in 0..4096 {
+        let offset = start - r.remaining();
         let name = names[r.id(names.len())?].as_str();
         if name == "None" {
             return Ok(r.data);
@@ -66,8 +70,10 @@ pub(super) fn named_tags<'a, 'p>(
             6 => u16::from_le_bytes(r.take(2)?.try_into().unwrap()) as usize,
             _ => r.word()? as usize,
         };
+        let mut array_index = None;
         if ty != 3 && tag & 128 != 0 {
             let index = r.take(1)?[0];
+            array_index = Some(index);
             if mesh && index >= 128 {
                 return Err("extended mesh property index");
             }
@@ -82,6 +88,9 @@ pub(super) fn named_tags<'a, 'p>(
         visit(
             name,
             Tag {
+                info: tag,
+                offset,
+                index: array_index,
                 ty,
                 flag: tag & 128 != 0,
                 structure,

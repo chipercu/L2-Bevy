@@ -56,13 +56,20 @@ pub(super) fn hex(s: &str, n: usize) -> bool {
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
-async fn index(args: &[&str]) -> Result<String, Error> {
+pub(super) async fn index(args: &[&str]) -> Result<String, Error> {
+    index_with_limits(args, 15, 4 << 20).await
+}
+pub(super) async fn index_with_limits(
+    args: &[&str],
+    seconds: u64,
+    limit: usize,
+) -> Result<String, Error> {
     let mut cmd = Command::new(".local/editor-tools/asset-index.exe");
     cmd.args(args).stdin(Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
-    let result = tokio::time::timeout(Duration::from_secs(15), cmd.output()).await??;
-    if !result.status.success() || result.stdout.len() > 4 * 1024 * 1024 {
+    let result = tokio::time::timeout(Duration::from_secs(seconds), cmd.output()).await??;
+    if !result.status.success() || result.stdout.len() > limit {
         return Err("index failed".into());
     }
     Ok(String::from_utf8(result.stdout)?)

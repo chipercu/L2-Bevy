@@ -96,7 +96,7 @@ Rust группирует зависимости непустых секций �
 Из корня проекта запустите команды ниже. Для полного отчёта нужен свободный путь в частном каталоге. Без аргумента выводится только сводка.
 
 ```powershell
-node tools/l2-world-extractor/static-mesh.mjs target/static-mesh-inventory.json
+./.local/editor-tools/asset-index.exe --map-diagnostics target/static-mesh-inventory.json
 node --test tools/l2-world-extractor/static-mesh.test.mjs scripts/test-bsp-local.mjs
 ```
 
