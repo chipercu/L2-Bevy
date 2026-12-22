@@ -51,4 +51,6 @@ const t=performance.now(); const {withMeshMaterials}=await import("./scripts/mes
 
 ## Проверка статических моделей
 
+Для проверки UV выполните `node --test tools/l2-world-extractor/usx-uv-diagnostics.test.mjs`, затем `node tools/l2-world-extractor/usx-uv-audit.mjs` из корня с настроенным клиентом и текущим реестром Content. В JSON поле `errors[].cornerAudit` содержит статистику по углам UV0. Значение `null` означает, что сопоставление недоступно.
+
 Команда node --test --test-name-pattern="native USX batches" tools/l2-world-extractor/static-glb.test.mjs сверяет результаты Rust с прежним конвертером на трёх пакетах оригинального клиента. Для проверки всех USX задайте переменную окружения L2_VERIFY_ALL_USX=1 на время теста. Потребуются настроенный клиент и собранный asset-index. Тест работает в памяти без публикации каталога. Для прежних моделей он сверяет GLB побайтно. Для восстановленных проверяет исходные потоки, направления нормалей, метаданные и пакет предпросмотра. Для отказов проверяет причину ошибки. При обычном импорте JavaScript выбирает пакеты, проверяет идентификаторы, сохраняет GLB через temp и обновляет библиотеку. Геометрию и GLB рассчитывает Rust.

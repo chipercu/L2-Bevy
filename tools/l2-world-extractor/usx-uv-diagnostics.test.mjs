@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {invalidUsage,classify} from './usx-uv-diagnostics.mjs';
+import {invalidUsage,classify,compareCorners} from './usx-uv-diagnostics.mjs';
 
 test('invalid UVs count unique referenced vertices per section and mesh',()=>{
   const indices=Buffer.from([0,0,1,0,1,0,1,0,2,0,0,0]);
@@ -18,4 +18,28 @@ test('required partial UV and index overrun are distinct; unresolved slots remai
   ]),{status:'required',required:2,overruns:1,unknown:true});
   assert.equal(classify([[1,5]],[{need:'unsupported'}]).status,'unknown');
   assert.equal(classify([[1,5]],[{need:'texture'},{need:0}]).status,'no-explicit-use');
+});
+
+test('corner comparison rejects ambiguous or incomplete evidence and reports conflicting UVs',()=>{
+  const tail=Buffer.alloc(5+2*84+9),stream=Buffer.alloc(4*24),uv=Buffer.alloc(32);
+  const indices=Buffer.from([0,0,1,0,2,0,0,0,2,0,3,0]);
+  const run=()=>compareCorners(tail,1000,stream,indices,uv);
+  tail.writeUInt32LE(991);tail[4]=2;tail[173]=8;
+  uv.writeFloatLE(NaN);
+  for(let i=0;i<4;i++)stream.writeFloatLE(i,24*i);
+  for(const [at,ids] of [[5,[0,2,3]],[89,[0,1,2]]]){
+    ids.forEach((id,j)=>tail.writeFloatLE(id,at+j*12));
+    tail.writeUInt32LE(1,at+36);
+  }
+  uv.copy(tail,45,0,8);
+  tail.writeFloatLE(1,89+48);
+  assert.deepEqual(run(),{faces:2,invalid:2,repeated:1,nonFinite:1,validChanged:1,conflictingVertices:1});
+  for(const offset of [0,4,5,41,173]){
+    tail[offset]^=1;
+    assert.equal(run(),null);
+    tail[offset]^=1;
+  }
+  tail.copy(tail,89,5,41);
+  assert.equal(run(),null);
+  assert.equal(compareCorners(Buffer.alloc(0),0,stream,indices,uv),null);
 });
