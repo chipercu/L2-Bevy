@@ -44,7 +44,7 @@ impl Animation {
     }
 }
 
-fn scan(stem: &str, input: &mut impl Read, out: &mut impl Write, n: usize) -> Result<String> {
+pub fn scan(stem: &str, input: &mut impl Read, out: &mut impl Write, n: usize) -> Result<String> {
     let p = streamed(input, out, n)?;
     let mut rows = Vec::new();
     let mut bytes = 0;
@@ -105,12 +105,6 @@ fn scan(stem: &str, input: &mut impl Read, out: &mut impl Write, n: usize) -> Re
         }
     }
     Ok(format!(r#"{{"objects":[{}]}}"#, rows.join(",")))
-}
-pub fn inspect(stem: &str, size: &str) -> io::Result<()> {
-    let n = size.parse().map_err(|_| io::Error::other("invalid size"))?;
-    let mut out = io::stdout().lock();
-    let result = scan(stem, &mut io::stdin().lock(), &mut out, n).map_err(io::Error::other)?;
-    writeln!(out, "{result}")
 }
 #[test]
 fn signed_links_and_explicit_zero_rates() {

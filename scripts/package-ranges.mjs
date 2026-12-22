@@ -70,10 +70,6 @@ export function streamAttributes(exe,stem,source,rows){
   return exchange(exe,["--attribute-stream",stem,String(source.size),rows.map(a=>a.ref+":"+(a.working?.vertices??0)).join(",")],[source]);
 }
 
-export function streamAnimations(exe,stem,source){
-  return exchange(exe,["--animations-stream",stem,String(source.size)],[source]);
-}
-
 export async function streamInventory(exe,stem,source){
   return exchange(exe,["--plan-stream",stem,String(source.size),source.hash],[source]);
 }

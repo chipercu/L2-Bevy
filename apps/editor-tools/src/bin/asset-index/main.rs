@@ -270,6 +270,18 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(windows)]
+    if let [cmd, revision] = args.as_slice()
+        && cmd == "--scan-animations"
+    {
+        return l2_export::catalog::scan_animations(
+            &env::current_dir()?,
+            revision,
+            io::stdin().lock(),
+            io::stdout().lock(),
+        )
+        .map_err(|e| io::Error::other(e.to_string()));
+    }
     if args == ["--import-plan"] {
         return l2_export::import_plan::run(io::stdin().lock(), io::stdout().lock());
     }
@@ -439,11 +451,6 @@ fn main() -> io::Result<()> {
             && flag == "--plan-stream"
         {
             return asset_package::texture::plan::inspect_stream(stem, size, sha);
-        }
-        if let [flag, stem, size] = args.as_slice()
-            && flag == "--animations-stream"
-        {
-            return asset_package::texture::animation::inspect(stem, size);
         }
         if args == ["--batch-materials"] {
             return asset_package::texture::batch::export();

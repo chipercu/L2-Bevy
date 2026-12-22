@@ -30,6 +30,47 @@ pub(super) fn resolve(q: &V) -> R<V> {
         input(a, &g)
     }
 }
+// Check even the packages skipped by the worker because their images were cached.
+pub(super) fn sources(q: &V) -> R<V> {
+    let assets = &q[1];
+    let mut files = json!({});
+    let mut add = |a: &V| -> R<()> {
+        files[text(&a["file"])?] = a["id"].clone();
+        Ok(())
+    };
+    for key in list(&q[2])? {
+        let a = get(assets, key);
+        if a.is_null() {
+            continue;
+        }
+        add(a)?;
+        if a["kind"] == "material" {
+            let layer = input(a, &context(a, assets))?;
+            if !layer.is_null() {
+                add(get(assets, &layer["texture"]))?
+            }
+        }
+        for id in list(&a["dependencies"])? {
+            let dep = get(assets, id);
+            if dep.is_null() {
+                return Err(invalid());
+            }
+            if dep["kind"] == "texture" {
+                add(dep)?
+            }
+        }
+    }
+    let checked: HashSet<_> = list(&q[3])?.iter().collect();
+    Ok(V::Array(
+        files
+            .as_object()
+            .ok_or_else(invalid)?
+            .values()
+            .filter(|key| !checked.contains(&get(assets, key)["packageHash"]))
+            .cloned()
+            .collect(),
+    ))
+}
 fn empty(l: &V) -> bool {
     l["status"] == "null" && l["ref"] == 0 && l["targetId"].is_null()
 }

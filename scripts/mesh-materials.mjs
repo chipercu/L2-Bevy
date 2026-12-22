@@ -4,10 +4,9 @@ import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {withMaterialStream} from "./material-stream.mjs";
 import {meshInputs,bindingBatch,unassigned} from "./content-tree.mjs";
-import {library,encodeMap,withBindings,editorInput} from "./material-store.mjs";
+import {library,compileGraph,encodeMap,withBindings,editorInput} from "./material-store.mjs";
 import {materialOp,levelFile,textureDir,decodeLevels} from "./texture-levels.mjs";
-import {importGraph} from "../web/material-import.mjs";
-import {lower} from "../web/material-model.mjs";
+import {plan as validateGraph} from "../web/material-model.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const digest=/^[a-f0-9]{64}$/;
@@ -44,21 +43,59 @@ export async function compile(root,asset,byId,files,clips,edits,world=false){
   return withMaterialStream(root,request=>compileMap(root,asset,byId,files,clips,edits,world,request));
 }
 
+// Send one dependency closure. Only the images reached by the native walk
+// participate in the output resolution and texture budget.
+export function sourceGraph(asset,byId,files,clips,edits,inputs){
+  const assets=Object.create(null),images=new Map();
+  const pending=[asset];
+  while(pending.length){
+    const a=pending.pop();
+    if(!a||assets[a.id])continue;
+    const {id,kind,classPath,path,ir,links=[],surface,procedural}=a;
+    const row=assets[id]={id,kind,classPath,path,ir,links,surface,procedural};
+    // Preserve the preview's final bit in serialized TexPanner profiles.
+    const yaw=ir?.tags?.find(t=>t.name==="PanDirection")?.value?.[1];
+    if(Number.isFinite(yaw)){
+      const rad=yaw*Math.PI/32768;
+      row.direction=[Math.cos(rad),Math.sin(rad)];
+    }
+    const edit=edits?.get(id);
+    if(a!==asset&&edit?.source?.id===id&&edit.source.hash===a.packageHash&&edit.source.ref===a.ref){
+      row.edited=validateGraph(edit.graph);
+    }else if(kind==="texture"){
+      const image=key=>{
+        const t=byId.get(key),hash=files.get(key)?.sha256;
+        if(t?.kind!=="texture"||!t.surface||t.surface.format==="G16"||!digest.test(hash))return null;
+        images.set(hash,t.surface);
+        return hash;
+      };
+      const clip=clips.get(id);
+      row.sample=clip?{fps:clip.fps,loop:clip.loop,loopStart:clip.loopStart,frames:clip.frames.map(image)}:{image:image(id)};
+    }else for(const link of links)pending.push(byId.get(link.targetId));
+  }
+  const graph=materialOp("sourceGraph",assets,asset.id);
+  for(const key of graph.images){
+    if(!images.has(key))throw Error("Нет цветовой текстуры");
+    inputs.set(key,images.get(key));
+  }
+  const compiled=compileGraph(graph);
+  if(compiled.sampled){
+    graph.size=256;
+    graph.notes.push("Вложенное движение UV запекается в цикл из "+compiled.sampled.count+" кадров");
+  }
+  if(compiled.maskUV!=null)graph.notes.push("Маска использует отдельный канал UV"+compiled.maskUV+".");
+  if(compiled.missingUV)graph.notes.push("Для этих слоёв разные UV пока доступны только для редактирования.");
+  if(compiled.secondaryUV!=null)graph.notes.push("Второй слой использует UV"+compiled.secondaryUV+". Образец показывает общую развёртку.");
+  if(compiled.uvChannel)graph.notes.push("Секция требует UV"+compiled.uvChannel+". Проверьте каналы модели перед назначением.");
+  return {graph,compiled};
+}
+
 async function compileMap(root,asset,byId,files,clips,edits,world,request){
   const inputs=new Map();
-  function image(id){
-    const t=byId.get(id),key=files.get(id)?.sha256;
-    if(t?.kind!=="texture"||!t.surface||t.surface.format==="G16"||!digest.test(key))throw Error("Нет цветовой текстуры");
-    inputs.set(key,t.surface);
-    return key;
-  }
-  let graph;
-  try{graph=await importGraph(asset,byId,async t=>{
-    const clip=clips.get(t.id);
-    return clip?{...clip,frames:clip.frames.map(image)}:{image:image(t.id)};
-  },undefined,edits);}catch(e){return {reason:"graph",message:e.message};}
-  if(edits&&!graph.applied)return {reason:"unused"};
-  const lowered=lower(graph);
+  let graph,lowered;
+  try{({graph,compiled:lowered}=sourceGraph(asset,byId,files,clips,edits,inputs));}
+  catch(e){return {reason:"graph",message:e.message};}
+  if(edits&&!graph.applied.length)return {reason:"unused"};
   const {color,profile,animation,layers,extra,uvChannel,secondaryUV,maskUV}=lowered;
   const plan=materialOp("compileMap",lowered,Object.fromEntries(inputs),{
     legacy:!!(!world&&asset.surface),edited:!!edits,size:graph.size

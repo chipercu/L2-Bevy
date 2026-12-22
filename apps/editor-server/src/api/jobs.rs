@@ -179,7 +179,7 @@ fn command(kind: &str) -> Command {
         "glb" => (".local/editor-tools/asset-index.exe", &["--import-usx"]),
         "trial" => ("node", &["scripts/import-trial.mjs"]),
         "plan" => ("node", &["scripts/plan-import.mjs"]),
-        "animations" => ("node", &["scripts/texture-animations.mjs"]),
+        "animations" => ("node", &["scripts/asset-batch.mjs", "--animations"]),
         "attributes" => ("node", &["scripts/material-attributes.mjs"]),
         _ => ("node", &["scripts/asset-batch.mjs"]),
     };

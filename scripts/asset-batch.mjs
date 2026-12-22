@@ -1,3 +1,4 @@
+import {createInterface} from "node:readline";
 import {unassigned} from "./content-tree.mjs";
 import {materialOp} from "./texture-levels.mjs";
 import {scanPackage,packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
@@ -44,15 +45,12 @@ function graphAssets(byId,ids,cache){
     visited.set(id,depth);
     if(!assets[id]){
       const {kind,file,classPath,path,packageHash,ref,ir,links}=a;
-      assets[id]={id,kind,file,classPath,path,packageHash,ref,ir:{status:ir?.status,direct:ir?.direct,tags:ir?.tags},links,cached:cache?.get(id)??0};
+      assets[id]={id,dependencies:a.dependencies??[],kind,file,classPath,path,packageHash,ref,ir:{status:ir?.status,direct:ir?.direct,tags:ir?.tags},links,cached:cache?.get(id)??0};
     }
     if(depth&&a.kind==="material")for(const link of a.links??[])visit(link.targetId,depth-1);
   }
   for(const id of ids)visit(id,2);
   return assets;
-}
-function surfaceInput(a,byId){
-  return materialOp("resolveSurface",a,graphAssets(byId,[a.id]));
 }
 export function shaderSurface(a,record,byId){
   const assets=record.type==="layerPreview"?graphAssets(byId,[a.id]):{};
@@ -93,6 +91,66 @@ async function send(stream,data){
   word.writeUInt32LE(data.length);
   stream.write(word);
   await new Promise((resolve,reject)=>stream.write(data,e=>e?reject(e):resolve()));
+}
+
+// Use a single native scanner for the revision. Only provide checked byte ranges
+// and the same ICU ordering used by the editor for cyclic clips.
+export async function scanAnimations(root,revision,client,previous,progress=()=>{}){
+  const exe=path.resolve(root,".local/editor-tools/asset-index.exe");
+  const child=spawn(exe,["--scan-animations",revision],{cwd:root,windowsHide:true});
+  let failure="",source,report,sorted=false;
+  const keys=[],animations=[];
+  child.stderr.setEncoding("utf8").on("data",s=>failure=(failure+s).slice(-1024));
+  child.stdin.on("error",()=>{});
+  const done=new Promise(resolve=>{
+    child.once("error",e=>{failure=e.message;resolve(-1)});
+    child.once("close",resolve);
+  });
+  try{
+    for await(const line of createInterface({input:child.stdout,crlfDelay:Infinity})){
+      const msg=JSON.parse(line);
+      if(msg.file){
+        source?.close();source=null;
+        source=openSource(client,msg);
+        const size=Buffer.alloc(4);
+        size.writeUInt32LE(source.size);
+        child.stdin.write(size);
+        if(msg.index%25===0||msg.index===msg.total)progress("AnimNext · "+msg.index+" / "+msg.total);
+      }else if(msg.range)await supply(child.stdin,source,msg.range);
+      else if(msg.key)keys.push(msg.key);
+      else if(!sorted&&msg.sort===keys.length){
+        source?.close();source=null;
+        sorted=true;
+        const order=keys.map((_,i)=>i).sort((i,j)=>{
+          const a=keys[i],b=keys[j];
+          return Number(b[0])-Number(a[0])||a[1].localeCompare(b[1],"en",{numeric:true})||a[2].localeCompare(b[2]);
+        });
+        await send(child.stdin,json([order,previous]));
+      }else if(sorted&&msg.clip)animations.push(msg.clip);
+      else if(sorted&&msg.report&&!report)report=msg.report;
+      else throw Error("Неверная запись анимации");
+    }
+    check(await done===0&&report?.revision===revision,"Ошибка AnimNext · "+failure.trim());
+    return {animations,report};
+  }finally{
+    source?.close();
+    child.stdin.end();
+    if(child.exitCode===null)child.kill();
+    await done;
+  }
+}
+
+export async function importAnimations(root,revision,client,progress=()=>{}){
+  const {library}=await import("./material-store.mjs");
+  const valid=()=>client&&client===clientRoot(root)&&history(root)?.current===revision;
+  check(valid()&&digest.test(revision),"Проверьте источник и каталог");
+  const old=library(root);
+  const {animations,report}=await scanAnimations(root,revision,client,old.animations??[],progress);
+  check(valid()&&library(root).revision===old.revision,"Источник или библиотека изменились за время импорта");
+  if(JSON.stringify(old.animations??[])!==JSON.stringify(animations))
+    syncTree(root,null,{...old,animations,revision:old.revision+1},true);
+  progress("Анимации · "+report.clips+" · циклов "+report.loops+" · проблем "+report.issues.length);
+  return report;
 }
 
 export async function runBatch(root,client,byId,models,cache,stage,progress,images=[]){
@@ -190,23 +248,16 @@ export async function runBatch(root,client,byId,models,cache,stage,progress,imag
 }
 
 export function verifySources(client,byId,models,requested){
-  const packages=new Map();
-  for(const id of models){
-    for(const l of byId.get(id).links){
-      const a=byId.get(l.targetId);
-      if(!a)continue;
-      packages.set(a.file,a);
-      const layer=a.kind==="material"&&surfaceInput(a,byId);
-      if(layer){const base=byId.get(layer.texture);packages.set(base.file,base);}
-      for(const key of a.dependencies){
-        const dep=byId.get(key);
-        if(dep.kind==="texture")packages.set(dep.file,dep);
-      }
-    }
+  const ids=new Set();
+  for(const id of models)for(const link of byId.get(id).links)if(link.targetId)ids.add(link.targetId);
+  const graph=graphAssets(byId,ids);
+  for(const id of ids)for(const key of byId.get(id)?.dependencies??[]){
+    const a=byId.get(key);
+    if(a&&!graph[key])graph[key]={id:key,kind:a.kind,file:a.file,packageHash:a.packageHash};
   }
-  for(const a of packages.values())if(!requested.has(a.packageHash))openSource(client,a).close();
+  const remaining=materialOp("batchSources",graph,[...ids],[...requested]);
+  for(const id of remaining)openSource(client,byId.get(id)).close();
 }
-
 
 const hash=sha;
 const digest=/^[a-f0-9]{64}$/;
@@ -499,19 +550,16 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
     }
     observe?.checkpoint?.();
     verifySources(client,byId,models,result.requested);
-    const used=new Set();
+    const accepted=result.accepted.map(id=>[id,pending.get(id).map(i=>byId.get(id).links[i])]);
+    const resources=Object.create(null);
+    for(const id of new Set([...cached.keys(),...result.results.keys()])){
+      const a=byId.get(id);
+      resources[id]={kind:a.kind,cached:cached.has(id),staged:result.results.has(id),
+        surface:result.results.get(id)??a.surface};
+    }
+    const used=materialOp("finishBatch",accepted,resources);
     for(const id of result.accepted){
       const mesh=byId.get(id),slots=pending.get(id);
-      for(const slot of slots){
-        if(unassigned(mesh.links[slot]))continue;
-        const target=byId.get(mesh.links[slot].targetId);
-        used.add(target.id);
-        if(target.kind==="material"){
-          const profile=result.results.get(target.id)??target.surface;
-          check(profile?.texture,"Нет входа материала");
-          used.add(profile.texture);
-        }
-      }
       // Keep the same field order as rebuildSnapshot for stable revision hashes.
       const {working}=mesh;
       delete mesh.working;
@@ -520,7 +568,6 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
     }
     for(const key of used){
       const a=byId.get(key);
-      if(cached.has(key))continue;
       const s=result.results.get(key);
       check(s,"Неполный набор материалов");
       if(s.type==="texture"){
@@ -588,6 +635,11 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
       }
       console.log("Черновик · content/Maps/placements.json");
     }catch(error){console.error("Проверка размещений прервана · "+error.message);process.exitCode=1;}
+  }else if(process.argv[2]==="--animations"){
+    try{
+      const report=await importAnimations(root,process.argv[3],process.env.L2_EDITOR_IMPORT_ROOT,console.log);
+      if(report.issues.length)process.exitCode=2;
+    }catch(error){console.error(error.message);process.exitCode=1;}
   }else if(process.argv[2]==="--textures"){
     try{
       const client=clientRoot(root);
@@ -595,7 +647,6 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
       const result=await fillTextures(root,client,process.argv[3],console.log);
       console.log("Добавлено текстур · "+result.added+" · версия "+result.current.slice(0,12));
       if(result.added){
-        const {importAnimations}=await import("./texture-animations.mjs");
         const report=await importAnimations(root,result.current,client,console.log);
         if(report.issues.length)process.exitCode=2;
       }

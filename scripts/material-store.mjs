@@ -3,7 +3,8 @@ import {decodeLevels,levelFile,validSize,firstLevel,textureDir,readInputImage,st
 import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
-import {lower,timeline,sampleUV} from "../web/material-model.mjs";
+import {plan as validateGraph} from "../web/material-model.mjs";
+export function compileGraph(graph){return materialOp("lowerGraph",validateGraph(graph));}
 import {animationArray,materialOp} from "./texture-levels.mjs";
 import {withMaterialStream} from "./material-stream.mjs";
 import {applyAttributes} from "./material-attributes.mjs";
@@ -195,17 +196,15 @@ export function overrideBsp(root,table,ref){
 }
 
 export function encodeMap(order,size,frame,readImage){
-  const nodes=order.map(node=>node.type==="waveFrames"?{...node,type:"texture",image:node.frames[frame],values:node.uvFrames[frame]}:
-      node.type==="sampleUV"?sampleUV(node,frame/node.fps):node.type==="fire"?{...node,values:[node.phase??frame/16,...node.values]}:node.type==="sequence"?{...node,...timeline(node,frame)}:node.type==="animated"?{...node,type:"texture",image:node.frames[frame],values:node.values.slice(0,5)}:node);
-  const packets=materialOp("encodeMap",size,nodes);
+  const {packets,images}=materialOp("encodeMap",size,order,frame);
   const parts=[Buffer.from(packets[0])];
   let bytes=12;
-  for(const [i,n] of nodes.entries()){
+  for(const [i,id] of images.entries()){
     const row=Buffer.from(packets[i+1]);
     parts.push(row);
     bytes+=row.length;
-    if(n.type==="texture"){
-      const image=readImage(n.image);
+    if(id!==null){
+      const image=readImage(id);
       bytes+=image.length;
       parts.push(image);
     }
@@ -299,7 +298,7 @@ export function materialApi(root,run,lookup,stream=withMaterialStream){
         check(rendering<3,"Дождитесь завершения расчёта");
         rendering++;render=true;
         const w=route==="/save"?graph.size:128;
-        const {color,normal,profile,animation,layers,extra,uvChannel,secondaryUV,maskUV,missingUV}=lower(graph);
+        const {color,normal,profile,animation,layers,extra,uvChannel,secondaryUV,maskUV,missingUV}=compileGraph(graph);
         check(!missingUV,"Эта комбинация слоёв с разными UV пока недоступна");
         const count=animation?.count??1,total=count+(extra?.length??0);
         check(total*w*w*4<=64*1024*1024,"Массив больше 64 МиБ. Уменьшите размер материала");

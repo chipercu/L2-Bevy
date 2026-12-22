@@ -1,5 +1,7 @@
 //! Restore generated files without changing the active Content revision.
 use super::*;
+mod animations;
+pub use animations::scan_animations;
 mod batch;
 mod carry;
 pub use batch::batch;

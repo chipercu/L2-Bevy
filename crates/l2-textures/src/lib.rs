@@ -150,5 +150,5 @@ mod tests {
     }
 }
 
-mod animation;
+pub mod animation;
 pub mod stream;

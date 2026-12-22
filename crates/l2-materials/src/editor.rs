@@ -1,7 +1,11 @@
 //! Editor operations for material graphs, supplemental attributes and bindings.
 mod compile;
+mod finish;
+mod frame;
+mod graph;
 mod import;
 mod packet;
+mod source;
 use serde_json::{Value as V, json};
 use std::io::{self, Error};
 type R<T> = io::Result<T>;
@@ -437,7 +441,11 @@ pub fn process(bytes: &[u8]) -> R<Vec<u8>> {
         "selectedGraph" => import::selected(&q)?,
         "resolveSurface" => import::resolve(&q)?,
         "compileMap" => compile::plan(&q)?,
-        "encodeMap" => packet::encode(&q[1], &q[2])?,
+        "batchSources" => import::sources(&q)?,
+        "finishBatch" => finish::finish(&q)?,
+        "sourceGraph" => source::build(&q)?,
+        "lowerGraph" => graph::lower(&q[1])?,
+        "encodeMap" => frame::encode(&q)?,
         "catalogBindings" => slots::bindings(&q[1])?,
         "meshSlots" => slots::slots(&q[1])?,
         "surface" => surface(&q[1], &q[2], &q[3])?,

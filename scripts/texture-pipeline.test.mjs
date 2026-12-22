@@ -133,11 +133,39 @@ test("Khronos encodes real BC, ASTC and ETC2 blocks with complete mip chains",{s
   }
 });
 
-import {resolveAnimations,mergeAnimations} from "./texture-animations.mjs";
+import {animationGraph} from "./texture-levels.mjs";
+
+function resolveAnimations(assets,rows){
+  // Preserve the editor's ICU ordering for numeric names in cyclic clips.
+  const textures=assets.filter(a=>a.kind==="texture").map(({id,path,file,ref,packageHash,surface})=>
+    ({id,path,file,ref,packageHash,surface:surface&&{width:surface.width,height:surface.height,format:surface.format}}));
+  const ids=new Map(textures.map(a=>[a.file+"#"+a.ref,a.id]));
+  const rated=r=>r.min!==undefined||r.max!==undefined;
+  const order=rows.map((_,i)=>i).sort((i,j)=>{
+    const a=rows[i],b=rows[j];
+    return Number(rated(b))-Number(rated(a))||a.path.localeCompare(b.path,"en",{numeric:true})||
+      String(ids.get(a.file+"#"+a.ref)).localeCompare(ids.get(b.file+"#"+b.ref));
+  });
+  return animationGraph(textures,rows,order);
+}
+function mergeAnimations(previous,imported){
+  return animationGraph(previous,imported);
+}
+
+
 import {animationArray} from "./texture-levels.mjs";
 import {importGraph} from "../web/material-import.mjs";
 import {readSequence,readRamp} from "./material-attributes.mjs";
-import {fresh,make,lower,frameAt,timeline} from "../web/material-model.mjs";
+import {fresh,make,lower as previewGraph,frameAt,timeline} from "../web/material-model.mjs";
+import {compileGraph} from "./material-store.mjs";
+function lower(doc){
+  let expected;
+  try{expected=previewGraph(doc);}
+  catch(error){assert.throws(()=>compileGraph(doc));throw error;}
+  const native=compileGraph(doc);
+  assert.deepEqual(native,JSON.parse(JSON.stringify(expected)));
+  return native;
+}
 import {zstdDecompressSync} from "node:zlib";
 
 test("persistent torch repeats past the last frame without closing other open chains",()=>{
@@ -560,4 +588,21 @@ test("material saves, assignments and failed edits survive a fresh library read"
   assert.equal(stale.status,409);
   assert.equal(library(root).materials[0].graph.name,"Brick");
   assert.deepEqual(library(root).bindings,{});
+});
+
+test("native source graph preserves slot order, masks and repeated inputs",async()=>{
+  const {sourceGraph}=await import("./mesh-materials.mjs");
+  const tex={id:"t",kind:"texture",path:"A.T",classPath:"Engine.Texture",links:[],surface:{width:64,height:64}};
+  const shader={id:"s",kind:"material",path:"A.S",classPath:"Engine.Shader",links:[
+    {property:"Diffuse",targetId:"t"},{property:"Opacity",targetId:"t"}],
+    ir:{op:"shader",status:"linked",tags:[{name:"AlphaTest",value:true},{name:"AlphaRef",value:64}]}};
+  const byId=new Map([[tex.id,tex],[shader.id,shader]]);
+  const image="1".repeat(64),files=new Map([["t",{sha256:image}]]);
+  const graph=await importGraph(shader,byId,async()=>({image}));
+  const native=sourceGraph(shader,byId,files,new Map(),null,new Map());
+  const normalize=v=>JSON.parse(JSON.stringify(v,(key,value)=>["x","y"].includes(key)?undefined:value));
+  assert.deepEqual(normalize(native.compiled),normalize(previewGraph(graph)));
+  assert.deepEqual(native.graph.notes,graph.notes);
+  shader.links[0].targetId="s";
+  assert.throws(()=>sourceGraph(shader,byId,files,new Map(),null,new Map()),/цикл/);
 });
