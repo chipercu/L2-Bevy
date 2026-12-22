@@ -1,5 +1,7 @@
 // Standalone publisher: node scripts/publish-assets.mjs
 // Publish immutable blobs first, then replace the root manifest.
+import {spawn,execFileSync} from 'node:child_process';
+import {pipeline} from 'node:stream/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -18,36 +20,47 @@ async function atomicWrite(file, bytes) {
     await fs.rename(temp, file);
   } finally { await fs.rm(temp, { force: true }); }
 }
-// Keep the release contract explicit while legacy diagnostics still live under assets/.
-// New resource families must ship with a loader and an inventory test.
+// The build tool only sees engine metadata and runtime bytes. Signing stays here.
+const project=path.dirname(root);
+const worker=path.join(project,'.local/editor-tools/l2-build.exe');
+const mode=production?'production':preview?'preview':process.argv.includes('--release')?'release':'assets';
 const bspPath="world/regions/17_22/bsp/scene.l2b";
-const hasBsp=await fs.lstat(path.join(root,bspPath)).then(s=>s.isFile(),e=>{
-  if(e.code==="ENOENT")return false;
-  throw e;
-});
-const hasStatic=preview&&await fs.lstat((await import("./content-tree.mjs")).placementFile(path.dirname(root))).then(s=>s.isFile(),e=>{
-  if(e.code==="ENOENT")return false;
-  throw e;
-});
-function runtimeAsset(name) {
-  if(hasStatic&&name==="shaders/bsp_split.wgsl")return true;
-  return /^(?:manifest\.json|registry\.bin)$/.test(name) ||
-    (hasBsp && (name===bspPath || name==="shaders/bsp_split.wgsl")) ||
-    /^shaders\/terrain_(?:height|reference)\.wgsl$/.test(name) ||
-    name==="shaders/sky.wgsl" || name==="shaders/world_light.wgsl" ||
-    name==="world/environment/sky.ktx2" || name==="world/environment/lights.l2e" ||
-    name==='textures/terrain/diffuse.ktx2' ||
-    /^world\/regions\/-?\d+_-?\d+\/terrain\/(?:height\.bin|layers\.l2t|weights\.ktx2|chunks\/(?:manifest\.json|\d+_\d+(?:_lod[123])?\.l2c))$/.test(name);
+const {L2_RELEASE_SIGNING_KEY:unusedKey,...buildEnv}=process.env;
+const options={cwd:project,windowsHide:true,env:buildEnv};
+function native(command,input){
+  return execFileSync(worker,[command,mode],{...options,input,encoding:"utf8",maxBuffer:64*1024*1024});
 }
-async function* walk(dir) {
-  const entries = await fs.readdir(dir, { withFileTypes: true });
-  entries.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  for (const entry of entries) {
-    const file = path.join(dir, entry.name);
-    if (file === path.join(root,'distribution') || entry.isSymbolicLink()) continue;
-    if (entry.isDirectory()) yield* walk(file);
-    else if (entry.isFile() && runtimeAsset(path.relative(root,file).split(path.sep).join("/"))) yield file;
+function size(value){
+  const header=Buffer.alloc(4);
+  header.writeUInt32LE(value);
+  return header;
+}
+async function* frames(files,rows){
+  const engine=Buffer.from(JSON.stringify(files));
+  yield size(engine.length);yield engine;
+  for await(const [name,bytes] of rows){
+    const path=Buffer.from(name);
+    if(!path.length)throw Error("Empty asset name");
+    yield size(path.length);yield path;
+    yield size(bytes.length);yield bytes;
   }
+  yield size(0);
+}
+async function publishPayloads(files,rows){
+  const child=spawn(worker,["publish-stream",mode],{...options,stdio:["pipe","pipe","pipe"]});
+  const output=[],errors=[];
+  child.stdout.on("data",chunk=>output.push(chunk));
+  child.stderr.on("data",chunk=>errors.push(chunk));
+  const closed=new Promise((resolve,reject)=>{
+    child.once("error",reject);
+    child.once("close",resolve);
+  });
+  const [input,exit]=await Promise.allSettled([pipeline(frames(files,rows),child.stdin),closed]);
+  if(exit.status==="rejected")throw exit.reason;
+  if(input.status==="rejected"&&input.reason.code!=="EPIPE")throw input.reason;
+  if(exit.value!==0)throw Error(Buffer.concat(errors).toString()||"l2-build failed");
+  if(input.status==="rejected")throw input.reason;
+  return JSON.parse(Buffer.concat(output));
 }
 const signingKeyPath=preview?null:process.env.L2_RELEASE_SIGNING_KEY;
 if(signingKeyPath && !process.argv.includes('--release')) throw Error('Signing requires --release');
@@ -126,7 +139,7 @@ if(process.argv.includes('--release')) {
     files.push({name,bytes:bytes.length,sha256:digest});
   }
 }
-const assets = [];
+const {files:names,hasBsp,hasStatic}=JSON.parse(native("inventory"));
 async function* inventory(){
   // Compile from the local library before packaging. A staging directory
   // with only assets remains publishable without any editor dependencies.
@@ -159,9 +172,8 @@ async function* inventory(){
       overrides.set(lampPath,bakeLights(project,bytes,overrides.get(bspPath)));
     }
   }
-  for await(const file of walk(root)){
-    const name=path.relative(root,file).split(path.sep).join("/");
-    yield [name,overrides?.get(name)??await fs.readFile(file)];
+  for(const name of names){
+    yield [name,overrides?.get(name)??await fs.readFile(path.join(root,name))];
     overrides?.delete(name);
   }
   if(overrides?.size)throw Error("Missing world assets: "+[...overrides.keys()].join(", "));
@@ -184,44 +196,16 @@ async function* withProfiles(){
     yield* tool.gpuVariants(project,encoder,name,bytes,name.endsWith("/weights.ktx2")?"mask":usage);
   }
 }
-for await (const [name,bytes] of withProfiles()) {
-  const sha256 = hash(bytes);
-  const blob = path.join(output, 'blobs', sha256.slice(0,2), sha256);
-  let existing;
-  try { existing = await fs.readFile(blob); }
-  catch (error) { if (error.code !== 'ENOENT') throw error; }
-  if (!existing || hash(existing) !== sha256) await atomicWrite(blob, bytes);
-  assets.push({ path:name, bytes:bytes.length, sha256 });
-}
-// Provisional classification for the current two-region viewer.
-const packages = [
-  {id:'core',required:true,paths:[]},
-  {id:'starter-world',required:true,paths:[]},
-  {id:'streaming-content',required:false,paths:[]}
-];
-if(hasStatic||process.argv.includes("--release"))assets.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
-if((hasBsp||hasStatic) && !assets.some(a=>a.path==="shaders/bsp_split.wgsl"))throw Error("Missing BSP shader");
-for (const asset of assets) {
-  const group = /^(desktop|mobile)\//.test(asset.path) || asset.path.includes('/terrain/chunks/') || asset.path.startsWith("world/meshes/") ||
-    /^textures\/[a-f0-9]{64}\.ktx2$/.test(asset.path) ? 2 :
-    asset.path.startsWith('world/') ? 1 : 0;
-  packages[group].paths.push(asset.path);
-}
-const contentVersion = hash(JSON.stringify({assets,packages}));
-const manifest = {schema:2,contentVersion,assets,packages};
+const {manifest,releaseVersion}=await publishPayloads(files,withProfiles());
+const {contentVersion,assets}=manifest;
 const writeManifest=()=>atomicWrite(path.join(output,'manifest.json'), JSON.stringify(manifest,null,2)+'\n');
-if(!production)await writeManifest();
-console.log('Published', assets.length, 'assets; version', contentVersion);
+if(mode==="assets"){
+  console.log(native("verify-candidate",JSON.stringify({manifest})).trim());
+  await writeManifest();
+}
 
  // Optional release publication after building the client.
 if (process.argv.includes('--release')) {
-  const releaseVersion = hash(JSON.stringify({contentVersion,files}));
-  const releaseDir = path.join(output,'releases',releaseVersion);
-  for (const file of files) {
-    const bytes = await fs.readFile(path.join(pkg,file.name));
-    if (hash(bytes)!==file.sha256) throw Error('Client changed during publication');
-    await atomicWrite(path.join(releaseDir,file.name),bytes);
-  }
   const descriptor={schema:2,releaseVersion,contentVersion,files,manifest};
   if(process.argv.includes('--l2pack')){
     if(!production||!signingKey)throw Error('L2PACK requires signed production');
@@ -257,6 +241,7 @@ if (process.argv.includes('--release')) {
     const {schema,releaseVersion,contentVersion,files,manifest}=previous;
     descriptor.previous={schema,releaseVersion,contentVersion,files,manifest};
   }
+  console.log(native("verify-candidate",JSON.stringify(descriptor)).trim());
   let envelope;
   if(signingKey){
     const {signRelease}=await import('./release-signature.mjs');
@@ -264,13 +249,14 @@ if (process.argv.includes('--release')) {
     envelope=signRelease({...descriptor,sequence,issuedAt,expiresAt:issuedAt+30*86400000},signingKey);
 
   }
-  if(production)await writeManifest();
+  await writeManifest();
   await atomicWrite(path.join(output,'release.json'),JSON.stringify(descriptor,null,2)+'\n');
   // The signed descriptor is the production visibility boundary.
   if(envelope)await atomicWrite(path.join(output,'release.signed.json'),JSON.stringify(envelope)+'\n');
   console.log('Published client release',releaseVersion);
 }
 
+console.log('Published', assets.length, 'assets; version', contentVersion);
 } finally {
   if(publicationLock){
     await publicationLock.close();

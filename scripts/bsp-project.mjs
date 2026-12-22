@@ -207,3 +207,13 @@ export async function openProject(root,override){
   }
   return {catalog,textures,graphs,get,save,build,game,release,autosave,recover,lightmaps};
 }
+
+if(process.argv[2]==="--build-scene"&&process.argv[1]&&
+    (await import("node:url")).pathToFileURL(process.argv[1]).href===import.meta.url){
+  const {exportFile}=await import("./export-temp.mjs");
+  const root=process.cwd(),scene=(await openProject(root)).release();
+  const file=path.join(root,"assets/world/regions/17_22/bsp/scene.l2b");
+  fs.mkdirSync(path.dirname(file),{recursive:true});
+  exportFile(root,file,scene);
+  console.log("BSP",scene.length,"bytes");
+}

@@ -12,6 +12,8 @@ test('production preflight rejects invalid engine without changing existing dist
  try{
   const project=path.join(base,'project'),pkg=path.join(project,'target/release-web/pkg'),out=path.join(project,'target/release-web/distribution');
   for(const dir of [pkg,out,path.join(project,'assets'),path.join(project,'scripts')])await fs.mkdir(dir,{recursive:true});
+  await fs.mkdir(path.join(project,'.local/editor-tools'),{recursive:true});
+  await fs.copyFile(new URL('../.local/editor-tools/l2-build.exe',import.meta.url),path.join(project,'.local/editor-tools/l2-build.exe'));
   for(const name of ['publish-assets.mjs','release-textures.mjs','audit-wasm.mjs','production-policy.mjs','release-signature.mjs'])await fs.copyFile(path.join(scripts,name),path.join(project,'scripts',name));
   const {privateKey,publicKey}=generateKeyPairSync('ed25519'),key=path.join(base,'key.pem');
   await fs.writeFile(key,privateKey.export({format:'pem',type:'pkcs8'}));
@@ -123,4 +125,38 @@ test('production route policy rejects malformed and private paths',async()=>{
  assert.equal(productionPath('/'),'index.html');
  assert.equal(productionPath('/index.html?v=1'),'index.html');
  assert.equal(productionPath(prefix+'snippets/a.js'),prefix.slice(1)+'snippets/a.js');
+});
+
+test("preview verifies static assets and keeps the last release on a failed stream",async t=>{
+  const project=await fs.mkdtemp(path.join(os.tmpdir(),"l2-preview-"));
+  t.after(()=>fs.rm(project,{recursive:true,force:true,maxRetries:3}));
+  for(const name of ["assets/shaders","content/Maps","scripts","target/release-web/pkg",".local/editor-tools"])
+    await fs.mkdir(path.join(project,name),{recursive:true});
+  const exe=path.join(project,".local/editor-tools/l2-build.exe");
+  await fs.copyFile(path.join(scripts,"../.local/editor-tools/l2-build.exe"),exe);
+  for(const name of ["publish-assets.mjs","production-policy.mjs","release-textures.mjs","static-security.mjs"])
+    await fs.copyFile(path.join(scripts,name),path.join(project,"scripts",name));
+  const put=(file,data)=>fs.writeFile(path.join(project,file),data);
+  await put("content/Maps/placements.json","{}");
+  await put("assets/shaders/bsp_split.wgsl","shader");
+  await put("target/release-web/pkg/l2_bevy.js","export {}");
+  await put("target/release-web/pkg/l2_bevy_bg.wasm","fixture");
+  const publish=()=>spawnSync(process.execPath,["scripts/publish-assets.mjs","--release","--local-preview"],
+    {cwd:project,encoding:"utf8",windowsHide:true});
+  const model="world/meshes/0123456789abcdef.l2s";
+  await put("scripts/publish-static.mjs",'export function* staticAssets(){yield ["world/static.l2s",Buffer.from("index")];yield ["'+model+'",Buffer.from("mesh")]}');
+  const result=publish();
+  assert.equal(result.status,0,result.stderr);
+  const output=path.join(project,"target/release-preview/distribution");
+  const release=await fs.readFile(path.join(output,"release.json"),"utf8");
+  const manifest=await fs.readFile(path.join(output,"manifest.json"),"utf8");
+  assert.deepEqual(JSON.parse(manifest).packages.map(p=>p.paths),[["shaders/bsp_split.wgsl"],["world/static.l2s"],[model]]);
+  const check=spawnSync(exe,["verify","preview"],{cwd:project,encoding:"utf8",windowsHide:true});
+  assert.equal(check.status,0,check.stderr);
+  for(const name of ["../private","textures/draft.ktx2",model]){
+    await put("scripts/publish-static.mjs",'export function* staticAssets(){yield ["'+model+'",Buffer.from("new")];yield ["'+name+'",Buffer.from("bad")]}');
+    assert.notEqual(publish().status,0);
+    assert.equal(await fs.readFile(path.join(output,"release.json"),"utf8"),release);
+    assert.equal(await fs.readFile(path.join(output,"manifest.json"),"utf8"),manifest);
+  }
 });

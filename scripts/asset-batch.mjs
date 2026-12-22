@@ -581,7 +581,12 @@ export function buildPlacements(root,workspace,client,revision){
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const root=fileURLToPath(new URL("../",import.meta.url));
-  if(process.argv[2]==="--placements"){
+  if(process.argv[2]==="--build-library"){
+    console.log("Built manifest",buildLibrary(root));
+    const {placementSnapshot}=await import("./content-tree.mjs");
+    const snapshot=placementSnapshot(root);
+    console.log("Models",snapshot.models.length,"regions",snapshot.regions.map(r=>r.id));
+  }else if(process.argv[2]==="--placements"){
     try{
       const {report,changed,digest}=buildPlacements(root,root,process.env.L2_EDITOR_IMPORT_ROOT,process.argv[3]);
       console.log("Размещения · локальная проверка · "+(changed?"отчёт обновлён":"без изменений")+" · "+digest.slice(0,12));

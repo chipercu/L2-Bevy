@@ -37,7 +37,7 @@ try {
     }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-asset-index.ps1
     if ($LASTEXITCODE) { throw 'Asset index failed' }
-    & $node scripts/build-assets.mjs --if-missing
+    & .\.local\editor-tools\l2-build.exe build --if-missing
     if ($LASTEXITCODE) { throw 'Building assets from Content failed' }
     if (!$Only) {
         try {

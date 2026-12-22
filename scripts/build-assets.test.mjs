@@ -4,7 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import {createHash} from "node:crypto";
-import {worldWorker,needsBuild} from "./build-assets.mjs";
+function worker(root,name,command){
+  const exe=path.resolve(".local/editor-tools",name+".exe");
+  try{return JSON.parse(execFileSync(exe,[command],{cwd:root,windowsHide:true,stdio:"pipe"}));}
+  catch(e){throw Error(e.stderr?.toString().trim()||e.message,{cause:e});}
+}
+const worldWorker=(root,cmd)=>worker(root,"asset-index",cmd);
+const needsBuild=root=>worker(root,"l2-build","needs-build");
 import {execFileSync} from "node:child_process";
 import {publishCollection} from "./content-tree.mjs";
 import {buildLibrary} from "./asset-batch.mjs";
@@ -53,6 +59,18 @@ function put(root,name,data){
   fs.mkdirSync(path.dirname(file),{recursive:true});
   fs.writeFileSync(file,data);
 }
+test("native build skips incomplete startup and preserves outputs on failed preflight",t=>{
+  const root=fixture(t),exe=path.resolve(".local/editor-tools/l2-build.exe");
+  const build=(...args)=>execFileSync(exe,["build",...args],{cwd:root,windowsHide:true,stdio:"pipe"});
+  put(root,"assets/world/environment/lights.l2e","previous");
+  build("--if-missing");
+  assert.throws(()=>build(),/Missing Content input/);
+  for(const f of ["Maps/environment.json","Maps/placements.json",".registry/registry.json",
+    "Maps/17_22/Terrain/height.bin","Maps/17_23/Terrain/height.bin"])put(root,"content/"+f,"input");
+  assert.throws(()=>build("--if-missing"),/zones.bzp1/);
+  assert.equal(fs.readFileSync(path.join(root,"assets/world/environment/lights.l2e"),"utf8"),"previous");
+});
+
 test("export requires an original client and build checks both heights before writing",t=>{
   const root=fixture(t);
   const regions=["17_22","17_23"].map(id=>{

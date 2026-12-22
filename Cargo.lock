@@ -3414,6 +3414,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "l2-build"
+version = "0.1.0"
+dependencies = [
+ "l2-assets",
+ "serde_json",
+]
+
+[[package]]
 name = "l2-editor-server"
 version = "0.1.0"
 dependencies = [

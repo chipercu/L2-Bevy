@@ -6,7 +6,8 @@
 
 | Операция | Откуда начинается | Где выполняется работа |
 |---|---|---|
-| Запустить локальный клиент | [run-ide.ps1](../scripts/run-ide.ps1) | Сборка WASM и нативного каталога, [локальный сервер](../scripts/serve.mjs) |
+| Запустить локальный клиент | [run-ide.ps1](../scripts/run-ide.ps1) | Сборка WASM и нативного каталога, [локальный сервер](../apps/editor-server/src/main.rs) |
+| Собрать ресурсы и проверить дистрибутив | [Команды сборки](STORAGE.md) | [l2-build](../crates/l2-build/src/main.rs) и [публикация](../scripts/publish-assets.mjs) |
 | Добавить источник или обновить список файлов | [Панель импорта](../web/asset-compiler.mjs) → [локальный API](../scripts/asset-tools.mjs) | [Rust](../apps/editor-tools/src/bin/asset-index/main.rs) проверяет папку, сохраняет настройки и перечисляет файлы. [Чтение настроек из Node](../scripts/client-sources.mjs) нужно остальным инструментам |
 | Посмотреть текстуру или свойства материала | [Предпросмотр](EDITOR.md#текстуры-и-свойства-материалов) → `/asset-compiler/preview` | [Декодер Rust](../crates/l2-ue2/src/texture/mod.rs) в составе `asset-index`, один выбранный уровень за запрос |
 | Посмотреть объекты и ссылки | [Состав пакета](EDITOR.md#просмотр-состава-пакета) → `/asset-compiler/tables` | [Таблицы Rust](../crates/l2-ue2/src/lib.rs) внутри [asset-index](../apps/editor-tools/src/bin/asset-index/main.rs). Интерфейс работает по запросу, без записи результата на диск |

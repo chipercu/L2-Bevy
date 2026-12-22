@@ -292,6 +292,8 @@ test('signed publication stages only verified files and rejects corruption',asyn
     await fs.mkdir(path.join(project,'target/release-web/pkg'),{recursive:true});
     await fs.mkdir(path.join(project,'web'),{recursive:true});
     await fs.mkdir(path.join(project,'assets/world/regions/17_22/terrain'),{recursive:true});
+  await fs.mkdir(path.join(project,'.local/editor-tools'),{recursive:true});
+  await fs.copyFile(new URL('../.local/editor-tools/l2-build.exe',import.meta.url),path.join(project,'.local/editor-tools/l2-build.exe'));
     for(const name of ['audit-wasm.mjs','compile-l2pack.mjs','publish-assets.mjs','release-textures.mjs','stage-production.mjs','production-policy.mjs','static-security.mjs','release-signature.mjs'])
       await fs.copyFile(path.join(source,'scripts',name),path.join(project,'scripts',name));
     for(const name of [...productionBootstrapFiles,'l2pack.mjs','l2pack-index.mjs','l2pack-fetch.mjs'])

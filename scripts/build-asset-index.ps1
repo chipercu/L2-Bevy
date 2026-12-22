@@ -4,13 +4,13 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 $dir = '.local/editor-tools'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 if ($Test) {
-    cargo test --locked -p l2-mesh -p l2-assets -p l2-export -p l2-textures -p l2-materials -p l2-ue2 -p l2-world -p l2-editor-tools -p l2-editor-server
+    cargo test --locked -p l2-mesh -p l2-assets -p l2-export -p l2-textures -p l2-materials -p l2-ue2 -p l2-world -p l2-editor-tools -p l2-editor-server -p l2-build
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 # Never let link.exe truncate the live worker during a long import.
 $directory = (Resolve-Path -LiteralPath $dir).Path
-foreach ($name in @('asset-index','l2-editor-server')) {
-    $package = if ($name -eq 'asset-index') { 'l2-editor-tools' } else { 'l2-editor-server' }
+foreach ($name in @('asset-index','prepare-chunks','l2-editor-server','l2-build')) {
+    $package = if ($name -in @('asset-index','prepare-chunks')) { 'l2-editor-tools' } else { $name }
     $worker = Join-Path $directory ($name + '.exe')
     $stage = Join-Path $directory ('index-' + [guid]::NewGuid().ToString('N') + '.exe')
     try {

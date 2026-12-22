@@ -296,6 +296,8 @@ test('publisher retains previous distinct release across A B B C',async()=>{
   const root=await fs.mkdtemp(path.join(tmpdir(),'l2-publish-test-'));
   try {
     for(const dir of ['scripts','assets/world/regions/17_22/terrain','web/pkg']) await fs.mkdir(path.join(root,dir),{recursive:true});
+  await fs.mkdir(path.join(root,'.local/editor-tools'),{recursive:true});
+  await fs.copyFile(new URL('../.local/editor-tools/l2-build.exe',import.meta.url),path.join(root,'.local/editor-tools/l2-build.exe'));
     for(const name of ['publish-assets.mjs','release-textures.mjs'])
       await fs.copyFile(new URL(name,import.meta.url),path.join(root,'scripts',name));
     await fs.mkdir(path.join(root,'web/pkg/snippets/example'),{recursive:true});
@@ -349,6 +351,25 @@ test('publisher retains previous distinct release across A B B C',async()=>{
       assert.equal(await sha256(await fs.readFile(path.join(output,'blobs',asset.sha256.slice(0,2),asset.sha256))),asset.sha256);
       for(const file of release.files) assert.equal(await sha256(await fs.readFile(path.join(output,'releases',release.releaseVersion,file.name))),file.sha256);
     }
+    const verify=()=>promisify(execFile)(path.join(root,'.local/editor-tools/l2-build.exe'),["verify","release"],{cwd:root});
+    const pointer=path.join(output,"manifest.json");
+    const originalPointer=await fs.readFile(pointer);
+    const changed=JSON.parse(originalPointer);
+    changed.packages[1].required=false;
+    await fs.writeFile(pointer,JSON.stringify(changed));
+    await assert.rejects(verify(),/Manifest mismatch/);
+    await fs.writeFile(pointer,originalPointer);
+    const row=c.manifest.assets.find(a=>a.path===terrain+"height.bin");
+    const broken=path.join(output,"blobs",row.sha256.slice(0,2),row.sha256);
+    await fs.writeFile(broken,"X");
+    await assert.rejects(verify(),/Damaged asset/);
+    assert.deepEqual(await publish("C"),c);
+    await verify();
+    const engine=path.join(output,"releases",c.releaseVersion,"l2_bevy_bg.wasm");
+    await fs.writeFile(engine,"bad");
+    await assert.rejects(verify(),/Damaged engine file/);
+    assert.deepEqual(await publish("C"),c);
+    await verify();
     const bsp="world/regions/17_22/bsp/scene.l2b";
     const shader="shaders/bsp_split.wgsl";
     const file=path.join(root,"assets",bsp);

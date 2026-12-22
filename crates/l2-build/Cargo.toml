@@ -1,0 +1,13 @@
+[package]
+name = "l2-build"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = {version="=1.0.157", features=["preserve_order"]}
+
+[target.'cfg(windows)'.dependencies]
+l2-assets.workspace = true
