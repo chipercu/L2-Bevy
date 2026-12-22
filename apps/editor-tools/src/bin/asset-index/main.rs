@@ -2,6 +2,8 @@
 use l2_ue2 as asset_package;
 use std::{env, fs, io, path::Path};
 mod bake_lamps;
+#[cfg(windows)]
+mod bsp;
 mod material_map;
 #[cfg(windows)]
 mod terrain;
@@ -261,6 +263,22 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(windows)]
+    if let [mode] = args.as_slice()
+        && matches!(
+            mode.as_str(),
+            "--bsp-legacy"
+                | "--bsp-runtime"
+                | "--bsp-state"
+                | "--bsp-recover"
+                | "--bsp-commit"
+                | "--bsp-compile"
+                | "--bsp-images"
+                | "--bsp-pack"
+        )
+    {
+        return bsp::run(mode);
+    }
     #[cfg(windows)]
     if let [cmd] = args.as_slice()
         && let Some(mode) = l2_export::world::Mode::parse(cmd)

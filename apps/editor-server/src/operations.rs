@@ -256,6 +256,19 @@ pub async fn dynamic(req: Request<Incoming>, editor: &Editor) -> Reply {
     if matches!(op, "lights" | "saveLights" | "lightBytes") {
         return lights::handle(op, args).await;
     }
+    #[cfg(windows)]
+    if op == "project" {
+        return match tokio::task::spawn_blocking(|| {
+            l2_export::bsp::Project::local()
+                .and_then(|p| p.state(true))
+                .map_err(|_| ())
+        })
+        .await
+        {
+            Ok(Ok(state)) => api::json_reply(200, state),
+            _ => api::error(400, "Проверьте файлы локального проекта BSP"),
+        };
+    }
     let res = worker.call(op, args, Bytes::new(), kind).await;
     if res.status() == 204 && matches!(op, "image" | "terrain") {
         return static_file(path, false).await;

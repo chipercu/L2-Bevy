@@ -1,6 +1,6 @@
 import {bspTargets} from "../scripts/material-store.mjs";
 import {brushFrame} from "../scripts/bsp-materials.mjs";
-import {bspBase} from "../scripts/bsp-project.mjs";
+import {bspBase,compileFiles} from "../scripts/bsp-project.mjs";
 import {clientFile} from "../scripts/client-sources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -429,4 +429,21 @@ test("installed BSP lightmaps bind by zone and match the saved UV channels",{
   const control=inspectLightmaps(process.cwd(),"17_23");
   assert.deepEqual([control.charts.length,control.corners,control.local,control.sun],[1,4,0,8]);
   assert.equal(new Set(control.images).size,8);
+});
+
+test("native cells match browser replay, UV lock, effects and signed cell ordering",()=>{
+  const points=[[-65,0,0],[-64,0,0],[-65,0,1],[64,0,1],[64,0,0],[65,0,0]];
+  const face={key:"1/0",material:-2,flags:0x80000000,kind:"solid",size:[256,256],axes:[[1,0,0],[0,1,0]],origin:[0,1,2]};
+  const faces=[{...face,vertices:[0,1,2]},{...face,key:"2/0",vertices:[3,4,5]}];
+  const mesh={points,faces,base:"test",polygons:new Map([["1/0",[0]],["2/0",[1]]])};
+  const draft={base:"test",moves:[["uv","1/0",2.5,-4],[0,3,0.1,0,0]]};
+  for(const bindings of [{},{"b:1/0":{ref:0x10000001,alpha:true}},{"b:2/0":{ref:0x10000002,profile:Array(28).fill(0),layers:[-12,0,1,0]}}]){
+    const expected=compileScene(mesh,draft,{game:true,bindings});
+    const result=compileFiles(mesh,draft,bindings);
+    assert.equal(result.shown,expected.shown);
+    assert.equal(result.textured,expected.textured);
+    assert.deepEqual([...result.files.keys()],["vertices.bin",...[...expected.cells.keys()].map(key=>key+".bin")]);
+    assert.deepEqual(result.files.get("vertices.bin"),Buffer.from(expected.header));
+    for(const [name,records] of expected.cells)assert.deepEqual(result.files.get(name+".bin"),Buffer.concat(records));
+  }
 });

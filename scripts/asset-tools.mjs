@@ -119,7 +119,6 @@ async function execute({op,args},bytes){
     switch(op){
       case "draft": return ok(p.autosave(args));
       case "save": return ok(p.save(args.draft,args.previous,args.token));
-      case "project": return ok({...p.get(),recovery:p.recover()});
       case "lightmaps": return ok(await p.lightmaps());
       case "graphs": return ok(p.graphs);
       case "bspCatalog": return ok(p.catalog);

@@ -1,5 +1,7 @@
 //! Offline export planning, conversion and Windows catalog publication.
 #[cfg(windows)]
+pub mod bsp;
+#[cfg(windows)]
 pub mod catalog;
 pub mod environment;
 pub mod mesh_plan;
