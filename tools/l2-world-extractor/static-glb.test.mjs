@@ -160,7 +160,7 @@ function runGraphQueue(root,queue,encode,flush){
 
 
 import {placementPacket} from "../../web/static-world.mjs";
-import {shaderSurface} from "../../scripts/mesh-surfaces.mjs";
+import {shaderSurface} from "../../scripts/asset-batch.mjs";
 import {buildPlacements,batchFrames} from "../../scripts/asset-batch.mjs";
 import {placementSnapshot,textureReader,syncTree} from "../../scripts/content-tree.mjs";
 import {importBatch,importSurfaces,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-batch.mjs";

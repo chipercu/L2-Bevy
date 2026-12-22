@@ -1,5 +1,6 @@
 //! Editor operations for material graphs, supplemental attributes and bindings.
 mod compile;
+mod import;
 mod packet;
 use serde_json::{Value as V, json};
 use std::io::{self, Error};
@@ -432,6 +433,9 @@ mod slots;
 pub fn process(bytes: &[u8]) -> R<Vec<u8>> {
     let q: V = serde_json::from_slice(bytes)?;
     let out = match text(&q[0])? {
+        "batchGraph" => import::batch(&q)?,
+        "selectedGraph" => import::selected(&q)?,
+        "resolveSurface" => import::resolve(&q)?,
         "compileMap" => compile::plan(&q)?,
         "encodeMap" => packet::encode(&q[1], &q[2])?,
         "catalogBindings" => slots::bindings(&q[1])?,

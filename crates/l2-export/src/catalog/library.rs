@@ -1,7 +1,9 @@
 //! Restore generated files without changing the active Content revision.
 use super::*;
 mod batch;
+mod carry;
 pub use batch::batch;
+pub use carry::carry;
 use l2_assets::{history, manifest, read_catalog, store};
 use l2_textures::stream::process;
 

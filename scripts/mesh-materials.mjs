@@ -3,10 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {withMaterialStream} from "./material-stream.mjs";
-import {meshInputs} from "./content-tree.mjs";
-import {bindingBatch} from "./mesh-surfaces.mjs";
+import {meshInputs,bindingBatch,unassigned} from "./content-tree.mjs";
 import {library,encodeMap,withBindings,editorInput} from "./material-store.mjs";
-import {directMode,unassigned} from "./mesh-surfaces.mjs";
 import {materialOp,levelFile,textureDir,decodeLevels} from "./texture-levels.mjs";
 import {importGraph} from "../web/material-import.mjs";
 import {lower} from "../web/material-model.mjs";
@@ -146,7 +144,8 @@ async function build(root,snapshot,animations,key){
     const fallback=!!(t?.surface&&files.get(t.id)?.sha256&&t.surface.format!=="G16");
     return {bound:!!binding,layer:binding?.layers?.[0],colors:!!m.game.colors,uvSets:m.uvSets,
       channels:[binding?.uvChannel,binding?.secondaryUV,binding?.maskUV],existing:!!a.surface,
-      fallback,rgb:fallback&&t.kind==="texture"&&t.surface.hasAlpha&&directMode(t)==="unresolved",
+      fallback,transparent:!!(fallback&&t.kind==="texture"&&t.surface.hasAlpha),
+      ir:fallback&&t.surface.hasAlpha?{direct:t.ir?.direct,tags:t.ir?.tags}:undefined,
       reason:r?.reason??a.links[slot].status,message:r?.message};
   }));
   for(const [i,{a,slot,t}] of needed.entries()){

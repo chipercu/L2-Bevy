@@ -17,7 +17,13 @@ pub(super) fn slots(rows: &V) -> R<V> {
         } else if row["existing"] == true {
             "keep"
         } else if row["fallback"] == true {
-            if row["rgb"] == true { "rgb" } else { "surface" }
+            if row["rgb"] == true
+                || (row["transparent"] == true && import::direct(row)? == "unresolved")
+            {
+                "rgb"
+            } else {
+                "surface"
+            }
         } else {
             "missing"
         };
@@ -107,11 +113,7 @@ pub(super) fn bindings(rows: &V) -> R<V> {
             }
             entry["material"] = row["material"].clone();
         } else if row["alpha"] == true {
-            let mode = if field(row, "bMasked")? == true && field(row, "bAlphaTexture")? != true {
-                "cutout"
-            } else {
-                row["ir"]["direct"].as_str().unwrap_or("")
-            };
+            let mode = import::direct(row)?;
             entry["preview"] = match mode {
                 "blend" => json!("textureAlpha"),
                 "rgb" => json!("textureRgb"),

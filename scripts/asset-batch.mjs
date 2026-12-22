@@ -1,11 +1,13 @@
-import {shaderSurface,surfaceInput,unassigned,directMode,readSurfaces} from "./mesh-surfaces.mjs";
-import {spawn} from "node:child_process";
+import {unassigned} from "./content-tree.mjs";
+import {materialOp} from "./texture-levels.mjs";
+import {scanPackage,packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
+import {spawn,spawnSync} from "node:child_process";
 import {createHash,randomUUID} from "node:crypto";
 import {clientFile,clientRoot} from "./client-sources.mjs";
 import {openRanges,supply} from "./package-ranges.mjs";
 import {loadInventory} from "../tools/l2-world-extractor/static-mesh.mjs";
 import {exportFile,exportTemp} from "./export-temp.mjs";
-import {workingKtx,levelFile,readLevels,storeLevels,promoteLevels,textureDir} from "./texture-levels.mjs";
+import {workingKtx,levelFile,storeLevels,promoteLevels,textureDir} from "./texture-levels.mjs";
 import {placementFile,syncTree,registry,history,snapshot,meshFolder,publish,publishCollection,libraryCatalog,contentView} from "./content-tree.mjs";
 import {glbProfile} from "../web/static-glb.mjs";
 import {fileURLToPath,pathToFileURL} from "node:url";
@@ -32,17 +34,30 @@ function openSource(client,asset){
   return source;
 }
 
-function row(a,cached,byId){
-  check(!/[\r\n\t]/.test(a.path));
-  const base=[a.id,a.path,a.packageHash,a.ref,cached];
-  if(a.classPath==="Engine.Texture")return ["T",...base,directMode(a)];
-  if(["Engine.Shader","Engine.FinalBlend"].includes(a.classPath)){
-    const input=surfaceInput(a,byId);
-    if(input)return ["S",...base,input.texture,input.ref];
+// Transfer only the reachable shader, combiner and leaf records.
+// The native resolver selects typed edges and orders the worker requests.
+function graphAssets(byId,ids,cache){
+  const assets=Object.create(null),visited=new Map();
+  function visit(id,depth){
+    const a=byId.get(id);
+    if(!a||visited.get(id)>=depth)return;
+    visited.set(id,depth);
+    if(!assets[id]){
+      const {kind,file,classPath,path,packageHash,ref,ir,links}=a;
+      assets[id]={id,kind,file,classPath,path,packageHash,ref,ir:{status:ir?.status,direct:ir?.direct,tags:ir?.tags},links,cached:cache?.get(id)??0};
+    }
+    if(depth&&a.kind==="material")for(const link of a.links??[])visit(link.targetId,depth-1);
   }
-  return ["X",...base];
+  for(const id of ids)visit(id,2);
+  return assets;
 }
-
+function surfaceInput(a,byId){
+  return materialOp("resolveSurface",a,graphAssets(byId,[a.id]));
+}
+export function shaderSurface(a,record,byId){
+  const assets=record.type==="layerPreview"?graphAssets(byId,[a.id]):{};
+  return materialOp("resolveSurface",a,assets,record);
+}
 // stdout may split a header or pixel array anywhere. Bound both independently.
 export async function* batchFrames(stream){
   let line="",meta,pixels,offset=0;
@@ -81,9 +96,8 @@ async function send(stream,data){
 }
 
 export async function runBatch(root,client,byId,models,cache,stage,progress,images=[]){
-  const packages=new Map(),rows=[],results=new Map(),rejected=[],accepted=[];
+  const packages=new Map(),results=new Map(),rejected=[],accepted=[];
   const pending=new Set(models.keys());
-  const entries=new Set(images);
   check(!images.length||models.size===0);
   const sources=new Map();
   if(images.length)for(const a of byId.values()){
@@ -92,26 +106,12 @@ export async function runBatch(root,client,byId,models,cache,stage,progress,imag
     if(!sources.has(stem))sources.set(stem,a);
     else if(sources.get(stem)?.file!==a.file)sources.set(stem,null);
   }
-  for(const [id,slots] of models){
-    const mesh=byId.get(id);
-    const keys=slots.filter(i=>!unassigned(mesh.links[i])).map(i=>mesh.links[i]?.targetId??"0000000000000000");
-    for(const key of keys)entries.add(key);
-    rows.push(["M",id,keys.join(",")||"0000000000000000"]);
-  }
-  for(const key of entries){
-    const a=byId.get(key);
-    if(!a)continue;
-    const record=row(a,cache.get(key)??0,byId);
-    if(images.length){
-      check(record[0]==="T");
-      record[0]="I";record.pop();
-    }
-    rows.push(record);
-    if(record[0]==="S")entries.add(record[6]);
-    if(record[0]!=="X")packages.set(a.packageHash,a);
-  }
-  const plan=Buffer.from(rows.map(r=>r.join("\t")).join("\n"));
-  check(plan.length>0&&plan.length<=16*MiB,"Превышен размер списка моделей");
+  const links=Array.from(models,([id,slots])=>[id,slots.map(i=>byId.get(id).links[i])]);
+  const ids=images.length?images:links.flatMap(([,group])=>group.map(l=>l?.targetId));
+  const graph=materialOp("batchGraph",graphAssets(byId,ids,cache),links,images);
+  const entries=new Set(graph.entries);
+  for(const [hash,id] of Object.entries(graph.packages))packages.set(hash,byId.get(id));
+  const plan=Buffer.from(graph.plan);
   const child=spawn(path.resolve(root,".local/editor-tools/asset-index.exe"),["--batch-materials"],
     {windowsHide:true,timeout:images.length?Math.max(300000,images.length*1000):300000});
   let failure="",active,source,external,dependency;
@@ -324,6 +324,60 @@ export async function fillTextures(root,client,revision,progress=()=>{},verify=(
   return {current,added:missing.length,packages};
 }
 
+function readSurfaces(root,client,byId,mesh,slots){
+  const links=slots.map(i=>mesh.links[i]);
+  const assetsById=graphAssets(byId,links.map(l=>l?.targetId));
+  const {groups,modes}=materialOp("selectedGraph",assetsById,links);
+  const surfaces=new Map();
+  let budget=64*1024*1024;
+  for(const [file,ids] of Object.entries(groups)){
+    const assets=ids.map(id=>byId.get(id));
+    const source=clientFile(file,client);
+    const meta=source&&fs.lstatSync(source,{throwIfNoEntry:false});
+    check(meta?.isFile()&&meta.size<=256*1024*1024,"Проверьте исходный пакет "+file);
+    const input=fs.readFileSync(source);
+    const digest=createHash("sha256").update(input).digest("hex");
+    check(assets.every(a=>a.packageHash===digest),"Изменился пакет "+file+". Повторите экспорт GLB.");
+    const exe=path.resolve(root,".local/editor-tools/asset-index.exe");
+    const run=spawnSync(exe,["--surfaces",packageName(file),...assets.map(a=>String(a.ref))],{
+      input:scanPackage(input,file,{tableReader:bytes=>bytes}),timeout:60000,windowsHide:true,maxBuffer:budget+1024*1024
+    });
+    if(run.error)throw run.error;
+    check(run.status===0,"Неподдерживаемый материал или текстура в "+file+" · "+run.stderr.toString().trim());
+    let data=run.stdout;
+    for(const asset of assets){
+      const end=data.indexOf(10);
+      check(end>0,"Нет описания текстуры");
+      const entry=JSON.parse(data.subarray(0,end));
+      check(entry.ref===asset.ref&&entry.path===asset.path,"Другая ревизия "+asset.path);
+      data=data.subarray(end+1);
+      if(entry.type==="texture"&&asset.kind==="texture"){
+        check(entry.bytes>0&&entry.bytes<=data.length&&entry.bytes<=budget,"Превышен бюджет текстур");
+        const pixels=data.subarray(0,entry.bytes);
+        data=data.subarray(entry.bytes);
+        budget-=entry.bytes;
+        const {format,width,height,levels}=entry;
+        check(format!=="G16","Карта данных G16 не подходит для цветового входа");
+        const record={type:"texture",format,width,height,levels,pixels};
+        if(pixels.some((v,i)=>i%4===3&&v!==255))record.hasAlpha=true;
+        surfaces.set(asset.id,record);
+      }else{
+        check(entry.bytes===0);
+        surfaces.set(asset.id,shaderSurface(asset,entry,byId));
+      }
+    }
+    check(!data.length,"Лишние данные материалов");
+  }
+  for(const slot of slots){
+    if(unassigned(mesh.links[slot]))continue;
+    const surface=surfaces.get(mesh.links[slot].targetId);
+    if(surface.type==="texture"){
+      check(!surface.hasAlpha||["blend","rgb","cutout"].includes(modes[mesh.links[slot].targetId]),"Текстура с альфа-каналом требует явного режима прозрачности");
+    }else check(surfaces.get(surface.texture)?.type==="texture","Нет текстуры материала");
+  }
+  return surfaces;
+}
+
 export function importSurfaces(root,workspace,client,revision,id){
   const index=history(workspace);
   check(index&&index.current===revision,"Версия изменилась. Обновите библиотеку.");
@@ -361,37 +415,10 @@ export function importSurfaces(root,workspace,client,revision,id){
 function carrySurfaces(root,assets){
   const index=history(root);
   if(!index)return;
-  const previous=snapshot(root,index.current);
-  const current=new Map(assets.map(a=>[a.id,a]));
-  const matching=new Map();
-  for(const old of previous.assets){
-    const next=current.get(old.id);
-    if(old.surface&&next&&next.packageHash===old.packageHash&&next.ref===old.ref&&
-       JSON.stringify(next.links)===JSON.stringify(old.links))matching.set(old.id,old.surface);
-  }
-  for(const mesh of assets){
-    const surface=matching.get(mesh.id);
-    if(mesh.kind!=="mesh"||!surface)continue;
-    const keep=new Set([mesh.id]);
-    const ok=surface.slots.every(slot=>{
-      if(unassigned(mesh.links[slot]))return true;
-      const id=mesh.links[slot]?.targetId;
-      const entry=matching.get(id);
-      if(!entry)return false;
-      keep.add(id);
-      if(entry.type==="texture")return true;
-      keep.add(entry.texture);
-      return matching.get(entry.texture)?.type==="texture";
-    });
-    if(ok)for(const id of keep){
-      const next=current.get(id),entry=matching.get(id);
-      if(!next.surface&&entry.type==="texture"&&entry.format!=="G16"&&next.ir&&!entry.hasAlpha){
-        const pixels=readLevels(textureDir(root),entry);
-        if(pixels.some((v,i)=>i%4===3&&v!==255))entry.hasAlpha=true;
-      }
-      next.surface=entry;
-    }
-  }
+  const rows=assets.map(({id,kind,packageHash,ref,links,surface,ir})=>
+    ({id,kind,packageHash,ref,links,checkAlpha:!surface&&!!ir}));
+  const keep=JSON.parse(registry(root,["--read-assets","carry",index.current],json(rows)));
+  for(const a of assets)if(keep[a.id])a.surface=keep[a.id];
 }
 
 export function publishMeshes(root,workspace,catalog){
