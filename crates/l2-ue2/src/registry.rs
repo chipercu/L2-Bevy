@@ -485,12 +485,57 @@ fn invalid_graph_manifest_never_requests_ranges() {
     }
 }
 
-pub fn export() -> io::Result<()> {
-    let sources = load(io::stdin().lock())?;
+/// Build a trial graph from the declared closure without retaining every
+/// decoded texture package. Reloads are checked by the caller against its plan.
+pub fn file_graph(
+    headers: &[String],
+    mut load: impl FnMut(usize) -> io::Result<Vec<u8>>,
+) -> io::Result<String> {
+    if headers.is_empty() || headers.len() > 128 {
+        return Err(io::Error::other("graph package limit"));
+    }
+    let mut sources = Vec::new();
+    let mut objects = 0;
+    let mut names = 0;
+    for (i, header) in headers.iter().enumerate() {
+        let data = load(i)?;
+        let pkg = parse(&data).map_err(io::Error::other)?;
+        objects += pkg.exports.len() + pkg.imports.len() + pkg.names.len();
+        names += pkg.names.iter().map(String::len).sum::<usize>();
+        if objects > 2_000_000 || names > OUTPUT_LIMIT {
+            return Err(io::Error::other("graph table limit"));
+        }
+        sources.push(Source::from_package(header, pkg, Vec::new()).map_err(io::Error::other)?);
+    }
+    let mut cache = None;
+    Registry::new(&sources)
+        .and_then(|r| {
+            r.build_with(|i, start, len| {
+                if !matches!(&cache,Some((id,_)) if *id==i) {
+                    cache = Some((i, load(i).map_err(|e| e.to_string())?));
+                }
+                cache
+                    .as_ref()
+                    .unwrap()
+                    .1
+                    .get(start..start + len)
+                    .map(Vec::from)
+                    .ok_or_else(|| "graph range".to_owned())
+            })
+        })
+        .map_err(io::Error::other)
+}
+pub fn graph(input: impl Read) -> io::Result<String> {
+    let sources = load(input)?;
     let graph = Registry::new(&sources)
         .and_then(|r| r.build())
         .map_err(io::Error::other)?;
-    io::stdout().lock().write_all(graph.as_bytes())
+    Ok(graph)
+}
+pub fn export() -> io::Result<()> {
+    io::stdout()
+        .lock()
+        .write_all(graph(io::stdin().lock())?.as_bytes())
 }
 
 #[cfg(test)]

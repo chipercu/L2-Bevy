@@ -6,7 +6,7 @@ const FIRE: &str = "f35de0cf513c389e9fed3ef54bb9cf1426a186d71099be49a48351cb0102
 const CAP: &str = "e9cd5ad6d2733bbf84c0ed94665a4754822da1f004e5db00be05823eadc1f720";
 
 // Source::mesh has already verified Engine.StaticMesh before exposing a path.
-fn excluded(hash: &str, id: i32, path: Option<&str>, reason: &str) -> bool {
+pub(crate) fn excluded(hash: &str, id: i32, path: Option<&str>, reason: &str) -> bool {
     reason == "non-finite UV"
         && matches!(
             (hash, id, path),
@@ -15,7 +15,7 @@ fn excluded(hash: &str, id: i32, path: Option<&str>, reason: &str) -> bool {
         )
 }
 
-fn warnings(n: &MeshNotes) -> String {
+pub(crate) fn warnings(n: &MeshNotes) -> String {
     let mut lines = Vec::new();
     if n.corrected > 0 {
         lines.push(format!("границы секций по индексам: {}", n.corrected));

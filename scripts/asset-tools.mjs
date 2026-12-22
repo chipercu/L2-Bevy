@@ -149,9 +149,10 @@ export function assetCompiler(project,port,onExport=()=>{}){
   function start(kind,source,selection){
     const mesh=kind!=="terrain";
     const options=kind==="rebuild"?["--rebuild"]:selection??[];
-    const args=kind==="attributes"?["scripts/import-attributes.mjs",selection[1]]:kind==="animations"?["scripts/import-animations.mjs",selection[1]]:kind==="trial"?["scripts/import-trial.mjs",...selection]:kind==="plan"?["scripts/plan-import.mjs"]:mesh?["tools/l2-world-extractor/static-glb.mjs",...options]:
+    const native=kind==="glb";
+    const args=native?["--import-usx"]:kind==="attributes"?["scripts/import-attributes.mjs",selection[1]]:kind==="animations"?["scripts/import-animations.mjs",selection[1]]:kind==="trial"?["scripts/import-trial.mjs",...selection]:kind==="plan"?["scripts/plan-import.mjs"]:mesh?["scripts/asset-library.mjs",...options]:
       ["-NoProfile","-ExecutionPolicy","Bypass","-File","scripts/prepare-chunks.ps1"];
-    const command=mesh?process.execPath:"powershell.exe";
+    const command=native?path.join(project,".local/editor-tools/asset-index.exe"):mesh?process.execPath:"powershell.exe";
     const reporting=kind==="plan"||kind==="trial";
     const job=spawn(command,args,{stdio:reporting?["ignore","pipe","pipe","ipc"]:"pipe",cwd:project,windowsHide:true,shell:false,env:{...process.env,L2_EDITOR_IMPORT_ROOT:source??""}});
     if(kind!=="trial")plan=undefined;

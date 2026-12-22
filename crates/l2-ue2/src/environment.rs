@@ -19,7 +19,7 @@ pub fn check_sky(data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn refs(r: &mut Reader<'_>, exports: usize) -> Result<Vec<usize>> {
+pub(crate) fn refs(r: &mut Reader<'_>, exports: usize) -> Result<Vec<usize>> {
     let n = r.word()? as usize;
     if n != r.word()? as usize || n > r.data.len() || n > 1_000_000 {
         return Err("invalid Level count");

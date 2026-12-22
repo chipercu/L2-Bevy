@@ -7,6 +7,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde_json = {version="=1.0.157", features=["preserve_order","float_roundtrip"]}
 l2-mesh.workspace = true
 l2-ue2.workspace = true
 l2-world.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="=0.61.2",features=["Win32_Security_Cryptography"]}

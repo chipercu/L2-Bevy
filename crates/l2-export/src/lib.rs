@@ -1,4 +1,6 @@
-//! Offline export planning and conversion. No filesystem access.
+//! Offline export planning, conversion and Windows catalog publication.
+#[cfg(windows)]
+pub mod catalog;
 pub mod environment;
 pub mod mesh_plan;
 pub mod usx;

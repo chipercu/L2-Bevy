@@ -12,7 +12,153 @@ import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {scanMap,loadInventory} from "./static-mesh.mjs";
-import {runGraphQueue,planModels,nativeMeshes,compilePackage,compileModels,mergeGraphs} from "./static-glb.mjs";
+import {compilePackage} from "../../scripts/import-trial.mjs";
+import {spawnSync} from "node:child_process";
+function compileModels(root,workspace){
+  const client=clientRoot(root);
+  const settings=path.join(workspace,".local/editor-settings.ini");
+  fs.mkdirSync(path.dirname(settings),{recursive:true});
+  fs.writeFileSync(settings,"[sources]\nroot="+client+"\n",{flag:"wx"});
+  try{
+    const result=spawnSync(path.resolve(root,".local/editor-tools/asset-index.exe"),["--import-usx"],{
+      cwd:workspace,env:{...process.env,L2_EDITOR_IMPORT_ROOT:client},windowsHide:true,encoding:"utf8",timeout:180000
+    });
+    if(result.error)throw result.error;
+    assert.equal(result.status,0,result.stderr);
+    return libraryCatalog(workspace);
+  }finally{fs.unlinkSync(settings);}
+}
+const utf8=new TextDecoder("utf-8",{fatal:true});
+const indexPath=root=>path.resolve(root,".local/editor-tools/asset-index.exe");
+
+function runIndex(root,args,input,label,maxMiB,timeout=30000){
+  const {status,stdout,stderr,error}=spawnSync(indexPath(root),args,{
+    input,windowsHide:true,maxBuffer:maxMiB*1024*1024,timeout
+  });
+  if(error)throw error;
+  if(status!==0)throw Error(label+" · "+stderr.toString("utf8").trim());
+  return stdout;
+}
+
+// Bounded batches use one worker per package slice. The worker receives decoded
+// bytes, a basename and source identities. It cannot choose output locations.
+function* nativeMeshes(root,file,sha,data,selected){
+  for(let start=0;start<selected.length;){
+    let end=start,total=0;
+    do{
+      total+=selected[end].size;
+      end++;
+    }while(end<selected.length&&end-start<256&&total+selected[end].size<=32*1024*1024);
+    const header=Buffer.alloc(8),refs=Buffer.alloc((end-start)*4);
+    header.writeUInt32LE(data.length);
+    header.writeUInt32LE(end-start,4);
+    for(let i=start;i<end;i++)refs.writeInt32LE(selected[i].ref,4*(i-start));
+    const stdout=runIndex(root,["--export-usx-report",file,sha],Buffer.concat([header,data,refs]),"USX · "+file,128,120000);
+    let at=0;
+    for(let i=start;i<end;i++){
+      if(at+9>stdout.length)throw Error("Incomplete mesh response");
+      const kind=stdout[at],size=stdout.readUInt32LE(at+1),n=stdout.readUInt32LE(at+5);
+      at+=9;
+      if(kind>2||size>65536||(kind===1&&size)||(kind===2&&!size)||
+         !n||n>16*1024*1024||at+size+n>stdout.length)throw Error("Invalid mesh response size");
+      const warnings=size?utf8.decode(stdout.subarray(at,at+size)).split("\n"):[];
+      at+=size;
+      const bytes=stdout.subarray(at,at+n);
+      at+=n;
+      if(kind===0){
+        if(n<28||bytes.readUInt32LE(0)!==0x46546c67||bytes.readUInt32LE(8)!==n||bytes.readUInt32LE(12)>n-28)throw Error("Invalid GLB response");
+        const doc=JSON.parse(bytes.toString("utf8",20,20+bytes.readUInt32LE(12)));
+        const {source,sections,zeroNormals,faceNormals=[],partialUV=[],shortNormals=[]}=doc.meshes[0].extras;
+        if(source.file!==file||source.packageHash!==sha||source.ref!==selected[i].ref||
+           source.path!==selected[i].path||source.classPath!=="Engine.StaticMesh")throw Error("USX identity mismatch");
+        yield {bytes,warnings,sections,zeroNormals,faceNormals,partialUV,shortNormals,vertices:doc.accessors[0].count,uvSets:doc.bufferViews.length-3,
+          triangles:sections.reduce((sum,s)=>sum+s.faces,0)};
+      }else{
+        const reason=utf8.decode(bytes);
+        if(!reason.startsWith("Invalid USX "))throw Error("Unexpected mesh response");
+        yield {error:reason,excluded:kind===2,warnings};
+      }
+    }
+    if(at!==stdout.length)throw Error("Trailing mesh data");
+    start=end;
+  }
+}
+
+// The inventory supplies ordered unique package hashes. Only integer source
+// IDs, export references and row indices cross the worker boundary.
+function planModels(root,sources,regions){
+  const ids=new Map(),rows=regions.flatMap(r=>r.models);
+  if(sources.size>65536||rows.length>1_000_000)throw Error("USX plan too large");
+  for(const sha of sources.keys())ids.set(sha,ids.size+1);
+  const input=Buffer.alloc(8+rows.length*8);
+  input.writeUInt32LE(ids.size);
+  input.writeUInt32LE(rows.length,4);
+  rows.forEach((m,i)=>{
+    if(m.status!=="external")return;
+    const source=ids.get(m.target.packageHash);
+    if(!source||!Number.isInteger(m.target.ref)||m.target.ref<1||m.target.ref>0x7fffffff)
+      throw Error("Invalid USX inventory reference");
+    input.writeUInt32LE(source,8+i*8);
+    input.writeUInt32LE(m.target.ref,12+i*8);
+  });
+  const stdout=runIndex(root,["--plan-usx"],input,"USX plan",8);
+  let at=0;
+  const read=()=>{
+    if(at+4>stdout.length)throw Error("Incomplete USX plan");
+    at+=4;
+    return stdout.readUInt32LE(at-4);
+  };
+  const groups=[];
+  for(const [sha,file] of sources){
+    const count=read();
+    if(!count)continue;
+    if(count>(stdout.length-at)/4)throw Error("Invalid USX plan size");
+    const selected=[];
+    for(let i=0;i<count;i++){
+      const row=rows[read()];
+      if(row?.status!=="external"||row.target.packageHash!==sha)throw Error("Invalid USX plan source");
+      selected.push(row.target);
+    }
+    groups.push({sha,file,selected});
+  }
+  if(at!==stdout.length)throw Error("Trailing USX plan data");
+  return groups;
+}
+
+// Inventory sizes give the normal path a single planning round trip.
+// An empty export can only reduce retained bytes before the next boundary.
+// Replay with actual empty results before committing that boundary.
+function runGraphQueue(root,queue,encode,flush){
+  if(!queue.length)return;
+  if(queue.length>65536)throw Error("USX batch plan too large");
+  const input=Buffer.alloc(4+queue.length*8);
+  input.writeUInt32LE(queue.length);
+  queue.forEach(({bytes,decoded},i)=>{
+    input.writeUInt32LE(bytes,4+i*8);
+    input.writeUInt32LE(decoded,8+i*8);
+  });
+  function plan(){
+    const stdout=runIndex(root,["--plan-usx-batches"],input,"USX batches",1);
+    if(stdout.length!==queue.length||stdout[0]||stdout.some(x=>x>1))
+      throw Error("Invalid USX batch response");
+    return stdout;
+  }
+  let starts=plan(),changed=false;
+  for(let i=0;i<queue.length;i++){
+    if(starts[i]&&changed){
+      starts=plan();
+      changed=false;
+    }
+    if(starts[i])flush();
+    if(!encode(queue[i])){
+      input.writeUInt32LE(0,8+i*8);
+      changed=true;
+    }
+  }
+  flush();
+}
+
+
 import {placementPacket} from "../../web/static-world.mjs";
 import {buildPlacements,placementSnapshot} from "../../scripts/mesh-placements.mjs";
 import {shaderSurface} from "../../scripts/mesh-surfaces.mjs";
@@ -208,8 +354,8 @@ test("whole USX import preserves material slots and skips only the known UV0 fai
     {file:towerFile,hash,bytes:bytes.length,mesh:50}
   ]);
   assert.deepEqual(result.errors,[]);
-  assert.equal(result.models.length,49);
-  assert.ok(!result.models.some(m=>m.ref===4));
+  assert.equal(result.models,49);
+  assert.ok(!libraryCatalog(dir).models.some(m=>m.ref===4));
   assert.equal(result.warnings.filter(w=>w.startsWith("Steel_castle_Ctower_S.Iron_C_side_cap · ")).length,1);
   const catalog=libraryCatalog(dir);
   assert.equal(catalog.revision,result.revision);
@@ -846,13 +992,6 @@ function checkPlacements(dir,catalog){
   assert.equal(libraryCatalog(dir).current,catalog.current);
 }
 
-test("separate USX passes count shared issues once and reject conflicting identities",()=>{
-  const record={id:"ab",path:"A.B",kind:"material",links:[{status:"missing-package"},{status:"absent"}]};
-  const graph={schema:1,issues:1,assets:[record]};
-  assert.deepEqual(mergeGraphs([graph,structuredClone(graph)]),graph);
-  assert.throws(()=>mergeGraphs([graph,{...graph,assets:[{...record,path:"A.C"}]}]),/Различаются/);
-});
-
 function sourceGeometry(file,suffix){
   let raw;
   const pkg=scanPackage(fs.readFileSync(clientFile("StaticMeshes/"+file)),file,
@@ -905,4 +1044,33 @@ test("18_16 wagon pivot is parallel to the yaw axis, so transform order remains 
     assert.equal(a.drawScale,null);
     assert.equal(a.drawScale3D,null);
   }
+});
+
+test("editor GLB command publishes from the native worker in a separate workspace",{skip:skip||!fs.existsSync(".local/editor-tools/asset-index.exe"),timeout:180000},async t=>{
+  const {assetCompiler}=await import("../../scripts/asset-tools.mjs");
+  const project=fs.mkdtempSync(path.join(os.tmpdir(),"l2-native-"));
+  t.after(()=>fs.rmSync(project,{recursive:true,force:true,maxRetries:3}));
+  const worker=".local/editor-tools/asset-index.exe";
+  fs.mkdirSync(path.dirname(path.join(project,worker)),{recursive:true});
+  fs.copyFileSync(worker,path.join(project,worker));
+  const source=clientRoot(".");
+  fs.writeFileSync(path.join(project,".local/editor-settings.ini"),"[sources]\nroot="+source+"\n");
+  const done=Promise.withResolvers();
+  const handle=assetCompiler(project,18071,done.resolve);
+  const headers={host:"127.0.0.1:18071",origin:"http://127.0.0.1:18071"};
+  async function request(method,name){
+    let code,body;
+    await handle({method,headers,url:"/asset-compiler/"+name},{
+      writeHead(status){code=status;},end(bytes){body=JSON.parse(bytes);}
+    });
+    return {code,body};
+  }
+  headers["x-l2-token"]=(await request("GET","status")).body.token;
+  assert.equal((await request("POST","glb")).code,409);
+  headers["x-l2-source"]=encodeURIComponent(source);
+  assert.equal((await request("POST","glb")).code,202);
+  await done.promise;
+  const {body}=await request("GET","status");
+  assert.equal(body.state,"done",body.log);
+  assert.ok(libraryCatalog(project).models.length>0);
 });

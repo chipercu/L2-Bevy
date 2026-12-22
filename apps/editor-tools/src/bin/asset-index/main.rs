@@ -193,6 +193,47 @@ fn update_sources(config: &Path, value: &str, remove: bool) -> io::Result<Vec<St
 fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(windows)]
+    if args == ["--import-usx"] || args == ["--trial-usx"] {
+        let requested = env::var("L2_EDITOR_IMPORT_ROOT").map_err(io::Error::other)?;
+        let source = local_path(&requested)?;
+        if saved_roots(config)?.first() != Some(&requested) {
+            return Err(io::Error::other("Источник изменился"));
+        }
+        let trial = args == ["--trial-usx"];
+        let mut plan = Vec::new();
+        if trial {
+            use std::io::Read;
+            io::stdin().take(1024 * 1024 + 1).read_to_end(&mut plan)?;
+            if plan.len() > 1024 * 1024 {
+                return Err(io::Error::other("Trial plan limit"));
+            }
+        }
+        let report =
+            l2_export::catalog::import(Path::new("."), source, trial.then_some(plan.as_slice()))
+                .map_err(|e| io::Error::other(e.to_string()))?;
+        if trial {
+            println!("{report}");
+            return Ok(());
+        }
+        println!(
+            "GLB · {}   Без привязки · {}   Ошибок · {}",
+            report["models"],
+            report["unlinked"],
+            report["errors"].as_array().unwrap().len()
+        );
+        for warning in report["warnings"].as_array().unwrap() {
+            eprintln!("{}", warning.as_str().unwrap());
+        }
+        for row in report["errors"].as_array().unwrap() {
+            eprintln!("{} · {}", row["path"], row["error"]);
+        }
+        if report["errors"].as_array().is_some_and(|v| !v.is_empty()) {
+            std::process::exit(2)
+        }
+        return Ok(());
+    }
+
     if let [flag, file, hash] = args.as_slice()
         && flag == "--export-usx-report"
     {

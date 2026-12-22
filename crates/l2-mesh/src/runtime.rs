@@ -9,7 +9,7 @@ fn word(input: &mut impl Read) -> io::Result<u32> {
     Ok(u32::from_le_bytes(b))
 }
 
-fn compile(meta: &str, bin: &[u8]) -> io::Result<Vec<u8>> {
+pub fn compile(meta: &str, bin: &[u8]) -> io::Result<Vec<u8>> {
     let invalid = || Error::other("Invalid mesh record");
     let mut fields = meta.split('\t');
     let name = fields.next().ok_or_else(invalid)?;

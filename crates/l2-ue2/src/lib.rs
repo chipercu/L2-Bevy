@@ -4,6 +4,7 @@ use std::io::{self, Read, Write};
 
 mod actor;
 pub mod environment;
+pub mod inventory;
 pub mod lightmaps;
 mod material_ir;
 pub mod mesh;

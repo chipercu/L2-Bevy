@@ -623,3 +623,74 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
     job.close();
   }
 }
+
+import {fileURLToPath,pathToFileURL} from "node:url";
+import {clientRoot} from "./client-sources.mjs";
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+  const root=fileURLToPath(new URL("../",import.meta.url));
+  if(process.argv[2]==="--placements"){
+    try{
+      const {buildPlacements}=await import("./mesh-placements.mjs");
+      const {report,changed,digest}=buildPlacements(root,root,process.env.L2_EDITOR_IMPORT_ROOT,process.argv[3]);
+      console.log("Размещения · локальная проверка · "+(changed?"отчёт обновлён":"без изменений")+" · "+digest.slice(0,12));
+      for(const region of report.regions){
+        const {total,assigned,review,missingBuild=0,outside=0,scale=0,pivot=0}=region.counts;
+        const other=total-assigned-missingBuild-outside-scale-pivot;
+        console.log(region.id+" · в чанках "+assigned+" из "+total+" · чанков "+region.chunks.length+
+          " · из размещённых требуют сверки "+review);
+        console.log("Без сборки "+missingBuild+" · вне сетки "+outside+" · масштаб "+scale+
+          " · PrePivot "+pivot+" · прочие пропуски "+other);
+      }
+      for(const {file,version,license,count} of report.missingByPackage.slice(0,5)){
+        console.log(file+" ("+version+"/"+license+") · без сборки "+count);
+      }
+      console.log("Черновик · content/Maps/placements.json");
+    }catch(error){console.error("Проверка размещений прервана · "+error.message);process.exitCode=1;}
+  }else if(process.argv[2]==="--textures"){
+    try{
+      const client=clientRoot(root);
+      if(!client||client!==process.env.L2_EDITOR_IMPORT_ROOT)throw Error("Проверьте активный источник");
+      const result=await fillTextures(root,client,process.argv[3],console.log);
+      console.log("Добавлено текстур · "+result.added+" · версия "+result.current.slice(0,12));
+      if(result.added){
+        const {importAnimations}=await import("./texture-animations.mjs");
+        const report=await importAnimations(root,result.current,client,console.log);
+        if(report.issues.length)process.exitCode=2;
+      }
+    }catch(error){console.error(error.message);process.exitCode=1;}
+  }else if(process.argv[2]==="--batch"){
+    const started=performance.now();
+    try{
+      const report=await importBatch(root,root,process.env.L2_EDITOR_IMPORT_ROOT,process.argv[3],console.log);
+      const reasons={
+        "unsupported graph":"Неподдерживаемая схема материала",
+        "unsupported shader settings":"Неподдерживаемые параметры шейдера",
+        "direct alpha":"Текстура с альфа-каналом без режима прозрачности",
+        "missing AlphaRef":"Не задан порог AlphaRef",
+        "missing slot":"Нет ссылки в секции",
+        "unsupported texture format":"Неподдерживаемый формат текстуры",
+        "unsupported texture dimensions":"Неподдерживаемый размер текстуры"
+      };
+      const lines=report.rejected.map(r=>r.path+" → "+(r.input??r.asset)+" · "+(reasons[r.reason]??r.reason));
+      const summary=[
+        "Готово "+(report.ready+report.added)+" из "+report.total+" · новых "+report.added+
+        " · ранее готовых "+report.ready+" · без материалов "+lines.length,
+        "Разобрано пакетов "+report.packages+" · обработано ресурсов "+report.decoded+" · собрано файлов "+report.built,
+        "За "+((performance.now()-started)/1000).toFixed(2)+" с · версия "+report.revision.slice(0,12)
+      ];
+      console.log([...summary,...lines].join("\n"));
+      if(lines.length)process.exitCode=2;
+    }catch(error){console.error("Импорт материалов прерван · "+error.message);process.exitCode=1;}
+  }else if(process.argv[2]==="--surfaces"){
+    try{
+      const revision=importSurfaces(root,root,process.env.L2_EDITOR_IMPORT_ROOT,process.argv[3],process.argv[4]);
+      console.log("Материалы модели готовы · версия "+revision.slice(0,12));
+    }catch(error){console.error(error.message);process.exitCode=1;}
+  }else if(process.argv[2]==="--rebuild"){
+    const revision=rebuildLibrary(root);
+    console.log("Сборка из локальных GLB · "+revision.slice(0,12));
+    console.log("Моделей · "+libraryCatalog(root).models.length);
+  }else{
+    throw Error("Неизвестная операция библиотеки");
+  }
+}

@@ -6,7 +6,26 @@ import path from "node:path";
 import {pathToFileURL} from "node:url";
 import {createHash} from "node:crypto";
 import {clientRoot} from "./client-sources.mjs";
-import {compilePackage} from "../tools/l2-world-extractor/static-glb.mjs";
+import {spawnSync} from "node:child_process";
+
+// The scratch workspace is owned by this trial. Keep the editor source check
+// in the same native entry point as the regional import.
+export function compilePackage(root,workspace,client,group){
+  if(clientRoot(root)!==client)throw Error("Источник изменился");
+  const settings=path.join(workspace,".local/editor-settings.ini");
+  fs.mkdirSync(path.dirname(settings),{recursive:true});
+  fs.writeFileSync(settings,"[sources]\nroot="+client+"\n",{flag:"wx"});
+  try{
+    const files=group.map(({file,hash,bytes,mesh})=>({file,hash,bytes,mesh}));
+    const result=spawnSync(path.resolve(root,".local/editor-tools/asset-index.exe"),["--trial-usx"],{
+      cwd:workspace,env:{...process.env,L2_EDITOR_IMPORT_ROOT:client},windowsHide:true,
+      input:JSON.stringify(files),encoding:"utf8",maxBuffer:8*1024*1024,timeout:180000
+    });
+    if(result.error)throw result.error;
+    if(result.status!==0)throw Error(result.stderr.trim()||"Ошибка пробного импорта USX");
+    return JSON.parse(result.stdout);
+  }finally{fs.unlinkSync(settings);}
+}
 import {importBatch} from "./asset-library.mjs";
 import {planImport} from "./plan-import.mjs";
 
@@ -122,7 +141,7 @@ export async function trial(root,client,selection=[],progress=console.log,plan){
       row.errors=built.errors;
       row.warnings=built.warnings;
       row.issues=built.issues??0;
-      row.models=built.models.length;
+      row.models=built.models;
       checkpoint();
       if(!row.models)continue;
       const result=await importBatch(root,workspace,client,built.revision,()=>{},{
