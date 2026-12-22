@@ -12,7 +12,7 @@ import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {scanMap,loadInventory} from "./static-mesh.mjs";
-import {runGraphQueue,planModels,nativeMeshes,compileModels,mergeGraphs} from "./static-glb.mjs";
+import {runGraphQueue,planModels,nativeMeshes,compilePackage,compileModels,mergeGraphs} from "./static-glb.mjs";
 import {placementPacket} from "../../web/static-world.mjs";
 import {buildPlacements,placementSnapshot} from "../../scripts/mesh-placements.mjs";
 import {shaderSurface} from "../../scripts/mesh-surfaces.mjs";
@@ -189,6 +189,33 @@ test("USX report keeps a rejected row between successful legacy GLBs",{
     at+=data.length;
   }
   assert.equal(at,legacy.length);
+});
+
+const towerFile="StaticMeshes/Steel_castle_Ctower_S.usx";
+test("whole USX import preserves material slots and skips only the known UV0 failure",{
+  skip:!fs.existsSync(".local/editor-tools/asset-index.exe")||!fs.existsSync(clientFile(towerFile))
+},async t=>{
+  const bytes=fs.readFileSync(clientFile(towerFile));
+  const hash=createHash("sha256").update(bytes).digest("hex");
+  if(hash!=="e9cd5ad6d2733bbf84c0ed94665a4754822da1f004e5db00be05823eadc1f720"){
+    t.skip("Different Steel_castle_Ctower_S revision");
+    return;
+  }
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"l2-package-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  // Omit UTX dependencies deliberately. Signed material links must survive.
+  const result=await compilePackage(".",dir,clientRoot(),[
+    {file:towerFile,hash,bytes:bytes.length,mesh:50}
+  ]);
+  assert.deepEqual(result.errors,[]);
+  assert.equal(result.models.length,49);
+  assert.ok(!result.models.some(m=>m.ref===4));
+  assert.equal(result.warnings.filter(w=>w.startsWith("Steel_castle_Ctower_S.Iron_C_side_cap · ")).length,1);
+  const catalog=libraryCatalog(dir);
+  assert.equal(catalog.revision,result.revision);
+  const meshes=catalog.registry.assets.filter(a=>a.kind==="mesh");
+  assert.equal(meshes.length,49);
+  assert.ok(meshes.some(a=>a.links.some(l=>l.ref<0&&l.path)));
 });
 
 const lindvior="Lindvior_Field_S.usx";

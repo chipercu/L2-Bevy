@@ -13,10 +13,30 @@ import {loadInventory} from "./static-mesh.mjs";
 const utf8=new TextDecoder("utf-8",{fatal:true});
 const hash=data=>createHash("sha256").update(data).digest("hex");
 
+const indexPath=root=>path.resolve(root,".local/editor-tools/asset-index.exe");
+
+function runIndex(root,args,input,label,maxMiB,timeout=30000){
+  const {status,stdout,stderr,error}=spawnSync(indexPath(root),args,{
+    input,windowsHide:true,maxBuffer:maxMiB*1024*1024,timeout
+  });
+  if(error)throw error;
+  if(status!==0)throw Error(label+" · "+stderr.toString("utf8").trim());
+  return stdout;
+}
+
+function graphRoots(rows,wanted){
+  return rows.map(({ref,sections})=>{
+    const materials=sections.map(({material})=>{
+      if(wanted&&material.ref<0)wanted.add(material.path.split(".")[0].toLowerCase());
+      return material.ref;
+    });
+    return ref+":"+materials.join(",");
+  }).join(";");
+}
+
 // Bounded batches use one worker per package slice. The worker receives decoded
 // bytes, a basename and source identities. It cannot choose output locations.
 export function* nativeMeshes(root,file,sha,data,selected){
-  const exe=path.resolve(root,".local/editor-tools/asset-index.exe");
   for(let start=0;start<selected.length;){
     let end=start,total=0;
     do{
@@ -27,11 +47,7 @@ export function* nativeMeshes(root,file,sha,data,selected){
     header.writeUInt32LE(data.length);
     header.writeUInt32LE(end-start,4);
     for(let i=start;i<end;i++)refs.writeInt32LE(selected[i].ref,4*(i-start));
-    const {status,stdout,stderr,error}=spawnSync(exe,["--export-usx-report",file,sha],{
-      input:Buffer.concat([header,data,refs]),windowsHide:true,maxBuffer:128*1024*1024,timeout:120000
-    });
-    if(error)throw error;
-    if(status!==0)throw Error("USX · "+file+" · "+stderr.toString("utf8").trim());
+    const stdout=runIndex(root,["--export-usx-report",file,sha],Buffer.concat([header,data,refs]),"USX · "+file,128,120000);
     let at=0;
     for(let i=start;i<end;i++){
       if(at+9>stdout.length)throw Error("Incomplete mesh response");
@@ -80,11 +96,7 @@ function assetGraph(root,client,inputs,models){
   }
   const wanted=new Set();
   for(const {file,sha,rows,data} of inputs){
-    const roots=rows.map(({ref,sections})=>{
-      for(const s of sections)if(s.material.ref<0)wanted.add(s.material.path.split(".")[0].toLowerCase());
-      return ref+":"+sections.map(s=>s.material.ref).join(",");
-    });
-    add("StaticMeshes/"+file,sha,roots.join(";"),data);
+    add("StaticMeshes/"+file,sha,graphRoots(rows,wanted),data);
   }
   const files=[];
   for(const folder of ["Textures","SysTextures"]){
@@ -94,14 +106,9 @@ function assetGraph(root,client,inputs,models){
       if(/\.utx$/i.test(name))files.push({stem:name.slice(0,-4).toLowerCase(),relative:folder+"/"+name});
     }
   }
-  const exe=path.resolve(root,".local/editor-tools/asset-index.exe");
   function build(){
     const input=Buffer.concat([...parts,Buffer.alloc(4)]);
-    const {status,stdout,stderr,error}=spawnSync(exe,["--asset-graph"],{
-      input,windowsHide:true,maxBuffer:33*1024*1024,timeout:60000
-    });
-    if(error)throw error;
-    if(status!==0)throw Error("Реестр ресурсов · "+stderr.toString("utf8").trim());
+    const stdout=runIndex(root,["--asset-graph"],input,"Реестр ресурсов",33,60000);
     return JSON.parse(stdout);
   }
   let registry;
@@ -208,7 +215,7 @@ export async function compilePackage(root,workspace,client,group){
   if(models.length+errors.length+excluded!==entry.mesh)throw Error("Число моделей отличается от плана");
   if(!models.length)return {models,errors,warnings};
   try{
-    const roots=rows.map(({ref,sections})=>ref+":"+sections.map(s=>s.material.ref).join(",")).join(";");
+    const roots=graphRoots(rows);
     for(const p of group){
       const file=clientFile(p.file,client);
       if(!file)throw Error("Пакет недоступен "+p.file);
@@ -216,7 +223,7 @@ export async function compilePackage(root,workspace,client,group){
       files.push({file:p.file,source:handle,roots:p===entry?roots:""});
       if(handle.hash!==p.hash)throw Error("Изменился пакет "+p.file+". Повторите расчёт.");
     }
-    const registry=await streamGraph(path.resolve(root,".local/editor-tools/asset-index.exe"),files);
+    const registry=await streamGraph(indexPath(root),files);
     verifyGraph(registry,[{sha:entry.hash,rows}],models);
     const revision=publishMeshes(root,workspace,{schema:1,models,registry,errors,warnings,unlinked:0});
     return {revision,models,errors,warnings,issues:registry.issues};
@@ -246,12 +253,7 @@ export function planModels(root,sources,regions){
     input.writeUInt32LE(source,8+i*8);
     input.writeUInt32LE(m.target.ref,12+i*8);
   });
-  const exe=path.resolve(root,".local/editor-tools/asset-index.exe");
-  const {status,stdout,stderr,error}=spawnSync(exe,["--plan-usx"],{
-    input,windowsHide:true,maxBuffer:8*1024*1024,timeout:30000
-  });
-  if(error)throw error;
-  if(status!==0)throw Error("USX plan · "+stderr.toString("utf8").trim());
+  const stdout=runIndex(root,["--plan-usx"],input,"USX plan",8);
   let at=0;
   const read=()=>{
     if(at+4>stdout.length)throw Error("Incomplete USX plan");
@@ -287,13 +289,8 @@ export function runGraphQueue(root,queue,encode,flush){
     input.writeUInt32LE(bytes,4+i*8);
     input.writeUInt32LE(decoded,8+i*8);
   });
-  const exe=path.resolve(root,".local/editor-tools/asset-index.exe");
   function plan(){
-    const {status,stdout,stderr,error}=spawnSync(exe,["--plan-usx-batches"],{
-      input,windowsHide:true,maxBuffer:1024*1024,timeout:30000
-    });
-    if(error)throw error;
-    if(status!==0)throw Error("USX batches · "+stderr.toString("utf8").trim());
+    const stdout=runIndex(root,["--plan-usx-batches"],input,"USX batches",1);
     if(stdout.length!==queue.length||stdout[0]||stdout.some(x=>x>1))
       throw Error("Invalid USX batch response");
     return stdout;
