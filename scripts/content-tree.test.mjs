@@ -5,7 +5,9 @@ import path from "node:path";
 import os from "node:os";
 import {createHash} from "node:crypto";
 import {initialTree,syncTree,treeInfo,location,swatch} from "./content-tree.mjs";
-import {migrateContent} from "./migrate-content.mjs";
+import {execFileSync} from "node:child_process";
+const migrateContent=root=>JSON.parse(execFileSync(path.resolve(".local/editor-tools/asset-index.exe"),
+  ["--migrate-content"],{cwd:root,env:{...process.env,PATH:""},windowsHide:true,stdio:"pipe"}));
 import {libraryCatalog} from "./content-tree.mjs";
 import {publishCollection} from "./content-tree.mjs";
 import {registry} from "./content-tree.mjs";
@@ -114,6 +116,13 @@ test("migration preserves history and BSP draft, keeps a separate backup, reruns
   const bsp=path.join(dir,"world/regions/17_22/bsp");
   fs.mkdirSync(bsp,{recursive:true});
   fs.writeFileSync(path.join(bsp,"draft.json"),"test");
+  const conflict=path.join(dir,"Maps/17_22/BSP/draft.json");
+  fs.mkdirSync(path.dirname(conflict),{recursive:true});
+  fs.writeFileSync(conflict,"other");
+  assert.throws(()=>migrateContent(root));
+  assert.equal(fs.readFileSync(conflict,"utf8"),"other");
+  assert.equal(fs.readFileSync(path.join(bsp,"draft.json"),"utf8"),"test");
+  fs.unlinkSync(conflict);
   const result=migrateContent(root);
   assert.equal(result.current,current);
   assert.equal(result.assets,2);

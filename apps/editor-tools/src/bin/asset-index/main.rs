@@ -12,6 +12,8 @@ mod material_map;
 #[cfg(windows)]
 mod materials;
 #[cfg(windows)]
+mod release;
+#[cfg(windows)]
 mod terrain;
 #[cfg(windows)]
 mod textures;
@@ -322,6 +324,33 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             [cmd, args @ ..] if cmd == "--build-terrain" && args.len() <= 2 => {
                 terrain::build(&root, &stage, args)
             }
+            [cmd, args @ ..] if cmd == "--prepare-textures" && args.len() <= 1 => {
+                l2_export::content::migrate::prepare(
+                    &root,
+                    args.first().map(|s| s.parse()).transpose()?.unwrap_or(6),
+                )
+            }
+            [cmd, name] if cmd == "--activate-textures" => {
+                l2_export::content::migrate::activate(&root, name)
+            }
+            [cmd] if cmd == "--release-static" => {
+                editor::release_static(&root, &stage)?;
+                Ok(String::new())
+            }
+            [cmd] if cmd == "--migrate-content" => {
+                l2_export::content::migrate::content(&root, &stage)
+            }
+            [cmd] if cmd == "--migrate-meshes" => {
+                l2_export::catalog::legacy_meshes(&root, &stage, None)
+            }
+            [cmd] if cmd == "--publish-meshes" => {
+                let mut data = vec![];
+                input.take((512 << 20) + 1).read_to_end(&mut data)?;
+                if data.len() > 512 << 20 {
+                    return Err("catalog size".into());
+                }
+                l2_export::catalog::legacy_meshes(&root, &stage, Some(&data))
+            }
             [cmd] if cmd == "--restore-library" || cmd == "--build-library" => {
                 let (build, request) = l2_export::catalog::restore_library(&root, &stage)?;
                 if cmd == "--build-library" {
@@ -350,13 +379,22 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     })();
     let _ = fs::remove_file(stage.join("write.tmp"));
     let _ = fs::remove_dir(stage);
-    println!("{}", result?);
+    let status = result?;
+    if !status.is_empty() {
+        println!("{status}");
+    }
     Ok(())
 }
 
 fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(windows)]
+    if let [cmd] = args.as_slice()
+        && (cmd == "--ktx-version" || cmd.starts_with("--gpu-"))
+    {
+        return release::serve(cmd).map_err(|e| io::Error::other(e.to_string()));
+    }
     #[cfg(windows)]
     if args.len() == 1
         && matches!(
@@ -430,6 +468,12 @@ fn main() -> io::Result<()> {
                     | "--scan-map"
                     | "--sync-content"
                     | "--build-terrain"
+                    | "--migrate-meshes"
+                    | "--publish-meshes"
+                    | "--release-static"
+                    | "--migrate-content"
+                    | "--prepare-textures"
+                    | "--activate-textures"
                     | "--restore-library"
                     | "--build-library"
                     | "--rebuild-assets"

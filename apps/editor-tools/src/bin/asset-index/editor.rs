@@ -570,3 +570,24 @@ pub fn run(
     }
     job.change(action, &serde_json::from_slice(data)?, id)
 }
+
+/// One header per file, followed by exactly the declared payload.
+pub fn release_static(root: &Path, stage: &Path) -> R<()> {
+    use std::io::Write;
+    let db = root.join("content/.registry");
+    let job = Job::new(root, stage, &db);
+    let snapshot: V = serde_json::from_slice(&job.scene("placements", &[])?)?;
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    l2_export::static_scene::stream(
+        root,
+        &snapshot,
+        |op, id| job.file(op, id, &[]),
+        |path, usage, bytes| {
+            writeln!(out, "{path} {usage} {}", bytes.len())?;
+            out.write_all(bytes)?;
+            Ok(())
+        },
+    )?;
+    out.flush()?;
+    Ok(())
+}

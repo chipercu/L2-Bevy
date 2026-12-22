@@ -26,7 +26,7 @@ fn clean(s: &str) -> R<String> {
         &hash(s.as_bytes())?[..8]
     ))
 }
-fn logical(row: &V) -> R<String> {
+pub(crate) fn logical(row: &V) -> R<String> {
     let path = format!(
         "{}/{}{}",
         text(&row["dir"])?,

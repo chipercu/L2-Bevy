@@ -8,7 +8,12 @@ import {zstdCompressSync} from "node:zlib";
 import {readLevels,storeLevels,levelFile,firstLevel,decodeLevels,storeInputImage,readInputImage} from "./texture-levels.mjs";
 import {findEncoder,gpuVariants} from "./release-textures.mjs";
 import {texturePath} from "../web/asset-manager.mjs";
-import {stageTextures,activateTextures} from "./migrate-textures.mjs";
+function migration(root,...args){
+  const exe=path.resolve(".local/editor-tools/asset-index.exe");
+  return JSON.parse(execFileSync(exe,args,{cwd:root,env:{...process.env,PATH:""},windowsHide:true,stdio:"pipe"}));
+}
+const stageTextures=(root,n)=>migration(root,"--prepare-textures",String(n)).stage;
+const activateTextures=(root,name)=>migration(root,"--activate-textures",name).backup;
 import {texture2D} from "./texture-levels.mjs";
 import {execFileSync} from "node:child_process";
 async function fillTextures(root,client,revision){
@@ -67,12 +72,32 @@ test("offline migration verifies old files, retains history and keeps an indepen
   fs.writeFileSync(path.join(root,"assets",out.file),bytes);
   const revision=publishCollection(root,"staticMesh",[asset],{},new Map([[asset.id,out]]));
   const before=syncTree(root);
+  const editor=path.join(root,"content/.registry/material-editor");
+  fs.mkdirSync(editor,{recursive:true});
+  const input=Buffer.alloc(72,42);
+  input.writeUInt32LE(4,0);input.writeUInt32LE(4,4);
+  const key=sha(input);
+  fs.writeFileSync(path.join(editor,key+".rgba"),input);
   const stage=await stageTextures(root,1);
   assert.equal(path.dirname(stage),path.join(root,"temp"));
   assert.equal(syncTree(root).generation,before.generation);
   assert.throws(()=>activateTextures(root,"../out"));
+  const source=path.join(dir,digest+".rgba.zst");
+  const previous=fs.readFileSync(source);
+  fs.appendFileSync(source,"changed");
+  assert.throws(()=>activateTextures(root,path.basename(stage)));
+  fs.writeFileSync(source,previous);
+  const staged=path.join(stage,"content/.registry/tree.json");
+  const ready=fs.readFileSync(staged);
+  fs.appendFileSync(staged," ");
+  assert.throws(()=>activateTextures(root,path.basename(stage)));
+  assert.equal(syncTree(root).generation,before.generation);
+  fs.writeFileSync(staged,ready);
   const backup=activateTextures(root,path.basename(stage));
   assert(!fs.existsSync(stage));
+  assert.deepEqual(readInputImage(editor,key),input);
+  assert(fs.existsSync(path.join(editor,key+".input.ktx2")));
+  assert(fs.existsSync(path.join(backup,".registry/material-editor",key+".rgba")));
   assert(fs.existsSync(path.join(backup,"migration.json")));
   assert(fs.existsSync(path.join(backup,".registry/textures",digest+".rgba.zst")));
   const tree=syncTree(root);

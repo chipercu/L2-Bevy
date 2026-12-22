@@ -1,15 +1,7 @@
+// Test fixtures for the native batch protocol and legacy catalogs.
+import {registry,history} from "./content-tree.mjs";
 import {materialOp} from "./texture-levels.mjs";
-
-import {createHash,randomUUID} from "node:crypto";
-
-import {workingKtx,textureDir} from "./texture-levels.mjs";
-import {registry,history,meshFolder,publishCollection} from "./content-tree.mjs";
-
-import fs from "node:fs";
-import path from "node:path";
-
 const MiB=1024*1024;
-const sha=b=>createHash("sha256").update(b).digest("hex");
 function check(ok,message="Неверный ответ пакетного импортёра"){
   if(!ok)throw Error(message);
 }
@@ -65,120 +57,20 @@ export async function* batchFrames(stream){
   check(!line&&!meta,"Неполный ответ пакетного импортёра");
 }
 
-const hash=sha;
-const digest=/^[a-f0-9]{64}$/;
-const json=value=>Buffer.from(JSON.stringify(value));
-const indexAssets=assets=>new Map(assets.map(a=>[a.id,a]));
-const legacy=root=>path.join(root,"data/static-mesh");
-function atomic(file,bytes){
-  fs.mkdirSync(path.dirname(file),{recursive:true});
-  const temp=file+"."+randomUUID()+".tmp";
-  fs.writeFileSync(temp,bytes,{flag:"wx"});
-  fs.renameSync(temp,file);
-}
-
-function verified(file,id){
-  check(digest.test(id)&&fs.lstatSync(file).isFile());
-  const bytes=fs.readFileSync(file);
-  check(hash(bytes)===id,"Не совпадает SHA-256 "+path.basename(file));
-  return bytes;
-}
-
-function store(file,bytes,id){
-  if(!fs.existsSync(file))atomic(file,bytes);
-  verified(file,id);
-}
-
-function rebuildFiles(root,rows){
-  if(!rows.length)return new Map();
-  const input=rows.map(row=>JSON.stringify(row)+"\n").join("");
-  const files=new Map(JSON.parse(registry(root,["--rebuild-assets"],input)));
-  check(files.size===rows.length&&rows.every(row=>files.has(row.id)));
-  return files;
-}
-
-function compile(workspace,models,byId){
-  const rows=models.map(model=>{
-    const asset=byId.get(model.assetId);
-    check(asset?.kind==="mesh"&&!asset.working,"Неверная привязка GLB");
-    const {id,kind,path,packageHash,ref,qualified,links}=asset;
-    const {game,...working}=model;
-    asset.working=working;
-    return {id,kind,path,packageHash,ref,qualified,links,model:working};
-  });
-  return rebuildFiles(workspace,rows);
-}
-
-function writeSurfaces(root,assets,outputs,byId=new Map(assets.map(a=>[a.id,a])),checkDisk){
-  const materials=[];
-  for(const a of assets){
-    const s=a.surface;
-    if(!s||a.kind==="mesh")continue;
-    checkDisk?.();
-
-    if(s.type==="texture"){
-      check(digest.test(s.digest));
-      const bytes=workingKtx(textureDir(root),s),sha256=hash(bytes);
-      outputs.set(a.id,{file:"textures/"+sha256+".ktx2",sha256,bytes:bytes.length});
-    }else{
-      const textureRef=a.links.find(l=>l.property===(s.type==="finalBlend"?"Material":"Diffuse"))?.ref;
-      const normalized=shaderSurface(a,{...s,textureRef},byId);
-      check(JSON.stringify(normalized)===JSON.stringify(s),"Неверное описание материала");
-      materials.push({id:a.id,kind:"material",descriptor:JSON.stringify({schema:1,...s})});
-    }
-  }
-  for(const [id,file] of rebuildFiles(root,materials))outputs.set(id,file);
-}
-
-// Keep imported surfaces only while the complete linked source revision matches.
-function carrySurfaces(root,assets){
-  const index=history(root);
-  if(!index)return;
-  const rows=assets.map(({id,kind,packageHash,ref,links,surface,ir})=>
-    ({id,kind,packageHash,ref,links,checkAlpha:!surface&&!!ir}));
-  const keep=JSON.parse(registry(root,["--read-assets","carry",index.current],json(rows)));
-  for(const a of assets)if(keep[a.id])a.surface=keep[a.id];
-}
 
 export function publishMeshes(root,workspace,catalog){
-  const {schema,models,registry,errors,warnings,unlinked}=catalog;
-  const report={errors,warnings,unlinked};
-  check(schema===1&&registry?.schema===1&&models.length>0);
-  const assets=registry.assets.map(a=>({...a}));
-  const byId=indexAssets(assets);
-  check(byId.size===assets.length,"Повтор AssetId");
-  check(assets.filter(a=>a.kind==="mesh").length===models.length,"Неполный список моделей");
-  carrySurfaces(workspace,assets);
-  const outputs=compile(workspace,models,byId);
-  writeSurfaces(workspace,assets,outputs);
-  return publishCollection(workspace,"staticMesh",assets,
-    {...report,issues:registry.issues,models:models.map(m=>m.assetId)},outputs);
+  return registry(workspace,["--publish-meshes"],JSON.stringify(catalog));
 }
-
-// Rebuild from working files alone, even if the generated index was removed.
 export function rebuildLibrary(root,workspace=root){
   const {current}=history(workspace);
   buildLibrary(workspace);
-  check(history(workspace).current===current,"Версия изменилась. Обновите библиотеку.");
+  check(history(workspace).current===current);
   return current;
 }
-
-// Restore the active build without publishing a new revision or modifying edits.
 export function buildLibrary(root){
   return registry(root,["--restore-library"]);
 }
-
 export function migrateLibrary(root,workspace=root){
-  if(history(workspace))return false;
-  const file=path.join(legacy(workspace),"catalog.json");
-  if(!fs.existsSync(file))return false;
-  const catalog=JSON.parse(fs.readFileSync(file));
-  if(!catalog.registry)return false;
-  for(const m of catalog.models){
-    check(digest.test(m.digest));
-    const name=m.digest+".glb";
-    const bytes=verified(path.join(legacy(workspace),name),m.digest);
-    store(path.join(meshFolder(workspace),name),bytes,m.digest);
-  }
-  return publishMeshes(root,workspace,catalog);
+  const result=registry(workspace,["--migrate-meshes"]);
+  return result==="false"?false:result;
 }

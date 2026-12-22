@@ -9,6 +9,8 @@ pub mod environment;
 pub mod import_plan;
 pub mod mesh_plan;
 pub mod scene_lights;
+#[cfg(windows)]
+pub mod static_scene;
 pub mod usx;
 #[cfg(windows)]
 pub mod world;

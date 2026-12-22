@@ -381,3 +381,67 @@ mod tests {
         assert!(height("../").is_err());
     }
 }
+
+/// Binary placement stream shared by release builds and browser preview.
+pub fn placement_packet(snapshot: &V) -> R<(Vec<u8>, HashSet<String>)> {
+    let mut bytes = vec![];
+    let mut ids = HashSet::new();
+    for region in array(&snapshot["regions"])? {
+        let id = text(&region["id"])?;
+        let (x, y) = id.split_once('_').ok_or_else(invalid)?;
+        if x.len() != 2 || y.len() != 2 || !x.bytes().chain(y.bytes()).all(|b| b.is_ascii_digit()) {
+            return Err(invalid().into());
+        }
+        for chunk in array(&region["chunks"])? {
+            let idx = array(&chunk["index"])?;
+            if idx.len() != 2 {
+                return Err(invalid().into());
+            }
+            for instance in array(&chunk["instances"])? {
+                for k in ["instanceId", "assetId"] {
+                    let id = hex(&instance[k], 16)?;
+                    bytes.extend(u64::from_str_radix(id, 16)?.to_le_bytes());
+                    if k == "assetId" {
+                        ids.insert(id.to_owned());
+                    }
+                }
+                for v in [x, y] {
+                    bytes.extend(v.parse::<u16>()?.to_le_bytes())
+                }
+                for v in idx {
+                    bytes.extend(u16::try_from(v.as_u64().ok_or_else(invalid)?)?.to_le_bytes())
+                }
+                for (v, n) in [
+                    (&chunk["origin"], 3),
+                    (&instance["position"], 3),
+                    (&instance["rotation"], 4),
+                    (&instance["scale"], 3),
+                ] {
+                    let values = array(v)?;
+                    if values.len() != n {
+                        return Err(invalid().into());
+                    }
+                    for f in values {
+                        let f = f.as_f64().ok_or_else(invalid)? as f32;
+                        if !f.is_finite() {
+                            return Err(invalid().into());
+                        }
+                        bytes.extend(f.to_le_bytes())
+                    }
+                }
+            }
+        }
+    }
+    Ok((bytes, ids))
+}
+#[test]
+fn release_transform_layout() {
+    let mut doc = json!({"regions":[{"id":"17_22","chunks":[{"index":[2,3],"origin":[1,2,3],"instances":[{"assetId":"0100000000000001","instanceId":"0000000000000002","position":[4,5,6],"rotation":[0,0,0,1],"scale":[1,1,1]}]}]}]});
+    let (data, ids) = placement_packet(&doc).unwrap();
+    assert_eq!(data.len(), 76);
+    assert_eq!(ids.len(), 1);
+    assert_eq!(&data[16..24], &[17, 0, 22, 0, 2, 0, 3, 0]);
+    assert_eq!(data[36..40], 4f32.to_le_bytes());
+    doc["regions"][0]["chunks"][0]["index"][0] = json!(-1);
+    assert!(placement_packet(&doc).is_err());
+}

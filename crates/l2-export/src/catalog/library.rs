@@ -167,6 +167,80 @@ pub fn restore_library(root: &Path, stage: &Path) -> R<(String, V)> {
             }
         }
     }
+    rebuild(root, stage, assets, order, &retained, &mut outputs)?;
+    let bytes = manifest(assets, &outputs)?;
+    let build = hash(&bytes)?;
+    if state["build"] != build {
+        return Err(format!("Generated manifest differs from Content: {build}").into());
+    }
+    if pointer(root)? != initial {
+        return Err("Content changed during rebuild".into());
+    }
+    store(
+        stage,
+        &root.join(format!("assets/registry/{build}.json")),
+        &bytes,
+        true,
+    )?;
+    let mut models = Vec::with_capacity(order.len());
+    for id in order {
+        let file = outputs.get(text(id)?).ok_or("missing rebuilt mesh")?;
+        models.push(json!({"assetId":id,"game":{"digest":file["sha256"],"bytes":file["bytes"]}}));
+    }
+    Ok((
+        build,
+        json!({"revision":revision,"scene":false,"models":models}),
+    ))
+}
+
+fn normalize_fade(actual: &mut V) {
+    // Fade channels are computed as doubles. JSON.stringify writes whole values as integers.
+    if let Some(fade) = actual.get_mut("fade").and_then(V::as_array_mut) {
+        for channel in fade {
+            if let Some(f) = channel.as_f64()
+                && f.fract() == 0.
+                && f.abs() < 9007199254740992.0
+            {
+                *channel = json!(f as i64);
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn integral_channels_match_content_without_rounding_fractional_values() {
+        let mut actual = json!({"fade":[1.0,0.0,0.9999999999999999,2.5]});
+        normalize_fade(&mut actual);
+        assert_eq!(actual, json!({"fade":[1,0,0.9999999999999999,2.5]}));
+    }
+    #[test]
+    fn invalid_metadata_fails_before_accessing_texture() {
+        let mut s = json!({"digest":"a".repeat(64),"width":4,"height":8,"levels":5});
+        assert_eq!(
+            texture(Path::new("."), &s).unwrap_err().to_string(),
+            "invalid texture metadata"
+        );
+        s["levels"] = json!(1);
+        s["digest"] = json!("../bad");
+        assert_eq!(
+            texture(Path::new("."), &s).unwrap_err().to_string(),
+            "invalid texture metadata"
+        );
+    }
+}
+
+mod legacy;
+pub use legacy::legacy_meshes;
+fn rebuild(
+    root: &Path,
+    stage: &Path,
+    assets: &[V],
+    order: &[V],
+    retained: &HashSet<String>,
+    outputs: &mut HashMap<String, V>,
+) -> R<()> {
     let by_id = assets
         .iter()
         .map(|a| Ok((text(&a["id"])?, a)))
@@ -238,65 +312,8 @@ pub fn restore_library(root: &Path, stage: &Path) -> R<(String, V)> {
     })?;
     let files: Vec<(String, V)> = serde_json::from_str(&rebuild_assets(root, stage, &input[..])?)?;
     outputs.extend(files);
-    let bytes = manifest(assets, &outputs)?;
-    let build = hash(&bytes)?;
-    if state["build"] != build {
-        return Err(format!("Generated manifest differs from Content: {build}").into());
+    if !meshes.is_empty() {
+        return Err("Unbound mesh AssetId".into());
     }
-    if pointer(root)? != initial {
-        return Err("Content changed during rebuild".into());
-    }
-    store(
-        stage,
-        &root.join(format!("assets/registry/{build}.json")),
-        &bytes,
-        true,
-    )?;
-    let mut models = Vec::with_capacity(order.len());
-    for id in order {
-        let file = outputs.get(text(id)?).ok_or("missing rebuilt mesh")?;
-        models.push(json!({"assetId":id,"game":{"digest":file["sha256"],"bytes":file["bytes"]}}));
-    }
-    Ok((
-        build,
-        json!({"revision":revision,"scene":false,"models":models}),
-    ))
-}
-
-fn normalize_fade(actual: &mut V) {
-    // Fade channels are computed as doubles. JSON.stringify writes whole values as integers.
-    if let Some(fade) = actual.get_mut("fade").and_then(V::as_array_mut) {
-        for channel in fade {
-            if let Some(f) = channel.as_f64()
-                && f.fract() == 0.
-                && f.abs() < 9007199254740992.0
-            {
-                *channel = json!(f as i64);
-            }
-        }
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn integral_channels_match_content_without_rounding_fractional_values() {
-        let mut actual = json!({"fade":[1.0,0.0,0.9999999999999999,2.5]});
-        normalize_fade(&mut actual);
-        assert_eq!(actual, json!({"fade":[1,0,0.9999999999999999,2.5]}));
-    }
-    #[test]
-    fn invalid_metadata_fails_before_accessing_texture() {
-        let mut s = json!({"digest":"a".repeat(64),"width":4,"height":8,"levels":5});
-        assert_eq!(
-            texture(Path::new("."), &s).unwrap_err().to_string(),
-            "invalid texture metadata"
-        );
-        s["levels"] = json!(1);
-        s["digest"] = json!("../bad");
-        assert_eq!(
-            texture(Path::new("."), &s).unwrap_err().to_string(),
-            "invalid texture metadata"
-        );
-    }
+    Ok(())
 }

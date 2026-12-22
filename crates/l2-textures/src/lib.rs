@@ -1,6 +1,7 @@
 //! CPU texture formats shared by package import and native editor tools.
 pub mod ktx2;
 mod mips;
+pub mod release;
 pub use mips::pyramid;
 
 #[derive(Clone, Copy)]

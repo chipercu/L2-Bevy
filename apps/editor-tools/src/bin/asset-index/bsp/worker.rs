@@ -77,7 +77,7 @@ pub fn serve(mode: &str) -> R<()> {
         "meshes",
     ] {
         if std::path::Path::new("content").join(legacy).try_exists()? {
-            return Err("Старая структура Content. Закройте редактор и выполните node scripts/migrate-content.mjs".into());
+            return Err("Старая структура Content. Закройте редактор и выполните .local/editor-tools/asset-index.exe --migrate-content".into());
         }
     }
     output.write_all(b"L2OP")?;

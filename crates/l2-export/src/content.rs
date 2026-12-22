@@ -225,6 +225,7 @@ fn component(name: &str) -> bool {
         && !matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         && !name.chars().any(|c| c < ' ' || "<>:\"/\\|?*".contains(c))
 }
+pub mod migrate;
 mod publish;
 pub use publish::compact_json;
 pub use publish::sync;
