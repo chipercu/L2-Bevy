@@ -1,17 +1,6 @@
 use super::*;
+use l2_assets::{store, verified};
 
-fn verified(root: &Path, folder: &str, digest: &str) -> R<V> {
-    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("invalid revision".into());
-    }
-    let path = root.join(folder).join(format!("{digest}.json"));
-    safe(&path)?;
-    let data = fs::read(path)?;
-    if hash(&data)? != digest {
-        return Err("registry digest".into());
-    }
-    Ok(serde_json::from_slice(&data)?)
-}
 fn carry(root: &Path, index: &V, c: &mut Catalog, outputs: &mut HashMap<String, V>) -> R<V> {
     if index.is_null() {
         return Ok(json!({}));
@@ -106,25 +95,6 @@ fn carry(root: &Path, index: &V, c: &mut Catalog, outputs: &mut HashMap<String, 
     }
     Ok(imports)
 }
-fn store(stage: &Path, dest: &Path, data: &[u8], mutable: bool) -> R<()> {
-    safe(dest)?;
-    if dest.try_exists()? && !mutable {
-        if fs::read(dest)? != data {
-            return Err(format!("conflicting file {}", dest.display()).into());
-        }
-        return Ok(());
-    }
-    fs::create_dir_all(dest.parent().ok_or("missing folder")?)?;
-    let temp = stage.join("write.tmp");
-    let mut out = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&temp)?;
-    out.write_all(data)?;
-    drop(out);
-    fs::rename(temp, dest)?;
-    Ok(())
-}
 pub(super) fn publish(
     root: &Path,
     stage: &Path,
@@ -205,30 +175,9 @@ pub(super) fn publish(
     }
     imports["staticMesh"] = report;
 
-    let mut entries = vec![];
     for (id, a) in &c.assets {
-        let mut deps = std::collections::BTreeSet::new();
-        for l in array(&a["links"])? {
-            if let Some(t) = l["targetId"].as_str() {
-                let target = c.assets.get(t).ok_or("missing dependency")?;
-                if text(&target["path"])?.to_lowercase() != text(&l["path"])?.to_lowercase() {
-                    return Err("link mismatch".into());
-                }
-                deps.insert(t);
-            }
-        }
-        if json!(deps) != a["dependencies"] {
-            return Err("dependency mismatch".into());
-        }
-        let mut v = json!({"id":id,"kind":a["kind"],"dependencies":a["dependencies"]});
         if let Some(file) = outputs.get(id) {
             let digest = text(&file["sha256"])?;
-            if digest.len() != 64
-                || !digest.bytes().all(|c| c.is_ascii_hexdigit())
-                || number(&file["bytes"])? == 0
-            {
-                return Err("invalid build entry".into());
-            }
             if a["kind"] == "material" && !a["surface"].is_null() {
                 let mut descriptor = json!({"schema":1});
                 for (k, v) in a["surface"].as_object().ok_or("invalid material")? {
@@ -240,80 +189,37 @@ pub(super) fn publish(
                 }
                 fs::write(stage.join(format!("{digest}.json")), bytes)?;
             }
-            for key in ["file", "sha256", "bytes"] {
-                v[key] = file[key].clone();
-            }
         }
-        entries.push(v);
     }
-    let manifest = serde_json::to_vec(&json!({"schema":1,"assets":entries}))?;
-    let build = hash(&manifest)?;
-    let doc = serde_json::to_vec(
-        &json!({"schema":1,"assets":c.assets.into_values().collect::<Vec<_>>(),"imports":imports,"build":build}),
-    )?;
-    let current = hash(&doc)?;
-    let files = fs::read_dir(stage)?.collect::<std::io::Result<Vec<_>>>()?;
-    for entry in files {
-        let file = entry.path();
-        let name = file.file_name().ok_or("stage file")?;
-        let folder = match file.extension().and_then(|s| s.to_str()) {
-            Some("glb") => "content/.registry/meshes",
-            Some("l2m") => "assets/meshes",
-            Some("json") => "assets/materials",
-            _ => return Err("unexpected staging file".into()),
-        };
-        store(
-            stage,
-            &root.join(folder).join(name),
-            &fs::read(file)?,
-            false,
-        )?;
-    }
-    store(
+    let current = l2_assets::publish(
+        root,
         stage,
-        &root.join(format!("assets/registry/{build}.json")),
-        &manifest,
-        false,
+        c.assets.into_values().collect(),
+        imports,
+        &outputs,
+        initial,
+        || {
+            let files = fs::read_dir(stage)?.collect::<std::io::Result<Vec<_>>>()?;
+            for entry in files {
+                let file = entry.path();
+                let name = file.file_name().ok_or("stage file")?;
+                let folder = match file.extension().and_then(|s| s.to_str()) {
+                    Some("glb") => "content/.registry/meshes",
+                    Some("l2m") => "assets/meshes",
+                    Some("json") => "assets/materials",
+                    _ => return Err("unexpected staging file".into()),
+                };
+                store(
+                    stage,
+                    &root.join(folder).join(name),
+                    &fs::read(file)?,
+                    false,
+                )?;
+            }
+            Ok(())
+        },
     )?;
-    store(
-        stage,
-        &root.join(format!("content/.registry/versions/{current}.json")),
-        &doc,
-        false,
-    )?;
-    let mut versions = vec![json!(current)];
-    if !index.is_null() {
-        versions.extend(
-            array(&index["versions"])?
-                .iter()
-                .filter(|v| **v != current)
-                .cloned(),
-        )
-    }
-    if pointer(root)? != initial {
-        return Err("Registry changed during export".into());
-    }
-    if index["current"] != current {
-        store(
-            stage,
-            &root.join("content/.registry/registry.json"),
-            &serde_json::to_vec(&json!({"schema":1,"current":current,"versions":versions}))?,
-            true,
-        )?;
-    }
     Ok(
         json!({"revision":current,"models":order.len(),"warnings":c.warnings,"errors":c.errors,"issues":issues,"unlinked":unlinked}),
     )
-}
-pub(super) fn pointer(root: &Path) -> R<Option<Vec<u8>>> {
-    if root.join("content/registry.json").try_exists()? {
-        return Err("Migrate legacy Content first".into());
-    }
-    let file = root.join("content/.registry/registry.json");
-    safe(&file)?;
-    if file.try_exists()? {
-        Ok(Some(fs::read(file)?))
-    } else {
-        Ok(None)
-    }
 }

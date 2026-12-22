@@ -193,6 +193,12 @@ fn update_sources(config: &Path, value: &str, remove: bool) -> io::Result<Vec<St
 fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["--asset-manifest"] {
+        use std::io::Write;
+        let bytes = l2_assets::read_manifest(io::stdin().lock())
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        return io::stdout().lock().write_all(&bytes);
+    }
     #[cfg(windows)]
     if args == ["--import-usx"] || args == ["--trial-usx"] {
         let requested = env::var("L2_EDITOR_IMPORT_ROOT").map_err(io::Error::other)?;

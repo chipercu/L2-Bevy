@@ -3277,6 +3277,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "l2-assets"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "l2-bevy"
 version = "0.1.0"
 dependencies = [
@@ -3289,6 +3297,7 @@ dependencies = [
 name = "l2-editor-tools"
 version = "0.1.0"
 dependencies = [
+ "l2-assets",
  "l2-export",
  "l2-materials",
  "l2-mesh",
@@ -3301,11 +3310,11 @@ dependencies = [
 name = "l2-export"
 version = "0.1.0"
 dependencies = [
+ "l2-assets",
  "l2-mesh",
  "l2-ue2",
  "l2-world",
  "serde_json",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

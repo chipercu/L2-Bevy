@@ -3,37 +3,17 @@ use super::{mesh_plan, usx};
 use l2_ue2::inventory;
 mod publication;
 mod selection;
-use publication::{pointer, publish};
+use publication::publish;
 use selection::{boundaries, select};
 use serde_json::{Value as V, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    io::{Error, Read, Write},
+    io::{Error, Read},
     path::Path,
 };
-use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 type R<T> = Result<T, Box<dyn std::error::Error>>;
-fn hash(data: &[u8]) -> R<String> {
-    let mut out = [0u8; 32];
-    // SAFETY: both buffers stay alive and their exact sizes are passed to CNG.
-    let n = data.len().try_into()?;
-    if unsafe {
-        BCryptHash(
-            BCRYPT_SHA256_ALG_HANDLE,
-            std::ptr::null(),
-            0,
-            data.as_ptr(),
-            n,
-            out.as_mut_ptr(),
-            32,
-        )
-    } != 0
-    {
-        return Err("SHA-256 failed".into());
-    }
-    Ok(out.iter().map(|b| format!("{b:02x}")).collect())
-}
+use l2_assets::{hash, pointer, safe};
 fn text(v: &V) -> R<&str> {
     v.as_str().ok_or("missing string".into())
 }
@@ -42,16 +22,6 @@ fn array(v: &V) -> R<&Vec<V>> {
 }
 fn number(v: &V) -> R<usize> {
     Ok(v.as_u64().ok_or("missing integer")?.try_into()?)
-}
-fn safe(p: &Path) -> R<()> {
-    for a in p.ancestors().filter(|a| !a.as_os_str().is_empty()) {
-        match fs::symlink_metadata(a) {
-            Ok(m) if m.is_symlink() => return Err("symlink in export path".into()),
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => (),
-        }
-    }
-    Ok(())
 }
 fn read(p: &Path) -> R<Vec<u8>> {
     safe(p)?;

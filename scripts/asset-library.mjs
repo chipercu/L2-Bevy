@@ -79,16 +79,17 @@ function snapshot(root,revision){
 }
 
 function writeBuild(root,assets,outputs,expected){
-  validate(assets);
-  const runtime=assets.map(({id,kind,dependencies})=>{
-    const output=outputs.get(id);
-    if(!output)return {id,kind,dependencies};
-    const {file,sha256,bytes}=output;
-    check(digest.test(sha256)&&Number.isSafeInteger(bytes)&&bytes>0&&
-      /^[a-z]+\/[a-f0-9]{64}\.[a-z0-9]+$/.test(file)&&file.split("/")[1].startsWith(sha256));
-    return {id,kind,dependencies,file,sha256,bytes};
+  const exe=fileURLToPath(new URL("../.local/editor-tools/asset-index.exe",import.meta.url));
+  const graph=assets.map(({id,kind,path,links,dependencies})=>({id,kind,path,links,dependencies}));
+  const result=spawnSync(exe,["--asset-manifest"],{
+    input:json([graph,Object.fromEntries(outputs)]),windowsHide:true,maxBuffer:256*1024*1024
   });
-  const bytes=json({schema:1,assets:runtime}),build=hash(bytes);
+  if(result.error)throw result.error;
+  if(result.status!==0)throw Error(result.stderr.toString()||"Ошибка сборки манифеста");
+  const bytes=result.stdout;
+  const header=Buffer.from('{"schema":1,"assets":[');
+  check(bytes.subarray(0,header.length).equals(header),"Пересоберите asset-index.exe");
+  const build=hash(bytes);
   if(expected)check(build===expected,"Generated manifest differs from Content: "+build);
   store(buildFile(root,build),bytes,build,true);
   return build;
