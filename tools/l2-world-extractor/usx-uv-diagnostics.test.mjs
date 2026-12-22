@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {invalidUsage,classify,compareCorners} from './usx-uv-diagnostics.mjs';
+import {bindingEvidence,invalidUsage,classify,compareCorners} from './usx-uv-diagnostics.mjs';
 
 test('invalid UVs count unique referenced vertices per section and mesh',()=>{
   const indices=Buffer.from([0,0,1,0,1,0,1,0,2,0,0,0]);
@@ -42,4 +42,20 @@ test('corner comparison rejects ambiguous or incomplete evidence and reports con
   tail.copy(tail,89,5,41);
   assert.equal(run(),null);
   assert.equal(compareCorners(Buffer.alloc(0),0,stream,indices,uv),null);
+});
+
+test('binding evidence keeps absent exports separate from unsupported graphs',()=>{
+  const a={id:'a',path:'A.Main',links:[{targetId:'b',path:'A.Env'}]};
+  const b={id:'b',path:'A.Env',ir:{tags:[{name:'TexCoordSource',value:10}]},
+    links:[{targetId:'a',path:'A.Main'}]};
+  const paths=new Map([['a.main',a],['dup.x',null]]);
+  const byId=new Map([['a',a],['b',b]]);
+  const inspect=p=>bindingEvidence(p,paths,byId,()=> 'absent-in-utx');
+  assert.deepEqual(inspect('A.Main'),{status:'graph-review',unresolved:[],
+    coordinates:[{path:'A.Env',value:10}]});
+  assert.equal(inspect('Dup.X').status,'ambiguous-registry');
+  b.links.push({path:'B.Missing'});
+  assert.deepEqual(inspect('A.Main').unresolved,[
+    {from:'A.Env',path:'B.Missing',status:'absent-in-utx'}]);
+  assert.equal(inspect('B.Missing').unresolved[0].from,null);
 });

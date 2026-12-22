@@ -6,7 +6,7 @@ import {meshInputs} from '../../scripts/asset-library.mjs';
 import {importGraph} from '../../web/material-import.mjs';
 import {lower} from '../../web/material-model.mjs';
 
-import {classify} from './usx-uv-diagnostics.mjs';
+import {classify,bindingEvidence} from './usx-uv-diagnostics.mjs';
 
 // Resolve source links only. No user overrides, texture baking or publication.
 const revision=JSON.parse(fs.readFileSync('content/.registry/registry.json')).current;
@@ -15,6 +15,30 @@ const paths=new Map();
 for(const a of byId.values()){
   const key=a.path.toLowerCase();
   paths.set(key,paths.has(key)?null:a);
+}
+
+// Only inspect UTX export names in the configured client's texture directory.
+const textureFiles=new Map(),exportsByFile=new Map();
+const dir=clientFile('Textures');
+if(dir&&fs.existsSync(dir)){
+  for(const name of fs.readdirSync(dir)){
+    const key=name.toLowerCase();
+    if(key.endsWith('.utx'))textureFiles.set(key,textureFiles.has(key)?null:name);
+  }
+}
+function lookup(path){
+  if(!path)return 'empty';
+  const key=path.split('.')[0].toLowerCase()+'.utx';
+  if(!textureFiles.has(key))return 'no-utx';
+  const file=textureFiles.get(key);
+  if(!file)return 'ambiguous-utx';
+  if(!exportsByFile.has(file)){
+    const source=clientFile('Textures/'+file);
+    if(!source)return 'unavailable';
+    const pkg=scanPackage(fs.readFileSync(source),file,{textureMetadata:false});
+    exportsByFile.set(file,new Set(pkg.exports.map(e=>e.path.toLowerCase())));
+  }
+  return exportsByFile.get(file).has(path.toLowerCase())?'present-in-utx':'absent-in-utx';
 }
 async function inspect(path){
   if(!path)return 'empty';
@@ -49,6 +73,11 @@ for(const file of fs.readdirSync(clientFile('StaticMeshes')).filter(f=>/\.usx$/i
       if(faces)slots.push({slot,path:material.path,hi,need:await inspect(material.path)});
     }
     const usage=classify(g.partialUV,slots);
+    for(const slot of slots){
+      if(slot.need!=='texture'&&!Number.isInteger(slot.need)){
+        slot.evidence=bindingEvidence(slot.path,paths,byId,lookup);
+      }
+    }
     summary.required+=usage.required;
     summary.overruns+=usage.overruns;
     summary.status[usage.status]=(summary.status[usage.status]??0)+1;

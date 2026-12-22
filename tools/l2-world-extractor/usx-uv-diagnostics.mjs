@@ -114,3 +114,26 @@ export function completeUV1(tail,base,stream,indices,sections,channels,prefix){
   if(used.size!==faces||pairs.size!==stream.length/24)return null;
   return Buffer.concat(Array.from({length:pairs.size},(_,i)=>pairs.get(i)));
 }
+
+// Explain unresolved slots without inferring a UV channel or substituting assets.
+export function bindingEvidence(path,paths,byId,lookup){
+  const seen=new Set(),unresolved=[],coordinates=[];
+  function visit(a,requested,from){
+    if(!a){
+      unresolved.push({from,path:requested,status:lookup(requested)});
+      return;
+    }
+    if(seen.has(a.id))return;
+    seen.add(a.id);
+    for(const tag of a.ir?.tags??[]){
+      if(tag.name==='TexCoordSource')coordinates.push({path:a.path,value:tag.value});
+    }
+    for(const link of a.links??[]){
+      if(link.targetId||link.path)visit(byId.get(link.targetId),link.path,a.path);
+    }
+  }
+  const key=path?.toLowerCase();
+  if(paths.has(key)&&!paths.get(key))return {status:'ambiguous-registry'};
+  visit(paths.get(key),path,null);
+  return {status:unresolved.length?'unresolved':'graph-review',unresolved,coordinates};
+}
