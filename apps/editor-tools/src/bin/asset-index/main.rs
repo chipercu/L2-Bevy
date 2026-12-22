@@ -267,7 +267,8 @@ fn main() -> io::Result<()> {
     if let [mode] = args.as_slice()
         && matches!(
             mode.as_str(),
-            "--bsp-legacy"
+            "--bsp-source"
+                | "--bsp-legacy"
                 | "--bsp-runtime"
                 | "--bsp-state"
                 | "--bsp-recover"

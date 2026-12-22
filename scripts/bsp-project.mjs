@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {randomUUID} from "node:crypto";
-import {installWalls,loadScene,revision} from "../web/bsp-scene.mjs";
+import {installWalls,revision} from "../web/bsp-scene.mjs";
 
 import {bspTargets,library,overrideBsp} from "./material-store.mjs";
 import {materials} from "./bsp-materials.mjs";
@@ -13,7 +13,7 @@ export function bspBase(root){
   return fs.existsSync(base)?base:path.join(root,"assets/world/bsp/visual-preview");
 }
 
-const read=file=>Uint8Array.from(fs.readFileSync(file)).buffer;
+
 
 // Edits are durable. Compiled preview cells may be regenerated from the same source.
 export function projectPaths(root,override){
@@ -32,7 +32,7 @@ function u32(n){
 
 import {fileURLToPath} from "node:url";
 import {spawnSync} from "node:child_process";
-import {replay} from "../web/bsp-selection.mjs";
+
 
 const exe=fileURLToPath(new URL("../.local/editor-tools/asset-index.exe",import.meta.url));
 function native(mode,input,options={}){
@@ -58,10 +58,15 @@ function pack(topology,cells,zones,textures,root,bindings){
 
 export function compileFiles(mesh,draft,bindings={},expected){
   if(draft?.base!==mesh.base)throw Error("Файл от другой версии BSP");
-  const offsets=new Map(),points=replay(mesh,draft.moves,offsets);
+  const moves=draft.moves;
+  if(!Array.isArray(moves)||moves.length>512||JSON.stringify(moves).length>2*1024*1024)throw Error("Превышен лимит правок");
+  const rotation=moves.map(row=>row?.[5]==="rotate"?row.slice(2,5).map(v=>{
+    const r=v*Math.PI/180;
+    return [Math.sin(r),Math.cos(r)];
+  }):null);
   const faces=mesh.faces.map(({key,kind,vertices,material,flags,retired,program,defaultBinding,size,axes,origin})=>
     ({key,kind,vertices,material,flags,retired,program,defaultBinding,size,axes,origin}));
-  const input={expected,source:mesh.points,points,faces,offsets:Object.fromEntries(offsets),bindings,walls:!!mesh.walls};
+  const input={expected,source:mesh.points,moves,rotation,faces,bindings,walls:!!mesh.walls};
   const output=native("--bsp-compile",Buffer.from(JSON.stringify(input)));
   if(expected!==undefined)return output;
   let cursor=0;
@@ -83,7 +88,15 @@ export async function openProject(root,override){
   const output=override?path.join(override,"runtime/scene.l2b"):path.join(root,"assets/world/regions/17_22/bsp/scene.l2b");
   const indexed=fs.readFileSync(path.join(source,"diagnostic-collision.bci1"));
   const zones=path.join(source,"zones.bzp1");
-  const mesh=await loadScene(Uint8Array.from(indexed).buffer,read(path.join(source,"surface-triangles.bscsv")));
+  const mesh=JSON.parse(native("--bsp-source",Buffer.concat([u32(indexed.length),indexed,fs.readFileSync(path.join(source,"surface-triangles.bscsv"))])));
+  mesh.polygons=new Map();
+  mesh.brushes=new Map();
+  mesh.faces.forEach(({brush,key},i)=>{
+    for(const [map,id] of [[mesh.brushes,brush],[mesh.polygons,key]]){
+      if(!map.has(id))map.set(id,[]);
+      map.get(id).push(i);
+    }
+  });
   const topology=Buffer.concat([indexed.subarray(0,16),indexed.subarray(16+24*indexed.readUInt32LE(8))]);
   let catalog={},textures=new Map(),graphs={nodes:[],roots:{}},sourceRevision;
   try {

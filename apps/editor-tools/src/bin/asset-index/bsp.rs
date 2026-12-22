@@ -1,4 +1,5 @@
 //! Model400 runtime cells and L2BSP001. Keep first-use order for cells and images.
+mod source;
 use serde_json::{Value as V, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -107,17 +108,11 @@ fn effect(p: &V, id: i32, sized: bool) -> R<(u32, Vec<f64>)> {
     Ok((mode, fields))
 }
 fn compile(q: &V) -> R<Vec<u8>> {
-    let points = list(&q["points"])?
-        .iter()
-        .map(point)
-        .collect::<R<Vec<_>>>()?;
     let source = list(&q["source"])?
         .iter()
         .map(point)
         .collect::<R<Vec<_>>>()?;
-    if source.len() != points.len() {
-        return Err("point count mismatch".into());
-    }
+    let (points, offsets) = source::replay(q, &source)?;
     let mut chunks = Vec::<Vec<u8>>::new();
     let mut names = vec!["vertices.bin".to_owned()];
     let mut cells = HashMap::new();
@@ -242,7 +237,7 @@ fn compile(q: &V) -> R<Vec<u8>> {
                     } else {
                         &f["size"][k]
                     })?;
-                    let off = q["offsets"][key][k].as_f64().unwrap_or_default();
+                    let off = offsets.get(key).map_or(0., |v| v[k]);
                     float(out, (dot(vec3(&f["axes"][k])?, d) + off) / scale)?;
                 }
             }
@@ -387,6 +382,10 @@ fn images(cells: &[u8], normals: &[i32]) -> R<Vec<i32>> {
     Ok(ids)
 }
 fn process(mode: &str, mut input: &[u8]) -> R<Vec<u8>> {
+    if mode == "--bsp-source" {
+        let data = take(&mut input)?;
+        return source::load(data, input);
+    }
     if mode == "--bsp-legacy" {
         return l2_export::bsp::Project::local()?.legacy_cells(std::str::from_utf8(input)?);
     }

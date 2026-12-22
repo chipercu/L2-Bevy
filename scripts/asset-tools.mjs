@@ -1,4 +1,4 @@
-import {initialTree,textureReader,syncTree,treeInfo,reveal,swatch,texturePixels} from "./content-tree.mjs";
+import {initialTree,syncTree,treeInfo} from "./content-tree.mjs";
 import {materialApi} from "./material-store.mjs";
 import {withMeshMaterials} from "./mesh-materials.mjs";
 import {placementSnapshot} from "./content-tree.mjs";
@@ -39,7 +39,7 @@ function updateTree(startup=false){
   }catch(e){problem=e.code||e.message;console.warn("Content:",problem);}
 }
 updateTree(true);
-let inventory,bsp,indexed,readTexture;
+let inventory,bsp;
 const materials=materialApi(project,runIndex,id=>tiles?.get(id));
 const reply=(status,data={})=>({status,data});
 const ok=data=>reply(200,data);
@@ -52,25 +52,17 @@ async function execute({op,args},bytes){
       return reply(problem?409:200);
     case "source": inventory=null;return ok({});
     case "content":
-      return reply(problem?409:200,problem?{error:problem}:tree);
-    case "refresh":case "show":case "move":
+      return problem?reply(409,{error:problem}):reply(204);
+    case "refresh":case "move":
       try{
-        if(op==="show")await reveal(project,args.id,args.generation);
         if(op==="move"){
           tree=syncTree(project,args);
           tiles=new Map(tree.rows.map(r=>[r.id,r]));
           problem=null;
         }
         if(op==="refresh")updateTree();
-        return reply(problem?409:200,problem?{error:problem}:tree);
+        return problem?reply(409,{error:problem}):reply(204);
       }catch(e){return reply(409,{error:e.code||e.message});}
-    case "texture":{
-      const row=tiles?.get(args[0]);
-      if(row?.digest!==args[1])return reply(409);
-      try{return ok(texturePixels(project,row));}catch{return reply(404);}
-    }
-    case "swatch":
-      try{return ok(swatch(project,tiles.get(args)));}catch{return reply(404);}
     case "placements":
       try{return ok(await withMeshMaterials(project,placementSnapshot(project,true)));}
       catch{return reply(409,{error:"Обновите размещения в редакторе"});}
@@ -105,12 +97,8 @@ async function execute({op,args},bytes){
       }catch(e){return reply(422,Buffer.from(e.code?"Content":e.message));}
     }
     case "image":{
-      let data=overrideImage(project,args)??sceneImage(project,args);
-      if(!data&&tree&&!problem){
-        if(indexed!==tree){readTexture=textureReader(project,tree);indexed=tree;}
-        data=readTexture(args);
-      }
-      return data?ok(data):reply(204);
+      const data=overrideImage(project,args)??sceneImage(project,args);
+      return data?ok(data):reply(tree&&!problem?204:205);
     }
 
   }

@@ -269,7 +269,23 @@ pub async fn dynamic(req: Request<Incoming>, editor: &Editor) -> Reply {
             _ => api::error(400, "Проверьте файлы локального проекта BSP"),
         };
     }
-    let res = worker.call(op, args, Bytes::new(), kind).await;
+    let res = worker.call(op, args.clone(), Bytes::new(), kind).await;
+    #[cfg(windows)]
+    if op == "image" && res.status() == 204 {
+        let bytes = tokio::task::spawn_blocking(move || {
+            let root = std::env::current_dir().map_err(|_| ())?;
+            l2_export::content::image(&root, args.as_str().ok_or(())?).map_err(|_| ())
+        })
+        .await;
+        match bytes {
+            Ok(Ok(Some(data))) => return binary(200, data, kind),
+            Ok(Ok(None)) => (),
+            _ => return small(500, ""),
+        }
+    }
+    if op == "image" && res.status() == 205 {
+        return static_file(path, false).await;
+    }
     if res.status() == 204 && matches!(op, "image" | "terrain") {
         return static_file(path, false).await;
     }

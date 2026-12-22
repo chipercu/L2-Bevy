@@ -375,6 +375,56 @@ pub async fn handle(req: Request<Incoming>, editor: &Arc<Editor>) -> Reply {
         }
     };
     let args = if name == "materials" { json!({}) } else { args };
+    #[cfg(windows)]
+    {
+        if matches!(op, "texture" | "swatch") {
+            return tokio::task::spawn_blocking(move || {
+                let (id, digest) = if op == "texture" {
+                    (&args[0], args[1].as_str())
+                } else {
+                    (&args, None)
+                };
+                let Ok(root) = std::env::current_dir() else {
+                    return empty(404);
+                };
+                match l2_export::content::pixels(&root, id.as_str().unwrap_or_default(), digest) {
+                    Ok(data) => operations::binary(200, data, "application/octet-stream"),
+                    Err(code) => empty(code),
+                }
+            })
+            .await
+            .unwrap_or_else(|_| empty(500));
+        }
+        if matches!(op, "content" | "refresh" | "move" | "show") {
+            if op != "show" {
+                let status = worker.call(op, args.clone(), payload, kind).await;
+                if status.status() != 204 {
+                    return status;
+                }
+            }
+            return tokio::task::spawn_blocking(move || {
+                let Ok(root) = std::env::current_dir() else {
+                    return empty(409);
+                };
+                if op == "show" {
+                    let (Some(id), Some(generation)) =
+                        (args["id"].as_str(), args["generation"].as_str())
+                    else {
+                        return empty(409);
+                    };
+                    if l2_export::content::reveal(&root, id, generation).is_err() {
+                        return error(409, "Обновите каталог и проверьте файл Content");
+                    }
+                }
+                match l2_export::content::tree(&root) {
+                    Ok(data) => operations::binary(200, data, "application/json"),
+                    Err(_) => error(409, "Проверьте каталог Content"),
+                }
+            })
+            .await
+            .unwrap_or_else(|_| empty(500));
+        }
+    }
     worker.call(op, args, payload, kind).await
 }
 

@@ -1,7 +1,7 @@
 import {exportTemp} from "./export-temp.mjs";
 import {applyAttributes} from "./material-attributes.mjs";
 import {createHash,randomUUID} from "node:crypto";
-import {spawn,spawnSync} from "node:child_process";
+import {spawnSync} from "node:child_process";
 import {firstLevel,levelFile,readLevels,validSize} from "./texture-levels.mjs";
 import {fileURLToPath} from "node:url";
 import {bindingBatch} from "./mesh-surfaces.mjs";
@@ -113,23 +113,6 @@ function verify(p,row){
   check(stat(p)?.isFile()&&sha(fs.readFileSync(p))===row.sha,
     "Файл изменён вне редактора. Сохраните его отдельно и верните исходную версию · "+row.dir+"/"+row.name+row.ext);
 }
-export function reveal(root,id,generation){
-  const base=path.join(root,"content"),doc=index(base);
-  const row=doc.rows.find(r=>r.id===id);
-  check(row&&generation===doc.generation,"Обновите каталог");
-  directory(base,[".registry"]);
-  const p=target(base,row);
-  verify(p,row);
-  check(process.platform==="win32"&&process.env.SystemRoot,"Проводник доступен в Windows");
-  const exe=path.join(process.env.SystemRoot,"explorer.exe");
-  check(stat(exe)?.isFile());
-  return new Promise((resolve,reject)=>{
-    const child=spawn(exe,["/select,",p],{shell:false,stdio:"ignore",windowsHide:false});
-    child.once("error",reject);
-    child.once("spawn",()=>{child.unref();resolve();});
-  });
-}
-
 // Preserve AssetId, original object path, slots and source identity. File
 // operations use the previous manifest as the ownership and integrity check.
 export function syncTree(root,change=null,pending=null,animationsOnly=false){

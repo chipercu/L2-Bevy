@@ -436,7 +436,7 @@ test("native cells match browser replay, UV lock, effects and signed cell orderi
   const face={key:"1/0",material:-2,flags:0x80000000,kind:"solid",size:[256,256],axes:[[1,0,0],[0,1,0]],origin:[0,1,2]};
   const faces=[{...face,vertices:[0,1,2]},{...face,key:"2/0",vertices:[3,4,5]}];
   const mesh={points,faces,base:"test",polygons:new Map([["1/0",[0]],["2/0",[1]]])};
-  const draft={base:"test",moves:[["uv","1/0",2.5,-4],[0,3,0.1,0,0]]};
+  const draft={base:"test",moves:[["uv","1/0",2.5,-4],[0,3,0.1,0,0],[0,3,7.2,-31,172,"rotate"],[1,[3,4,5],0.5,2,1.3,"scale"]]};
   for(const bindings of [{},{"b:1/0":{ref:0x10000001,alpha:true}},{"b:2/0":{ref:0x10000002,profile:Array(28).fill(0),layers:[-12,0,1,0]}}]){
     const expected=compileScene(mesh,draft,{game:true,bindings});
     const result=compileFiles(mesh,draft,bindings);

@@ -3,6 +3,8 @@
 pub mod bsp;
 #[cfg(windows)]
 pub mod catalog;
+#[cfg(windows)]
+pub mod content;
 pub mod environment;
 pub mod mesh_plan;
 pub mod scene_lights;
