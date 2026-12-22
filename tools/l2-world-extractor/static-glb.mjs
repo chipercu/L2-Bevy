@@ -251,15 +251,55 @@ export function compileModels(root,workspace=root,client=clientRoot(root)){
   finally{job.close();}
 }
 
+// The inventory supplies ordered unique package hashes. Only integer source
+// IDs, export references and row indices cross the worker boundary.
+export function planModels(root,sources,regions){
+  const ids=new Map(),rows=regions.flatMap(r=>r.models);
+  if(sources.size>65536||rows.length>1_000_000)throw Error("USX plan too large");
+  for(const sha of sources.keys())ids.set(sha,ids.size+1);
+  const input=Buffer.alloc(8+rows.length*8);
+  input.writeUInt32LE(ids.size);
+  input.writeUInt32LE(rows.length,4);
+  rows.forEach((m,i)=>{
+    if(m.status!=="external")return;
+    const source=ids.get(m.target.packageHash);
+    if(!source||!Number.isInteger(m.target.ref)||m.target.ref<1||m.target.ref>0x7fffffff)
+      throw Error("Invalid USX inventory reference");
+    input.writeUInt32LE(source,8+i*8);
+    input.writeUInt32LE(m.target.ref,12+i*8);
+  });
+  const exe=path.resolve(root,".local/editor-tools/asset-index.exe");
+  const {status,stdout,stderr,error}=spawnSync(exe,["--plan-usx"],{
+    input,windowsHide:true,maxBuffer:8*1024*1024,timeout:30000
+  });
+  if(error)throw error;
+  if(status!==0)throw Error("USX plan · "+stderr.toString("utf8").trim());
+  let at=0;
+  const read=()=>{
+    if(at+4>stdout.length)throw Error("Incomplete USX plan");
+    at+=4;
+    return stdout.readUInt32LE(at-4);
+  };
+  const groups=[];
+  for(const [sha,file] of sources){
+    const count=read();
+    if(!count)continue;
+    if(count>(stdout.length-at)/4)throw Error("Invalid USX plan size");
+    const selected=[];
+    for(let i=0;i<count;i++){
+      const row=rows[read()];
+      if(row?.status!=="external"||row.target.packageHash!==sha)throw Error("Invalid USX plan source");
+      selected.push(row.target);
+    }
+    groups.push({sha,file,selected});
+  }
+  if(at!==stdout.length)throw Error("Trailing USX plan data");
+  return groups;
+}
+
 function importModels(root,workspace,client,dir){
   const sources=new Map();
   const inventory=loadInventory(root,sources,client);
-  const targets=new Map();
-  for(const r of inventory.regions)for(const m of r.models){
-    if(m.status!=="external")continue;
-    const t=m.target;
-    targets.set(t.packageHash+"-"+t.ref,t);
-  }
   const graphs=[],inputs=[];
   const models=[],errors=[],warnings=[...inventory.warnings];
   let start=0,retained=0;
@@ -271,9 +311,7 @@ function importModels(root,workspace,client,dir){
     retained=0;
   }
   fs.mkdirSync(dir,{recursive:true});
-  for(const [sha,file] of sources){
-    const selected=[...targets.values()].filter(t=>t.packageHash===sha);
-    if(!selected.length)continue;
+  for(const {sha,file,selected} of planModels(root,sources,inventory.regions)){
     if(retained+fs.statSync(file).size>48*1024*1024)flush();
     const {rows,data}=encodePackage(root,file,sha,selected,dir,models,errors,warnings);
     if(rows.length){

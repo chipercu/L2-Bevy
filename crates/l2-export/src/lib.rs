@@ -1,5 +1,6 @@
-//! Original package payloads in, editable L2H1 bytes out. No filesystem access.
+//! Offline export planning and conversion. No filesystem access.
 pub mod environment;
+pub mod mesh_plan;
 
 use l2_world::terrain::{
     format::{FLAG_EDGE_TURN, FLAG_VISIBILITY, Heightfield},

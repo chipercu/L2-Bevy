@@ -11,8 +11,8 @@ import os from "node:os";
 import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
-import {scanMap} from "./static-mesh.mjs";
-import {nativeMeshes,compileModels,mergeGraphs,excludedMeshError} from "./static-glb.mjs";
+import {scanMap,loadInventory} from "./static-mesh.mjs";
+import {planModels,nativeMeshes,compileModels,mergeGraphs,excludedMeshError} from "./static-glb.mjs";
 import {placementPacket} from "../../web/static-world.mjs";
 import {buildPlacements,placementSnapshot} from "../../scripts/mesh-placements.mjs";
 import {shaderSurface} from "../../scripts/mesh-surfaces.mjs";
@@ -279,6 +279,41 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
 });
 
 const skip=![...packages.map(f=>clientFile("StaticMeshes/"+f)),clientFile("Maps/17_22.unr"),clientFile("Maps/17_23.unr")].every(f=>fs.existsSync(f));
+test("USX plan matches the original regional selection order",{
+  skip:skip||!fs.existsSync(".local/editor-tools/asset-index.exe")
+},t=>{
+  const sources=new Map();
+  const {regions}=loadInventory(".",sources);
+  assert.equal(regions.length,2);
+  const targets=new Map();
+  for(const r of regions)for(const m of r.models){
+    if(m.status!=="external")continue;
+    const target=m.target;
+    targets.set(target.packageHash+"-"+target.ref,target);
+  }
+  const expected=[];
+  for(const [sha,file] of sources){
+    const selected=[...targets.values()].filter(target=>target.packageHash===sha);
+    if(selected.length)expected.push({sha,file,selected});
+  }
+  assert.ok(expected.length>0);
+  assert.deepEqual(planModels(".",sources,regions),expected);
+  t.diagnostic(JSON.stringify({packages:expected.length,models:targets.size}));
+});
+
+test("USX plan preserves last metadata and skips unused packages",{
+  skip:!fs.existsSync(".local/editor-tools/asset-index.exe")
+},()=>{
+  const sources=new Map([["a","a.usx"],["b","b.usx"]]);
+  const row=ref=>({status:"external",target:{ref,packageHash:"b"}});
+  const last=row(2);
+  last.target.label="last";
+  assert.deepEqual(planModels(".",sources,[{models:[row(2),{status:"local"},row(1)]},{models:[last]}]),
+    [{sha:"b",file:"b.usx",selected:[last.target,row(1).target]}]);
+  assert.deepEqual(planModels(".",sources,[]),[]);
+  assert.throws(()=>planModels(".",sources,[{models:[row(-1)]}]),/reference/);
+});
+
 test("offline catalog reuses files and all shipped render streams round-trip",{skip},async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"l2-glb-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));

@@ -198,6 +198,9 @@ fn main() -> io::Result<()> {
     {
         return l2_mesh::export(file, hash, io::stdin().lock(), io::stdout().lock());
     }
+    if args == ["--plan-usx"] {
+        return l2_export::mesh_plan::export(io::stdin().lock(), io::stdout().lock());
+    }
     if args == ["--export-environment"] {
         return l2_export::environment::export(io::stdin().lock(), io::stdout().lock());
     }
