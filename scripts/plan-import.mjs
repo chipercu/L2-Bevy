@@ -1,7 +1,23 @@
 import fs from "node:fs";
 import {pathToFileURL} from "node:url";
 import {clientRoot} from "./client-sources.mjs";
-import {planLibrary} from "./asset-library.mjs";
+import {history,contentView} from "./content-tree.mjs";
+import {workingKtx,textureDir} from "./texture-levels.mjs";
+import {createHash} from "node:crypto";
+
+export function planLibrary(root){
+  const revision=history(root)?.current??null,entries=new Map();
+  if(revision)for(const [key,entry,surface,digest] of contentView(root,revision,"plan")){
+    if(surface&&digest){
+      try{
+        const image=workingKtx(textureDir(root),surface);
+        if(createHash("sha256").update(image).digest("hex")===digest)entry.state="verified";
+      }catch{/* Missing or corrupt texture stays marked for repair. */}
+    }
+    entries.set(key,entry);
+  }
+  return {revision,entries};
+}
 import {inventory} from "./plan-inventory.mjs";
 import {analyze,summary} from "./import-plan.mjs";
 

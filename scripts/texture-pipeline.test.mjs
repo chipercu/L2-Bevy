@@ -10,7 +10,8 @@ import {findEncoder,gpuVariants} from "./release-textures.mjs";
 import {texturePath} from "../web/asset-manager.mjs";
 import {stageTextures,activateTextures} from "./migrate-textures.mjs";
 import {texture2D} from "./terrain-mips.mjs";
-import {fillTextures,publishCollection} from "./asset-library.mjs";
+import {fillTextures} from "./asset-batch.mjs";
+import {publishCollection} from "./content-tree.mjs";
 import {syncTree,textureReader,texturePixels} from "./content-tree.mjs";
 const sha=b=>createHash("sha256").update(b).digest("hex");
 function temp(t){

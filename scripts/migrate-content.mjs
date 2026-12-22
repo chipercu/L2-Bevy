@@ -4,7 +4,7 @@ import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
 import {pathToFileURL} from "node:url";
 import {syncTree} from "./content-tree.mjs";
-import {libraryCatalog} from "./asset-library.mjs";
+import {libraryCatalog} from "./content-tree.mjs";
 import {library} from "./material-store.mjs";
 import assert from "node:assert/strict";
 

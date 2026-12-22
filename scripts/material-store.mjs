@@ -10,7 +10,7 @@ import {applyAttributes} from "./material-attributes.mjs";
 import {syncTree,treeInfo} from "./content-tree.mjs";
 import {sourceCatalog,terrainSlots,validTerrainKey,worldIndex} from "./world-content.mjs";
 import {terrainBuild,terrainPacket} from "./terrain-world.mjs";
-import {libraryCatalog} from "./asset-library.mjs";
+import {libraryCatalog} from "./content-tree.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const digest=/^[a-f0-9]{64}$/;

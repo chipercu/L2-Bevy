@@ -1,11 +1,9 @@
 import path from "node:path";
 import fs from "node:fs";
-import {createHash} from "node:crypto";
 import {clientRoot,clientFile} from "./client-sources.mjs";
 import {openRanges,streamAnimations} from "./package-ranges.mjs";
 
 function check(ok,msg="Неверная запись анимации"){if(!ok)throw Error(msg);}
-const hash=b=>createHash("sha256").update(b).digest("hex");
 export async function scanAnimations(root,assets,client=clientRoot(root),progress=()=>{}){
   const files=new Map(),rows=[];
   for(const a of assets){
@@ -121,13 +119,11 @@ export function mergeAnimations(previous,imported){
 // separate from the immutable links recorded in source.
 export async function importAnimations(root,revision,client,progress=()=>{}){
   const {library}=await import("./material-store.mjs");
-  const {syncTree}=await import("./content-tree.mjs");
+  const {syncTree,snapshot}=await import("./content-tree.mjs");
   const db=path.join(root,"content/.registry");
   const current=()=>JSON.parse(fs.readFileSync(path.join(db,"registry.json"))).current;
   check(client&&client===clientRoot(root)&&current()===revision&&/^[a-f0-9]{64}$/.test(revision),"Проверьте источник и каталог");
-  const bytes=fs.readFileSync(path.join(db,"versions",revision+".json"));
-  check(hash(bytes)===revision);
-  const {assets}=JSON.parse(bytes);
+  const {assets}=snapshot(root,revision);
   const rows=await scanAnimations(root,assets,client,progress);
   const {clips,issues}=resolveAnimations(assets,rows);
   const old=library(root),animations=mergeAnimations(old.animations??[],clips);

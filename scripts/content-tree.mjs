@@ -1,12 +1,14 @@
 import {exportTemp} from "./export-temp.mjs";
+import {applyAttributes} from "./material-attributes.mjs";
+import {createHash,randomUUID} from "node:crypto";
+import {spawn,spawnSync} from "node:child_process";
+import {firstLevel,levelFile,readLevels,validSize} from "./texture-levels.mjs";
+import {fileURLToPath} from "node:url";
+import {bindings} from "./mesh-surfaces.mjs";
 // Human-readable working files for the active editor revision. Keep archived
 // blobs isolated from external edits. Never accept an absolute path from HTTP.
 import path from "node:path";
-import {applyAttributes} from "./material-attributes.mjs";
 import fs from "node:fs";
-import {createHash,randomUUID} from "node:crypto";
-import {spawn} from "node:child_process";
-import {firstLevel,levelFile,readLevels,validSize} from "./texture-levels.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const hash=/^[0-9a-f]{64}$/;
@@ -157,11 +159,8 @@ export function syncTree(root,change=null,pending=null,animationsOnly=false){
   let assets=[];
   if(current&&!animationsOnly){
     check(hash.test(current));
-    const file=path.join(directory(base,[".registry","versions"]),current+".json");
-    check(stat(file)?.isFile());
-    const bytes=fs.readFileSync(file);
-    check(sha(bytes)===current);
-    assets=JSON.parse(bytes).assets;
+    directory(base,[".registry","versions"]);
+    assets=snapshot(root,current).assets;
     applyAttributes(root,current,assets);
   }
   const primary=new Set(assets.filter(a=>a.kind==="mesh"&&/\.usx$/i.test(a.file)||
@@ -313,4 +312,94 @@ export function swatch(root,row){
   for(let y=0;y<64;y++)for(let x=0;x<64;x++)
     image.writeUInt32LE(pixels.readUInt32LE((Math.floor(y*h/64)*w+Math.floor(x*w/64))*4),(y*64+x)*4);
   return image;
+}
+
+const json=value=>Buffer.from(JSON.stringify(value));
+const digest=hash;
+export const meshFolder=root=>path.join(root,"content/.registry/meshes");
+const pointer=root=>path.join(root,"content/.registry/registry.json");
+export function registry(root,args,input){
+  const exe=fileURLToPath(new URL("../.local/editor-tools/asset-index.exe",import.meta.url));
+  const result=spawnSync(exe,args,{cwd:root,input,windowsHide:true,maxBuffer:512*1024*1024});
+  if(result.error)throw result.error;
+  if(result.status!==0)throw Error(result.stderr.toString()||"Ошибка реестра Content");
+  return result.stdout.toString().trim();
+}
+
+export function history(root){
+  if(!fs.existsSync(pointer(root))&&!fs.existsSync(path.join(root,"content/registry.json")))return null;
+  return JSON.parse(registry(root,["--asset-history"]));
+}
+
+
+export function contentView(root,revision,mode){
+  check(digest.test(revision),"Нет такой версии");
+  return JSON.parse(registry(root,["--read-assets",mode,revision]));
+}
+
+export function snapshot(root,revision){
+  return contentView(root,revision,"snapshot");
+}
+
+export function restoreManifest(root,assets,outputs,expected){
+  const graph=assets.map(({id,kind,path,links,dependencies})=>({id,kind,path,links,dependencies}));
+  const build=registry(root,["--restore-asset-manifest",expected],json([graph,Object.fromEntries(outputs)]));
+  check(build===expected);
+  return build;
+}
+
+export function publish(root,assets,imports,outputs,previous){
+  const header=json([previous,Object.fromEntries(outputs)]);
+  const doc=json({schema:1,assets,imports});
+  const current=registry(root,["--publish-assets"],Buffer.concat([header,Buffer.from("\n"),doc]));
+  check(digest.test(current),"Пересоберите asset-index.exe");
+  return current;
+}
+
+// Replace one import as a unit. Other collections retain their working
+// records and generated files. Shared IDs have one owner and many readers.
+export function publishCollection(root,name,records,report,outputs=new Map()){
+  const request=json([history(root)?.current,name,Object.fromEntries(outputs),records,report]);
+  const current=registry(root,["--publish-collection"],request);
+  check(digest.test(current),"Пересоберите asset-index.exe");
+  return current;
+}
+
+
+export function libraryCatalog(root,revision,{textures=false}={}){
+  const index=history(root);
+  if(!index){
+    if(revision)throw Error("Нет такой версии");
+    return {schema:1,models:[]};
+  }
+  revision??=index.current;
+  const [assets,models,outputs,report,issues]=contentView(root,revision,"catalog");
+  const colors=applyAttributes(root,revision,assets);
+  const files=new Map(outputs.map(a=>[a.id,a]));
+  const byId=new Map(assets.map(a=>[a.id,a]));
+  for(const model of models){
+    const {assetId:id,game}=model,mesh=byId.get(id);
+    if(mesh.billboard===true)(game??model).billboard=true;
+    if(!game)continue;
+    if(colors[id])game.colors=colors[id];
+    if(mesh.surface)game.surfaces=bindings(mesh,byId,files);
+  }
+  return {schema:1,models,...report,registry:{schema:1,issues,assets:assets.map(({working,surface,...a})=>textures&&a.kind==="texture"&&surface?{...a,surface}:a)},
+    revision,current:index.current,versions:index.versions};
+}
+
+export function glbFolder(root){
+  return meshFolder(root);
+}
+
+export function worldSources(root,revision){
+  check(digest.test(revision));
+  return snapshot(root,revision).assets;
+}
+
+export function meshInputs(root,revision){
+  const [{assets},outputs]=contentView(root,revision,"inputs");
+  const files=new Map(outputs.map(a=>[a.id,a]));
+  applyAttributes(root,revision,assets);
+  return {byId:new Map(assets.map(a=>[a.id,a])),files};
 }

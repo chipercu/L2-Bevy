@@ -157,3 +157,33 @@ export function readSurfaces(root,client,byId,mesh,slots){
   }
   return surfaces;
 }
+
+export function bindings(mesh,byId,files){
+  return mesh.surface?.slots.map(slot=>slotSurface(mesh,slot,byId,files));
+}
+
+export function slotSurface(mesh,slot,byId,files){
+  if(unassigned(mesh.links[slot]))return {slot,empty:true,preview:"unassigned"};
+  const id=mesh.links[slot].targetId;
+  const resource=byId.get(id);
+  const shader=resource.kind==="material";
+  const texture=shader?resource.surface.texture:id;
+  const file=files.get(texture);
+  expect(file?.kind==="texture"&&/^[a-f0-9]{64}$/.test(file.sha256),"Нет сборки текстуры");
+  const entry={slot,id,texture,digest:file.sha256};
+  if(!shader&&resource.surface.hasAlpha){
+    const mode=directMode(resource);
+    expect(["blend","rgb","cutout"].includes(mode),"Нет режима прямой текстуры");
+    if(mode==="cutout")entry.alphaRef=maskThreshold(resource);
+    entry.preview={blend:"textureAlpha",rgb:"textureRgb",cutout:"textureCutout"}[mode];
+  }
+  if(shader){
+    if(resource.surface.type!=="mask")entry.preview=resource.surface.type;
+    if(entry.preview==="layerPreview")entry.mode=resource.surface.mode;
+    else if(resource.surface.outputBlending===1)entry.mode="cutout";
+    const material=files.get(id);
+    expect(/^[a-f0-9]{64}$/.test(material?.sha256));
+    entry.material=material.sha256;
+  }
+  return entry;
+}

@@ -6,7 +6,8 @@ import os from "node:os";
 import {createHash} from "node:crypto";
 import {initialTree,syncTree,treeInfo,location,swatch} from "./content-tree.mjs";
 import {migrateContent} from "./migrate-content.mjs";
-import {libraryCatalog,publishCollection} from "./asset-library.mjs";
+import {libraryCatalog} from "./content-tree.mjs";
+import {publishCollection} from "./content-tree.mjs";
 import {storeLevels} from "./texture-levels.mjs";
 
 function fixture(t){
@@ -256,4 +257,18 @@ test("edit Content in place, honor slot overrides, reject stale input and restor
   assert.equal(model().overrides[1].id,custom);
   assert.equal(model().overrides[2],undefined);
   assert.deepEqual(fs.readFileSync(file),original);
+});
+
+test("catalog distinguishes damaged builds from missing builds and invalid snapshots",t=>{
+  const {root,db,current}=fixture(t);
+  const version=path.join(db,"versions",current+".json");
+  const {build}=JSON.parse(fs.readFileSync(version));
+  const file=path.join(root,"assets/registry",build+".json");
+  fs.writeFileSync(file,"damaged");
+  assert.throws(()=>libraryCatalog(root),/SHA-256/);
+  fs.unlinkSync(file);
+  assert.equal(libraryCatalog(root).revision,current);
+  assert.throws(()=>libraryCatalog(root,"f".repeat(64)),/Нет такой версии/);
+  fs.writeFileSync(version,"damaged");
+  assert.throws(()=>libraryCatalog(root),/SHA-256/);
 });

@@ -11,7 +11,8 @@ import {promisify} from "node:util";
 import {spawn,execFile} from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import {libraryCatalog,glbFolder} from "./asset-library.mjs";
+import {libraryCatalog} from "./content-tree.mjs";
+import {glbFolder} from "./content-tree.mjs";
 import {resolveStatic} from "./static-security.mjs";
 
 
@@ -150,7 +151,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
     const mesh=kind!=="terrain";
     const options=kind==="rebuild"?["--rebuild"]:selection??[];
     const native=kind==="glb";
-    const args=native?["--import-usx"]:kind==="attributes"?["scripts/import-attributes.mjs",selection[1]]:kind==="animations"?["scripts/import-animations.mjs",selection[1]]:kind==="trial"?["scripts/import-trial.mjs",...selection]:kind==="plan"?["scripts/plan-import.mjs"]:mesh?["scripts/asset-library.mjs",...options]:
+    const args=native?["--import-usx"]:kind==="attributes"?["scripts/import-attributes.mjs",selection[1]]:kind==="animations"?["scripts/import-animations.mjs",selection[1]]:kind==="trial"?["scripts/import-trial.mjs",...selection]:kind==="plan"?["scripts/plan-import.mjs"]:mesh?["scripts/asset-batch.mjs",...options]:
       ["-NoProfile","-ExecutionPolicy","Bypass","-File","scripts/prepare-chunks.ps1"];
     const command=native?path.join(project,".local/editor-tools/asset-index.exe"):mesh?process.execPath:"powershell.exe";
     const reporting=kind==="plan"||kind==="trial";

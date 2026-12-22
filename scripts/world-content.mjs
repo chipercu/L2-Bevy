@@ -4,7 +4,7 @@ import {readFileSync,existsSync} from "node:fs";
 import path from "node:path";
 import {createHash} from "node:crypto";
 import {levelFile,textureDir,decodeLevels} from "./texture-levels.mjs";
-import {worldSources} from "./asset-library.mjs";
+import {worldSources} from "./content-tree.mjs";
 
 export const hash=b=>createHash("sha256").update(b).digest("hex");
 export const config=JSON.parse(readFileSync(new URL("./terrain-reference.json",import.meta.url)));

@@ -31,7 +31,9 @@ pub fn safe(p: &Path) -> R<()> {
     }
     Ok(())
 }
+mod catalog;
 mod collections;
+pub use catalog::read_catalog;
 pub use collections::{publish_collection, retained_ids};
 
 pub fn verified(root: &Path, folder: &str, digest: &str) -> R<V> {
@@ -47,7 +49,7 @@ fn verified_bytes(root: &Path, folder: &str, digest: &str) -> R<Vec<u8>> {
     safe(&path)?;
     let data = fs::read(path)?;
     if hash(&data)? != digest {
-        return Err("registry digest".into());
+        return Err("Не совпадает SHA-256 реестра".into());
     }
     Ok(data)
 }

@@ -7,7 +7,7 @@ import {createHash} from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {loadInventory} from "../tools/l2-world-extractor/static-mesh.mjs";
-import {libraryCatalog} from "./asset-library.mjs";
+import {libraryCatalog} from "./content-tree.mjs";
 
 const hash=data=>createHash("sha256").update(data).digest("hex");
 const key=asset=>asset.packageHash+":"+asset.ref;

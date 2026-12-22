@@ -6,7 +6,8 @@ import os from "node:os";
 import {createHash} from "node:crypto";
 import {exportEnvironment,exportHeight,exportWorld,levelLamps} from "./export-world.mjs";
 import {buildHeights,needsBuild} from "./build-assets.mjs";
-import {publishCollection,buildLibrary} from "./asset-library.mjs";
+import {publishCollection} from "./content-tree.mjs";
+import {buildLibrary} from "./asset-batch.mjs";
 
 function fixture(t){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"build-assets-"));

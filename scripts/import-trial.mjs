@@ -26,7 +26,7 @@ export function compilePackage(root,workspace,client,group){
     return JSON.parse(result.stdout);
   }finally{fs.unlinkSync(settings);}
 }
-import {importBatch} from "./asset-library.mjs";
+import {importBatch} from "./asset-batch.mjs";
 import {planImport} from "./plan-import.mjs";
 
 const MiB=1024*1024;

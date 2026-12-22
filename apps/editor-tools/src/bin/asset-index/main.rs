@@ -195,6 +195,14 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     use l2_assets as assets;
     use std::io::Read;
     let root = env::current_dir()?;
+    if let [cmd, mode, revision] = args
+        && cmd == "--read-assets"
+    {
+        use std::io::Write;
+        let bytes = assets::read_catalog(&root, mode, revision)?;
+        io::stdout().lock().write_all(&bytes)?;
+        return Ok(());
+    }
     if args == ["--asset-history"] {
         let index = assets::history(assets::pointer(&root)?.as_deref())?;
         println!("{index}");
@@ -248,6 +256,7 @@ fn main() -> io::Result<()> {
             "--asset-history"
                 | "--rebuild-assets"
                 | "--publish-collection"
+                | "--read-assets"
                 | "--publish-assets"
                 | "--restore-asset-manifest"
                 | "--rollback-assets"

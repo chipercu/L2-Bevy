@@ -6,7 +6,7 @@ import {createHash,randomUUID} from "node:crypto";
 import {pathToFileURL} from "node:url";
 import {fork} from "node:child_process";
 import {levelFile,legacyLevels,decodeLevels,storeInputImage,workingKtx} from "./texture-levels.mjs";
-import {location} from "./content-tree.mjs";
+import {location,contentView} from "./content-tree.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 function check(ok,msg="Данные изменились во время переноса"){if(!ok)throw Error(msg);}
@@ -45,10 +45,10 @@ const oldFile=(dir,id)=>path.join(dir,id+(fs.existsSync(path.join(dir,id+".rgba"
 
 function prepare(root,stage,jobs){
   const {db,content,current,tree,inventory}=state(root);
-  const version=JSON.parse(checked(path.join(folder(db,["versions"]),current+".json"),current));
-  check(/^[a-f0-9]{64}$/.test(version.build));
-  const manifest=JSON.parse(checked(path.join(folder(root,["assets","registry"]),version.build+".json"),version.build));
-  const outputs=new Map(manifest.assets.map(o=>[o.id,o]));
+  folder(db,["versions"]);
+  folder(root,["assets","registry"]);
+  const [version,manifest]=contentView(root,current,"inputs");
+  const outputs=new Map(manifest.map(o=>[o.id,o]));
   const assets=new Map(version.assets.map(a=>[a.id,a.surface]));
   const rows=Array.from({length:jobs},()=>[]),used=new Set(),digests=new Set();
   const files=new Set(),ready=new Set();

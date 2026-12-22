@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import {scanPackage} from './materials/package-tables.mjs';
 import {geometry} from './usx-geometry.mjs';
 import {clientFile} from '../../scripts/client-sources.mjs';
-import {meshInputs} from '../../scripts/asset-library.mjs';
+import {meshInputs} from "../../scripts/content-tree.mjs";
 import {importGraph} from '../../web/material-import.mjs';
 import {lower} from '../../web/material-model.mjs';
 

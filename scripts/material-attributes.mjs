@@ -103,13 +103,12 @@ async function recoverBillboards(root,revision,client,assets,verify,progress){
 }
 
 export async function importAttributes(root,revision,client,progress=()=>{}){
+  const {snapshot}=await import("./content-tree.mjs");
   const db=path.join(root,"content/.registry"),dir=folder(root);
   const verify=()=>check(client&&client===clientRoot(root)&&/^[a-f0-9]{64}$/.test(revision)&&
     JSON.parse(fs.readFileSync(path.join(db,"registry.json"))).current===revision);
   verify();
-  const bytes=fs.readFileSync(path.join(db,"versions",revision+".json"));
-  check(hash(bytes)===revision);
-  const {assets}=JSON.parse(bytes);
+  const {assets}=snapshot(root,revision);
   const ids=new Set(assets.filter(a=>a.classPath==="Engine.VertexColor").map(a=>a.id));
   for(let count=-1;count!==ids.size;){
     count=ids.size;

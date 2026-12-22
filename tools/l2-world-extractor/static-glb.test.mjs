@@ -164,7 +164,8 @@ import {buildPlacements,placementSnapshot} from "../../scripts/mesh-placements.m
 import {shaderSurface} from "../../scripts/mesh-surfaces.mjs";
 import {batchFrames} from "../../scripts/asset-batch.mjs";
 import {textureReader,syncTree} from "../../scripts/content-tree.mjs";
-import {importBatch,importSurfaces,publishCollection,libraryCatalog,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-library.mjs";
+import {importBatch,importSurfaces,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-batch.mjs";
+import {publishCollection,libraryCatalog} from "../../scripts/content-tree.mjs";
 import {groupPreview,previewPacket,preparedPacket} from "../../web/static-glb.mjs";
 
 // Frozen JS reference for native exporter parity tests.

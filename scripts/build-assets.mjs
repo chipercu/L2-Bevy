@@ -5,7 +5,7 @@ import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {exportFile} from "./export-temp.mjs";
-import {buildLibrary} from "./asset-library.mjs";
+import {buildLibrary} from "./asset-batch.mjs";
 import {placementSnapshot} from "./mesh-placements.mjs";
 import {openProject} from "./bsp-project.mjs";
 
