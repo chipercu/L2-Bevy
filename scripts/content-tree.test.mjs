@@ -8,7 +8,8 @@ import {initialTree,syncTree,treeInfo,location,swatch} from "./content-tree.mjs"
 import {migrateContent} from "./migrate-content.mjs";
 import {libraryCatalog} from "./content-tree.mjs";
 import {publishCollection} from "./content-tree.mjs";
-import {storeLevels} from "./texture-levels.mjs";
+import {registry} from "./content-tree.mjs";
+import {storeLevels,levelFile} from "./texture-levels.mjs";
 
 function fixture(t){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"content-tree-"));
@@ -257,4 +258,22 @@ test("catalog distinguishes damaged builds from missing builds and invalid snaps
   assert.throws(()=>libraryCatalog(root,"f".repeat(64)),/Нет такой версии/);
   fs.writeFileSync(version,"damaged");
   assert.throws(()=>libraryCatalog(root),/SHA-256/);
+});
+
+test("native import checks catalog payloads and a no-op refresh retains generation",t=>{
+  const {root,db,a}=fixture(t);
+  const file=levelFile(path.join(db,"textures"),a.surface);
+  const bytes=fs.readFileSync(file);
+  const sha256=createHash("sha256").update(bytes).digest("hex");
+  const outputs=new Map([[a.id,{sha256,bytes:bytes.length,file:"textures/"+sha256+".ktx2"}]]);
+  Object.assign(a,{classPath:"Engine.Texture",ref:1,packageHash:"b".repeat(64)});
+  const revision=publishCollection(root,"test",[a],{},outputs);
+  const first=syncTree(root);
+  assert.deepEqual(syncTree(root),first);
+  const packages=[{file:a.file,bytes:128,hash:a.packageHash,objects:[{...a,working:64,runtime:72}]}];
+  const plan=()=>JSON.parse(registry(root,["--import-plan"],Buffer.from(JSON.stringify({revision,packages})))).total;
+  assert.equal(plan().verified,1);
+  fs.writeFileSync(file,"invalid");
+  assert.equal(plan().repair,1);
+  assert.equal(plan().working,64);
 });

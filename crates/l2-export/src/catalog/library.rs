@@ -68,6 +68,23 @@ fn texture(root: &Path, s: &V) -> R<V> {
     Ok(json!({"file":format!("textures/{sha}.ktx2"),"sha256":sha,"bytes":data.len()}))
 }
 
+/// Only promote a repair candidate after checking both pixels and encoded bytes.
+pub fn plan_entries(root: &Path, revision: &str) -> R<V> {
+    let catalog: V = serde_json::from_slice(&read_catalog(root, "plan", revision)?)?;
+    let mut entries = json!({});
+    for record in array(&catalog)? {
+        let mut entry = record[1].clone();
+        if record[3].is_string()
+            && let Ok(image) = texture(root, &record[2])
+            && image["sha256"] == record[3]
+        {
+            entry["state"] = json!("verified");
+        }
+        entries[text(&record[0])?] = entry;
+    }
+    Ok(entries)
+}
+
 fn link<'a>(a: &'a V, name: &str) -> &'a V {
     a["links"]
         .as_array()

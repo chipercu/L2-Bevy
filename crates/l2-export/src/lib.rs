@@ -6,6 +6,7 @@ pub mod catalog;
 #[cfg(windows)]
 pub mod content;
 pub mod environment;
+pub mod import_plan;
 pub mod mesh_plan;
 pub mod scene_lights;
 pub mod usx;

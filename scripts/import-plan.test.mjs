@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {analyze,summary} from "./import-plan.mjs";
+import {analyze,summary} from "./plan-import.mjs";
 
 const library={revision:null,entries:new Map()};
 const texture={kind:"texture",classPath:"Engine.Texture",ref:1,path:"A.Wood",working:16,runtime:20};

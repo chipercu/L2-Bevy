@@ -1,4 +1,5 @@
 //! Publish a planned tree, keeping the previous files until the pointer switches.
+mod plan;
 use super::*;
 use std::{collections::HashSet, io::Write};
 fn rows(doc: &V) -> R<HashMap<&str, &V>> {
@@ -21,7 +22,7 @@ fn fresh(path: &Path, data: &[u8]) -> R<()> {
 fn publish(
     root: &Path,
     stage: &Path,
-    q: &V,
+    q: &mut V,
     keep: &mut bool,
     after_install: impl FnOnce() -> R<()>,
 ) -> R<()> {
@@ -41,7 +42,7 @@ fn publish(
     let old: V = serde_json::from_slice(&tree(root)?)?;
     let previous = rows(&old)?;
     let doc = &q["tree"];
-    let next = rows(doc)?;
+
     if doc["schema"] != 1 || !doc["generation"].is_string() || old["generation"] != q["previous"] {
         return Err("Каталог изменился. Обновите список.".into());
     }
@@ -49,6 +50,11 @@ fn publish(
     if doc["current"] != pointer["current"] {
         return Err("Версия изменилась. Обновите список.".into());
     }
+    if !plan::prepare(root, q, &old, &previous)? {
+        return Ok(());
+    }
+    let doc = &q["tree"];
+    let next = rows(doc)?;
     let mut backups = vec![];
     let mut removals = vec![];
     let mut ids = HashSet::new();
@@ -195,12 +201,12 @@ pub fn sync(root: &Path, stage: &Path, input: impl Read) -> R<String> {
     if data.len() > 512 << 20 {
         return Err("Content plan size".into());
     }
-    let q: V = serde_json::from_slice(&data)?;
+    let mut q: V = serde_json::from_slice(&data)?;
     drop(data);
     let work = stage.join("transaction");
     fs::create_dir(&work)?;
     let mut keep = false;
-    let result = publish(root, &work, &q, &mut keep, || Ok(()));
+    let result = publish(root, &work, &mut q, &mut keep, || Ok(()));
     if keep {
         return result.map(|_| "ok".into());
     }
@@ -241,9 +247,9 @@ mod tests {
         let mut next = old.clone();
         next["rows"][0]["name"] = json!("after");
         next["generation"] = json!("b");
-        let mut q = json!({"previous":"a","tree":next,"pending":"{\"revision\":1}","remove":["1"],"changes":[{"id":"1","move":0}]});
+        let mut q = json!({"previous":"a","tree":next,"pending":"{\"revision\":1}","candidates":[{"same":false,"data":"working"}]});
         let mut keep = false;
-        let err = publish(&root, &stage, &q, &mut keep, || {
+        let err = publish(&root, &stage, &mut q, &mut keep, || {
             assert!(!before.exists());
             assert_eq!(fs::read(&after)?, b"working");
             assert_eq!(fs::read_to_string(&library)?, "{\"revision\":1}");
@@ -257,7 +263,7 @@ mod tests {
         assert!(!after.exists());
         assert_eq!(fs::read(&library)?, b"{}");
         q["previous"] = json!("other");
-        assert!(publish(&root, &stage, &q, &mut keep, || Ok(())).is_err());
+        assert!(publish(&root, &stage, &mut q, &mut keep, || Ok(())).is_err());
         fs::remove_dir_all(root)?;
         Ok(())
     }

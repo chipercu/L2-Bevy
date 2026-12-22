@@ -194,43 +194,22 @@ export function overrideBsp(root,table,ref){
   if(key)return overrideImage(root,key);
 }
 
-const codes=["color","texture","checker","multiply","add","mix","channel","output","subtract","combine","cube","fire"];
 export function encodeMap(order,size,frame,readImage){
-  const indices=new Map();
-  const header=Buffer.alloc(12);
-  header.write("MAT1");
-  header.writeUInt32LE(size,4);
-  header.writeUInt32LE(order.length,8);
-  const parts=[header];
+  const nodes=order.map(node=>node.type==="waveFrames"?{...node,type:"texture",image:node.frames[frame],values:node.uvFrames[frame]}:
+      node.type==="sampleUV"?sampleUV(node,frame/node.fps):node.type==="fire"?{...node,values:[node.phase??frame/16,...node.values]}:node.type==="sequence"?{...node,...timeline(node,frame)}:node.type==="animated"?{...node,type:"texture",image:node.frames[frame],values:node.values.slice(0,5)}:node);
+  const packets=materialOp("encodeMap",size,nodes);
+  const parts=[Buffer.from(packets[0])];
   let bytes=12;
-  for(const [i,node] of order.entries()){
-    const n=node.type==="waveFrames"?{...node,type:"texture",image:node.frames[frame],values:node.uvFrames[frame]}:
-      node.type==="sampleUV"?sampleUV(node,frame/node.fps):node.type==="fire"?{...node,values:[node.phase??frame/16,...node.values]}:node.type==="sequence"?{...node,...timeline(node,frame)}:node.type==="animated"?{...node,type:"texture",image:node.frames[frame],values:node.values.slice(0,5)}:node;
-    const row=Buffer.alloc(32);
-    check(codes.includes(n.type));row[0]=codes.indexOf(n.type);
-    row.fill(255,1,4);
-    n.inputs.forEach((id,k)=>{if(id!==null)row[k+(n.type==="cube"?24:1)]=indices.get(id);});
-    indices.set(n.id,i);
-    let p=4,c=24;
-    for(const val of n.values){
-      if(typeof val==="string"){
-        row.write(val.slice(1),c,3,"hex");
-        row[c+3]=255;c+=4;
-      }else{row.writeFloatLE(val,p);p+=4;}
-    }
-    if(n.type==="color")row[27]=Math.round(n.values[1]*255);
+  for(const [i,n] of nodes.entries()){
+    const row=Buffer.from(packets[i+1]);
     parts.push(row);
-    bytes+=32;
-    if(n.type==="fire"){
-      const ramp=n.ramp?Buffer.from(n.ramp,"hex"):Buffer.from(Array.from({length:256},(_,i)=>[Math.min(255,i*3),Math.max(0,2*i-160),Math.max(0,4*i-768),255]).flat().map(v=>Math.min(255,v)));
-      check(ramp.length===1024&&(bytes+=1024)<=64*1024*1024,"Проверьте палитру");
-      parts.push(ramp);
-    }
+    bytes+=row.length;
     if(n.type==="texture"){
       const image=readImage(n.image);
-      check((bytes+=image.length)<=64*1024*1024,"Лимит текстур 64 МиБ");
+      bytes+=image.length;
       parts.push(image);
     }
+    check(bytes<=64*1024*1024,"Лимит текстур 64 МиБ");
   }
   return Buffer.concat(parts);
 }

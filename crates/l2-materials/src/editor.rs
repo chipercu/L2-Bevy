@@ -1,4 +1,5 @@
 //! Editor operations for material graphs, supplemental attributes and bindings.
+mod packet;
 use serde_json::{Value as V, json};
 use std::io::{self, Error};
 type R<T> = io::Result<T>;
@@ -430,6 +431,7 @@ mod slots;
 pub fn process(bytes: &[u8]) -> R<Vec<u8>> {
     let q: V = serde_json::from_slice(bytes)?;
     let out = match text(&q[0])? {
+        "encodeMap" => packet::encode(&q[1], &q[2])?,
         "catalogBindings" => slots::bindings(&q[1])?,
         "meshSlots" => slots::slots(&q[1])?,
         "surface" => surface(&q[1], &q[2], &q[3])?,

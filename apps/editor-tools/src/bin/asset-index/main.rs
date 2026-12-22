@@ -264,6 +264,9 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["--import-plan"] {
+        return l2_export::import_plan::run(io::stdin().lock(), io::stdout().lock());
+    }
     #[cfg(windows)]
     if let [mode] = args.as_slice()
         && matches!(

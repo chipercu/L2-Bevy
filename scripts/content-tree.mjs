@@ -1,7 +1,7 @@
 import {applyAttributes} from "./material-attributes.mjs";
 import {createHash,randomUUID} from "node:crypto";
 import {spawnSync} from "node:child_process";
-import {firstLevel,levelFile,readLevels,validSize} from "./texture-levels.mjs";
+import {firstLevel,levelFile,validSize} from "./texture-levels.mjs";
 import {fileURLToPath} from "node:url";
 import {bindingBatch} from "./mesh-surfaces.mjs";
 // Human-readable working files for the active editor revision. Keep archived
@@ -143,7 +143,7 @@ export function syncTree(root,change=null,pending=null,animationsOnly=false){
   }
   const primary=new Set(assets.filter(a=>a.kind==="mesh"&&/\.usx$/i.test(a.file)||
     a.kind==="texture"&&/\.utx$/i.test(a.file)).map(a=>a.kind+":"+a.path?.toLowerCase()));
-  const used=new Set(),rows=[],changes=[],remove=[];
+  const used=new Set(),rows=[],candidates=[];
   const edits=new Map(custom.materials.filter(m=>m.source).map(m=>[m.id,m]));
   if(animationsOnly)for(const r of old.rows)if(r.ext!==".anim.json"){rows.push(r);used.add(logical(r));}
   const entries=animationsOnly?[]:[...assets,...custom.materials.filter(m=>!m.source)].sort((a,b)=>a.id.localeCompare(b.id));
@@ -165,55 +165,22 @@ export function syncTree(root,change=null,pending=null,animationsOnly=false){
     if(used.has(logical(row))&&!override)row.name=clean(row.name.slice(0,68)+"_"+a.id.slice(0,16));
     check(!used.has(logical(row)),"Имя занято в этой папке");
     used.add(logical(row));
-    const file=target(base,row,true);
+    location(row.dir,row.name);
     const edit=edits.get(a.id);
     const record=edit&&a.kind==="material"&&edit.source.hash===a.packageHash&&edit.source.ref===a.ref?{...a,edit}:a;
-    const data=d.source?null:Buffer.from(JSON.stringify(record,null,2)+"\n");
-    row.sha=data?sha(data):d.id===before?.digest&&before.ext===row.ext?before.sha:null;
+    const data=d.source?undefined:JSON.stringify(record,null,2)+"\n";
     if(d.source)row.digest=d.id;
     if(d.source&&a.kind==="texture"){row.width=a.surface.width;row.height=a.surface.height;row.levels=a.surface.levels??1;}
     if(a.surface?.format==="G16")row.format="G16";
-    if(row.ext===".ktx2"&&(before?.format!==row.format||before?.width!==row.width||before?.height!==row.height||before?.levels!==row.levels))row.sha=null;
-    const same=before&&logical(row)===logical(before);
-    if(same&&row.sha===before.sha&&row.name===before.name&&row.dir===before.dir&&stat(file)?.isFile()){
-      rows.push(row);continue;
-    }
-    if(!same)check(!stat(file),"В папке уже есть файл "+row.name+row.ext);
-    if(before){
-      const from=target(base,before,true);
-      if(stat(from)){
-        remove.push(before.id);
-        if(!same&&row.sha===before.sha){
-          // A pure move can reuse the verified working file. Never link to
-          // immutable registry blobs. Keep rollback copies until publication.
-          rows.push(row);
-          changes.push({row,file,move:remove.length-1});
-          continue;
-        }
-      }
-    }
-    if(d.source){
-      const bytes=fs.readFileSync(d.source);
-      row.sha=sha(bytes);
-      if(d.ext===".glb")check(row.sha===d.id);
-      else readLevels(path.dirname(d.source),row);
-    }
+    candidates.push({same:before&&logical(row)===logical(before),data,source:d.source&&path.basename(d.source)});
     rows.push(row);
-    changes.push({row,file,data,source:d.source});
   }
-  for(const row of old.rows)if(!ids.has(row.id)){
-    const file=target(base,row,true);
-    if(stat(file))remove.push(row.id);
-  }
-  if(old.layout===layout&&!pending&&!change&&!changes.length&&!remove.length&&old.current===current&&old.materials===custom.revision)return old;
   const doc={schema:1,layout:animationsOnly?old.layout:layout,current,materials:custom.revision,generation:randomUUID(),rows};
-  const plan={previous:old.generation,tree:doc,remove,
-    pending:pending?JSON.stringify(pending,null,2):null,
-    changes:changes.map(({row,move,data,source})=>({
-      id:row.id,move,data:data?.toString("utf8"),source:source&&path.basename(source)
-    }))};
+  const plan={previous:old.generation,tree:doc,candidates,animationsOnly,force:Boolean(change),
+    pending:pending?JSON.stringify(pending,null,2):null};
   registry(root,["--sync-content"],Buffer.from(JSON.stringify(plan)));
-  return doc;
+  return treeInfo(root);
+
 }
 
 // Local game paths carry the KTX2 hash. Resolve them without publishing
