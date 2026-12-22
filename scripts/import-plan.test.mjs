@@ -179,16 +179,17 @@ test("USX estimate includes transitive dependencies once, even with cycles and o
   assert.equal(report.packages[3].meshScope,undefined);
 });
 
-test("plan and trial use IPC and leave no reports in the project",async t=>{
+test("plan and trial use stdio and leave no reports in the project",async t=>{
   const restart=(await import("./editor-fixture.mjs")).editorFixture(t);
   const root=fs.realpathSync(temporary(t));
-  fs.mkdirSync(path.join(root,".local"));
+  fs.mkdirSync(path.join(root,".local/editor-tools"),{recursive:true});
+  fs.copyFileSync(".local/editor-tools/asset-index.exe",path.join(root,".local/editor-tools/asset-index.exe"));
   fs.writeFileSync(path.join(root,".local/editor-settings.ini"),"[sources]\nroot="+root+"\n");
   const scripts=path.join(root,"scripts");
   fs.mkdirSync(scripts);
-  fs.writeFileSync(path.join(scripts,"plan-import.mjs"),'process.send({packages:[{file:"A.usx"}]});');
+  fs.writeFileSync(path.join(scripts,"plan-import.mjs"),'console.error("Проверка");setTimeout(()=>console.log(JSON.stringify({packages:[{file:"A.usx"}]})),300);');
   fs.writeFileSync(path.join(scripts,"import-trial.mjs"),
-    'process.once("message",plan=>process.send({rows:plan.packages}));');
+    'import fs from "node:fs";const plan=JSON.parse(fs.readFileSync(0,"utf8"));console.log(JSON.stringify({rows:plan.packages}));process.exitCode=2;');
   const origin=await restart(root);
   const request=async (name,token)=>{
     const headers=token?{origin,"x-l2-token":token,"x-l2-source":encodeURIComponent(root)}:{};
@@ -198,13 +199,15 @@ test("plan and trial use IPC and leave no reports in the project",async t=>{
   const {token}=(await request("status")).body;
   for(const kind of ["plan","trial"]){
     assert.equal((await request(kind,token)).code,202);
+    if(kind==="plan")assert.equal((await request(kind,token)).code,409);
     let state;
     for(let i=0;i<300;i++){
       state=(await request("status")).body;
       if(state.state!=="running")break;
       await new Promise(resolve=>setTimeout(resolve,20));
     }
-    assert.equal(state.state,"done",state.log);
+    assert.equal(state.state,kind==="plan"?"done":"partial",state.log);
+    if(kind==="plan")assert.match(state.log,/Проверка/);
     const report=await request("plan-report");
     assert.equal(report.code,200);
     assert.equal(report.body.packages[0].file,"A.usx");

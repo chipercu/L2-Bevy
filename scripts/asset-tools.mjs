@@ -8,7 +8,7 @@ import {clientFile,clientRoot} from "./client-sources.mjs";
 // Mounted only by the loopback editor. No standalone listener or HTML shell.
 import {createHash} from "node:crypto";
 import {promisify} from "node:util";
-import {spawn,execFile} from "node:child_process";
+import {execFile} from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {libraryCatalog} from "./content-tree.mjs";
@@ -43,10 +43,6 @@ export function assetCompiler(project,onExport=()=>{}){
     }catch(e){problem=e.code||e.message;console.warn("Content:",problem);}
   }
   updateTree(true);
-  let task={state:"idle",log:"",exit:null};
-  let child=null;
-  let plannedSource,plan,trialReport;
-  let changing=false;
   async function index(args=[]){
     const exe=path.join(project,".local","editor-tools","asset-index.exe");
     const {stdout}=await promisify(execFile)(exe,args,{cwd:project,windowsHide:true,timeout:15000,maxBuffer:4*1024*1024});
@@ -68,24 +64,6 @@ export function assetCompiler(project,onExport=()=>{}){
     }catch{return reject(400);}
     return input;
   }
-  async function settings(req,reply){
-    if(changing)return reply(409,{error:"Дождитесь окончания переключения"});
-    const input=await readInput(req,reply);
-    if(!input)return;
-    if(changing||child||inspecting)return reply(409,{error:"Дождитесь завершения текущей операции"});
-    const name=typeof input.path==="string"?input.path.trim():"";
-    if(!name||/[\x00-\x1f]/.test(name))return reply(400,{error:"Укажите путь к папке клиента"});
-    changing=true;
-    try{
-      const paths=await index([input.remove===true?"--remove-root":"--set-root",name]);
-      plan=trialReport=plannedSource=undefined;
-      if(["plan","trial"].includes(task.kind))task={state:"idle",log:"",exit:null};
-      onExport();
-      return reply(200,{paths});
-    }catch{
-      return reply(422,{error:"Проверьте путь. Нужна локальная папка клиента с пакетами в Maps, StaticMeshes, Textures или других папках ресурсов."});
-    }finally{changing=false;}
-  }
   async function sources(){
     return (await index()).map(line=>{
       const [kind,bytes,name]=line.split("\t");
@@ -95,7 +73,7 @@ export function assetCompiler(project,onExport=()=>{}){
 
   let inspecting=false;
   async function inspect(req,reply){
-    if(inspecting||changing)return reply(409,{error:"Дождитесь завершения чтения пакета"});
+    if(inspecting)return reply(409,{error:"Дождитесь завершения чтения пакета"});
     const preview=req.url==="/asset-compiler/preview";
     inspecting=true;
     try{
@@ -135,41 +113,6 @@ export function assetCompiler(project,onExport=()=>{}){
       return reply(422,{error:"Не удалось прочитать пакет. Проверьте версию, таблицы и границы объектов."});
     }finally{inspecting=false;}
   }
-  function start(kind,source,selection){
-    const mesh=kind!=="terrain";
-    const options=kind==="rebuild"?["--rebuild"]:selection??[];
-    const native=kind==="glb";
-    const args=native?["--import-usx"]:kind==="attributes"?["scripts/material-attributes.mjs",selection[1]]:kind==="animations"?["scripts/texture-animations.mjs",selection[1]]:kind==="trial"?["scripts/import-trial.mjs",...selection]:kind==="plan"?["scripts/plan-import.mjs"]:mesh?["scripts/asset-batch.mjs",...options]:
-      ["-NoProfile","-ExecutionPolicy","Bypass","-File","scripts/prepare-chunks.ps1"];
-    const command=native?path.join(project,".local/editor-tools/asset-index.exe"):mesh?process.execPath:"powershell.exe";
-    const reporting=kind==="plan"||kind==="trial";
-    const job=spawn(command,args,{stdio:reporting?["ignore","pipe","pipe","ipc"]:"pipe",cwd:project,windowsHide:true,shell:false,env:{...process.env,L2_EDITOR_IMPORT_ROOT:source??""}});
-    if(kind!=="trial")plan=undefined;
-    trialReport=undefined;
-    plannedSource=reporting?source:undefined;
-    if(reporting){
-      job.once("message",doc=>{
-        if(kind==="plan")plan=doc;
-        else trialReport=doc;
-      });
-      if(kind==="trial")job.send(plan,err=>{if(err)job.kill();});
-    }
-    task={kind,state:"running",log:"",exit:null};
-    child=job;
-    const append=data=>{task.log=(task.log+data).slice(-65536);};
-    for(const stream of [job.stdout,job.stderr])stream.setEncoding("utf8").on("data",append);
-    job.on("error",err=>append(err.message));
-    job.on("close",code=>{
-      task.exit=code;
-      task.state=code===0?"done":mesh&&code===2?"partial":"failed";
-      if(mesh&&!["plan","trial"].includes(kind)){
-        updateTree(["textures","animations"].includes(kind)&&code===0);
-        if(problem){append("\nContent · "+problem);task.state="partial";}
-        onExport();
-      }
-      child=null;
-    });
-  }
   const materials=materialApi(project,runIndex,id=>tiles?.get(id));
 
   const handle=async (req,res)=>{
@@ -202,13 +145,6 @@ export function assetCompiler(project,onExport=()=>{}){
         try{return reply(200,await withMeshMaterials(project,placementSnapshot(project,true)));}
         catch{return reply(409,{error:"Обновите размещения в редакторе"});}
       }
-      if(req.url==="/asset-compiler/plan-report"){
-        if(!["plan","trial"].includes(task.kind)||!["done","partial"].includes(task.state)||changing)return reply(404);
-        if(!plan||task.kind==="trial"&&!trialReport)return reply(404);
-        if(plannedSource!==handle.activeRoot())return reply(409);
-        return reply(200,trialReport?{...plan,trial:trialReport}:plan);
-      }
-      if(req.url==="/asset-compiler/status")return reply(200,task);
       const catalog=/^\/asset-compiler\/catalog\.json(?:\?revision=([a-f0-9]{64}))?$/.exec(req.url);
       if(catalog){
         try{
@@ -223,7 +159,6 @@ export function assetCompiler(project,onExport=()=>{}){
     if(req.url==="/asset-compiler/content"){
       const input=await readInput(req,reply);
       if(!input)return;
-      if(child||changing)return reply(409,{error:"Дождитесь завершения импорта"});
       try{
         if(input.action==="show")await reveal(project,input.id,input.generation);
         else if(input.action==="move"){
@@ -235,7 +170,6 @@ export function assetCompiler(project,onExport=()=>{}){
         return reply(problem?409:200,problem?{error:problem}:tree);
       }catch(e){return reply(409,{error:e.code||e.message});}
     }
-    if(child&&req.url.startsWith("/asset-compiler/materials/"))return reply(409,{error:"Дождитесь завершения импорта"});
     if(req.url.startsWith("/asset-compiler/materials/"))return materials(req,(status,data)=>{
       if(status===200&&["/asset-compiler/materials/save","/asset-compiler/materials/revert","/asset-compiler/materials/animation"].includes(req.url)&&!process.env.L2_BSP_PROJECT_DIR){
         tree=treeInfo(project);
@@ -245,40 +179,17 @@ export function assetCompiler(project,onExport=()=>{}){
       return reply(status,data);
     });
     if(req.url==="/asset-compiler/tables"||req.url==="/asset-compiler/preview")return inspect(req,reply);
-    if(req.url==="/asset-compiler/source-root"){
-      try{return await settings(req,reply);}
-      catch{return reply(503,{error:"Не удалось прочитать параметры источника. Проверьте сборку каталога Rust."});}
+    // Private callbacks from Rust. Public routes are allowlisted in api.rs.
+    if(req.url==="/asset-compiler/internal/source"){
+      onExport();
+      return reply(200);
     }
-    const kind=/^\/asset-compiler\/(terrain|glb|rebuild|surfaces|batch|textures|animations|attributes|placements|plan|trial)$/.exec(req.url)?.[1];
-    if(!kind)return reply(404);
-    if(child||changing)return reply(409);
-    let source;
-    if(["glb","surfaces","batch","textures","animations","attributes","placements","plan","trial"].includes(kind)){
-      try{source=handle.activeRoot();}catch{return reply(503);}
-      if(!source)return reply(422,{error:"Выберите источник в настройках редактора"});
-      if(req.headers["x-l2-source"]!==encodeURIComponent(source))
-        return reply(409,{error:"Источник изменился. Проверьте папку перед экспортом."});
+    if(req.url==="/asset-compiler/internal/sync"||req.url==="/asset-compiler/internal/reload"){
+      updateTree(req.url.endsWith("/reload"));
+      onExport();
+      return reply(problem?409:200);
     }
-    let selection;
-    if(kind==="trial"){
-      const ids=req.headers["x-l2-selection"]??"";
-      if(typeof ids!=="string"||ids&&!/^[a-f0-9]{64}(,[a-f0-9]{64}){0,15}$/.test(ids))
-        return reply(400,{error:"Выберите не более 16 пакетов USX"});
-      selection=ids?ids.split(","):[];
-      if(selection.length!==new Set(selection).size)return reply(400,{error:"Повтор пакета"});
-      if(!plan||plannedSource!==source||!["done","partial"].includes(task.state))
-        return reply(409,{error:"Повторите расчёт для активного источника"});
-    }else if(kind==="attributes"||kind==="animations"||kind==="batch"||kind==="textures"||kind==="placements"){
-      const revision=req.headers["x-l2-revision"];
-      if(!/^[a-f0-9]{64}$/.test(revision))return reply(400,{error:"Выберите текущую версию библиотеки"});
-      selection=["--"+kind,revision];
-    }else if(kind==="surfaces"){
-      const id=req.headers["x-l2-mesh"],revision=req.headers["x-l2-revision"];
-      if(!/^[a-f0-9]{16}$/.test(id)||!/^[a-f0-9]{64}$/.test(revision))return reply(400,{error:"Выберите модель текущей версии"});
-      selection=["--surfaces",revision,id];
-    }
-    start(kind,source,selection);
-    reply(202,task);
+    return reply(404);
   };
   let indexed,readTexture;
   handle.texture=id=>{

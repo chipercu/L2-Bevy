@@ -185,9 +185,11 @@ export async function trial(root,client,selection=[],progress=console.log,plan){
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   try{
-    const plan=process.send?await new Promise(resolve=>process.once("message",resolve)):await planImport();
+    const stream=process.env.L2_EDITOR_REPORT==="stdio";
+    if(stream)console.log=console.error;
+    const plan=stream?JSON.parse(fs.readFileSync(0,"utf8")):await planImport();
     const report=await trial(process.cwd(),process.env.L2_EDITOR_IMPORT_ROOT,process.argv.slice(2),console.log,plan);
-    process.send?.(report);
+    if(stream)process.stdout.write(JSON.stringify(report));
     const {totals}=report;
     if(totals.failed||totals.selected!==totals.ready)process.exitCode=2;
   }catch(e){console.error(e.message);process.exitCode=1;}

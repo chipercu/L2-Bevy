@@ -7,7 +7,7 @@ import {meshInputs} from "./content-tree.mjs";
 import {slotSurface} from "./mesh-surfaces.mjs";
 import {library,encodeMap,withBindings,editorInput} from "./material-store.mjs";
 import {directMode,unassigned} from "./mesh-surfaces.mjs";
-import {levelFile,textureDir,decodeLevels} from "./texture-levels.mjs";
+import {materialOp,levelFile,textureDir,decodeLevels} from "./texture-levels.mjs";
 import {importGraph} from "../web/material-import.mjs";
 import {lower} from "../web/material-model.mjs";
 
@@ -150,14 +150,20 @@ async function build(root,snapshot,animations,key){
     for(const t of queue)results.set(t.id,await compileMap(root,t,byId,files,clips,null,false,request));
   });
   await Promise.all([worker(),worker()]);
-  for(const {a,m,slot,t} of needed){
+  const decisions=materialOp("meshSlots",needed.map(({a,m,slot,t})=>{
+    const r=results.get(t?.id),binding=r?.binding;
+    const fallback=!!(t?.surface&&files.get(t.id)?.sha256&&t.surface.format!=="G16");
+    return {bound:!!binding,layer:binding?.layers?.[0],colors:!!m.game.colors,uvSets:m.uvSets,
+      channels:[binding?.uvChannel,binding?.secondaryUV,binding?.maskUV],existing:!!a.surface,
+      fallback,rgb:fallback&&t.kind==="texture"&&t.surface.hasAlpha&&directMode(t)==="unresolved",
+      reason:r?.reason??a.links[slot].status,message:r?.message};
+  }));
+  for(const [i,{a,slot,t}] of needed.entries()){
     const entry=meshes[a.id]??={slots:{},surfaces:[],missing:[]};
     const r=results.get(t?.id);
-    const vertex=[-4,-7,-10,-15,-16,-17].includes(r?.binding?.layers?.[0]);
-    const channel=Math.max(r?.binding?.uvChannel??0,r?.binding?.secondaryUV??0,r?.binding?.maskUV??0);
-    const missingUV=channel>=(m.uvSets??1);
-    if(missingUV)issues[a.id+":"+slot]={id:t.id,reason:"uv",channel};
-    if(r?.binding&&!missingUV&&(!vertex||m.game.colors)){
+    const {action,channel,reason,label}=decisions[i];
+    if(channel!==undefined)issues[a.id+":"+slot]={id:t.id,reason:"uv",channel};
+    if(action==="graph"){
       materials[t.id]=r.binding;
       if(r.generated)generated.add(r.binding.digest);
       if(r.notes.length)notes[t.id]=r.notes;
@@ -165,18 +171,17 @@ async function build(root,snapshot,animations,key){
       stats.graphs++;
       if(a.surface)stats.upgraded++;
       else stats.recovered++;
-    }else if(!a.surface){
-      if(t?.surface&&files.get(t.id)?.sha256&&t.surface.format!=="G16"){
-        if(t.kind==="texture"&&t.surface.hasAlpha&&directMode(t)==="unresolved"){
+    }else if(action!=="keep"){
+      if(action==="surface"||action==="rgb"){
+        if(action==="rgb"){
           // Only RGB is known. The editor identifies this explicitly.
           entry.surfaces.push({slot,id:t.id,texture:t.id,digest:files.get(t.id).sha256,preview:"textureRgb"});
           stats.rgb++;
         }else entry.surfaces.push(slotSurface(a,slot,byId,files));
         stats.recovered++;
       }else{
-        const reason=missingUV?"uv":vertex?"vertex":r?.reason??a.links[slot].status;
         entry.missing.push(slot);
-        issues[a.id+":"+slot]={id:t?.id,reason,message:r?.message};
+        issues[a.id+":"+slot]={id:t?.id,reason,message:label};
         stats.missing++;
       }
     }
@@ -198,9 +203,7 @@ export function applyMeshDefaults(snapshot,index){
       for(const slot of row.missing){
         const issue=index.issues?.[m.assetId+":"+slot];
         if(issue){
-          const label={uv:"Нет подходящих UV",vertex:"Нет цвета вершин","missing-package":"Не найден пакет",
-            "missing-object":"Не найден объект","class-mismatch":"Не совпадает класс объекта",budget:"Превышен лимит карты"};
-          (m.game.materialIssues??={})[slot]=issue.message??label[issue.reason]??issue.reason;
+          (m.game.materialIssues??={})[slot]=issue.message??issue.reason;
         }
       }
     }

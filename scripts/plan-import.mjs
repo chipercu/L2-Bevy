@@ -35,5 +35,10 @@ export async function planImport(){
 }
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)
-try{const doc=await planImport();process.send?.(doc);}
+try{
+  const stream=process.env.L2_EDITOR_REPORT==="stdio";
+  if(stream)console.log=console.error;
+  const doc=await planImport();
+  if(stream)process.stdout.write(JSON.stringify(doc));
+}
 catch(e){console.error("Расчёт не завершён · "+e.message);process.exitCode=1;}

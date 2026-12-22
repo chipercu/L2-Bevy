@@ -3,7 +3,9 @@ use super::*;
 use serde_json::{Value, json};
 use tokio::sync::RwLock;
 
+mod jobs;
 pub struct Session {
+    jobs: jobs::Jobs,
     token: String,
     catalog: RwLock<String>,
 }
@@ -15,6 +17,7 @@ fn nonce(len: usize) -> Result<String, Error> {
 impl Session {
     pub fn new() -> Result<Self, Error> {
         Ok(Self {
+            jobs: Default::default(),
             token: nonce(32)?,
             catalog: RwLock::new(nonce(16)?),
         })
@@ -117,42 +120,41 @@ async fn settings(req: Request<Incoming>, editor: &Arc<Editor>) -> Reply {
     if name.is_empty() || name.bytes().any(|b| b < 32) {
         return error(400, "Укажите путь к папке клиента");
     }
-    let payload = json!({"path":name,"remove":input.get("remove")==Some(&Value::Bool(true))});
+    let action = if input.get("remove") == Some(&Value::Bool(true)) {
+        "--remove-root"
+    } else {
+        "--set-root"
+    };
+    let name = name.to_owned();
     let editor = editor.clone();
-    // Keep the generation change paired with the worker transaction even on disconnect.
+    // Finish invalidating source-dependent state even if the browser disconnects.
     tokio::spawn(async move {
-        let Ok(mut generation) = editor.session.catalog.try_write() else {
-            return error(409, "Дождитесь завершения текущей операции");
-        };
-        let Ok(next) = nonce(16) else {
-            return empty(503);
-        };
-        let req = Request::post("/asset-compiler/source-root")
-            .header(HOST, &editor.host)
-            .header(CONTENT_TYPE, "application/json")
-            .body(
-                Full::new(Bytes::from(payload.to_string()))
-                    .map_err(|never| match never {})
-                    .boxed_unsync(),
-            )
-            .unwrap();
-        match forward(req, &editor).await {
-            Ok(res) => {
-                if res.status().is_success() {
-                    *generation = next
-                }
-                res
-            }
-            Err(_) => {
-                *generation = next;
-                empty(502)
-            }
-        }
+        let Ok(_permit)=editor.session.jobs.writer.try_lock() else{return error(409,"Дождитесь завершения текущей операции")};
+        let Ok(mut generation)=editor.session.catalog.try_write() else{return error(409,"Дождитесь завершения текущей операции")};
+        let Ok(next)=nonce(16) else{return empty(503)};
+        let Ok(paths)=index(&[action,&name]).await else{return error(422,"Проверьте путь. Нужна локальная папка клиента с пакетами в Maps, StaticMeshes, Textures или других папках ресурсов.")};
+        *generation=next;
+        editor.session.jobs.reset_source().await;
+        if !notify(&editor,"/asset-compiler/internal/source").await{return error(502,"Источник изменён. Перезапустите редактор для обновления кэша.")}
+        json_reply(200,json!({"paths":paths.lines().filter(|s|!s.is_empty()).collect::<Vec<_>>()}))
     })
     .await
     .unwrap_or_else(|_| empty(502))
 }
 
+async fn notify(editor: &Editor, path: &str) -> bool {
+    let req = Request::post(path)
+        .header(HOST, &editor.host)
+        .body(
+            Full::new(Bytes::new())
+                .map_err(|never| match never {})
+                .boxed_unsync(),
+        )
+        .unwrap();
+    forward(req, editor)
+        .await
+        .is_ok_and(|res| res.status().is_success())
+}
 async fn glb(name: &str) -> Reply {
     let Ok(base) = fs::canonicalize("content/.registry/meshes").await else {
         return empty(404);
@@ -256,31 +258,30 @@ pub async fn handle(req: Request<Incoming>, editor: &Arc<Editor>) -> Reply {
     } else {
         return empty(405);
     }
-    let status = name == "status";
+    let jobs = &editor.session.jobs;
+    if name == "status" {
+        return jobs.status(&editor.session.token).await;
+    }
+    if name == "plan-report" {
+        return jobs.report().await;
+    }
+    let _permit = if post && !matches!(name, "tables" | "preview") {
+        if name != "content" && !name.starts_with("materials/") {
+            return jobs.start(name, req.headers(), editor.clone()).await;
+        }
+        let Ok(guard) = jobs.writer.try_lock() else {
+            return error(409, "Дождитесь завершения импорта");
+        };
+        Some(guard)
+    } else {
+        None
+    };
     let mut req = req.map(|b| b.boxed_unsync());
     req.headers_mut().remove("x-l2-token");
     let Ok(res) = forward(req, editor).await else {
         return empty(502);
     };
-    if !status || !res.status().is_success() {
-        return res;
-    }
-    let mut body = res.into_body();
-    let mut bytes = Vec::new();
-    while let Some(frame) = body.frame().await {
-        let Ok(frame) = frame else { return empty(502) };
-        if let Some(data) = frame.data_ref() {
-            if bytes.len() + data.len() > 512 * 1024 {
-                return empty(502);
-            }
-            bytes.extend_from_slice(data)
-        }
-    }
-    let Ok(Value::Object(mut task)) = serde_json::from_slice(&bytes) else {
-        return empty(502);
-    };
-    task.insert("token".into(), json!(editor.session.token));
-    json_reply(200, Value::Object(task))
+    res
 }
 
 #[cfg(test)]
