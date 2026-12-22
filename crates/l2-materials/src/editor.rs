@@ -1,6 +1,8 @@
 //! Editor operations for material graphs, supplemental attributes and bindings.
 mod compile;
 mod finish;
+pub use finish::finish as finish_batch;
+pub use import::{batch as batch_graph, context as surface_context, sources as batch_sources};
 mod frame;
 mod graph;
 mod import;

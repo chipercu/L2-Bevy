@@ -4,9 +4,17 @@ use std::{env, fs, io, path::Path};
 mod bake_lamps;
 #[cfg(windows)]
 mod bsp;
+#[cfg(windows)]
+mod inventory;
 mod material_map;
 #[cfg(windows)]
+mod materials;
+#[cfg(windows)]
 mod terrain;
+#[cfg(windows)]
+mod textures;
+#[cfg(windows)]
+mod trial;
 use l2_export::scene_lights;
 use l2_world::placements as mesh_placements;
 
@@ -353,11 +361,37 @@ fn main() -> io::Result<()> {
         return io::stdout().lock().write_all(&bytes);
     }
     #[cfg(windows)]
-    if args == ["--import-usx"] || args == ["--trial-usx"] {
+    if args == ["--import-usx"]
+        || args == ["--trial-usx"]
+        || args.first().is_some_and(|v| v == "--trial")
+        || args == ["--plan-source"]
+        || matches!(
+            args.first().map(String::as_str),
+            Some("--batch" | "--model-materials" | "--textures" | "--animations")
+        )
+    {
         let requested = env::var("L2_EDITOR_IMPORT_ROOT").map_err(io::Error::other)?;
         let source = local_path(&requested)?;
         if saved_roots(config)?.first() != Some(&requested) {
             return Err(io::Error::other("Источник изменился"));
+        }
+        if args[0] == "--trial" {
+            return trial::run(source, &args[1..], || {
+                saved_roots(config).is_ok_and(|v| v.first() == Some(&requested))
+            })
+            .map_err(|e| io::Error::other(e.to_string()));
+        }
+        if args == ["--plan-source"] {
+            return inventory::plan(source).map_err(|e| io::Error::other(e.to_string()));
+        }
+        if matches!(
+            args[0].as_str(),
+            "--batch" | "--model-materials" | "--textures" | "--animations"
+        ) {
+            return materials::run(source, &args, || {
+                saved_roots(config).is_ok_and(|v| v.first() == Some(&requested))
+            })
+            .map_err(|e| io::Error::other(e.to_string()));
         }
         let trial = args == ["--trial-usx"];
         let mut plan = Vec::new();

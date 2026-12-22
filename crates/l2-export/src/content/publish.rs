@@ -1,4 +1,5 @@
 //! Publish a planned tree, keeping the previous files until the pointer switches.
+mod layout;
 mod plan;
 use super::*;
 use std::{collections::HashSet, io::Write};
@@ -41,6 +42,9 @@ fn publish(
         .map_err(|_| "Каталог занят. Обновите список.")?;
     let old: V = serde_json::from_slice(&tree(root)?)?;
     let previous = rows(&old)?;
+    if q["layoutRequest"] == true && !layout::prepare(root, q, &old, &previous)? {
+        return Ok(());
+    }
     let doc = &q["tree"];
 
     if doc["schema"] != 1 || !doc["generation"].is_string() || old["generation"] != q["previous"] {
@@ -203,6 +207,25 @@ pub fn sync(root: &Path, stage: &Path, input: impl Read) -> R<String> {
     }
     let mut q: V = serde_json::from_slice(&data)?;
     drop(data);
+    if q["layoutRequest"] == true {
+        let db = root.join("content/.registry");
+        safe(&db)?;
+        if !db.try_exists()? {
+            if !q["change"].is_null() {
+                return Err("Обновите каталог".into());
+            }
+            return Ok("empty".into());
+        }
+        let h = hash(format!("{}:{:?}", stage.display(), SystemTime::now()).as_bytes())?;
+        q["generation"] = serde_json::json!(format!(
+            "{}-{}-4{}-8{}-{}",
+            &h[..8],
+            &h[8..12],
+            &h[13..16],
+            &h[17..20],
+            &h[20..32]
+        ));
+    }
     let work = stage.join("transaction");
     fs::create_dir(&work)?;
     let mut keep = false;

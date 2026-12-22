@@ -148,14 +148,19 @@ pub fn inspect_stream(stem: &str, size: &str, sha: &str) -> io::Result<()> {
     .map_err(io::Error::other)?;
     writeln!(out, "{result}")
 }
-pub fn inspect_hashed(stem: &str, sha: &str) -> io::Result<()> {
-    let data = read_input()?;
-    let p = parse(&data).map_err(io::Error::other)?;
-    let report = describe(p, stem, sha, |offset, n| {
-        Ok(Cow::Borrowed(&data[offset..offset + n]))
+pub fn describe_bytes(data: &[u8], stem: &str, sha: &str) -> io::Result<String> {
+    let p = parse(data).map_err(io::Error::other)?;
+    describe(p, stem, sha, |offset, n| {
+        Ok(Cow::Borrowed(
+            data.get(offset..offset + n).ok_or("invalid range")?,
+        ))
     })
-    .map_err(io::Error::other)?;
-    io::stdout().lock().write_all(report.as_bytes())
+    .map_err(io::Error::other)
+}
+pub fn inspect_hashed(stem: &str, sha: &str) -> io::Result<()> {
+    io::stdout()
+        .lock()
+        .write_all(describe_bytes(&read_input()?, stem, sha)?.as_bytes())
 }
 pub fn inspect(stem: &str) -> io::Result<()> {
     let report = summary(&read_input()?, stem).map_err(io::Error::other)?;

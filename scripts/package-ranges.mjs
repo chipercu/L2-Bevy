@@ -70,10 +70,6 @@ export function streamAttributes(exe,stem,source,rows){
   return exchange(exe,["--attribute-stream",stem,String(source.size),rows.map(a=>a.ref+":"+(a.working?.vertices??0)).join(",")],[source]);
 }
 
-export async function streamInventory(exe,stem,source){
-  return exchange(exe,["--plan-stream",stem,String(source.size),source.hash],[source]);
-}
-
 export async function streamGraph(exe,files){
   if(!files.length||files.length>128)throw Error("Размер группы пакетов вне лимита");
   const plan=Buffer.from(files.map(({file,source,roots})=>

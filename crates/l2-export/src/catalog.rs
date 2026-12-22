@@ -3,7 +3,10 @@ use super::{mesh_plan, usx};
 use l2_ue2::inventory;
 mod library;
 mod publication;
-pub use library::{batch, carry, plan_entries, restore_library, scan_animations};
+pub use library::{
+    Selection, animation_report, batch, carry, import_batch, plan_entries, restore_library,
+    scan_animations,
+};
 mod rebuild;
 pub use rebuild::rebuild_assets;
 mod selection;

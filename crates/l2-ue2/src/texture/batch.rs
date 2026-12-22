@@ -233,7 +233,7 @@ fn linked_palette(
     Ok(table)
 }
 
-fn run(mut input: impl Read, mut out: impl Write) -> io::Result<()> {
+pub fn run(mut input: impl Read, mut out: impl Write) -> io::Result<()> {
     let text = String::from_utf8(frame(&mut input, PLAN_LIMIT)?).map_err(io::Error::other)?;
     let plan = Plan::parse(&text).map_err(io::Error::other)?;
     let mut errors = BTreeMap::new();

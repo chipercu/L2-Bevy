@@ -12,7 +12,7 @@ fn get<'a>(assets: &'a V, id: &V) -> &'a V {
         .and_then(|key| assets.get(key))
         .unwrap_or(&V::Null)
 }
-fn context(a: &V, assets: &V) -> V {
+pub fn context(a: &V, assets: &V) -> V {
     let link = if a["classPath"] == "Engine.FinalBlend" {
         "Material"
     } else {
@@ -31,7 +31,7 @@ pub(super) fn resolve(q: &V) -> R<V> {
     }
 }
 // Check even the packages skipped by the worker because their images were cached.
-pub(super) fn sources(q: &V) -> R<V> {
+pub fn sources(q: &V) -> R<V> {
     let assets = &q[1];
     let mut files = json!({});
     let mut add = |a: &V| -> R<()> {
@@ -89,7 +89,7 @@ fn value(v: &V) -> String {
         _ => v.to_string(),
     }
 }
-pub(super) fn batch(q: &V) -> R<V> {
+pub fn batch(q: &V) -> R<V> {
     let assets = &q[1];
     let images = list(&q[3])?;
     let mut plan = String::new();

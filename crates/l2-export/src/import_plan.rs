@@ -5,6 +5,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     io::{self, Error, Read, Write},
 };
+pub use trial::groups as trial_groups;
 fn list(v: &V) -> &[V] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
@@ -255,12 +256,16 @@ pub fn run(input: impl Read, out: impl Write) -> io::Result<()> {
     if bytes.len() > 512 * 1024 * 1024 {
         return Err(Error::other("План превышает 512 МиБ"));
     }
-    let mut q: V = serde_json::from_slice(&bytes)?;
+    let q: V = serde_json::from_slice(&bytes)?;
     drop(bytes);
     if q["operation"] == "trial" {
         serde_json::to_writer(out, &trial::groups(&q)?)?;
         return Ok(());
     }
+    serde_json::to_writer(out, &report(q)?)?;
+    Ok(())
+}
+pub fn report(mut q: V) -> io::Result<V> {
     if q.get("entries").is_none() {
         q["entries"] = json!({});
         #[cfg(windows)]
@@ -269,8 +274,7 @@ pub fn run(input: impl Read, out: impl Write) -> io::Result<()> {
                 .map_err(|e| Error::other(e.to_string()))?;
         }
     }
-    serde_json::to_writer(out, &analyze(&q)?)?;
-    Ok(())
+    analyze(&q)
 }
 #[test]
 fn cycle_propagates_review_and_recheck() {

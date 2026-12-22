@@ -62,9 +62,12 @@ pub fn scan_animations(
         for row in array(&objects["objects"])? {
             let mut r = row.clone();
             r["file"] = json!(file);
-            let id = ids
-                .get(&(file.as_str(), r["ref"].as_i64()))
-                .ok_or("unknown AnimNext ref")?;
+            let reference = r["ref"].as_i64().ok_or("invalid AnimNext ref")?;
+            // A regional catalog contains only the textures reachable from its meshes.
+            // The scanner reads the entire package. Resolve links from catalogued rows only.
+            let Some(id) = ids.get(&(file.as_str(), Some(reference))) else {
+                continue;
+            };
             writeln!(
                 output,
                 "{}",

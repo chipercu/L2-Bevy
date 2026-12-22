@@ -22,7 +22,7 @@ fn valid(p: &V) -> bool {
         && (36..=256 * 1024 * 1024).contains(&n(&p["bytes"]))
         && s(&p["error"]).is_empty()
 }
-pub(super) fn groups(q: &V) -> io::Result<Vec<Vec<usize>>> {
+pub fn groups(q: &V) -> io::Result<Vec<Vec<usize>>> {
     let rows = q["packages"].as_array().ok_or_else(bad)?;
     let mut index = HashMap::new();
     let mut candidates = vec![];

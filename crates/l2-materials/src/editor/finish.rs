@@ -2,7 +2,7 @@
 use super::*;
 use std::collections::HashSet;
 
-pub(super) fn finish(q: &V) -> R<V> {
+pub fn finish(q: &V) -> R<V> {
     let mut seen = HashSet::new();
     let mut used = Vec::new();
     let resources = &q[2];

@@ -1,5 +1,5 @@
 import {applyAttributes} from "./material-attributes.mjs";
-import {createHash,randomUUID} from "node:crypto";
+import {createHash} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {firstLevel,levelFile,validSize} from "./texture-levels.mjs";
 import {fileURLToPath} from "node:url";
@@ -43,7 +43,7 @@ import fs from "node:fs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const hash=/^[0-9a-f]{64}$/;
-const layout="by-kind-v1";
+
 const roots=["StaticMeshes","Textures","SysTextures","Materials","Objects"];
 function check(ok,msg="Некорректная запись Content"){if(!ok)throw Error(msg);}
 const stat=p=>fs.lstatSync(p,{throwIfNoEntry:false});
@@ -52,10 +52,6 @@ const invalid=/[<>:"/\\|?*\x00-\x1f]/g;
 function safe(s){
   return typeof s==="string"&&s.length>0&&s.length<=100&&s.trim()===s&&
     !s.startsWith(".")&&!s.endsWith(".")&&!device.test(s)&&s.replace(invalid,"")===s;
-}
-function clean(s){
-  const v=s.replace(invalid,"_").trim().replace(/^[. ]+|[. ]+$/g,"");
-  return safe(v)?v:"_"+(v.slice(0,74).trimEnd().replace(/\.+$/,"")||"Object")+"_"+sha(s).slice(0,8);
 }
 export function location(dir,name){
   const parts=typeof dir==="string"?dir.split("/"):[];
@@ -70,48 +66,6 @@ function directory(base,parts,allowMissing){
   }
   return path.join(base,...parts);
 }
-function target(base,row,allowMissing=false){
-  location(row.dir,row.name);
-  check([".anim.json",".material.json",".texture.json",".object.json",".glb",".ktx2",".rgba",".rgba.zst"].includes(row.ext));
-  return path.join(directory(base,row.dir.split("/"),allowMissing),row.name+row.ext);
-}
-
-function folderFor(a){
-  switch(a.kind){
-    case "mesh":return "StaticMeshes";
-    case "texture":return "Textures";
-    case "material":return "Materials";
-    default:return "Objects";
-  }
-}
-
-function describe(base,a,primary){
-  if(a.graph)return {dir:"Materials",name:clean(a.graph.name),ext:".material.json"};
-  const file=a.file??"",parts=(a.path||a.id).split(".");
-  let name=clean(parts.pop());
-  const pack=clean(file.split("/").at(-1).replace(/\.[^.]+$/,"")||parts[0]||"Shared");
-  const folder=folderFor(a);
-  // UTX and USX may contain distinct exports with the same qualified name.
-  // Keep the usual name for the native package, independent of asset order.
-  if(primary.has(a.kind+":"+a.path?.toLowerCase())){
-    if(a.kind==="mesh"&&/\.utx$/i.test(file))name=clean(name+" (UTX)");
-    if(a.kind==="texture"&&/\.usx$/i.test(file))name=clean(name+" (USX)");
-  }
-  const dir=[folder,pack,...parts.slice(1).map(clean)].join("/");
-  const id=a.kind==="mesh"?a.working?.digest:a.kind==="texture"?a.surface?.digest:null;
-  if(!id)return {dir,name,ext:a.kind==="material"?".material.json":a.kind==="texture"?".texture.json":".object.json"};
-  check(hash.test(id));
-  const mesh=a.kind==="mesh",store=directory(base,[".registry",mesh?"meshes":"textures"]);
-  if(!mesh){
-    const source=levelFile(store,a.surface);
-    if(stat(source)?.isFile())return {dir,name,ext:".ktx2",source,id};
-  }
-  const ext=mesh?".glb":stat(path.join(store,id+".rgba"))?".rgba":".rgba.zst";
-  const source=path.join(store,id+ext);
-  check(stat(source)?.isFile(),"Нет файла для "+a.path);
-  return {dir,name,ext,source,id};
-}
-
 function index(base){
   const file=path.join(base,".registry/tree.json");
   if(!stat(file))return {rows:[],generation:null};
@@ -123,96 +77,14 @@ function index(base){
 // Matching manifests have already been synchronized. A manual refresh still
 // checks the filesystem and restores missing files.
 export function initialTree(root){
-  const base=path.join(root,"content");
-  if(!stat(path.join(base,".registry")))return treeInfo(root);
-  const db=directory(base,[".registry"]),tree=index(base);
-  const pointer=path.join(db,"registry.json"),editor=path.join(db,"material-editor");
-  const current=stat(pointer)?.isFile()?JSON.parse(fs.readFileSync(pointer)).current:null;
-  let revision=0;
-  if(stat(editor)){
-    const file=path.join(directory(base,[".registry","material-editor"]),"library.json");
-    if(stat(file)?.isFile())revision=JSON.parse(fs.readFileSync(file)).revision;
-  }
-  if(tree.layout===layout&&tree.generation&&tree.current===current&&tree.materials===revision)return tree;
-  return syncTree(root)??treeInfo(root);
+  return syncTree(root,null,null,false,true)??treeInfo(root);
 }
 export function treeInfo(root){
   return index(path.join(root,"content"));
 }
-const logical=r=>(r.dir+"/"+r.name+r.ext).normalize().toLowerCase();
-// Preserve AssetId, original object path, slots and source identity. File
-// operations use the previous manifest as the ownership and integrity check.
-export function syncTree(root,change=null,pending=null,animationsOnly=false){
-  const base=path.join(root,"content"),db=path.join(base,".registry");
-  if(!stat(db)){
-    check(!change,"Обновите каталог");
-    return;
-  }
-  directory(base,[".registry"]);
-  const read=(file,fallback)=>{
-    if(!stat(file))return fallback;
-    check(stat(file).isFile());
-    return JSON.parse(fs.readFileSync(file));
-  };
-  const current=read(path.join(db,"registry.json"),{})?.current??null;
-  if(stat(path.join(db,"material-editor")))directory(base,[".registry","material-editor"]);
-  const custom=pending??read(path.join(db,"material-editor/library.json"),{revision:0,materials:[]});
-  const old=index(base),prev=new Map(old.rows.map(r=>[r.id,r]));
-  if(change){
-    check(change.generation===old.generation&&old.current===current&&old.materials===custom.revision&&
-      prev.has(change.id),"Каталог изменился. Обновите список.");
-    location(change.dir,change.name);
-  }
-  // A clip edit cannot change any existing texture, material or model.
-  if(animationsOnly)check(pending&&!change&&old.current===current&&old.materials===pending.revision-1,
-    "Сначала обновите каталог Content");
-  let assets=[];
-  if(current&&!animationsOnly){
-    check(hash.test(current));
-    directory(base,[".registry","versions"]);
-    assets=snapshot(root,current).assets;
-    applyAttributes(root,current,assets);
-  }
-  const primary=new Set(assets.filter(a=>a.kind==="mesh"&&/\.usx$/i.test(a.file)||
-    a.kind==="texture"&&/\.utx$/i.test(a.file)).map(a=>a.kind+":"+a.path?.toLowerCase()));
-  const used=new Set(),rows=[],candidates=[];
-  const edits=new Map(custom.materials.filter(m=>m.source).map(m=>[m.id,m]));
-  if(animationsOnly)for(const r of old.rows)if(r.ext!==".anim.json"){rows.push(r);used.add(logical(r));}
-  const entries=animationsOnly?[]:[...assets,...custom.materials.filter(m=>!m.source)].sort((a,b)=>a.id.localeCompare(b.id));
-  const clips=custom.animations??[];
-  const ids=new Set([...rows,...entries,...clips].map(a=>a.id));
-  check(ids.size===entries.length+rows.length+clips.length);
-  const locations=new Map();
-  if(animationsOnly)for(const r of rows)locations.set(r.id,r);
-  entries.push(...clips);
-  for(const a of entries){
-    const before=prev.get(a.id);
-    const anchor=a.frames&&locations.get(a.entry);
-    const d=a.frames?{dir:anchor?.dir??"Textures",name:clean(a.name),ext:".anim.json"}:describe(base,a,primary);
-    const override=change?.id===a.id?{dir:change.dir,name:change.name}:before?.override;
-    const row={id:a.id,dir:override?.dir??d.dir,name:override?.name??d.name,ext:d.ext};
-    if(override)row.override=override;
-    if(a.kind==="texture")locations.set(a.id,row);
-    if(!override&&used.has(logical(row))&&change&&!a.frames)throw Error("Имя занято в этой папке");
-    if(used.has(logical(row))&&!override)row.name=clean(row.name.slice(0,68)+"_"+a.id.slice(0,16));
-    check(!used.has(logical(row)),"Имя занято в этой папке");
-    used.add(logical(row));
-    location(row.dir,row.name);
-    const edit=edits.get(a.id);
-    const record=edit&&a.kind==="material"&&edit.source.hash===a.packageHash&&edit.source.ref===a.ref?{...a,edit}:a;
-    const data=d.source?undefined:JSON.stringify(record,null,2)+"\n";
-    if(d.source)row.digest=d.id;
-    if(d.source&&a.kind==="texture"){row.width=a.surface.width;row.height=a.surface.height;row.levels=a.surface.levels??1;}
-    if(a.surface?.format==="G16")row.format="G16";
-    candidates.push({same:before&&logical(row)===logical(before),data,source:d.source&&path.basename(d.source)});
-    rows.push(row);
-  }
-  const doc={schema:1,layout:animationsOnly?old.layout:layout,current,materials:custom.revision,generation:randomUUID(),rows};
-  const plan={previous:old.generation,tree:doc,candidates,animationsOnly,force:Boolean(change),
-    pending:pending?JSON.stringify(pending,null,2):null};
-  registry(root,["--sync-content"],Buffer.from(JSON.stringify(plan)));
-  return treeInfo(root);
-
+export function syncTree(root,change=null,pending=null,animationsOnly=false,initial=false){
+  const request={layoutRequest:true,change,pending,animationsOnly,initial};
+  if(registry(root,["--sync-content"],Buffer.from(JSON.stringify(request)))!=="empty")return treeInfo(root);
 }
 
 // Local game paths carry the KTX2 hash. Resolve them without publishing

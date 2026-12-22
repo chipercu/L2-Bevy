@@ -324,14 +324,7 @@ async fn main() -> Result<(), Error> {
     }
     let host = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&host).await?;
-    let mut child = Command::new("node")
-        .arg("scripts/asset-tools.mjs")
-        .env("VITE_DEV_PORT", port.to_string())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()?;
-    let operations = operations::Operations::start(&mut child).await?;
+    let operations = operations::Operations::new(port);
     let editor = Arc::new(Editor {
         host,
         operations,
@@ -340,10 +333,7 @@ async fn main() -> Result<(), Error> {
     println!("[l2-bevy] listen {}", editor.host);
     let limit = Arc::new(tokio::sync::Semaphore::new(128));
     loop {
-        let (socket, _) = tokio::select! {
-        status=child.wait()=>return Err(format!("Editor worker exited: {}",status?).into()),
-        incoming=listener.accept()=>incoming?
-        };
+        let (socket, _) = listener.accept().await?;
         let Ok(permit) = limit.clone().try_acquire_owned() else {
             continue;
         };

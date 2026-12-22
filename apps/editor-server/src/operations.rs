@@ -4,18 +4,69 @@ use super::*;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    process::Child,
     sync::{mpsc, oneshot},
 };
 type Answer = (u16, Vec<u8>);
-pub struct Operations(mpsc::Sender<Call>);
+pub struct Operations {
+    port: u16,
+    worker: tokio::sync::OnceCell<mpsc::Sender<Call>>,
+}
+impl Operations {
+    pub fn new(port: u16) -> Self {
+        Self {
+            port,
+            worker: tokio::sync::OnceCell::new(),
+        }
+    }
+    async fn content(&self, op: &str, args: &Value) -> Result<Reply, Error> {
+        let initial = matches!(op, "content" | "reload");
+        if !(initial && std::env::var_os("L2_BSP_PROJECT_DIR").is_some()) {
+            let change = if op == "move" { args } else { &Value::Null };
+            let request = json!({"layoutRequest":true,"initial":initial,"change":change});
+            let mut command =
+                Command::new(std::env::current_exe()?.with_file_name("asset-index.exe"));
+            #[cfg(windows)]
+            command.creation_flags(0x08000000);
+            let mut child = command
+                .arg("--sync-content")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()?;
+            child
+                .stdin
+                .take()
+                .ok_or("missing stdin")?
+                .write_all(&serde_json::to_vec(&request)?)
+                .await?;
+            let result = child.wait_with_output().await?;
+            if !result.status.success() {
+                return Ok(api::error(
+                    409,
+                    String::from_utf8_lossy(&result.stderr).trim(),
+                ));
+            }
+        }
+        Ok(small(204, ""))
+    }
+}
+
 struct Call {
     header: Vec<u8>,
     payload: Bytes,
     reply: oneshot::Sender<Answer>,
 }
 impl Operations {
-    pub async fn start(child: &mut Child) -> Result<Self, Error> {
+    async fn start(port: u16) -> Result<mpsc::Sender<Call>, Error> {
+        let mut child = Command::new("node")
+            .arg("scripts/asset-tools.mjs")
+            .env("VITE_DEV_PORT", port.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+
         let mut input = child.stdin.take().unwrap();
         let mut output = child.stdout.take().unwrap();
         let mut ready = [0; 4];
@@ -25,6 +76,7 @@ impl Operations {
         }
         let (tx, mut rx) = mpsc::channel::<Call>(16);
         tokio::spawn(async move {
+            let _child = child;
             let drain = async {
                 while let Some(call) = rx.recv().await {
                     input.write_u32_le(call.header.len() as u32).await?;
@@ -45,9 +97,26 @@ impl Operations {
                 eprintln!("asset operations: {e}")
             }
         });
-        Ok(Self(tx))
+        Ok(tx)
     }
     pub async fn call(&self, op: &str, args: Value, payload: Bytes, kind: &'static str) -> Reply {
+        let native = matches!(op, "sync" | "reload" | "content" | "move" | "refresh");
+        if native {
+            let reply = match self.content(op, &args).await {
+                Ok(v) => v,
+                Err(e) => return api::error(409, &e.to_string()),
+            };
+            if !reply.status().is_success() || self.worker.get().is_none() || op == "content" {
+                return reply;
+            }
+        }
+        if op == "source" && self.worker.get().is_none() {
+            return small(204, "");
+        }
+        let op = if native { "invalidate" } else { op };
+        let Ok(tx) = self.worker.get_or_try_init(|| Self::start(self.port)).await else {
+            return api::error(503, "Не удалось запустить обработчик редактора");
+        };
         let header = json!({"op":op,"args":args,"length":payload.len()})
             .to_string()
             .into_bytes();
@@ -55,8 +124,7 @@ impl Operations {
             return small(413, "");
         }
         let (reply, rx) = oneshot::channel();
-        if self
-            .0
+        if tx
             .send(Call {
                 header,
                 payload,

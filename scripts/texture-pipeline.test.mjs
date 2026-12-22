@@ -10,7 +10,13 @@ import {findEncoder,gpuVariants} from "./release-textures.mjs";
 import {texturePath} from "../web/asset-manager.mjs";
 import {stageTextures,activateTextures} from "./migrate-textures.mjs";
 import {texture2D} from "./texture-levels.mjs";
-import {fillTextures} from "./asset-batch.mjs";
+import {execFileSync} from "node:child_process";
+async function fillTextures(root,client,revision){
+  fs.mkdirSync(path.join(root,".local"),{recursive:true});
+  fs.writeFileSync(path.join(root,".local/editor-settings.ini"),"[sources]\nroot="+root+"\n");
+  const {revision:current,added}=JSON.parse(execFileSync(path.resolve(".local/editor-tools/asset-index.exe"),["--textures",revision],{cwd:root,windowsHide:true,stdio:"pipe",env:{...process.env,L2_EDITOR_IMPORT_ROOT:root,L2_IMPORT_JSON:"1"}}));
+  return {current,added};
+}
 import {publishCollection} from "./content-tree.mjs";
 import {syncTree,textureReader,texturePixels} from "./content-tree.mjs";
 const sha=b=>createHash("sha256").update(b).digest("hex");

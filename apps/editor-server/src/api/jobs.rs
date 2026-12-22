@@ -83,7 +83,7 @@ fn selection(kind: &str, h: &HeaderMap) -> Result<Vec<String>, &'static str> {
             if !hex(id, 16) || !hex(revision, 64) {
                 return Err("Выберите модель текущей версии");
             }
-            Ok(vec!["--surfaces".into(), revision.into(), id.into()])
+            Ok(vec!["--model-materials".into(), revision.into(), id.into()])
         }
         "attributes" | "animations" | "batch" | "textures" | "placements" => {
             if !hex(revision, 64) {
@@ -175,11 +175,13 @@ impl Jobs {
 fn command(kind: &str) -> Command {
     let (program, arguments): (&str, &[&str]) = match kind {
         "terrain" => (".local/editor-tools/prepare-chunks.exe", &[]),
-        "rebuild" => (".local/editor-tools/asset-index.exe", &[]),
+        "batch" | "surfaces" | "textures" | "rebuild" => {
+            (".local/editor-tools/asset-index.exe", &[])
+        }
         "glb" => (".local/editor-tools/asset-index.exe", &["--import-usx"]),
-        "trial" => ("node", &["scripts/import-trial.mjs"]),
-        "plan" => ("node", &["scripts/plan-import.mjs"]),
-        "animations" => ("node", &["scripts/asset-batch.mjs", "--animations"]),
+        "trial" => (".local/editor-tools/asset-index.exe", &["--trial"]),
+        "plan" => (".local/editor-tools/asset-index.exe", &["--plan-source"]),
+        "animations" => (".local/editor-tools/asset-index.exe", &["--animations"]),
         "attributes" => ("node", &["scripts/material-attributes.mjs"]),
         _ => ("node", &["scripts/asset-batch.mjs"]),
     };

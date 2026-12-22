@@ -5,7 +5,7 @@ import {createServer} from "node:net";
 import path from "node:path";
 
 // Register shutdown before the fixture registers directory removal.
-export function editorFixture(t){
+export function editorFixture(t,env={}){
   let server,port;
   async function stop(){
     if(!server||server.exitCode!==null||server.signalCode!==null)return;
@@ -28,7 +28,7 @@ export function editorFixture(t){
     const worker=path.join(scripts,"asset-tools.mjs");
     if(!fs.existsSync(worker))fs.writeFileSync(worker,"import "+JSON.stringify(new URL("./asset-tools.mjs",import.meta.url).href)+";");
     server=spawn(path.resolve(".local/editor-tools/l2-editor-server.exe"),[],{
-      cwd:root,windowsHide:true,env:{...process.env,VITE_DEV_PORT:String(port)}
+      cwd:root,windowsHide:true,env:{...process.env,...env,VITE_DEV_PORT:String(port)}
     });
     await new Promise((resolve,reject)=>{
       let output="";

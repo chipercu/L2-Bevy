@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {analyze,summary} from "./plan-import.mjs";
+import {registry} from "./content-tree.mjs";
+function analyze(packages,library,free){
+  const input={packages,revision:library.revision,entries:Object.fromEntries(library.entries),free};
+  return JSON.parse(registry(process.cwd(),["--import-plan"],Buffer.from(JSON.stringify(input))));
+}
 
 const library={revision:null,entries:new Map()};
 const texture={kind:"texture",classPath:"Engine.Texture",ref:1,path:"A.Wood",working:16,runtime:20};
@@ -35,7 +39,41 @@ function temporary(t){
   return dir;
 }
 
-import {groups,footprint,measure,trial} from "./import-trial.mjs";
+export function groups(packages,selection=[]){
+  const ranks=new Map(packages.map(p=>p.file).sort((a,b)=>a.localeCompare(b,"en")).map((file,i)=>[file,i]));
+  const rows=packages.map(({file,hash,bytes,dependencies,mesh,qualified,review,error})=>
+    ({file,hash,bytes,dependencies,mesh,qualified,review,error,rank:ranks.get(file)}));
+  const input=Buffer.from(JSON.stringify({operation:"trial",packages:rows,selection}));
+  const batches=JSON.parse(registry(process.cwd(),["--import-plan"],input));
+  return batches.map(indices=>indices.map(i=>packages[i]));
+}
+
+export function measure(dir){
+  const files=[];
+  function visit(base){
+    for(const ent of fs.readdirSync(path.join(dir,base),{withFileTypes:true})){
+      const name=base+ent.name;
+      if(ent.isDirectory())visit(name+"/");
+      else if(ent.isFile())files.push([name,fs.statSync(path.join(dir,name)).size]);
+      else throw Error("Неожиданный файл в пробной сборке");
+    }
+  }
+  visit("");
+  return files;
+}
+
+export function footprint(files){
+  const out={glb:0,mesh:0,levels:0,ktx:0,other:0,total:0};
+  for(const [file,n] of files){
+    const key=file.endsWith(".glb")?"glb":file.endsWith(".l2m")?"mesh":
+      file.endsWith(".ktx2")?(file.startsWith("content/")?"levels":"ktx"):/\.rgba(\.zst)?$/.test(file)?"levels":"other";
+    out[key]+=n;
+    out.total+=n;
+  }
+  return out;
+}
+
+
 
 test("trial takes transitive USX dependencies once and rejects invalid or repeated selections",()=>{
   const mesh={file:"StaticMeshes/A.usx",hash:sha("A"),bytes:256,mesh:1,dependencies:["Textures/W.utx"]};
@@ -71,7 +109,9 @@ test("trial counts both working encodings and game outputs, never writes into a 
   fs.writeFileSync(path.join(dir,"e.ktx2"),"123456");
   fs.writeFileSync(path.join(dir,"f.json"),"{}");
   assert.deepEqual(footprint(measure(dir)),{glb:4,mesh:5,levels:5,ktx:6,other:2,total:22});
-  await assert.rejects(trial(dir,"old-source"),/источник/);
+  const {spawnSync}=await import("node:child_process");
+  const stale=spawnSync(path.resolve(".local/editor-tools/asset-index.exe"),["--trial"],{cwd:dir,input:"{}",encoding:"utf8",windowsHide:true,env:{...process.env,L2_EDITOR_IMPORT_ROOT:dir}});
+  assert.notEqual(stale.status,0);assert.match(stale.stderr,/Источник/);
   assert.equal(fs.readdirSync(dir).length,6);
 });
 
@@ -132,7 +172,7 @@ test("inventory counts each export once and propagates unresolved typed dependen
   assert.equal(result.issues,1);
   assert.equal(result.review,2);
   assert.deepEqual(result.packages[1].dependencies,[a.file]);
-  assert.match(summary(result),/превышают свободное место/);
+  assert(result.total.runtime>result.free);
   const wrong=analyze([a,{...b,imports:[["A.Wood","Engine.Shader"]]}],library,1000);
   assert.equal(wrong.packages[1].issues[0].reason,"class");
 });
@@ -180,16 +220,19 @@ test("USX estimate includes transitive dependencies once, even with cycles and o
 });
 
 test("plan and trial use stdio and leave no reports in the project",async t=>{
-  const restart=(await import("./editor-fixture.mjs")).editorFixture(t);
+  const restart=(await import("./editor-fixture.mjs")).editorFixture(t,{PATH:process.env.SystemRoot+"\\System32"});
   const root=fs.realpathSync(temporary(t));
   fs.mkdirSync(path.join(root,".local/editor-tools"),{recursive:true});
   fs.copyFileSync(".local/editor-tools/asset-index.exe",path.join(root,".local/editor-tools/asset-index.exe"));
   fs.writeFileSync(path.join(root,".local/editor-settings.ini"),"[sources]\nroot="+root+"\n");
-  const scripts=path.join(root,"scripts");
-  fs.mkdirSync(scripts);
-  fs.writeFileSync(path.join(scripts,"plan-import.mjs"),'console.error("Проверка");setTimeout(()=>console.log(JSON.stringify({packages:[{file:"A.usx"}]})),300);');
-  fs.writeFileSync(path.join(scripts,"import-trial.mjs"),
-    'import fs from "node:fs";const plan=JSON.parse(fs.readFileSync(0,"utf8"));console.log(JSON.stringify({rows:plan.packages}));process.exitCode=2;');
+  const {clientFile}=await import("./client-sources.mjs");
+  const fixture=clientFile("StaticMeshes/FX_E_S.usx");
+  const header=Buffer.alloc(128);
+  header.writeUInt32LE(0x9e2a83c1);header.writeUInt32LE(120,4);
+  fs.mkdirSync(path.join(root,"StaticMeshes"));
+  fs.writeFileSync(path.join(root,"StaticMeshes/A.usx"),header);
+  const real=fixture&&fs.existsSync(fixture);
+  if(real)fs.copyFileSync(fixture,path.join(root,"StaticMeshes/FX_E_S.usx"));
   const origin=await restart(root);
   const request=async (name,token)=>{
     const headers=token?{origin,"x-l2-token":token,"x-l2-source":encodeURIComponent(root)}:{};
@@ -206,12 +249,13 @@ test("plan and trial use stdio and leave no reports in the project",async t=>{
       if(state.state!=="running")break;
       await new Promise(resolve=>setTimeout(resolve,20));
     }
-    assert.equal(state.state,kind==="plan"?"done":"partial",state.log);
-    if(kind==="plan")assert.match(state.log,/Проверка/);
+    if(kind==="trial"&&!real){assert.match(state.log,/нет моделей USX/);continue}
+    assert.ok(state.state==="done"||kind==="trial"&&state.state==="partial",state.log);
+    if(kind==="plan")assert.match(state.log,/План импорта/);
     const report=await request("plan-report");
     assert.equal(report.code,200);
-    assert.equal(report.body.packages[0].file,"A.usx");
-    if(kind==="trial")assert.deepEqual(report.body.trial.rows,report.body.packages);
+    assert.equal(report.body.packages[0].file,"StaticMeshes/A.usx");
+    if(kind==="trial"){assert.equal(report.body.trial.rows.length,1);assert.ok(report.body.trial.totals.models>0,JSON.stringify(report.body.trial.rows).slice(0,400));assert.equal(report.body.trial.totals.failed,0);assert(!fs.existsSync(path.join(root,"content/.registry/registry.json")));}
   }
   await restart(root);
   assert.equal((await request("plan-report")).code,404);

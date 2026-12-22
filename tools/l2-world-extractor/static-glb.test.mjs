@@ -12,7 +12,24 @@ import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {scanMap,loadInventory} from "./static-mesh.mjs";
-import {compilePackage} from "../../scripts/import-trial.mjs";
+// The scratch workspace is owned by this trial. Keep the editor source check
+// in the same native entry point as the regional import.
+export function compilePackage(root,workspace,client,group){
+  if(clientRoot(root)!==client)throw Error("Источник изменился");
+  const settings=path.join(workspace,".local/editor-settings.ini");
+  fs.mkdirSync(path.dirname(settings),{recursive:true});
+  fs.writeFileSync(settings,"[sources]\nroot="+client+"\n",{flag:"wx"});
+  try{
+    const files=group.map(({file,hash,bytes,mesh})=>({file,hash,bytes,mesh}));
+    const result=spawnSync(path.resolve(root,".local/editor-tools/asset-index.exe"),["--trial-usx"],{
+      cwd:workspace,env:{...process.env,L2_EDITOR_IMPORT_ROOT:client},windowsHide:true,
+      input:JSON.stringify(files),encoding:"utf8",maxBuffer:8*1024*1024,timeout:180000
+    });
+    if(result.error)throw result.error;
+    if(result.status!==0)throw Error(result.stderr.trim()||"Ошибка пробного импорта USX");
+    return JSON.parse(result.stdout);
+  }finally{fs.unlinkSync(settings);}
+}
 import {spawnSync} from "node:child_process";
 function compileModels(root,workspace){
   const client=clientRoot(root);
@@ -163,7 +180,28 @@ import {placementPacket} from "../../web/static-world.mjs";
 import {shaderSurface} from "../../scripts/asset-batch.mjs";
 import {buildPlacements,batchFrames} from "../../scripts/asset-batch.mjs";
 import {placementSnapshot,textureReader,syncTree} from "../../scripts/content-tree.mjs";
-import {importBatch,importSurfaces,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-batch.mjs";
+function nativeMaterials(root,workspace,client,args,progress=()=>{}){
+  const settings=path.join(workspace,".local/editor-settings.ini");
+  fs.mkdirSync(path.dirname(settings),{recursive:true});
+  fs.writeFileSync(settings,"[sources]\nroot="+client+"\n",{flag:"wx"});
+  try{
+    const result=spawnSync(indexPath(root),args,{
+      cwd:workspace,env:{...process.env,PATH:process.env.SystemRoot+"\\System32",L2_EDITOR_IMPORT_ROOT:client,L2_IMPORT_JSON:"1"},
+      windowsHide:true,encoding:"utf8",timeout:180000,maxBuffer:16<<20
+    });
+    if(result.error)throw result.error;
+    if(result.status!==0)throw Error(result.stderr);
+    result.stderr.trim().split(/\r?\n/).forEach(progress);
+    return JSON.parse(result.stdout);
+  }finally{fs.unlinkSync(settings)}
+}
+function importSurfaces(root,workspace,client,revision,id){
+  return nativeMaterials(root,workspace,client,["--model-materials",revision,id]).revision;
+}
+async function importBatch(root,workspace,client,revision,progress){
+  return nativeMaterials(root,workspace,client,["--batch",revision],progress);
+}
+import {migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-batch.mjs";
 import {publishCollection,libraryCatalog} from "../../scripts/content-tree.mjs";
 import {groupPreview,previewPacket,preparedPacket} from "../../web/static-glb.mjs";
 
@@ -881,6 +919,10 @@ async function compareBatch(dir,client,current,prior,built){
   assert.deepEqual(retry.rejected,again.rejected);
   assert.equal(rebuildLibrary(".",dir),again.revision);
   assert.equal(publishMeshes(".",dir,prior),again.revision);
+  syncTree(dir);
+  const scan=nativeMaterials(".",dir,client,["--animations",again.revision]);
+  assert.equal(scan.revision,again.revision);
+  assert.ok(Array.isArray(scan.issues));
 }
 
 test("batch frames preserve split UTF-8, binary data and boundaries, reject oversized or truncated data",async()=>{

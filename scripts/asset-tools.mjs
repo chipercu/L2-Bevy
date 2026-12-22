@@ -46,23 +46,13 @@ const ok=data=>reply(200,data);
 
 async function execute({op,args},bytes){
   switch(op){
-    case "sync":case "reload":
-      updateTree(op==="reload");
+    case "invalidate":
+      tree=treeInfo(project);
+      tiles=new Map(tree.rows.map(r=>[r.id,r]));
+      problem=null;
       inventory=null;
-      return reply(problem?409:200);
+      return reply(204);
     case "source": inventory=null;return ok({});
-    case "content":
-      return problem?reply(409,{error:problem}):reply(204);
-    case "refresh":case "move":
-      try{
-        if(op==="move"){
-          tree=syncTree(project,args);
-          tiles=new Map(tree.rows.map(r=>[r.id,r]));
-          problem=null;
-        }
-        if(op==="refresh")updateTree();
-        return problem?reply(409,{error:problem}):reply(204);
-      }catch(e){return reply(409,{error:e.code||e.message});}
     case "placements":
       try{return ok(await withMeshMaterials(project,placementSnapshot(project,true)));}
       catch{return reply(409,{error:"Обновите размещения в редакторе"});}
