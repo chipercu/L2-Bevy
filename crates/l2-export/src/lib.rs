@@ -1,6 +1,7 @@
 //! Offline export planning and conversion. No filesystem access.
 pub mod environment;
 pub mod mesh_plan;
+pub mod usx;
 
 use l2_world::terrain::{
     format::{FLAG_EDGE_TURN, FLAG_VISIBILITY, Heightfield},

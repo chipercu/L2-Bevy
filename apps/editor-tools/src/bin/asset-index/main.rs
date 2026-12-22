@@ -194,6 +194,11 @@ fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
     if let [flag, file, hash] = args.as_slice()
+        && flag == "--export-usx-report"
+    {
+        return l2_export::usx::export(file, hash, io::stdin().lock(), io::stdout().lock());
+    }
+    if let [flag, file, hash] = args.as_slice()
         && flag == "--export-usx"
     {
         return l2_mesh::export(file, hash, io::stdin().lock(), io::stdout().lock());

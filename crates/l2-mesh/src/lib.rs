@@ -14,9 +14,42 @@ fn word(r: &mut impl Read) -> io::Result<usize> {
     Ok(u32::from_le_bytes(b) as usize)
 }
 
-// One decoded USX package per batch followed by signed export references.
-// A rejected mesh has a UTF-8 diagnostic instead of a GLB. Bad framing aborts the batch.
-pub fn export(file: &str, hash: &str, mut r: impl Read, mut out: impl Write) -> io::Result<()> {
+/// Decoder facts before the geometry is consumed by GLB serialization.
+pub struct MeshNotes {
+    pub corrected: usize,
+    pub partial_uv: Vec<[usize; 2]>,
+    pub channels: usize,
+    pub vertices: usize,
+    pub preserved_short: usize,
+    pub generated: usize,
+    pub unused_zero: usize,
+}
+
+impl MeshNotes {
+    fn from_geometry(g: &geometry::Geometry) -> Self {
+        let unchanged = |id: &&usize| g.generated.binary_search(id).is_err();
+        Self {
+            corrected: g.sections.iter().filter(|s| s.original.is_some()).count(),
+            partial_uv: g.partial_uv.clone(),
+            channels: g.channels,
+            vertices: g.count,
+            preserved_short: g.short_normals.iter().filter(unchanged).count(),
+            generated: g.generated.len(),
+            unused_zero: g.zero.iter().filter(unchanged).count(),
+        }
+    }
+}
+
+pub type MeshResult = Result<(Vec<u8>, MeshNotes), &'static str>;
+
+/// Visit each validated reference. Only decoder errors are local to a row.
+/// Stream, package and callback failures abort the entire operation.
+pub fn visit(
+    file: &str,
+    hash: &str,
+    mut r: impl Read,
+    mut emit: impl FnMut(i32, Option<&str>, MeshResult) -> io::Result<()>,
+) -> io::Result<()> {
     let (stem, ext) = file
         .rsplit_once('.')
         .ok_or_else(|| Error::other("USX name"))?;
@@ -49,20 +82,36 @@ pub fn export(file: &str, hash: &str, mut r: impl Read, mut out: impl Write) -> 
         return Err(Error::other("trailing USX request"));
     }
     for id in refs {
-        let data = source
-            .mesh(id)
-            .and_then(|mesh| {
-                let g = geometry::decode(
-                    &mesh,
-                    mesh.native.as_ptr() as usize - bytes.as_ptr() as usize,
-                )?;
-                source.check_model(g.model_ref)?;
-                glb::encode(file, hash, id, &mesh, g)
-            })
+        let mesh = match source.mesh(id) {
+            Ok(mesh) => mesh,
+            Err(e) => {
+                emit(id, None, Err(e))?;
+                continue;
+            }
+        };
+        let result = geometry::decode(
+            &mesh,
+            mesh.native.as_ptr() as usize - bytes.as_ptr() as usize,
+        )
+        .and_then(|g| {
+            source.check_model(g.model_ref)?;
+            let notes = MeshNotes::from_geometry(&g);
+            Ok((glb::encode(file, hash, id, &mesh, g)?, notes))
+        });
+        emit(id, Some(&mesh.path), result)?;
+    }
+    Ok(())
+}
+
+/// Original length-prefixed GLB protocol.
+pub fn export(file: &str, hash: &str, r: impl Read, mut out: impl Write) -> io::Result<()> {
+    visit(file, hash, r, |_, _, result| {
+        let data = result
+            .map(|(bytes, _)| bytes)
             .unwrap_or_else(|err| format!("Invalid USX {err}").into_bytes());
         out.write_all(&(data.len() as u32).to_le_bytes())?;
-        out.write_all(&data)?;
-    }
+        out.write_all(&data)
+    })?;
     out.flush()
 }
 

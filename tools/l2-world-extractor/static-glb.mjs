@@ -10,6 +10,7 @@ import {scanPackage} from "./materials/package-tables.mjs";
 import {openRanges,streamGraph} from "../../scripts/package-ranges.mjs";
 import {loadInventory} from "./static-mesh.mjs";
 
+const utf8=new TextDecoder("utf-8",{fatal:true});
 const hash=data=>createHash("sha256").update(data).digest("hex");
 
 // Bounded batches use one worker per package slice. The worker receives decoded
@@ -26,31 +27,34 @@ export function* nativeMeshes(root,file,sha,data,selected){
     header.writeUInt32LE(data.length);
     header.writeUInt32LE(end-start,4);
     for(let i=start;i<end;i++)refs.writeInt32LE(selected[i].ref,4*(i-start));
-    const {status,stdout,stderr,error}=spawnSync(exe,["--export-usx",file,sha],{
+    const {status,stdout,stderr,error}=spawnSync(exe,["--export-usx-report",file,sha],{
       input:Buffer.concat([header,data,refs]),windowsHide:true,maxBuffer:128*1024*1024,timeout:120000
     });
     if(error)throw error;
     if(status!==0)throw Error("USX · "+file+" · "+stderr.toString("utf8").trim());
     let at=0;
     for(let i=start;i<end;i++){
-      if(at+4>stdout.length)throw Error("Incomplete mesh response");
-      const n=stdout.readUInt32LE(at);
-      at+=4;
-      if(!n||n>16*1024*1024||at+n>stdout.length)throw Error("Invalid mesh response size");
+      if(at+9>stdout.length)throw Error("Incomplete mesh response");
+      const kind=stdout[at],size=stdout.readUInt32LE(at+1),n=stdout.readUInt32LE(at+5);
+      at+=9;
+      if(kind>2||size>65536||(kind===1&&size)||(kind===2&&!size)||
+         !n||n>16*1024*1024||at+size+n>stdout.length)throw Error("Invalid mesh response size");
+      const warnings=size?utf8.decode(stdout.subarray(at,at+size)).split("\n"):[];
+      at+=size;
       const bytes=stdout.subarray(at,at+n);
       at+=n;
-      if(bytes.toString("ascii",0,4)==="glTF"){
-        if(n<28||bytes.readUInt32LE(8)!==n||bytes.readUInt32LE(12)>n-28)throw Error("Invalid GLB response");
+      if(kind===0){
+        if(n<28||bytes.readUInt32LE(0)!==0x46546c67||bytes.readUInt32LE(8)!==n||bytes.readUInt32LE(12)>n-28)throw Error("Invalid GLB response");
         const doc=JSON.parse(bytes.toString("utf8",20,20+bytes.readUInt32LE(12)));
         const {source,sections,zeroNormals,faceNormals=[],partialUV=[],shortNormals=[]}=doc.meshes[0].extras;
         if(source.file!==file||source.packageHash!==sha||source.ref!==selected[i].ref||
            source.path!==selected[i].path||source.classPath!=="Engine.StaticMesh")throw Error("USX identity mismatch");
-        yield {bytes,sections,zeroNormals,faceNormals,partialUV,shortNormals,vertices:doc.accessors[0].count,uvSets:doc.bufferViews.length-3,
+        yield {bytes,warnings,sections,zeroNormals,faceNormals,partialUV,shortNormals,vertices:doc.accessors[0].count,uvSets:doc.bufferViews.length-3,
           triangles:sections.reduce((sum,s)=>sum+s.faces,0)};
       }else{
-        const reason=bytes.toString("utf8");
+        const reason=utf8.decode(bytes);
         if(!reason.startsWith("Invalid USX "))throw Error("Unexpected mesh response");
-        yield {error:reason};
+        yield {error:reason,excluded:kind===2,warnings};
       }
     }
     if(at!==stdout.length)throw Error("Trailing mesh data");
@@ -161,22 +165,6 @@ export function mergeGraphs(graphs){
   return {schema:1,issues,assets};
 }
 
-// ADR 146. Only downgrade a confirmed decoder error for the exact source
-// revision. A repaired export (including one supported by a newer decoder)
-// goes through the normal success path.
-const excludedUV0=new Map([
-  ["f35de0cf513c389e9fed3ef54bb9cf1426a186d71099be49a48351cb0102076d",
-    {ref:32,path:"FX_E_S.Flameset.fx_e_fire_ani10"}],
-  ["e9cd5ad6d2733bbf84c0ed94665a4754822da1f004e5db00be05823eadc1f720",
-    {ref:4,path:"Steel_castle_Ctower_S.Iron_C_side_cap"}]
-]);
-
-export function excludedMeshError(sha,entry,error){
-  const known=excludedUV0.get(sha);
-  return !!known&&error==="Invalid USX non-finite UV"&&
-    entry.classPath==="Engine.StaticMesh"&&entry.ref===known.ref&&entry.path===known.path;
-}
-
 function encodePackage(root,file,sha,selected,dir,models,errors,warnings){
   let raw;
   const pkg=scanPackage(fs.readFileSync(file),path.basename(file),{textureMetadata:false,onPackage:r=>raw=r});
@@ -191,11 +179,10 @@ function encodePackage(root,file,sha,selected,dir,models,errors,warnings){
     const t=selected[i++];
     const entry=exports[i-1];
     if(t.path!==entry.path)throw Error("USX changed during export");
+    for(const note of g.warnings)warnings.push(t.path+" · "+note);
     if(g.error){
-      if(excludedMeshError(sha,entry,g.error)){
-        excluded++;
-        warnings.push(t.path+" · исключено из импорта: повреждён UV0 (ADR 146)");
-      }else errors.push({path:t.path,error:g.error});
+      if(g.excluded)excluded++;
+      else errors.push({path:t.path,error:g.error});
       continue;
     }
     rows.push({ref:t.ref,sections:g.sections});
@@ -204,15 +191,6 @@ function encodePackage(root,file,sha,selected,dir,models,errors,warnings){
     if(!fs.existsSync(dest))fs.writeFileSync(dest,bytes,{flag:"wx"});
     if(hash(fs.readFileSync(dest))!==digest)throw Error("GLB verification failed");
     models.push({...t,digest,...(g.uvSets>1?{uvSets:g.uvSets}:{}),vertices:g.vertices,triangles:g.triangles,bytes:bytes.length});
-    const corrected=g.sections.filter(s=>s.sourceBounds).length;
-    if(corrected)warnings.push(t.path+" · границы секций по индексам: "+corrected);
-    if(g.partialUV.length)warnings.push(t.path+" · неполные исходные UV: "+g.partialUV.map(([i,n])=>(i<g.uvSets?"восстановлен ":"пропущен ")+"UV"+i+" ("+n+"/"+g.vertices+")").join(", "));
-    const generated=new Set(g.faceNormals);
-    const preserved=g.shortNormals.filter(i=>!generated.has(i)).length;
-    if(preserved)warnings.push(t.path+" · сохранено направление коротких нормалей: "+preserved);
-    if(g.faceNormals.length)warnings.push(t.path+" · нормали по треугольникам: "+g.faceNormals.length);
-    const unused=g.zeroNormals.filter(i=>!generated.has(i)).length;
-    if(unused)warnings.push(t.path+" · нулевые нормали без треугольников ненулевой площади: "+unused);
   }
   return {rows,data:raw.data,excluded};
 }

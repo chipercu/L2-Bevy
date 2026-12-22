@@ -12,7 +12,7 @@ import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {scanMap,loadInventory} from "./static-mesh.mjs";
-import {runGraphQueue,planModels,nativeMeshes,compileModels,mergeGraphs,excludedMeshError} from "./static-glb.mjs";
+import {runGraphQueue,planModels,nativeMeshes,compileModels,mergeGraphs} from "./static-glb.mjs";
 import {placementPacket} from "../../web/static-world.mjs";
 import {buildPlacements,placementSnapshot} from "../../scripts/mesh-placements.mjs";
 import {shaderSurface} from "../../scripts/mesh-surfaces.mjs";
@@ -131,7 +131,10 @@ test("USX rejects unknown revisions, truncated streams and unsupported sections"
       wrong[e.offset+g.renderEnd-1]=ref;
       assert.match(native(wrong).error,/model reference/);
     }
-    assert.match(native(data).error,/section mode/);
+    const failed=native(data);
+    assert.match(failed.error,/section mode/);
+    assert.equal(failed.excluded,false);
+    assert.deepEqual(failed.warnings,[]);
     const unknown=Buffer.from(raw.data);
     unknown.writeUInt16LE(0,6);
     assert.match(native(unknown).error,/version/);
@@ -139,17 +142,53 @@ test("USX rejects unknown revisions, truncated streams and unsupported sections"
   }
 });
 
-test("UV0 exclusions require the matching package, export and decoder failure",()=>{
-  const sha="f35de0cf513c389e9fed3ef54bb9cf1426a186d71099be49a48351cb0102076d";
-  const entry={classPath:"Engine.StaticMesh",ref:32,path:"FX_E_S.Flameset.fx_e_fire_ani10"};
-  const error="Invalid USX non-finite UV";
-  assert.equal(excludedMeshError(sha,entry,error),true);
-  assert.equal(excludedMeshError("0".repeat(64),entry,error),false);
-  for(const patch of [{ref:31},{path:"FX_E_S.Other"},{classPath:"Engine.Model"}]){
-    assert.equal(excludedMeshError(sha,{...entry,...patch},error),false);
+// Frozen warning policy before the migration to l2-export.
+function expectedWarnings(g){
+    const warnings=[];
+    const corrected=g.sections.filter(s=>s.sourceBounds).length;
+    if(corrected)warnings.push("границы секций по индексам: "+corrected);
+    if(g.partialUV.length)warnings.push("неполные исходные UV: "+g.partialUV.map(([i,n])=>(i<g.uvSets?"восстановлен ":"пропущен ")+"UV"+i+" ("+n+"/"+g.vertices+")").join(", "));
+    const generated=new Set(g.faceNormals);
+    const preserved=g.shortNormals.filter(i=>!generated.has(i)).length;
+    if(preserved)warnings.push("сохранено направление коротких нормалей: "+preserved);
+    if(g.faceNormals.length)warnings.push("нормали по треугольникам: "+g.faceNormals.length);
+    const unused=g.zeroNormals.filter(i=>!generated.has(i)).length;
+    if(unused)warnings.push("нулевые нормали без треугольников ненулевой площади: "+unused);
+    return warnings;
+}
+
+test("USX report keeps a rejected row between successful legacy GLBs",{
+  skip:!fs.existsSync(".local/editor-tools/asset-index.exe")||!fs.existsSync(clientFile("StaticMeshes/FX_E_S.usx"))
+},async t=>{
+  const file="FX_E_S.usx";
+  let raw;
+  const pkg=scanPackage(fs.readFileSync(clientFile("StaticMeshes/"+file)),file,
+    {textureMetadata:false,onPackage:r=>raw=r});
+  if(pkg.sha256!=="f35de0cf513c389e9fed3ef54bb9cf1426a186d71099be49a48351cb0102076d"){
+    t.skip("Different FX_E_S revision");
+    return;
   }
-  assert.equal(excludedMeshError(sha,entry,"Invalid USX UV count"),false);
-  assert.equal(excludedMeshError(sha,entry,undefined),false);
+  const bad=pkg.exports[31],good=pkg.exports.find(e=>e.classPath==="Engine.StaticMesh"&&e.ref!==bad.ref);
+  const selected=[good,bad,good];
+  const [first,excluded,last]=[...nativeMeshes(".",file,pkg.sha256,raw.data,selected)];
+  assert.equal(excluded.excluded,true);
+  assert.ok(first.bytes.equals(last.bytes));
+  const {execFileSync}=await import("node:child_process");
+  const head=Buffer.alloc(8),refs=Buffer.alloc(12);
+  head.writeUInt32LE(raw.data.length);
+  head.writeUInt32LE(3,4);
+  selected.forEach((e,i)=>refs.writeInt32LE(e.ref,4*i));
+  const legacy=execFileSync(".local/editor-tools/asset-index.exe",["--export-usx",file,pkg.sha256],{
+    input:Buffer.concat([head,raw.data,refs]),windowsHide:true,maxBuffer:48*1024*1024
+  });
+  let at=0;
+  for(const data of [first.bytes,Buffer.from(excluded.error),last.bytes]){
+    assert.equal(legacy.readUInt32LE(at),data.length);
+    at+=4;
+    assert.ok(legacy.subarray(at,at+data.length).equals(data));
+    at+=data.length;
+  }
+  assert.equal(at,legacy.length);
 });
 
 const lindvior="Lindvior_Field_S.usx";
@@ -237,13 +276,17 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
         catch(reason){
           assert.match(String(reason),/UV value/);
           assert.match(result.error,/non-finite UV/);
-          if(excludedMeshError(pkg.sha256,e,result.error))excluded.push(e.path);
+          if(result.excluded){
+            assert.deepEqual(result.warnings,["исключено из импорта: повреждён UV0 (ADR 146)"]);
+            excluded.push(e.path);
+          }
           else rejected.push(e.path);
           continue;
         }
         repaired=true;
       }
       assert.ok(!result.error,e.path+" "+result.error);
+      assert.deepEqual(result.warnings,expectedWarnings(result),e.path);
       const source={file,packageHash:pkg.sha256,ref:e.ref,path:e.path,classPath:e.classPath};
       if(repaired){
         checkRecovered(result,g,glb(g,source));
