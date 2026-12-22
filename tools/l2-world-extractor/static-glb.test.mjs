@@ -692,6 +692,27 @@ test("offline catalog reuses files and all shipped render streams round-trip",{s
   if(fs.existsSync(clientFile("Textures/Gludio_Tree_T.utx")))await compareTree(dir,prior,tree);
 });
 
+test("collection replacement preserves foreign files, numeric spelling and history",t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"l2-owners-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const asset=id=>({id,path:"Test."+id,kind:"sound",links:[],dependencies:[],gain:0.000001});
+  const x=asset("0000000000000002"),y=asset("0000000000000001");
+  const sha256="a".repeat(64),output={file:"sounds/"+sha256+".ogg",sha256,bytes:42};
+  const outputs=new Map([[x.id,output]]);
+  publishCollection(root,"sounds",[x],{scale:0.000001},outputs);
+  const revision=publishCollection(root,"other",[y],{});
+  const read=(dir,id)=>JSON.parse(fs.readFileSync(path.join(root,dir,id+".json")));
+  const snapshot=read("content/.registry/versions",revision);
+  assert.deepEqual(snapshot.imports,{sounds:{scale:0.000001,ids:[x.id]},other:{ids:[y.id]}});
+  assert.deepEqual(snapshot.assets,[y,x]);
+  assert.deepEqual(read("assets/registry",snapshot.build).assets[1],{id:x.id,kind:x.kind,dependencies:[],...output});
+  assert.throws(()=>publishCollection(root,"other",[y],{ids:[]}),/ID/);
+  assert.throws(()=>publishCollection(root,"other",[y],{},outputs),/AssetId/);
+  assert.throws(()=>publishCollection(root,"other",[y,y],{}),/AssetId/);
+  assert.equal(libraryCatalog(root).current,revision);
+  assert.equal(publishCollection(root,"sounds",[x],{scale:0.000001},outputs),revision);
+});
+
 test("independent collections share IDs and broken updates keep the last snapshot",t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"l2-collections-"));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));

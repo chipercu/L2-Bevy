@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-serde_json = {version="=1.0.157", features=["preserve_order","float_roundtrip"]}
+serde_json = {version="=1.0.157", features=["preserve_order","float_roundtrip","raw_value"]}
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = {version="=0.61.2",features=["Win32_Security_Cryptography"]}

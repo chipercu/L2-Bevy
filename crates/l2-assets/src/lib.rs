@@ -143,7 +143,7 @@ mod tests {
                 &root,
                 &root,
                 vec![sample()],
-                json!({}),
+                json!({"staticMesh":{}}),
                 &HashMap::new(),
                 initial,
                 || if fail { Err("payload".into()) } else { Ok(()) },

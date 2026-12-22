@@ -99,36 +99,10 @@ function publish(root,assets,imports,outputs,previous){
 // Replace one import as a unit. Other collections retain their working
 // records and generated files. Shared IDs have one owner and many readers.
 export function publishCollection(root,name,records,report,outputs=new Map()){
-  check(/^[a-z][a-zA-Z0-9]{0,63}$/.test(name));
-  const index=history(root);
-  const previous=index&&snapshot(root,index.current);
-  const imports={...previous?.imports};
-  const assets=[...records],files=new Map(outputs);
-  const incoming=new Set(records.map(a=>a.id));
-  check(!Object.hasOwn(report,"ids"),"Список ID назначает реестр");
-  check([...outputs.keys()].every(id=>incoming.has(id)));
-  if(previous){
-    const retained=new Set();
-    for(const [group,info] of Object.entries(imports)){
-      if(group===name)continue;
-      // A single importer implicitly owns every record in its snapshot.
-      info.ids??=previous.assets.map(a=>a.id);
-      for(const id of info.ids)retained.add(id);
-    }
-    if(retained.size){
-      assets.push(...previous.assets.filter(a=>retained.has(a.id)));
-      const built=JSON.parse(verified(buildFile(root,previous.build),previous.build));
-      for(const {id,file,sha256,bytes} of built.assets){
-        if(retained.has(id)&&file)files.set(id,{file,sha256,bytes});
-      }
-    }
-  }
-  imports[name]={...report};
-  if(Object.keys(imports).length>1){
-    imports[name].ids=[...incoming].sort();
-    assets.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
-  }
-  return publish(root,assets,imports,files,index?.current);
+  const request=json([history(root)?.current,name,Object.fromEntries(outputs),records,report]);
+  const current=registry(root,["--publish-collection"],request);
+  check(digest.test(current),"Пересоберите asset-index.exe");
+  return current;
 }
 
 // Validate both the source revision and the working/runtime files before

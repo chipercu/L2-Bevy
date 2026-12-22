@@ -31,7 +31,15 @@ pub fn safe(p: &Path) -> R<()> {
     }
     Ok(())
 }
+mod collections;
+pub use collections::{publish_collection, retained_ids};
+
 pub fn verified(root: &Path, folder: &str, digest: &str) -> R<V> {
+    Ok(serde_json::from_slice(&verified_bytes(
+        root, folder, digest,
+    )?)?)
+}
+fn verified_bytes(root: &Path, folder: &str, digest: &str) -> R<Vec<u8>> {
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid revision".into());
     }
@@ -41,7 +49,7 @@ pub fn verified(root: &Path, folder: &str, digest: &str) -> R<V> {
     if hash(&data)? != digest {
         return Err("registry digest".into());
     }
-    Ok(serde_json::from_slice(&data)?)
+    Ok(data)
 }
 pub fn store(stage: &Path, dest: &Path, data: &[u8], mutable: bool) -> R<()> {
     safe(dest)?;
@@ -181,6 +189,7 @@ pub fn publish(
     initial: Option<Vec<u8>>,
     publish_files: impl FnOnce() -> R<()>,
 ) -> R<String> {
+    collections::owners(&assets, &imports)?;
     let manifest = manifest(&assets, outputs)?;
     let build = hash(&manifest)?;
     let doc =
@@ -219,6 +228,7 @@ pub fn publish_editor(root: &Path, stage: &Path, input: impl std::io::Read) -> R
     {
         return Err("invalid snapshot".into());
     }
+    collections::owners(array(&state["assets"])?, &state["imports"])?;
     let manifest = manifest(array(&state["assets"])?, &outputs)?;
     drop(state);
     let build = hash(&manifest)?;
@@ -296,12 +306,12 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir(&root)?;
-        let raw = r#"{"schema":1,"assets":[],"imports":{"scale":0.000001}}"#;
+        let raw = r#"{"schema":1,"assets":[],"imports":{"example":{"scale":0.000001}}}"#;
         let request = format!("[null,{{}}]\n{raw}");
         let first = publish_editor(&root, &root, request.as_bytes())?;
         let original = pointer(&root)?.unwrap();
         let build = hash(br#"{"schema":1,"assets":[]}"#)?;
-        let expected = raw.replace("}}", &format!(r#"}},"build":"{build}"}}"#));
+        let expected = format!(r#"{},"build":"{build}"}}"#, &raw[..raw.len() - 1]);
         assert_eq!(first, hash(expected.as_bytes())?);
         assert!(publish_editor(&root, &root, request.as_bytes()).is_err());
         let next = format!("[\"{first}\",{{}}]\n{}", raw.replace("0.000001", "1"));

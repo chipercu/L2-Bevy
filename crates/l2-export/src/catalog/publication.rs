@@ -12,23 +12,7 @@ fn carry(root: &Path, index: &V, c: &mut Catalog, outputs: &mut HashMap<String, 
     let mut prev = verified(root, "content/.registry/versions", current)?;
     let build = verified(root, "assets/registry", text(&prev["build"])?)?;
     let mut imports = prev["imports"].take();
-    let mut retained = HashSet::new();
-    for (name, info) in imports.as_object_mut().ok_or("imports")? {
-        if name == "staticMesh" {
-            continue;
-        }
-        if info["ids"].is_null() {
-            info["ids"] = V::Array(
-                array(&prev["assets"])?
-                    .iter()
-                    .map(|a| a["id"].clone())
-                    .collect(),
-            )
-        }
-        for id in array(&info["ids"])? {
-            retained.insert(text(id)?.to_string());
-        }
-    }
+    let retained = l2_assets::retained_ids(array(&prev["assets"])?, &mut imports, "staticMesh")?;
     let mut matches = HashMap::new();
     for old in array(&prev["assets"])? {
         let id = text(&old["id"])?;
