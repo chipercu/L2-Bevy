@@ -2,6 +2,8 @@ import {projection} from "./bsp-selection.mjs";
 import {mountWorld} from "./static-world.mjs";
 import {mountPreview} from "./static-glb.mjs";
 
+import {mountMeshGizmo,rowId} from "./mesh-gizmo.mjs";
+
 const colors=["#ffb35d","#5ce0cb"];
 const labels={
   external:"Найдена в USX",local:"Внутри карты","missing-package":"Нет пакета",
@@ -18,7 +20,7 @@ export function rowsFor(region){
     const path=mesh?.path??"";
     const pkg=path.split(".")[0];
     const found=["external","local"].includes(actor.status);
-    return {actor,mesh,path,pkg,found,search:[actor.name,actor.ref,path].join(" ").toLowerCase()};
+    return {instanceId:region.map?.file?rowId(region.map.file.slice(0,5),actor.ref):null,actor,mesh,path,pkg,found,search:[actor.name,actor.ref,path].join(" ").toLowerCase()};
   });
 }
 export function pickMarker(markers,x,y){
@@ -43,8 +45,8 @@ export function mountStaticMesh(panel,tools,root){
     <label>Поиск<input type="search" placeholder="Модель или №" maxlength="120"></label>
     <p style="color:${colors[1]}">● Модель найдена</p>
     <p style="color:${colors[0]}">● Нет привязки</p>
-    <small>ЛКМ · выбрать точку<br>Двойной щелчок · приблизить</small>
-    <small>Метки видны сквозь рельеф. Выберите метку и нажмите «Показать модель 1:1» в свойствах. Поворот и масштаб применяются только в предпросмотре.</small>
+    <small>ЛКМ · выбрать поверхность<br>Двойной щелчок · приблизить</small>
+    <small>Выберите модель на карте или включите метки для выбора по точке. Метки видны сквозь рельеф.</small>
     <button data-clear>Сбросить фильтры</button>`;
   panel.innerHTML=`
     <h3>Static Mesh</h3>
@@ -54,6 +56,12 @@ export function mountStaticMesh(panel,tools,root){
     <p data-summary role="status">Чтение карты…</p>
     <small data-warning></small>
     <div class="mesh-name">Выберите объект</div>
+    <div data-mesh-edit hidden>
+      <div class="buttons"><button data-mode="move">Сдвиг</button><button data-mode="turn">Поворот</button><button data-mode="scale">Масштаб</button></div>
+      <small>Тяните вдоль оси. Shift · точно, Ctrl · шаг, Esc · отменить. Правки сохраняются в этом браузере для текущей версии.</small>
+      <output style="white-space:pre-wrap;font-size:11px"></output>
+      <div class="buttons"><button data-undo>Отменить</button><button data-reset>Исходная поза</button></div>
+    </div>
     <div class="mesh-details"></div>
     <button data-focus disabled>К объекту</button>
     <button data-glb hidden>Показать GLB 1:1</button>
@@ -90,7 +98,17 @@ export function mountStaticMesh(panel,tools,root){
     if(q.length>=8){get("[data-warning]").textContent="Очередь занята. Откройте раздел заново.";return;}
     q.push(cmd);
   };
-  mountWorld(panel);
+  const gizmo=mountMeshGizmo(panel,canvas,draw,(id,fallback)=>{
+    if(!active)return;
+    if(!id){select(fallback);return;}
+    const i=all.findIndex(group=>group.some(r=>r.instanceId===id));
+    if(i<0)return;
+    if(rows!==all[i]||!matches.some(r=>r.instanceId===id)){
+      map.value=String(i);changeRegion();
+    }
+    select(rows.find(r=>r.instanceId===id));
+  });
+  mountWorld(panel,gizmo.snapshot);
   const preview=mountPreview(panel,queue,()=>rows);
   function draw(){
     markers=[];
@@ -104,7 +122,7 @@ export function mountStaticMesh(panel,tools,root){
     const project=projection(matrix,w,h);
     for(const row of matches){
       if(!row.point)continue;
-      const p=project(row.point);
+      const p=project(row===selected?gizmo.point(row.instanceId)??row.point:row.point);
       if(!p||p[0]<0||p[0]>w||p[1]<0||p[1]>h)continue;
       markers.push({row,x:p[0],y:p[1],depth:p[2]});
     }
@@ -124,6 +142,7 @@ export function mountStaticMesh(panel,tools,root){
       ctx.lineWidth=5;ctx.strokeStyle="#121d28";ctx.stroke();
       ctx.lineWidth=2;ctx.strokeStyle="#fff";ctx.stroke();
     }
+    gizmo.paint(ctx,matrix,w,h);
   }
   function results(){
     const start=page*size;
@@ -147,6 +166,7 @@ export function mountStaticMesh(panel,tools,root){
     get("[data-next]").disabled=start+size>=matches.length;
   }
   function select(row){
+    gizmo.choose(active?row?.instanceId:null);
     selected=row;
     preview.reset(row);
     const details=get(".mesh-details");
@@ -209,7 +229,7 @@ export function mountStaticMesh(panel,tools,root){
   });
   function focus(){
     if(!selected?.point)return;
-    queue("static-focus:"+[...selected.point,4].join(","));
+    queue("static-focus:"+[...(gizmo.point(selected.instanceId)??selected.point),4].join(","));
     canvas.focus();
   }
   get("[data-focus]").onclick=focus;
@@ -231,8 +251,10 @@ export function mountStaticMesh(panel,tools,root){
   canvas.addEventListener("pointerdown",e=>{
     if(!active||e.button!==0||document.pointerLockElement||root.classList.contains("game"))return;
     const r=canvas.getBoundingClientRect();
-    select(pickMarker(markers,e.clientX-r.left,e.clientY-r.top));
-  });
+    const x=e.clientX-r.left,y=e.clientY-r.top;
+    const marker=pickMarker(markers,x,y);
+    gizmo.down(e,x,y,showMarkers.checked||!marker?.found?marker:null);
+  },true);
   canvas.addEventListener("dblclick",()=>{if(active&&!root.classList.contains("game"))focus();});
   window.addEventListener("l2-editor",({detail:{channel,value}})=>{
     if(!active)return;
@@ -267,7 +289,7 @@ export function mountStaticMesh(panel,tools,root){
   async function activate(visible){
     if(active===visible)return;
     active=visible;
-    if(!active){matrix=null;pointer=null;preview.reset(null);queue("static-points:");return;}
+    if(!active){gizmo.choose(null);matrix=null;pointer=null;preview.reset(null);queue("static-points:");return;}
     preview.refresh();
     if(loading)return;
     if(!regions){

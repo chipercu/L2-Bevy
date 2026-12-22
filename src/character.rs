@@ -78,7 +78,7 @@ fn terrain_hit(
     None
 }
 
-fn trace(
+pub(crate) fn trace(
     mesh: &CollisionMesh,
     t: &TerrainState,
     o: Vec3,

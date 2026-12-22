@@ -37,6 +37,8 @@ pub(super) struct Isolated;
 #[derive(Default)]
 pub(super) struct SharedParts {
     #[cfg(not(feature = "game-client"))]
+    pub(super) shape: crate::static_world::edit::Shape,
+    #[cfg(not(feature = "game-client"))]
     treads: Option<crate::character::Treads>,
     sections: Vec<(Handle<Mesh>, SectionMaterial)>,
     billboard: bool,
@@ -152,6 +154,8 @@ impl Preview<'_, '_> {
 
     fn upload(&mut self, model: Placed, studio: bool) -> SharedParts {
         SharedParts {
+            #[cfg(not(feature = "game-client"))]
+            shape: crate::static_world::edit::Shape::new(model.parts.iter().map(|(mesh, _)| mesh)),
             #[cfg(not(feature = "game-client"))]
             treads: if studio || model.billboard {
                 None

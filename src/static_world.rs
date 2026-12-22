@@ -13,6 +13,10 @@ use bevy::prelude::*;
 use l2_bevy::streaming::ChunkId;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+#[cfg(not(feature = "game-client"))]
+#[path = "mesh_edit.rs"]
+pub(crate) mod edit;
+
 const REQUESTS: usize = 4;
 const SPAWNS: usize = 40;
 type Key = (u64, bool); // AssetId, reflected winding
@@ -97,6 +101,8 @@ fn parse(data: &[u8]) -> Option<BTreeMap<ChunkId, Chunk>> {
 pub(super) struct Stream {
     #[cfg(not(feature = "game-client"))]
     epoch: u32,
+    #[cfg(not(feature = "game-client"))]
+    selected: Option<u64>,
     ticket: u32,
     chunks: BTreeMap<ChunkId, Chunk>,
     ready: BTreeMap<Key, SharedParts>,
@@ -219,6 +225,10 @@ impl Stream {
                         Visibility::Inherited,
                     ))
                     .id();
+                #[cfg(not(feature = "game-client"))]
+                commands
+                    .entity(actor)
+                    .insert(edit::Placed(row.id, row.key, chunk.origin));
                 parts.attach(commands, actor, chunk.origin);
             }
             waiting += chunk.waiting.len() + chunk.errors;
@@ -248,6 +258,7 @@ impl Stream {
 pub(super) fn update(
     mut commands: Commands,
     mut stream: Local<Stream>,
+    #[cfg(not(feature = "game-client"))] mut edits: edit::Editor,
     mut preview: Preview,
     terrain: Res<TerrainState>,
     residency: Res<Residency>,
@@ -274,6 +285,14 @@ pub(super) fn update(
         Visibility::Inherited
     };
     let diagnostic = terrain.options.apply_yaw;
+    #[cfg(not(feature = "game-client"))]
+    edits.run(
+        &mut stream,
+        &mut commands,
+        camera,
+        &terrain,
+        hidden || diagnostic,
+    );
     let toggle = stream.hidden != hidden;
     stream.hidden = hidden;
     // The overview camera starts beyond both maps. Aim its working set at

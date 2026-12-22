@@ -39,7 +39,7 @@ export function placementPacket(epoch,{regions,models}){
   return data;
 }
 
-export function mountWorld(panel){
+export function mountWorld(panel,onSnapshot=()=>{}){
   const toggle=panel.querySelector("[data-mesh-world]");
   const note=panel.querySelector("[data-mesh-stats]");
   const pending=new Map();
@@ -47,6 +47,7 @@ export function mountWorld(panel){
   let epoch=0,models=new Map(),manifest;
   async function refresh(event){
     const session=++epoch;
+    onSnapshot(null,session);
     manifest?.abort();
     for(const job of pending.values())job.abort();
     pending.clear();
@@ -67,6 +68,7 @@ export function mountWorld(panel){
         const model=snapshot.models.find(m=>m.assetId===id);
         if(model)(model.overrides??={})[slot]=draft.binding;
       }
+      onSnapshot(snapshot,epoch);
       const data=placementPacket(epoch,snapshot);
       models=new Map(snapshot.models.map(m=>[m.assetId,m]));
       packets.push(data);

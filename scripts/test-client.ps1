@@ -6,7 +6,7 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 node --test tools/l2-world-extractor/character-audit.test.mjs tools/l2-world-extractor/character-glb.test.mjs
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-node --test scripts/build-assets.test.mjs scripts/material-stream.test.mjs scripts/texture-pipeline.test.mjs scripts/content-tree.test.mjs scripts/import-plan.test.mjs scripts/terrain-mips.test.mjs scripts/editor-layout.test.mjs scripts/test-bsp-local.mjs tools/bsp-edit.test.mjs tools/bsp-selection.test.mjs tools/bsp-scene.test.mjs tools/l2-world-extractor/static-mesh.test.mjs tools/l2-world-extractor/static-glb.test.mjs
+node --test scripts/build-assets.test.mjs scripts/material-stream.test.mjs scripts/texture-pipeline.test.mjs scripts/content-tree.test.mjs scripts/import-plan.test.mjs scripts/terrain-mips.test.mjs scripts/editor-layout.test.mjs scripts/test-bsp-local.mjs tools/bsp-edit.test.mjs tools/bsp-selection.test.mjs tools/mesh-gizmo.test.mjs tools/bsp-scene.test.mjs tools/l2-world-extractor/static-mesh.test.mjs tools/l2-world-extractor/static-glb.test.mjs
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & (Join-Path $PSScriptRoot 'test-build-cache.ps1')
 try {
