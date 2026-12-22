@@ -1,6 +1,6 @@
 import {bspTargets} from "../scripts/material-store.mjs";
 import {brushFrame} from "../scripts/bsp-materials.mjs";
-import {bspBase,bspLocalFile} from "../scripts/bsp-paths.mjs";
+import {bspBase} from "../scripts/bsp-project.mjs";
 import {clientFile} from "../scripts/client-sources.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -23,14 +23,6 @@ test("editor paths separate work, generated cells and previous installations",()
   assert.equal(paths.dir,path.join(root,"content/Maps/17_22/BSP"));
   assert.equal(paths.cache,undefined);
   assert.equal(paths.legacy,path.join(root,"data/bsp-project/17_22"));
-});
-
-test("only BSP source files and diagnostic chunks have local aliases",()=>{
-  const root=path.resolve("fixture");
-  for(const endpoint of ["visual-preview/zones.bzp1","chunks/-1_2.bcol","chunks/index.bsi1"])
-    assert.ok(bspLocalFile(root,"/assets/world/bsp/"+endpoint+"?v=1"));
-  for(const endpoint of ["visual-preview/../draft.json","visual-preview/manifest.json","chunks/other.txt","chunks/../../private"])
-    assert.equal(bspLocalFile(root,"/assets/world/bsp/"+endpoint),null);
 });
 
 const base=revision;

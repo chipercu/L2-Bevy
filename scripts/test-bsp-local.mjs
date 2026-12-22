@@ -23,7 +23,8 @@ async function localServer(t,mode){
   await new Promise(resolve => socket.close(resolve));
   const sandbox=mkdtempSync(join(tmpdir(),"l2-local-server-"));
   t.after(()=>rmSync(sandbox,{recursive:true,force:true}));
-  const server = spawn(process.execPath,['scripts/serve.mjs',mode],{
+  const editor=mode==="--local-bsp";
+  const server = spawn(editor?".local/editor-tools/l2-editor-server.exe":process.execPath,editor?[]:['scripts/serve.mjs',mode],{
     windowsHide:true, env:{...process.env,L2_BSP_PROJECT_DIR:sandbox,VITE_SSL_DIR:'missing-test-directory',VITE_DEV_PORT:String(port)}
   });
   t.after(() => server.kill());
@@ -275,6 +276,18 @@ test('release preview excludes editor modules, source assets and local APIs', {t
 
 test('local BSP server needs no certificates and only accepts its own loopback host', {timeout:15000}, async t => {
   const {address,status,port}=await localServer(t,'--local-bsp');
+  assert.equal(await status("editor.mjs",{"Sec-Fetch-Site":"cross-site"}),403);
+  assert.equal(await status("%2e%2e%2fCargo.toml"),403);
+  assert.equal(await status("bad%xx"),400);
+  const head=await fetch(address+"editor.mjs?v=1",{method:"HEAD"});
+  assert.equal(head.status,200);
+  assert.equal(head.headers.get("cross-origin-opener-policy"),"same-origin");
+  assert.equal(head.headers.get("cross-origin-embedder-policy"),"require-corp");
+  assert.equal(+head.headers.get("content-length"),readFileSync("web/editor.mjs").length);
+  assert.equal((await head.arrayBuffer()).byteLength,0);
+  const parallel=await Promise.all(Array.from({length:12},async()=> (await fetch(address+"asset-compiler/status")).json()));
+  assert.equal(new Set(parallel.map(p=>p.token)).size,1);
+  assert.equal(typeof await (await fetch(address+"bsp-local/environment")).json(),"boolean");
   const fighter="content/characters/MFighter.glb";
   if(existsSync(fighter)){
     const response=await fetch(address+"assets/characters/MFighter.glb");

@@ -1,4 +1,4 @@
-import {bspBase} from "../scripts/bsp-paths.mjs";
+import {bspBase} from "../scripts/bsp-project.mjs";
 // Build editor selection ranges from the compiler's own triangle ownership.
 // Never copy positions, materials, game packages or raw compiler outputs to web/.
 import {readFileSync,writeFileSync} from "node:fs";

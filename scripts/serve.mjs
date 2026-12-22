@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createGzip, createBrotliCompress, constants } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
@@ -15,7 +15,8 @@ const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const root = path.join(project, 'web');
 const assets = path.join(project, 'assets');
 const port = Number(process.env.VITE_DEV_PORT || process.env.PORT || 8030);
-const local = process.argv.includes('--local-bsp');
+if(process.argv.includes('--local-bsp'))throw Error("Use .local/editor-tools/l2-editor-server.exe");
+const local = process.argv.includes('--editor-worker');
 const preview=process.argv.includes('--local-release');
 if(preview&&local)throw Error('Choose one client mode');
 if(local&&["registry.json","world/regions/17_22/bsp","material-editor","meshes"].some(n=>fs.existsSync(path.join(project,"content",n))))
@@ -23,7 +24,6 @@ if(local&&["registry.json","world/regions/17_22/bsp","material-editor","meshes"]
 const loopback=local||preview;
 const releasePolicy=preview&&await import('./production-policy.mjs');
 const distribution=path.join(project,'target','release-preview','distribution');
-const bspFiles=local && (await import("./bsp-paths.mjs")).bspLocalFile;
 const lights=local && (await import('./light-store.mjs')).lightStore(project,process.env.L2_BSP_PROJECT_DIR);
 const bsp = local && (await import('./bsp-project.mjs')).localBsp(project,port,process.env.L2_BSP_PROJECT_DIR);
 let staticInventory;
@@ -105,11 +105,6 @@ async function send(req, res) {
   for(const [name,value] of Object.entries(isolationHeaders)) res.setHeader(name,value);
   if(local&&(req.url==="/bsp-local/lights"||req.url==="/assets/world/environment/lights.l2e"))
     return lights.serve(req,res,port);
-  if(local&&req.method==="GET"&&req.url==="/bsp-local/environment"){
-    const ready=["sky.ktx2","lights.l2e"].every(f=>fs.existsSync(path.join(assets,"world/environment",f)));
-    res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"});
-    res.end(JSON.stringify(ready));return;
-  }
   if(local&&req.method==="GET"&&(req.url.startsWith("/bsp-local/terrain")||
       /^\/assets\/(?:textures\/terrain\/diffuse\.ktx2|world\/regions\/17_2[23]\/terrain\/layers\.l2t)$/.test(req.url))){
     try{
@@ -177,7 +172,7 @@ async function send(req, res) {
     }else if(name&&(name.startsWith(prefix+'blobs/')||name.startsWith(prefix+'releases/'))){
       file={base:distribution,file:path.join(distribution,name.slice(prefix.length))};
     }else{res.writeHead(404);res.end();return;}
-  }else try {file=(local && bspFiles(project,req.url)) || locateStatic(req.url || '/',root,assets);} catch {res.writeHead(400);res.end();return;}
+  }else try {file=locateStatic(req.url || '/',root,assets);} catch {res.writeHead(400);res.end();return;}
   if (!file) {
     res.writeHead(403);
     res.end();
@@ -246,7 +241,14 @@ async function warmWasm() {
   } catch (e) { console.warn('[l2-bevy] WASM warmup skipped:', e.message); }
 }
 if (!loopback) await warmWasm();
-server.listen(port, bindHost, () => {
+if(local){
+  // Only Rust listens on TCP. Closing its stdin pipe also stops the worker
+  // when IDEA forcibly terminates the server.
+  process.stdin.once("end",()=>process.exit(0));
+  process.stdin.resume();
+  const pipe=String.raw`\\.\pipe\l2-editor-`+randomUUID();
+  server.listen(pipe,()=>console.log(pipe));
+}else server.listen(port, bindHost, () => {
   console.log(loopback ? `[l2-bevy] http://127.0.0.1:${port}/` : `[l2-bevy] https://${publicHost}/`);
   console.log(`[l2-bevy] listen ${bindHost}:${port}`);
   console.log(`[l2-bevy] page ${root}`);

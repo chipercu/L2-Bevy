@@ -5,7 +5,6 @@ import path from "node:path";
 import os from "node:os";
 import {exportTemp,exportFile} from "./export-temp.mjs";
 import {placementFile} from "./content-tree.mjs";
-import {bspLocalFile} from "./bsp-paths.mjs";
 
 function fixture(t){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"l2-export-"));
@@ -37,8 +36,6 @@ test("a replaced work directory is never swept",t=>{
 test("editor reads only content even when obsolete exports exist",t=>{
   const root=fixture(t);
   for(const [old,next,read] of [
-    ["data/characters/MFighter.glb","content/characters/MFighter.glb",
-      ()=>bspLocalFile(root,"/assets/characters/MFighter.glb").file],
     ["data/diagnostics/static-mesh/placements.json","content/Maps/placements.json",
       ()=>placementFile(root)]
   ]){
@@ -49,5 +46,4 @@ test("editor reads only content even when obsolete exports exist",t=>{
       assert.equal(read(),path.join(root,next));
     }
   }
-  assert.equal(bspLocalFile(root,"/assets/characters/other.glb"),null);
 });

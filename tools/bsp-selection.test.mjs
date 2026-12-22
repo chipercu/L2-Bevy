@@ -1,4 +1,4 @@
-import {bspBase} from "../scripts/bsp-paths.mjs";
+import {bspBase} from "../scripts/bsp-project.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {existsSync,readFileSync} from "node:fs";

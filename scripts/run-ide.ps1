@@ -14,11 +14,13 @@ try {
     if ($port -lt 1 -or $port -gt 65535 -or $timeout -lt 1) { throw 'Invalid port or timeout' }
     $node = (Get-Command node -ErrorAction Stop).Source
     if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "Port $port is busy. Stop the previous server first." }
+    $serverExe = $node
     $serverArgs = @('scripts/serve.mjs')
     $profileName = if ($Release) { "release" } else { "web-dev" }
     if (!$Release) {
         $url = "http://127.0.0.1:$port/"
-        $serverArgs += '--local-bsp'
+        $serverExe = Join-Path (Get-Location).Path '.local/editor-tools/l2-editor-server.exe'
+        $serverArgs = @('--local-bsp')
         foreach ($file in 'visual-solids.bsv1','visual-surfaces.bsv1','diagnostic-collision.bci1','surface-triangles.bscsv','zones.bzp1') {
             $base = if (Test-Path -LiteralPath "content/Maps/17_22/BSP/base") { "content/Maps/17_22/BSP/base" } else { "assets/world/bsp/visual-preview" }
             $path = "$base/$file"
@@ -64,7 +66,7 @@ try {
     foreach ($file in @("$pkg/l2_bevy.js","$pkg/l2_bevy_bg.wasm")) {
         if (!(Test-Path $file -PathType Leaf)) { throw "Missing build output: $file" }
     }
-    $server = Start-Process -FilePath $node -ArgumentList $serverArgs -WorkingDirectory (Get-Location).Path -NoNewWindow -PassThru
+    $server = Start-Process -FilePath $serverExe -ArgumentList $serverArgs -WorkingDirectory (Get-Location).Path -NoNewWindow -PassThru
     $deadline = (Get-Date).AddSeconds($timeout)
     $ready = $false
     while ((Get-Date) -lt $deadline) {

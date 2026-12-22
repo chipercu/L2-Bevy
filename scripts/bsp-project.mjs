@@ -3,10 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
 import {installWalls,loadScene,compileScene,revision,recordOffset} from "../web/bsp-scene.mjs";
-import {bspBase} from "./bsp-paths.mjs";
+
 import {bspTargets,library,overrideBsp,sceneImage} from "./material-store.mjs";
 import {materials} from "./bsp-materials.mjs";
 import {sourceCatalog} from "./world-content.mjs";
+
+export function bspBase(root){
+  const base=path.join(root,"content/Maps/17_22/BSP/base");
+  return fs.existsSync(base)?base:path.join(root,"assets/world/bsp/visual-preview");
+}
 
 const hash=data=>createHash("sha256").update(data).digest("hex");
 const read=file=>Uint8Array.from(fs.readFileSync(file)).buffer;
