@@ -430,6 +430,7 @@ mod slots;
 pub fn process(bytes: &[u8]) -> R<Vec<u8>> {
     let q: V = serde_json::from_slice(bytes)?;
     let out = match text(&q[0])? {
+        "catalogBindings" => slots::bindings(&q[1])?,
         "meshSlots" => slots::slots(&q[1])?,
         "surface" => surface(&q[1], &q[2], &q[3])?,
         "input" => input(&q[1], &q[2])?,

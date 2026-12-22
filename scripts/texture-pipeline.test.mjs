@@ -213,7 +213,6 @@ test("array layers preserve authored mip bytes and GPU profiles",t=>{
 
 test("sequence edits are atomic, enforce compatible frames and survive reload",async t=>{
   const {materialApi,library}=await import("./material-store.mjs");
-  const {Readable}=await import("node:stream");
   const root=temp(t),dir=path.join(root,"content/.registry/textures");
   const assets=[1,2,3].map(i=>{
     const width=i===3?4:2,raw=Buffer.alloc(width*8,i);
@@ -223,8 +222,7 @@ test("sequence edits are atomic, enforce compatible frames and survive reload",a
   });
   publishCollection(root,"staticMesh",assets,{});syncTree(root);
   const post=(route,body)=>{
-    const req=Readable.from([Buffer.from(JSON.stringify(body))]);
-    Object.assign(req,{url:"/asset-compiler/materials/"+route,method:"POST",headers:{"content-type":"application/json"}});
+    const req={action:route,json:true,bytes:Buffer.from(JSON.stringify(body))};
     return materialApi(root)(req,(status,result)=>({status,...result}));
   };
   const [first,next,wrong]=assets.map(a=>a.id);
@@ -536,13 +534,11 @@ test("unknown Combiner operations require an explicit choice before saving",asyn
 
 test("material saves, assignments and failed edits survive a fresh library read",async t=>{
   const {materialApi,library,assignments}=await import("./material-store.mjs");
-  const {Readable}=await import("node:stream");
   const root=temp(t);
   const {withMaterialStream}=await import("./material-stream.mjs");
   const stream=(_root,job)=>withMaterialStream(".",job);
   const post=(route,body,bake=stream)=>{
-    const req=Readable.from([Buffer.from(JSON.stringify(body))]);
-    Object.assign(req,{url:"/asset-compiler/materials/"+route,method:"POST",headers:{}});
+    const req={action:route,json:true,bytes:Buffer.from(JSON.stringify(body))};
     return materialApi(root,null,null,bake)(req,(status,result)=>({status,...result}));
   };
   const graph=fresh("Brick"),target="m:"+"a".repeat(16)+":1023";

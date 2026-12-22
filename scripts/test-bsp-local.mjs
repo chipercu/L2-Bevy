@@ -14,7 +14,47 @@ import {scanPackage} from '../tools/l2-world-extractor/materials/package-tables.
 import {openPackage} from '../tools/l2-world-extractor/legacy/unreal-package.mjs';
 import {readTexture,rgba} from '../tools/l2-world-extractor/textures.mjs';
 import {readMaterialProperties} from '../tools/l2-world-extractor/materials/properties.mjs';
-import {nativeTables,nativePreview} from './asset-tools.mjs';
+async function isolatedEditor(t){
+  const start=editorFixture(t);
+  const root=mkdtempSync(join(tmpdir(),"l2-http-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true,maxRetries:5}));
+  mkdirSync(join(root,".local/editor-tools"),{recursive:true});
+  copyFileSync(".local/editor-tools/asset-index.exe",join(root,".local/editor-tools/asset-index.exe"));
+  return {root,start:()=>start(root)};
+}
+
+test("native WASM encodings and lighting edits stay compatible with publication",async t=>{
+  const {root,start}=await isolatedEditor(t);
+  const {lightStore}=await import("./light-store.mjs");
+  const base=Buffer.alloc(36);
+  base.write("L2E1");base.writeUInt32LE(1,4);base[31]=14;
+  mkdirSync(join(root,"assets/world/environment"),{recursive:true});
+  writeFileSync(join(root,"assets/world/environment/lights.l2e"),base);
+  mkdirSync(join(root,"web"));
+  const wasm=join(root,"web/test.wasm");
+  writeFileSync(wasm,base);
+  const origin=await start(),url=origin+"/bsp-local/lights";
+  for(const encoding of ["br","gzip","identity"]){
+    const res=await fetch(origin+"/test.wasm",{headers:{"accept-encoding":encoding}});
+    assert.equal(res.headers.get("content-encoding"),encoding==="identity"?null:encoding);
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()),base);
+  }
+  writeFileSync(wasm,Buffer.concat([base,base]));
+  const rebuilt=await fetch(origin+"/test.wasm",{headers:{"accept-encoding":"br"}});
+  assert.deepEqual(Buffer.from(await rebuilt.arrayBuffer()),Buffer.concat([base,base]));
+  assert.equal((await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:"{}"})).status,403);
+  const {revision}=await (await fetch(url)).json();
+  const store=lightStore(root);
+  assert.equal(revision,store.load().revision);
+  const save=changes=>fetch(url,{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({revision,changes})});
+  assert.equal((await save({0:{zone:0}})).status,400);
+  const saved=await save({0:{brightness:110}});
+  assert.equal(saved.status,200);
+  assert.equal((await saved.json()).revision,store.load().revision);
+  assert.equal((await save({})).status,409);
+  const bytes=await (await fetch(origin+"/assets/world/environment/lights.l2e")).arrayBuffer();
+  assert.deepEqual(Buffer.from(bytes),Buffer.from(store.load().data));
+});
 
 async function localServer(t,mode){
   const socket = createServer();
@@ -439,17 +479,30 @@ test("editor switches client roots without merging packages or changing a reject
     assert(existsSync(join(first,"StaticMeshes/Test.usx")));
   });
 
+async function inspectSource(t){
+  const {root,start}=await isolatedEditor(t);
+  writeFileSync(join(root,".local/editor-settings.ini"),"[sources]\nroot="+clientRoot()+"\n");
+  const origin=await start(),url=origin+"/asset-compiler/";
+  const {token}=await (await fetch(url+"status")).json();
+  const catalog=(await fetch(url+"sources")).headers.get("x-l2-catalog");
+  return async (route,input)=>{
+    const res=await fetch(url+route,{method:"POST",headers:{origin,"content-type":"application/json","x-l2-token":token,"x-l2-catalog":catalog},body:JSON.stringify(input)});
+    assert.equal(res.status,200,input.file);
+    return route==="tables"?res.json():Buffer.from(await res.arrayBuffer());
+  };
+}
 const referenceFiles=["StaticMeshes/GL_sl_st.usx","Textures/GL_sl_tx.utx",
   "StaticMeshes/GL_V_S.usx","Textures/GL_CV_LOD_T.utx","Maps/17_22.unr","Maps/17_23.unr"];
 test("Rust package metadata matches reference tables and resolves a mesh texture",{
   skip:!existsSync(".local/editor-tools/asset-index.exe")||!referenceFiles.every(f=>existsSync(clientFile(f))),
   timeout:30000
-},async()=>{
+},async t=>{
+  const request=await inspectSource(t);
   let textureRef;
   for(const file of referenceFiles){
     const source=readFileSync(clientFile(file));
     const expected=scanPackage(source,file,{textureMetadata:false});
-    const inspect=lookup=>scanPackage(source,file,{tableReader:bytes=>nativeTables(process.cwd(),file,bytes,lookup)});
+    const inspect=lookup=>request("tables",{file,lookup});
     const actual=await inspect();
     for(const field of ["version","license","flags","nameCount","imports","exports"]){
       assert.deepEqual(actual[field],expected[field],file+" "+field);
@@ -474,12 +527,13 @@ for(const [file,formats] of [
 ]){
   test("Rust source preview matches reference pixels and material links in "+file,{
     skip:!existsSync(".local/editor-tools/asset-index.exe")||!existsSync(clientFile(file)),timeout:30000
-  },async()=>{
+  },async t=>{
+    const request=await inspectSource(t);
     const original=openPackage(clientFile(file));
     let raw;
     const table=scanPackage(readFileSync(clientFile(file)),file,{onPackage:p=>{raw=p;}});
     async function preview(e,level=0){
-      const bytes=await nativePreview(process.cwd(),file,raw.data,e.ref,level);
+      const bytes=await request("preview",{file,ref:e.ref,level});
       const split=bytes.indexOf(10);
       assert.ok(split>0);
       const meta=JSON.parse(bytes.subarray(0,split));

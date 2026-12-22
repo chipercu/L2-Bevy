@@ -111,8 +111,7 @@ test("editor draft and saved material match the original standalone graph",optio
     const graph=fresh();
     graph.size=256;
     for(const route of ["draft","save"]){
-      const req={method:"POST",url:"/asset-compiler/materials/"+route,
-        async *[Symbol.asyncIterator](){yield Buffer.from(JSON.stringify({graph,id:null,revision:0}));}};
+      const req={action:route,bytes:Buffer.from(JSON.stringify({graph,id:null,revision:0}))};
       const result=await api(req,(status,value)=>({status,value}));
       assert.equal(result.status,200,result.value.error);
       const side=route==="draft"?128:graph.size;

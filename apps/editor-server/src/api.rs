@@ -3,13 +3,15 @@ use super::*;
 use serde_json::{Value, json};
 use tokio::sync::RwLock;
 
+mod inspect;
 mod jobs;
 pub struct Session {
+    inspection: tokio::sync::Mutex<()>,
     jobs: jobs::Jobs,
     token: String,
     catalog: RwLock<String>,
 }
-fn nonce(len: usize) -> Result<String, Error> {
+pub(super) fn nonce(len: usize) -> Result<String, Error> {
     let mut bytes = vec![0; len];
     getrandom::fill(&mut bytes).map_err(|_| "session randomness unavailable")?;
     Ok(bytes.iter().map(|v| format!("{v:02x}")).collect())
@@ -18,6 +20,7 @@ impl Session {
     pub fn new() -> Result<Self, Error> {
         Ok(Self {
             jobs: Default::default(),
+            inspection: Default::default(),
             token: nonce(32)?,
             catalog: RwLock::new(nonce(16)?),
         })
@@ -33,7 +36,7 @@ impl Session {
             && (!post || single("x-l2-token", &self.token, true))
     }
 }
-fn json_reply(code: u16, data: Value) -> Reply {
+pub(super) fn json_reply(code: u16, data: Value) -> Reply {
     let mut res = uncached("application/json", "");
     *res.status_mut() = hyper::StatusCode::from_u16(code).unwrap();
     *res.body_mut() = Full::new(Bytes::from(data.to_string()))
@@ -44,10 +47,10 @@ fn json_reply(code: u16, data: Value) -> Reply {
 fn empty(code: u16) -> Reply {
     json_reply(code, json!({}))
 }
-fn error(code: u16, msg: &str) -> Reply {
+pub(super) fn error(code: u16, msg: &str) -> Reply {
     json_reply(code, json!({"error":msg}))
 }
-fn hex(s: &str, n: usize) -> bool {
+pub(super) fn hex(s: &str, n: usize) -> bool {
     s.len() == n
         && s.bytes()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
@@ -143,17 +146,16 @@ async fn settings(req: Request<Incoming>, editor: &Arc<Editor>) -> Reply {
 }
 
 async fn notify(editor: &Editor, path: &str) -> bool {
-    let req = Request::post(path)
-        .header(HOST, &editor.host)
-        .body(
-            Full::new(Bytes::new())
-                .map_err(|never| match never {})
-                .boxed_unsync(),
-        )
-        .unwrap();
-    forward(req, editor)
+    let op = match path.rsplit('/').next() {
+        Some(op @ ("source" | "sync" | "reload")) => op,
+        _ => return false,
+    };
+    editor
+        .operations
+        .call(op, Value::Null, Bytes::new(), "application/json")
         .await
-        .is_ok_and(|res| res.status().is_success())
+        .status()
+        .is_success()
 }
 async fn glb(name: &str) -> Reply {
     let Ok(base) = fs::canonicalize("content/.registry/meshes").await else {
@@ -258,6 +260,18 @@ pub async fn handle(req: Request<Incoming>, editor: &Arc<Editor>) -> Reply {
     } else {
         return empty(405);
     }
+    #[cfg(windows)]
+    if let Some(id) = name.strip_prefix("colors/") {
+        let file = Path::new("content/.registry/attributes").join(format!("{id}.bgra"));
+        if l2_assets::safe(&file).is_ok()
+            && fs::metadata(&file).await.is_ok_and(|m| m.len() <= 262144)
+            && let Ok(data) = fs::read(file).await
+            && l2_assets::hash(&data).is_ok_and(|hash| hash == id)
+        {
+            return operations::binary(200, data, "application/octet-stream");
+        }
+        return empty(404);
+    }
     let jobs = &editor.session.jobs;
     if name == "status" {
         return jobs.status(&editor.session.token).await;
@@ -276,12 +290,92 @@ pub async fn handle(req: Request<Incoming>, editor: &Arc<Editor>) -> Reply {
     } else {
         None
     };
-    let mut req = req.map(|b| b.boxed_unsync());
-    req.headers_mut().remove("x-l2-token");
-    let Ok(res) = forward(req, editor).await else {
-        return empty(502);
+    let name = name.to_owned();
+    let worker = &editor.operations;
+    let mut kind = "application/json";
+    let mut args = Value::Null;
+    let mut payload = Bytes::new();
+    let op = match name.as_str() {
+        "tables" | "preview" | "content" => {
+            if !req
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| {
+                    v.split(';')
+                        .next()
+                        .unwrap_or("")
+                        .eq_ignore_ascii_case("application/json")
+                })
+            {
+                return empty(415);
+            }
+            let bytes = match operations::body(req, 16384).await {
+                Ok(b) => b,
+                Err(code) => return empty(code),
+            };
+            let Ok(input @ Value::Object(_)) = serde_json::from_slice(&bytes) else {
+                return empty(400);
+            };
+            if name != "content" {
+                return inspect::inspect(input, name == "preview", editor).await;
+            }
+            args = input;
+            match args["action"].as_str() {
+                Some("show") => "show",
+                Some("move") => "move",
+                Some("refresh") => "refresh",
+                _ => return empty(400),
+            }
+        }
+        "content.json" => "content",
+        "placements.json" => "placements",
+        "materials" => "materials",
+        _ if name.starts_with("materials/") => {
+            let action = &name["materials/".len()..];
+            if !matches!(
+                action,
+                "draft" | "image" | "preview" | "animation" | "save" | "revert" | "assign"
+            ) {
+                return empty(404);
+            }
+            args = json!({"action":action,"json":req.headers().get(CONTENT_TYPE).is_some_and(|v|v=="application/json")});
+            if action == "preview" {
+                kind = "application/octet-stream"
+            }
+            let limit = if action == "image" {
+                8 + 2048 * 2048 * 4
+            } else {
+                262144
+            };
+            payload = match operations::body(req, limit).await {
+                Ok(b) => b,
+                Err(_) => return error(422, "Слишком большой запрос"),
+            };
+            "materials"
+        }
+        _ if name.starts_with("catalog.json") => {
+            args = json!(name.strip_prefix("catalog.json?revision="));
+            "catalog"
+        }
+        _ => {
+            let parts: Vec<_> = name.split('/').collect();
+            kind = "application/octet-stream";
+            match parts.as_slice() {
+                ["texture", id, digest] => {
+                    args = json!([id, digest]);
+                    "texture"
+                }
+                ["swatch", id] => {
+                    args = json!(id);
+                    "swatch"
+                }
+                _ => return empty(404),
+            }
+        }
     };
-    res
+    let args = if name == "materials" { json!({}) } else { args };
+    worker.call(op, args, payload, kind).await
 }
 
 #[cfg(test)]

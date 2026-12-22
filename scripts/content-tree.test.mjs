@@ -180,7 +180,6 @@ test("editor restart restores moved names without changing imports and prevents 
 import {materialApi,library,withBindings} from "./material-store.mjs";
 import {fresh} from "../web/material-model.mjs";
 import {animated} from "../web/material-graph.mjs";
-import {Readable} from "node:stream";
 
 test("only animation reachable from the selected material requires a time slider",()=>{
   const texture={classPath:"Engine.Texture",links:[]};
@@ -214,8 +213,7 @@ test("edit Content in place, honor slot overrides, reject stale input and restor
     return {bytes:texture2D([{w,h:w,pixels:Buffer.alloc(4*w*w,235)}]),alpha:true};
   }});
   async function post(route,data){
-    const req=Readable.from([Buffer.from(JSON.stringify(data))]);
-    req.url="/asset-compiler/materials/"+route;req.method="POST";
+    const req={action:route,json:true,bytes:Buffer.from(JSON.stringify(data))};
     return materialApi(root,undefined,undefined,stream)(req,(status,data)=>({status,data}));
   }
   const bad=await post("save",{...payload,source:{...source,hash:"0".repeat(64)}});

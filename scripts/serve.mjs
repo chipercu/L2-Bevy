@@ -5,31 +5,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createGzip, createBrotliCompress, constants } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 process.title = 'l2-bevy-server';
 
-const project = process.argv.includes('--editor-worker') ? process.cwd() : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const root = path.join(project, 'web');
 const assets = path.join(project, 'assets');
 const port = Number(process.env.VITE_DEV_PORT || process.env.PORT || 8030);
 if(process.argv.includes('--local-bsp'))throw Error("Use .local/editor-tools/l2-editor-server.exe");
-const local = process.argv.includes('--editor-worker');
 const preview=process.argv.includes('--local-release');
-if(preview&&local)throw Error('Choose one client mode');
-if(local&&["registry.json","world/regions/17_22/bsp","material-editor","meshes"].some(n=>fs.existsSync(path.join(project,"content",n))))
-  throw Error("Старая структура Content. Закройте редактор и выполните node scripts/migrate-content.mjs");
-const loopback=local||preview;
+const loopback=preview;
 const releasePolicy=preview&&await import('./production-policy.mjs');
 const distribution=path.join(project,'target','release-preview','distribution');
-const lights=local && (await import('./light-store.mjs')).lightStore(project,process.env.L2_BSP_PROJECT_DIR);
-const bsp = local && (await import('./bsp-project.mjs')).localBsp(project,port,process.env.L2_BSP_PROJECT_DIR);
-let staticInventory;
-const custom=local && (await import("./material-store.mjs"));
-const workerKey=local&&randomUUID();
-const compiler=local && (await import('./asset-tools.mjs')).assetCompiler(project,()=>{staticInventory=undefined;});
 const bindHost = loopback ? '127.0.0.1' : '0.0.0.0';
 const publicHost = process.env.VITE_PUBLIC_HOST || 'fuzzy-app.ru';
 const sslDir = process.env.VITE_SSL_DIR || 'C:/Users/chipe/Desktop/SSL-SERT/ssl-fuzzy-app';
@@ -98,59 +88,13 @@ async function packed(file, stat, encoding) {
   return compressed.get(key);
 }
 async function send(req, res) {
-  if(local && req.headers["x-l2-worker"]!==workerKey){res.writeHead(403);res.end();return;}
   if (loopback && (req.headers.host !== `127.0.0.1:${port}` || req.headers['sec-fetch-site'] === 'cross-site')) {
     res.writeHead(403);
     res.end();
     return;
   }
   for(const [name,value] of Object.entries(isolationHeaders)) res.setHeader(name,value);
-  if(local&&(req.url==="/bsp-local/lights"||req.url==="/assets/world/environment/lights.l2e"))
-    return lights.serve(req,res,port);
-  if(local&&req.method==="GET"&&(req.url.startsWith("/bsp-local/terrain")||
-      /^\/assets\/(?:textures\/terrain\/diffuse\.ktx2|world\/regions\/17_2[23]\/terrain\/layers\.l2t)$/.test(req.url))){
-    try{
-      const url=new URL(req.url,"http://127.0.0.1");
-      const bytes=url.pathname==="/bsp-local/terrain"?
-        custom.liveTerrain(project,url.searchParams.get("slot"),Number(url.searchParams.get("draft"))):
-        custom.terrainAssets(project)?.get(url.pathname.slice(8));
-      if(bytes){
-        res.writeHead(200,{"Content-Type":"application/octet-stream","Cache-Control":"no-store"});
-        res.end(bytes);return;
-      }
-    }catch(err){
-      console.warn("Terrain",err.message);
-      res.writeHead(422,{"Cache-Control":"no-store"});res.end(err.code?"Content":err.message);return;
-    }
-  }
-  const material=local&&/^\/assets\/textures\/([0-9a-f]{64})\.ktx2$/.exec(req.url);
-  if(material){
-    try{
-      const bytes=custom.overrideImage(project,material[1])??custom.sceneImage(project,material[1])??compiler.texture(material[1]);
-      if(bytes){res.writeHead(200,{"Content-Type":"image/ktx2","Cache-Control":"no-store"});res.end(bytes);return;}
-    }catch{res.writeHead(500);res.end();return;}
-  }
-  if (compiler && req.url.startsWith('/asset-compiler/'))return compiler(req,res);
-  if (bsp && (req.url==='/bsp-project' || req.url.startsWith('/bsp-local/') || req.url.startsWith('/assets/bsp-local/')))
-    return bsp(req,res);
   if (!['GET','HEAD'].includes(req.method)) {res.writeHead(405,{'Allow':'GET, HEAD'});res.end();return;}
-  if (local && req.url==='/static-mesh/inventory') {
-    try {
-      const {loadInventory,inspectorData}=await import('../tools/l2-world-extractor/static-mesh.mjs');
-      const source=compiler.activeRoot();
-      if(!staticInventory||staticInventory.source!==source){
-        const data=inspectorData(loadInventory(project,null,source));
-        staticInventory={source,bytes:Buffer.from(JSON.stringify(data))};
-      }
-      res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Length':staticInventory.bytes.length,'Cache-Control':'no-store'});
-      res.end(req.method==='HEAD'?undefined:staticInventory.bytes);
-    } catch(err) {
-      console.warn('[static-mesh]',err.message);
-      res.writeHead(422);
-      res.end();
-    }
-    return;
-  }
   if ((req.url||'').length>8192) {res.writeHead(414);res.end();return;}
   if (req.method === 'GET' && (req.url === '/favicon.ico' || req.url === '/favicon.png')) {
     res.writeHead(204);
@@ -160,7 +104,7 @@ async function send(req, res) {
   const pathname=req.url.split('?')[0];
   if(loopback&&pathname==='/release-trust.mjs'){
     res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});
-    res.end("export const releaseTrustKey=null,productionMode=false,localMode='"+(local?'editor':'release')+"';");
+    res.end("export const releaseTrustKey=null,productionMode=false,localMode='release';");
     return;
   }
   let file;
@@ -243,14 +187,7 @@ async function warmWasm() {
   } catch (e) { console.warn('[l2-bevy] WASM warmup skipped:', e.message); }
 }
 if (!loopback) await warmWasm();
-if(local){
-  // Only Rust listens on TCP. Closing its stdin pipe also stops the worker
-  // when IDEA forcibly terminates the server.
-  process.stdin.once("end",()=>process.exit(0));
-  process.stdin.resume();
-  const pipe=String.raw`\\.\pipe\l2-editor-`+randomUUID();
-  server.listen(pipe,()=>console.log(pipe+" "+workerKey));
-}else server.listen(port, bindHost, () => {
+server.listen(port, bindHost, () => {
   console.log(loopback ? `[l2-bevy] http://127.0.0.1:${port}/` : `[l2-bevy] https://${publicHost}/`);
   console.log(`[l2-bevy] listen ${bindHost}:${port}`);
   console.log(`[l2-bevy] page ${root}`);

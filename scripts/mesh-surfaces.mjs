@@ -21,12 +21,6 @@ export function directMode(asset){
   if(field(asset,"bMasked")===true&&field(asset,"bAlphaTexture")!==true)return "cutout";
   return asset.ir?.direct??"unresolved";
 }
-export function maskThreshold(asset){
-  const ref=field(asset,"AlphaRef");
-  if(ref===undefined)return null;
-  expect(Number.isInteger(ref)&&ref>=0&&ref<=255,"Недопустимый AlphaRef");
-  return ref;
-}
 
 const edge=(a,name)=>a?.links?.find(l=>l.property===name);
 import {materialOp} from "./texture-levels.mjs";
@@ -108,32 +102,32 @@ export function readSurfaces(root,client,byId,mesh,slots){
   return surfaces;
 }
 
-export function bindings(mesh,byId,files){
-  return mesh.surface?.slots.map(slot=>slotSurface(mesh,slot,byId,files));
-}
-
-export function slotSurface(mesh,slot,byId,files){
-  if(unassigned(mesh.links[slot]))return {slot,empty:true,preview:"unassigned"};
-  const id=mesh.links[slot].targetId;
-  const resource=byId.get(id);
-  const shader=resource.kind==="material";
-  const texture=shader?resource.surface.texture:id;
-  const file=files.get(texture);
-  expect(file?.kind==="texture"&&/^[a-f0-9]{64}$/.test(file.sha256),"Нет сборки текстуры");
-  const entry={slot,id,texture,digest:file.sha256};
-  if(!shader&&resource.surface.hasAlpha){
-    const mode=directMode(resource);
-    expect(["blend","rgb","cutout"].includes(mode),"Нет режима прямой текстуры");
-    if(mode==="cutout")entry.alphaRef=maskThreshold(resource);
-    entry.preview={blend:"textureAlpha",rgb:"textureRgb",cutout:"textureCutout"}[mode];
+// Batch descriptors so a large catalog uses one native request per 4096 slots.
+export function bindingBatch(byId,files){
+  const rows=[],destinations=[];
+  function flush(){
+    if(!rows.length)return;
+    const values=materialOp("catalogBindings",rows);
+    expect(values.length===rows.length,"Неполный каталог материалов");
+    destinations.forEach(([target,index],i)=>target[index]=values[i]);
+    rows.length=destinations.length=0;
   }
-  if(shader){
-    if(resource.surface.type!=="mask")entry.preview=resource.surface.type;
-    if(entry.preview==="layerPreview")entry.mode=resource.surface.mode;
-    else if(resource.surface.outputBlending===1)entry.mode="cutout";
-    const material=files.get(id);
-    expect(/^[a-f0-9]{64}$/.test(material?.sha256));
-    entry.material=material.sha256;
+  function add(target,mesh,slot){
+    const link=mesh.links[slot];
+    destinations.push([target,target.length]);
+    target.push(null);
+    if(unassigned(link))rows.push({slot,empty:true});
+    else{
+      const id=link.targetId,resource=byId.get(id),shader=resource.kind==="material";
+      const {texture:source,type,mode,outputBlending,hasAlpha}=resource.surface;
+      const texture=shader?source:id,file=files.get(texture);
+      expect(file?.kind==="texture","Нет сборки текстуры");
+      const ir=!shader&&hasAlpha?{direct:resource.ir?.direct,
+        tags:resource.ir?.tags?.filter(t=>["bMasked","bAlphaTexture","AlphaRef"].includes(t.name))}:undefined;
+      rows.push({slot,id,texture,digest:file.sha256,shader,type,mode,outputBlending,
+        material:shader?files.get(id)?.sha256:undefined,alpha:hasAlpha,ir});
+    }
+    if(rows.length===4096)flush();
   }
-  return entry;
+  return {add,flush};
 }

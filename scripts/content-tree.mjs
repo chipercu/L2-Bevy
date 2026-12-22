@@ -4,7 +4,7 @@ import {createHash,randomUUID} from "node:crypto";
 import {spawn,spawnSync} from "node:child_process";
 import {firstLevel,levelFile,readLevels,validSize} from "./texture-levels.mjs";
 import {fileURLToPath} from "node:url";
-import {bindings} from "./mesh-surfaces.mjs";
+import {bindingBatch} from "./mesh-surfaces.mjs";
 // Human-readable working files for the active editor revision. Keep archived
 // blobs isolated from external edits. Never accept an absolute path from HTTP.
 import path from "node:path";
@@ -377,13 +377,18 @@ export function libraryCatalog(root,revision,{textures=false}={}){
   const colors=applyAttributes(root,revision,assets);
   const files=new Map(outputs.map(a=>[a.id,a]));
   const byId=new Map(assets.map(a=>[a.id,a]));
+  const batch=bindingBatch(byId,files);
   for(const model of models){
     const {assetId:id,game}=model,mesh=byId.get(id);
     if(mesh.billboard===true)(game??model).billboard=true;
     if(!game)continue;
     if(colors[id])game.colors=colors[id];
-    if(mesh.surface)game.surfaces=bindings(mesh,byId,files);
+    if(mesh.surface){
+      game.surfaces=[];
+      for(const slot of mesh.surface.slots)batch.add(game.surfaces,mesh,slot);
+    }
   }
+  batch.flush();
   return {schema:1,models,...report,registry:{schema:1,issues,assets:assets.map(({working,surface,...a})=>textures&&a.kind==="texture"&&surface?{...a,surface}:a)},
     revision,current:index.current,versions:index.versions};
 }

@@ -1,4 +1,4 @@
-//! Loopback editor endpoint. The legacy tools share one stateful worker over a private pipe.
+//! Loopback editor endpoint. HTTP terminates here.
 use http_body_util::{BodyExt, Full, StreamBody, combinators::UnsyncBoxBody};
 use hyper::{
     Request, Response,
@@ -8,23 +8,21 @@ use hyper::{
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
 use std::{convert::Infallible, path::Path, process::Stdio, sync::Arc, time::Duration};
-use tokio::{
-    fs,
-    io::{AsyncBufReadExt, BufReader},
-    net::TcpListener,
-    process::Command,
-};
+use tokio::{fs, net::TcpListener, process::Command};
 use tokio_util::io::ReaderStream;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Body = UnsyncBoxBody<Bytes, Error>;
 type Reply = Response<Body>;
 mod api;
+#[cfg(windows)]
+mod lights;
+mod operations;
+mod wasm;
 struct Editor {
     session: api::Session,
-    worker_key: HeaderValue,
+    operations: operations::Operations,
     host: String,
-    pipe: String,
 }
 
 fn small(status: u16, bytes: &'static str) -> Reply {
@@ -81,43 +79,6 @@ fn worker_route(url: &str) -> bool {
                 | "/assets/world/regions/17_23/terrain/layers.l2t"
         )
         || (path.starts_with("/assets/textures/") && path.ends_with(".ktx2"))
-        || path.ends_with(".wasm")
-}
-
-#[cfg(windows)]
-async fn forward(
-    mut req: Request<UnsyncBoxBody<Bytes, hyper::Error>>,
-    editor: &Editor,
-) -> Result<Reply, Error> {
-    use tokio::net::windows::named_pipe::ClientOptions;
-    let stream = loop {
-        match ClientOptions::new().open(&editor.pipe) {
-            Ok(s) => break s,
-            Err(e) if e.raw_os_error() == Some(231) => {
-                tokio::time::sleep(Duration::from_millis(2)).await
-            }
-            Err(e) => return Err(e.into()),
-        }
-    };
-    let (mut tx, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
-    tokio::spawn(async move {
-        let _ = conn.await;
-    });
-    req.headers_mut()
-        .insert("x-l2-worker", editor.worker_key.clone());
-    req.headers_mut()
-        .insert(CONNECTION, HeaderValue::from_static("close"));
-    let mut res = tx.send_request(req).await?;
-    res.headers_mut().remove(CONNECTION);
-    Ok(res.map(|b| b.map_err(Error::from).boxed_unsync()))
-}
-
-#[cfg(not(windows))]
-async fn forward(
-    _: Request<UnsyncBoxBody<Bytes, hyper::Error>>,
-    _: &Editor,
-) -> Result<Reply, Error> {
-    Err("Editor worker requires Windows".into())
 }
 
 async fn route(req: Request<Incoming>, editor: &Arc<Editor>) -> Reply {
@@ -134,12 +95,7 @@ async fn route(req: Request<Incoming>, editor: &Arc<Editor>) -> Reply {
         return api::handle(req, editor).await;
     }
     if worker_route(url) {
-        return forward(req.map(|b| b.boxed_unsync()), editor)
-            .await
-            .unwrap_or_else(|e| {
-                eprintln!("editor worker: {e}");
-                small(502, "")
-            });
+        return operations::dynamic(req, editor).await;
     }
     if req.method() != "GET" && req.method() != "HEAD" {
         let mut r = small(405, "");
@@ -156,7 +112,12 @@ async fn route(req: Request<Incoming>, editor: &Arc<Editor>) -> Reply {
             "export const releaseTrustKey=null,productionMode=false,localMode='editor';",
         );
     }
-    static_file(req.uri().path(), req.method() == "HEAD").await
+    static_encoded(
+        req.uri().path(),
+        req.method() == "HEAD",
+        wasm::accepted(req.headers()),
+    )
+    .await
 }
 
 fn uncached(kind: &'static str, bytes: &'static str) -> Reply {
@@ -270,6 +231,9 @@ fn alias(raw: &str) -> Option<(&'static str, &str)> {
 }
 
 async fn static_file(raw: &str, head: bool) -> Reply {
+    static_encoded(raw, head, None).await
+}
+async fn static_encoded(raw: &str, head: bool, encoding: Option<&'static str>) -> Reply {
     for (i, c) in raw.bytes().enumerate() {
         if c == b'%'
             && !raw
@@ -304,7 +268,7 @@ async fn static_file(raw: &str, head: bool) -> Reply {
     if !safe(&rel.to_string_lossy().replace('\\', "/")) {
         return small(403, "");
     }
-    let Ok(data) = fs::File::open(&file).await else {
+    let Ok(mut data) = fs::File::open(&file).await else {
         return small(404, "");
     };
     let Ok(info) = data.metadata().await else {
@@ -313,12 +277,26 @@ async fn static_file(raw: &str, head: bool) -> Reply {
     if !info.is_file() {
         return small(404, "not found");
     }
+    let wasm = file.extension().is_some_and(|e| e == "wasm");
+    if wasm && let Some(enc) = encoding {
+        if let Some(r) = wasm::response(&file, &data, &info, enc, head).await {
+            return r;
+        }
+        use tokio::io::AsyncSeekExt;
+        if data.rewind().await.is_err() {
+            return small(500, "");
+        }
+    }
     let body = if head {
         small(200, "").into_body()
     } else {
         file_body(data)
     };
-    Response::builder()
+    let mut builder = Response::builder();
+    if wasm {
+        builder = builder.header(VARY, "Accept-Encoding")
+    }
+    builder
         .header(CONTENT_TYPE, mime(&file.to_string_lossy()))
         .header(CONTENT_LENGTH, info.len())
         .header(CACHE_CONTROL, "no-cache")
@@ -347,35 +325,20 @@ async fn main() -> Result<(), Error> {
     let host = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&host).await?;
     let mut child = Command::new("node")
-        .args(["scripts/serve.mjs", "--editor-worker"])
+        .arg("scripts/asset-tools.mjs")
         .env("VITE_DEV_PORT", port.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .kill_on_drop(true)
         .spawn()?;
-    let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
-    let pipe = tokio::time::timeout(Duration::from_secs(30), output.next_line())
-        .await??
-        .ok_or("Editor worker failed")?;
-    if !pipe.starts_with(r"\\.\pipe\l2-editor-") {
-        return Err("Invalid worker endpoint".into());
-    }
-    tokio::spawn(async move {
-        while let Ok(Some(line)) = output.next_line().await {
-            println!("{line}")
-        }
-    });
-    let (pipe, key) = pipe.split_once(' ').ok_or("Invalid worker handshake")?;
+    let operations = operations::Operations::start(&mut child).await?;
     let editor = Arc::new(Editor {
         host,
-        pipe: pipe.to_owned(),
-        worker_key: key.parse()?,
+        operations,
         session: api::Session::new()?,
     });
     println!("[l2-bevy] listen {}", editor.host);
     let limit = Arc::new(tokio::sync::Semaphore::new(128));
-    // Hold stdin until shutdown. Child::wait closes its stdin when it owns it.
-    let _lifetime = child.stdin.take();
     loop {
         let (socket, _) = tokio::select! {
         status=child.wait()=>return Err(format!("Editor worker exited: {}",status?).into()),
@@ -474,7 +437,6 @@ mod tests {
         for path in [
             "/bsp-local/terrain?slot=1",
             "/bsp-project",
-            "/pkg/x.wasm",
             "/static-mesh/inventory",
         ] {
             assert!(worker_route(path))

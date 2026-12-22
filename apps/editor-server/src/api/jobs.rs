@@ -40,7 +40,7 @@ impl Task {
     }
 }
 
-async fn active() -> Result<String, Error> {
+pub(super) async fn active() -> Result<String, Error> {
     let roots = index(&["--roots"]).await?;
     let raw = roots.lines().next().unwrap_or("");
     if raw.is_empty() {

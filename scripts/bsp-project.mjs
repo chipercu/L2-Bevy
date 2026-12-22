@@ -4,7 +4,7 @@ import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
 import {installWalls,loadScene,compileScene,revision,recordOffset} from "../web/bsp-scene.mjs";
 
-import {bspTargets,library,overrideBsp,sceneImage} from "./material-store.mjs";
+import {bspTargets,library,overrideBsp} from "./material-store.mjs";
 import {materials} from "./bsp-materials.mjs";
 import {sourceCatalog} from "./world-content.mjs";
 
@@ -206,51 +206,4 @@ export async function openProject(root,override){
     return inspectLightmaps(root,"17_22",{mesh,moves:get().draft.moves});
   }
   return {catalog,textures,graphs,get,save,build,game,release,autosave,recover,lightmaps};
-}
-
-export function localBsp(root,port,dir) {
-  let project;
-  return async (req,res)=>{
-    const reply=(status,data,type="application/json; charset=utf-8")=>{
-      res.writeHead(status,{"Content-Type":type,"Cache-Control":"no-store"});
-      res.end(Buffer.isBuffer(data)?data:JSON.stringify(data));
-    };
-    const url=new URL(req.url,"http://127.0.0.1");
-    const route=url.pathname;
-    if(req.method!=="GET"&&!(req.method==="POST"&&["/bsp-project","/bsp-local/draft"].includes(route)&&
-       req.headers.origin==="http://127.0.0.1:"+port&&req.headers["content-type"]==="application/json"))
-      return reply(403,{});
-    try {
-      const p=await (project??=openProject(root,dir));
-      if(req.method==="POST"){
-        let bytes=0;
-        const chunks=[];
-        for await(const chunk of req){
-          if((bytes+=chunk.length)>3*1024*1024)return reply(413,{});
-          chunks.push(chunk);
-        }
-        const data=JSON.parse(Buffer.concat(chunks));
-        if(route==="/bsp-local/draft")return reply(200,p.autosave(data));
-        return reply(200,p.save(data.draft,data.previous,data.token));
-      }
-      if(route==="/bsp-project")return reply(200,{...p.get(),recovery:p.recover()});
-      if(route==="/bsp-local/lightmaps")return reply(200,await p.lightmaps());
-      if(route==="/bsp-local/graphs")return reply(200,p.graphs);
-      if(route==="/bsp-local/catalog")return reply(200,p.catalog);
-      if(route==="/bsp-local/game")return reply(200,p.game(url.searchParams.get("version")),"application/octet-stream");
-      const match=/^\/assets\/bsp-local\/(-?\d+)\.(png|ktx2)$/.exec(route);
-      if(match&&match[2]==="ktx2"&&+match[1]>=0x10000000){
-        const bytes=overrideBsp(root,bspTargets(root,library(root)),+match[1])??sceneImage(root,+match[1])??p.textures.get(+match[1])?.game();
-        return bytes?reply(200,bytes,"image/ktx2"):reply(404,{});
-      }
-      if(match&&p.textures.has(+match[1])){
-        const image=p.textures.get(+match[1]);
-        return match[2]==="ktx2"?reply(200,image.game(),"image/ktx2"):reply(200,image.bytes,"image/png");
-      }
-      return reply(404,{});
-    }catch(err){
-      console.warn("BSP project",err.message);
-      return reply(400,{error:err.code?"Проверьте файлы локального проекта":err.message});
-    }
-  };
 }

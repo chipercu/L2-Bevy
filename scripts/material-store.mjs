@@ -234,15 +234,6 @@ export function encodeMap(order,size,frame,readImage){
   }
   return Buffer.concat(parts);
 }
-async function input(req,limit){
-  let n=0;
-  const chunks=[];
-  for await(const b of req){
-    check((n+=b.length)<=limit,"Слишком большой запрос");
-    chunks.push(b);
-  }
-  return Buffer.concat(chunks);
-}
 function clipRows(root,clip){
   check(Array.isArray(clip.frames)&&clip.frames.length>=2&&clip.frames.length<=256,"Нужно от 2 до 256 кадров");
   const by=new Map(treeInfo(root).rows.map(r=>[r.id,r]));
@@ -257,17 +248,16 @@ function clipRows(root,clip){
 export function materialApi(root,run,lookup,stream=withMaterialStream){
   let writing=false,rendering=0;
   return async (req,reply)=>{
-    const route=req.url.slice("/asset-compiler/materials".length);
+    const route=req.action?"/"+req.action:"";
     let locked=false,render=false;
     try{
-      if(req.method==="GET"){
-        if(route)return reply(404);
+      if(!req.action){
         const state=library(root);
         return reply(200,{...state,terrainSlots,targets:projectTargets(root,state)});
       }
       if(route==="/image"){
-        let bytes=await input(req,8+2048*2048*4);
-        if(req.headers["content-type"]==="application/json"){
+        let bytes=req.bytes;
+        if(req.json){
           check(bytes.length<=256);
           const {asset,animation}=JSON.parse(bytes);
           if(animation){
@@ -295,7 +285,7 @@ export function materialApi(root,run,lookup,stream=withMaterialStream){
         return reply(200,{image:storeInputImage(folder(root),bytes)});
       }
       if(!["/draft","/preview","/save","/assign","/revert","/animation"].includes(route))return reply(404);
-      const {revision,id,graph,target,source,clip}=JSON.parse(await input(req,262144));
+      const {revision,id,graph,target,source,clip}=JSON.parse(req.bytes);
       const state=library(root);
       if(route!=="/preview"&&route!=="/draft"){
         if(writing||revision!==state.revision)return reply(409,{error:"Библиотека изменилась. Обновите список перед сохранением."});

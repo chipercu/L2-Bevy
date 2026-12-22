@@ -25,8 +25,8 @@ export function editorFixture(t){
     }
     const scripts=path.join(root,"scripts");
     fs.mkdirSync(scripts,{recursive:true});
-    const worker=path.join(scripts,"serve.mjs");
-    if(!fs.existsSync(worker))fs.writeFileSync(worker,"import "+JSON.stringify(new URL("./serve.mjs",import.meta.url).href)+";");
+    const worker=path.join(scripts,"asset-tools.mjs");
+    if(!fs.existsSync(worker))fs.writeFileSync(worker,"import "+JSON.stringify(new URL("./asset-tools.mjs",import.meta.url).href)+";");
     server=spawn(path.resolve(".local/editor-tools/l2-editor-server.exe"),[],{
       cwd:root,windowsHide:true,env:{...process.env,VITE_DEV_PORT:String(port)}
     });

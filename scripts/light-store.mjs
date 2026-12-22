@@ -45,35 +45,5 @@ export function lightStore(project,folder=path.join(project,"content/Maps/17_22"
     try{fs.renameSync(tmp,file)}finally{fs.rmSync(tmp,{force:true})}
     return {revision:hash(current.source+raw)};
   }
-  async function serve(req,res,port){
-    res.setHeader("Cache-Control","no-store");
-    res.setHeader("Content-Type","application/json");
-    try{
-      if(req.method==="GET"){
-        const {bytes,data,revision,changes}=load();
-        if(req.url.startsWith("/assets/")){
-          res.setHeader("Content-Type","application/octet-stream");
-          return res.end(data);
-        }
-        return res.end(JSON.stringify({base:Array.from(bytes),changes,revision}));
-      }
-      if(req.method!=="POST"||req.url!=="/bsp-local/lights")fail(405,"Метод недоступен");
-      if(req.headers.origin!=="http://127.0.0.1:"+port||
-        req.headers["content-type"]?.split(";")[0]!=="application/json")fail(403,"Локальный редактор");
-      const chunks=[];
-      let size=0;
-      for await(const chunk of req){
-        size+=chunk.length;
-        if(size>1048576)fail(413,"Слишком большой запрос");
-        chunks.push(chunk);
-      }
-      let input;
-      try{input=JSON.parse(Buffer.concat(chunks).toString())}catch{fail(400,"Ошибка JSON")}
-      res.end(JSON.stringify(save(input??{})));
-    }catch(e){
-      res.statusCode=e.status??500;
-      res.end(JSON.stringify({error:e.status?e.message:"Ошибка чтения или записи освещения"}));
-    }
-  }
-  return {load,save,serve};
+  return {load,save};
 }

@@ -4,7 +4,7 @@ import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {withMaterialStream} from "./material-stream.mjs";
 import {meshInputs} from "./content-tree.mjs";
-import {slotSurface} from "./mesh-surfaces.mjs";
+import {bindingBatch} from "./mesh-surfaces.mjs";
 import {library,encodeMap,withBindings,editorInput} from "./material-store.mjs";
 import {directMode,unassigned} from "./mesh-surfaces.mjs";
 import {materialOp,levelFile,textureDir,decodeLevels} from "./texture-levels.mjs";
@@ -150,6 +150,7 @@ async function build(root,snapshot,animations,key){
     for(const t of queue)results.set(t.id,await compileMap(root,t,byId,files,clips,null,false,request));
   });
   await Promise.all([worker(),worker()]);
+  const batch=bindingBatch(byId,files);
   const decisions=materialOp("meshSlots",needed.map(({a,m,slot,t})=>{
     const r=results.get(t?.id),binding=r?.binding;
     const fallback=!!(t?.surface&&files.get(t.id)?.sha256&&t.surface.format!=="G16");
@@ -177,7 +178,7 @@ async function build(root,snapshot,animations,key){
           // Only RGB is known. The editor identifies this explicitly.
           entry.surfaces.push({slot,id:t.id,texture:t.id,digest:files.get(t.id).sha256,preview:"textureRgb"});
           stats.rgb++;
-        }else entry.surfaces.push(slotSurface(a,slot,byId,files));
+        }else batch.add(entry.surfaces,a,slot);
         stats.recovered++;
       }else{
         entry.missing.push(slot);
@@ -187,6 +188,7 @@ async function build(root,snapshot,animations,key){
     }
     if(!entry.surfaces.length&&!entry.missing.length&&!Object.keys(entry.slots).length)delete meshes[a.id];
   }
+  batch.flush();
   return {key,stats,meshes,materials,generated:[...generated],issues,notes};
 }
 
