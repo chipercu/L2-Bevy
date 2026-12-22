@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
 import {lower,timeline,sampleUV} from "../web/material-model.mjs";
-import {animationArray} from "./texture-levels.mjs";
+import {animationArray,materialOp} from "./texture-levels.mjs";
 import {withMaterialStream} from "./material-stream.mjs";
 import {applyAttributes} from "./material-attributes.mjs";
 import {syncTree,treeInfo} from "./content-tree.mjs";
@@ -14,7 +14,6 @@ import {libraryCatalog} from "./content-tree.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const digest=/^[a-f0-9]{64}$/;
-const key=/^(?:b:\d{1,7}\/\d{1,7}|m:[a-f0-9]{16}:(?:0|[1-9]\d{0,2}|10[01]\d|102[0-3]))$/;
 function check(ok,msg="Неверные данные материала"){if(!ok)throw Error(msg);}
 const folder=root=>path.join(process.env.L2_BSP_PROJECT_DIR||path.join(root,"content/.registry"),"material-editor");
 function file(root,id,ext){
@@ -36,15 +35,17 @@ export function library(root){
   check(state.schema===1&&Number.isSafeInteger(state.revision)&&Array.isArray(state.materials)&&state.bindings);
   return state;
 }
-export function assignments(state){
-  const byId=new Map(state.materials.map(m=>[m.id,m]));
-  const result={};
-  for(const [target,id] of Object.entries(state.bindings)){
-    const m=byId.get(id);
-    check((key.test(target)||validTerrainKey(target))&&m&&digest.test(m.digest));
-    result[target]={id,digest:m.digest,ref:m.ref,size:m.graph.size,alpha:m.alpha,...(m.maskUV!=null?{maskUV:m.maskUV}:{}),...(m.secondaryUV!=null?{secondaryUV:m.secondaryUV}:{}),...(m.uvChannel?{uvChannel:m.uvChannel}:{}),...(m.layers?{layers:m.layers}:{}),...(m.animation?{animation:m.animation}:{}),...(m.profile?{profile:m.profile,normal:m.normal}:{})};
-  }
-  return result;
+const terrainKeys=terrainSlots.map(row=>row.key);
+export function assignments({materials,bindings}){
+  return materialOp("assignments",{materials,bindings},terrainKeys);
+}
+function editLibrary(state,command){
+  const {materials,bindings,selected}=state;
+  const updated=materialOp("edit",{materials,bindings,selected},command,terrainKeys);
+  state.materials=updated.materials;
+  state.bindings=updated.bindings;
+  if(updated.selected===undefined)delete state.selected;
+  else state.selected=updated.selected;
 }
 function linkedMaterials(state,assets){
   const links={};
@@ -321,17 +322,10 @@ export function materialApi(root,run,lookup,stream=withMaterialStream){
         const old=state.materials.find(m=>m.id===id);
         check(old?.source&&source?.id===id&&old.source.hash===source.hash&&old.source.ref===source.ref,"Нет правки этого материала");
         checkSource(root,source);
-        state.materials=state.materials.filter(m=>m!==old);
-        for(const [k,v] of Object.entries(state.bindings))if(v===id)delete state.bindings[k];
-        if(state.selected===id)delete state.selected;
+        editLibrary(state,{action:"revert",id,source});
       }else if(route==="/assign"){
-        check(typeof target==="string"&&(key.test(target)||validTerrainKey(target)),"Выберите грань, слой или слот модели");
-        if(id===null)delete state.bindings[target];
-        else{
-          check(state.materials.some(m=>m.id===id&&(!m.source||m.source.id===id)),"Сначала сохраните материал");
-          check(!target.startsWith("b:")||![-4,-7,-10,-15,-16,-17].includes(state.materials.find(m=>m.id===id).layers?.[0]),"VertexColor требует модель с цветом вершин");
-          state.bindings[target]=id;
-        }
+        check(id===null||typeof id==="string"&&id.length);
+        editLibrary(state,{action:"assign",id:id??"",target});
       }else{
         check(rendering<3,"Дождитесь завершения расчёта");
         rendering++;render=true;
@@ -359,16 +353,15 @@ export function materialApi(root,run,lookup,stream=withMaterialStream){
           return result;
         });
         if(route==="/draft")return reply(200,cacheSample(root,w,baked,profile,animation,layers,{uvChannel,secondaryUV,maskUV}));
+        // Baking yields to other editor operations. Refuse a stale write.
+        if(library(root).revision!==revision)return reply(409,{error:"Библиотека изменилась во время сборки."});
         const old=state.materials.find(m=>m.id===id);
         const pin=source?checkSource(root,source):null;
         check(!old?.source||pin&&old.source.hash===pin.hash&&old.source.ref===pin.ref,"Исходный пакет изменился");
         if(pin){
           check(id===pin.id&&graph.sourceId===pin.id&&(!old||old.source),"Материал не совпадает с графом");
         }else check(old||id===null,"Материал не найден");
-        check(old||state.materials.length<512,"Лимит библиотеки");
         graph.name=graph.name.trim();
-        check(pin||!state.materials.some(m=>!m.source&&m!==old&&m.graph.name.toLowerCase()===graph.name.toLowerCase()),"Такое имя уже занято");
-        check(![-4,-7,-10,-15,-16,-17].includes(layers?.[0])||!Object.entries(state.bindings).some(([k,v])=>k.startsWith("b:")&&v===id),"Сначала отвяжите материал от BSP");
         const hash=blob(root,baked.bytes,".ktx2");
         const alpha=baked.alpha;
         const detail=baked.detail?blob(root,baked.detail,".ktx2"):null;
@@ -378,9 +371,7 @@ export function materialApi(root,run,lookup,stream=withMaterialStream){
         const ref=parseInt(key.slice(0,7),16)+0x10000000;
         check(!state.materials.some(m=>m.ref===ref&&signature(m.digest,m.profile,m.normal,m.animation??m.layers)!==key),"Конфликт идентификаторов текстур");
         const entry={id:id??randomUUID(),...(pin?{source:pin}:{}),graph,digest:hash,ref,alpha,...(maskUV!=null?{maskUV}:{}),...(secondaryUV!=null?{secondaryUV}:{}),...(uvChannel?{uvChannel}:{}),...(layers?{layers}:{}),...(animation?{animation}:{}),...(profile?{profile,normal:detail}:{})};
-        if(old)state.materials[state.materials.indexOf(old)]=entry;
-        else state.materials.unshift(entry);
-        state.selected=entry.id;
+        editLibrary(state,{action:"save",id:entry.id,entry});
       }
       const targets=projectTargets(root,state);
       if(Object.keys(state.bindings).some(validTerrainKey)){

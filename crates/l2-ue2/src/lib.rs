@@ -557,3 +557,5 @@ mod tests {
         );
     }
 }
+
+pub mod material_attributes;

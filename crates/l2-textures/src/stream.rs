@@ -27,7 +27,7 @@ fn take<'a>(src: &mut &'a [u8], size: usize) -> io::Result<&'a [u8]> {
     Ok(head)
 }
 
-fn process(mut input: &[u8]) -> io::Result<Vec<u8>> {
+pub fn process(mut input: &[u8]) -> io::Result<Vec<u8>> {
     let op = word(&mut input)?;
     if op == 4 {
         return zstd::bulk::decompress(input, 24 * 1024 * 1024);
@@ -107,7 +107,14 @@ fn process(mut input: &[u8]) -> io::Result<Vec<u8>> {
     )
 }
 
-pub fn serve(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
+pub fn serve(input: impl Read, output: impl Write) -> io::Result<()> {
+    serve_with(input, output, process)
+}
+pub fn serve_with(
+    mut input: impl Read,
+    mut output: impl Write,
+    dispatch: impl Fn(&[u8]) -> io::Result<Vec<u8>>,
+) -> io::Result<()> {
     loop {
         let mut size = [0; 4];
         if input.read(&mut size[..1])? == 0 {
@@ -120,7 +127,7 @@ pub fn serve(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
         }
         let mut data = vec![0; n];
         input.read_exact(&mut data)?;
-        let (status, body) = match process(&data) {
+        let (status, body) = match dispatch(&data) {
             Ok(v) => (0u32, v),
             Err(e) => (1, e.to_string().into_bytes()),
         };

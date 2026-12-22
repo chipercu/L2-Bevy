@@ -1,8 +1,9 @@
 import {exportFile} from "./export-temp.mjs";
 // Supplemental attributes are tied to the immutable mesh/texture snapshot.
 import fs from "node:fs";
-import {proceduralAttributes} from "./material-procedural.mjs";
-import {sequenceAttributes} from "./material-sequences.mjs";
+import {materialOp} from "./texture-levels.mjs";
+import {scanPackage} from "../tools/l2-world-extractor/materials/package-tables.mjs";
+import {pathToFileURL} from "node:url";
 import path from "node:path";
 import {createHash} from "node:crypto";
 import {clientRoot,clientFile} from "./client-sources.mjs";
@@ -20,49 +21,75 @@ export function colors(root,digest){
 export function applyAttributes(root,revision,assets){
   check(/^[a-f0-9]{64}$/.test(revision));
   const flags=path.join(folder(root),revision+".billboards.json");
-  if(assets.length&&fs.existsSync(flags)){
-    const doc=JSON.parse(fs.readFileSync(flags));
-    check(doc.schema===1&&doc.revision===revision&&Array.isArray(doc.ids));
-    const ids=new Set(doc.ids);
-    check(ids.size===doc.ids.length);
-    for(const a of assets)if(a.kind==="mesh"&&ids.delete(a.id)){
-      check(a.billboard!==false);
-      a.billboard=true;
-    }
-    check(!ids.size);
-  }
   const file=path.join(folder(root),revision+".json");
-  if(!fs.existsSync(file))return {};
-  const doc=JSON.parse(fs.readFileSync(file));
-  check(doc.schema===1&&doc.revision===revision);
-  for(const a of assets)if(a.classPath==="Engine.Cubemap"&&doc.cubes[a.id]){
-    const faces=doc.cubes[a.id];
-    check(faces.length===6&&faces.every(id=>/^[a-f0-9]{16}$/.test(id)));
-    a.kind="material";
-    a.links=faces.map((targetId,i)=>({property:"Face"+i,targetId,status:"local"}));
-    a.dependencies=[...new Set(faces)];
-    a.ir={...a.ir,op:"cube",status:"linked",order:[...a.dependencies,a.id]};
+  const doc=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):null;
+  const boards=assets.length&&fs.existsSync(flags)?JSON.parse(fs.readFileSync(flags)):null;
+  if(!doc&&!boards)return {};
+  const entries=assets.filter(a=>boards&&a.kind==="mesh"||
+    ["Engine.Cubemap","Engine.MaterialSequence","Fire.FireTexture","Fire.WetTexture"].includes(a.classPath))
+    .map(({id,kind,classPath,billboard})=>({id,kind,classPath,billboard}));
+  const patches=materialOp("attributes",entries,doc,boards,revision);
+  for(const a of assets){
+    const patch=patches[a.id];
+    if(!patch)continue;
+    if(patch.ir)patch.ir={...a.ir,...patch.ir};
+    Object.assign(a,patch);
   }
-  if(doc.sequences)for(const a of assets){
-    const steps=doc.sequences[a.id];
-    if(a.classPath!=="Engine.MaterialSequence"||!steps)continue;
-    check(steps.length>=2&&steps.length<=4&&steps.every(s=>/^[a-f0-9]{16}$/.test(s.targetId)));
-    a.links=steps.map((s,i)=>({...s,property:"Step"+i,status:"local"}));
-    a.dependencies=[...new Set(steps.map(s=>s.targetId))];
+  return doc?.meshes??{};
+}
+
+export function readSequence(bytes,names,resolve){
+  const steps=materialOp("sequence",names,bytes.toString("hex"))
+    .map(([ref,seconds,action])=>({targetId:resolve(ref),seconds,action}));
+  if(steps.length&&steps.every(s=>s.targetId))return steps;
+}
+
+function payload(data,obj){
+  check(Number.isSafeInteger(obj.offset)&&obj.offset>=0&&Number.isSafeInteger(obj.size)&&obj.size>=0&&obj.offset+obj.size<=data.length);
+  return data.subarray(obj.offset,obj.offset+obj.size).toString("hex");
+}
+export function readRamp(data,names,obj){
+  if(obj?.classPath==="Engine.Palette")return materialOp("ramp",names,payload(data,obj))??undefined;
+}
+
+export function sourceAttributes(assets,client){
+  const byRef=new Map(),textures=new Map(),sequences={},procedural={};
+  for(const a of assets){
+    const key=a.packageHash+":"+a.ref;
+    if(a.kind==="texture"||a.kind==="material")byRef.set(key,a.id);
+    if(a.kind==="texture"&&a.surface?.digest)textures.set(key,a.id);
   }
-  if(doc.procedural)for(const a of assets){
-    const fx=doc.procedural[a.id];
-    if(!fx)continue;
-    if(a.classPath==="Fire.FireTexture"){
-      check(typeof fx.ramp==="string"&&/^[a-f0-9]{2048}$/.test(fx.ramp));
-      a.procedural=fx;
-    }else if(a.classPath==="Fire.WetTexture"){
-      check(/^[a-f0-9]{16}$/.test(fx.source));
-      a.links=[{property:"SourceTexture",targetId:fx.source,status:"local"}];
-      a.dependencies=[fx.source];
+  const roots=assets.filter(a=>["Engine.MaterialSequence","Fire.FireTexture","Fire.WetTexture"].includes(a.classPath));
+  for(const [file,list] of Object.entries(Object.groupBy(roots,a=>a.file))){
+    let raw;
+    const pkg=scanPackage(fs.readFileSync(clientFile(file,client)),file.split("/").at(-1),
+      {textureMetadata:false,onPackage:p=>raw=p});
+    for(const a of list){
+      if(pkg.sha256!==a.packageHash)throw Error("Изменился пакет "+file);
+      if(a.classPath==="Engine.MaterialSequence"){
+        const hex=a.ir.tags.find(t=>t.name==="SequenceItems")?.hex;
+        if(!hex)continue;
+        const steps=readSequence(Buffer.from(hex,"hex"),raw.names,ref=>byRef.get(a.packageHash+":"+ref));
+        if(steps)sequences[a.id]=steps;
+        continue;
+      }
+      const obj=raw.exports[a.ref-1];
+      if(obj?.classPath!==a.classPath||obj.path!==a.path)continue;
+      const fields=materialOp("effects",raw.names,payload(raw.data,obj));
+      if(a.classPath==="Fire.WetTexture"){
+        const source=textures.get(a.packageHash+":"+fields.SourceTexture);
+        if(source)procedural[a.id]={source};
+      }else{
+        const ramp=readRamp(raw.data,raw.names,raw.exports[fields.Palette-1]);
+        if(!ramp)continue;
+        const params={};
+        for(const name of ["RenderHeat","FX_Heat","FX_Area","FX_Frequency","FX_Phase","SparkType"])
+          if(fields[name]!==undefined)params[name]=fields[name];
+        procedural[a.id]={ramp,params};
+      }
     }
   }
-  return doc.meshes;
+  return {sequences,procedural};
 }
 
 // Snapshots created before billboard import keep their original IDs, geometry
@@ -117,9 +144,9 @@ export async function importAttributes(root,revision,client,progress=()=>{}){
   const targets=assets.filter(a=>a.classPath==="Engine.Cubemap"||
     a.kind==="mesh"&&a.working?.digest&&a.links.some(l=>ids.has(l.targetId)));
   const textures=new Map(assets.filter(a=>a.kind==="texture"&&a.surface?.digest).map(a=>[a.packageHash+":"+a.ref,a]));
-  const cubes={},meshes={},missing=[],sequences=sequenceAttributes(assets,client);
+  const cubes={},meshes={},missing=[];
   fs.mkdirSync(dir,{recursive:true});
-  const procedural=proceduralAttributes(assets,client);
+  const {sequences,procedural}=sourceAttributes(assets,client);
   const recovered=await recoverBillboards(root,revision,client,assets,verify,progress);
   const billboards=assets.filter(a=>a.kind==="mesh"&&a.billboard===true).length+(recovered??0);
   let done=0;
@@ -156,4 +183,12 @@ export async function importAttributes(root,revision,client,progress=()=>{}){
   verify();
   exportFile(root,path.join(dir,revision+".json"),JSON.stringify({schema:1,revision,cubes,meshes,sequences,procedural,missing}));
   return {billboards,cubes:Object.keys(cubes).length,meshes:Object.keys(meshes).length,missing};
+}
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+try{
+  const {cubes,meshes,missing,billboards}=await importAttributes(process.cwd(),process.argv[2],process.env.L2_EDITOR_IMPORT_ROOT,console.log);
+  console.log("Цвет вершин · "+meshes+" моделей, билбордов · "+billboards+", Cubemap · "+cubes+", неполных карт · "+missing.length);
+  if(missing.length)process.exitCode=2;
+}catch(error){console.error(error.message);process.exitCode=1;}
 }

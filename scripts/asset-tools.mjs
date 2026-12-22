@@ -151,7 +151,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
     const mesh=kind!=="terrain";
     const options=kind==="rebuild"?["--rebuild"]:selection??[];
     const native=kind==="glb";
-    const args=native?["--import-usx"]:kind==="attributes"?["scripts/import-attributes.mjs",selection[1]]:kind==="animations"?["scripts/texture-animations.mjs",selection[1]]:kind==="trial"?["scripts/import-trial.mjs",...selection]:kind==="plan"?["scripts/plan-import.mjs"]:mesh?["scripts/asset-batch.mjs",...options]:
+    const args=native?["--import-usx"]:kind==="attributes"?["scripts/material-attributes.mjs",selection[1]]:kind==="animations"?["scripts/texture-animations.mjs",selection[1]]:kind==="trial"?["scripts/import-trial.mjs",...selection]:kind==="plan"?["scripts/plan-import.mjs"]:mesh?["scripts/asset-batch.mjs",...options]:
       ["-NoProfile","-ExecutionPolicy","Bypass","-File","scripts/prepare-chunks.ps1"];
     const command=native?path.join(project,".local/editor-tools/asset-index.exe"):mesh?process.execPath:"powershell.exe";
     const reporting=kind==="plan"||kind==="trial";

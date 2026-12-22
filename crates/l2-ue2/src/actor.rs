@@ -31,21 +31,30 @@ pub(super) fn fields<'a, 'p>(
 }
 
 pub(super) fn tags<'a, 'p>(
-    mut r: Reader<'a>,
+    r: Reader<'a>,
     p: &'p Package,
+    mesh: bool,
+    visit: impl FnMut(&str, Tag<'a, 'p>) -> Result<()>,
+) -> Result<&'a [u8]> {
+    named_tags(r, &p.names, mesh, visit)
+}
+
+pub(super) fn named_tags<'a, 'p>(
+    mut r: Reader<'a>,
+    names: &'p [String],
     mesh: bool,
     mut visit: impl FnMut(&str, Tag<'a, 'p>) -> Result<()>,
 ) -> Result<&'a [u8]> {
     let start = r.remaining();
     for _ in 0..4096 {
-        let name = p.names[r.id(p.names.len())?].as_str();
+        let name = names[r.id(names.len())?].as_str();
         if name == "None" {
             return Ok(r.data);
         }
         let tag = r.take(1)?[0];
         let ty = tag & 15;
         let structure = if ty == 10 {
-            Some(p.names[r.id(p.names.len())?].as_str())
+            Some(names[r.id(names.len())?].as_str())
         } else {
             None
         };

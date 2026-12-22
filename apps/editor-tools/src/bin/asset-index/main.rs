@@ -280,7 +280,13 @@ fn main() -> io::Result<()> {
         return registry_command(&args).map_err(|e| io::Error::other(e.to_string()));
     }
     if args == ["--texture-stream"] {
-        return l2_textures::stream::serve(io::stdin().lock(), io::stdout().lock());
+        return l2_textures::stream::serve_with(io::stdin().lock(), io::stdout().lock(), |data| {
+            if let Some(packet) = data.strip_prefix(&10u32.to_le_bytes()) {
+                l2_materials::editor::process(packet)
+            } else {
+                l2_textures::stream::process(data)
+            }
+        });
     }
     if args == ["--asset-manifest"] {
         use std::io::Write;

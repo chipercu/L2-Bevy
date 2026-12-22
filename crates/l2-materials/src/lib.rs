@@ -343,3 +343,5 @@ fn material_order_and_alpha() {
     assert!(render(&buf).is_err());
     assert!(render(&buf[..40]).is_err());
 }
+
+pub mod editor;

@@ -136,7 +136,7 @@ test("Khronos encodes real BC, ASTC and ETC2 blocks with complete mip chains",{s
 import {resolveAnimations,mergeAnimations} from "./texture-animations.mjs";
 import {animationArray} from "./texture-levels.mjs";
 import {importGraph} from "../web/material-import.mjs";
-import {readSequence} from "./material-sequences.mjs";
+import {readSequence,readRamp} from "./material-attributes.mjs";
 import {fresh,make,lower,frameAt,timeline} from "../web/material-model.mjs";
 import {zstdDecompressSync} from "node:zlib";
 
@@ -425,7 +425,7 @@ test("a versioned child edit is inlined once and retains the parent's blend mode
 
 import {sampleUV} from "../web/material-model.mjs";
 import {encodeMap} from "./material-store.mjs";
-import {readRamp} from "./material-procedural.mjs";
+
 
 test("masked FadeColor, independent reflection, vertex opacity and gain",()=>{
   const doc=fresh(),nodes=doc.nodes;
@@ -545,4 +545,36 @@ test("unknown Combiner operations require an explicit choice before saving",asyn
   assert.throws(()=>lower(doc),/Выберите операции/);
   doc.nodes.find(n=>n.type==="combine").values[0]=2;
   assert.equal(lower(doc).color.at(-2).type,"combine");
+});
+
+test("material saves, assignments and failed edits survive a fresh library read",async t=>{
+  const {materialApi,library,assignments}=await import("./material-store.mjs");
+  const {Readable}=await import("node:stream");
+  const root=temp(t);
+  const {withMaterialStream}=await import("./material-stream.mjs");
+  const stream=(_root,job)=>withMaterialStream(".",job);
+  const post=(route,body,bake=stream)=>{
+    const req=Readable.from([Buffer.from(JSON.stringify(body))]);
+    Object.assign(req,{url:"/asset-compiler/materials/"+route,method:"POST",headers:{}});
+    return materialApi(root,null,null,bake)(req,(status,result)=>({status,...result}));
+  };
+  const graph=fresh("Brick"),target="m:"+"a".repeat(16)+":1023";
+  const saved=await post("save",{revision:0,id:null,graph});
+  assert.equal(saved.status,200,saved.error);
+  const id=saved.selected;
+  const original=library(root);
+  assert.equal(original.materials[0].graph.name,graph.name);
+  assert.equal((await post("save",{revision:1,id:null,graph:fresh("brick")})).status,422);
+  assert.equal((await post("assign",{revision:1,id,target:target+"0"})).status,422);
+  assert.deepEqual(library(root),original);
+  assert.equal((await post("assign",{revision:1,id,target})).status,200);
+  assert.equal(assignments(library(root))[target].id,id);
+  assert.equal((await post("assign",{revision:1,id:null,target})).status,409);
+  const stale=await post("save",{revision:2,id,graph:fresh("Stale")},async (...args)=>{
+    assert.equal((await post("assign",{revision:2,id:null,target})).status,200);
+    return stream(...args);
+  });
+  assert.equal(stale.status,409);
+  assert.equal(library(root).materials[0].graph.name,"Brick");
+  assert.deepEqual(library(root).bindings,{});
 });

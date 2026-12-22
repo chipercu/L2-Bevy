@@ -3321,6 +3321,10 @@ dependencies = [
 [[package]]
 name = "l2-materials"
 version = "0.1.0"
+dependencies = [
+ "l2-ue2",
+ "serde_json",
+]
 
 [[package]]
 name = "l2-mesh"

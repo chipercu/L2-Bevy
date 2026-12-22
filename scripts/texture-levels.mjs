@@ -85,6 +85,9 @@ function request(header,parts){
   if(error)throw Error(error);
   return Buffer.from(data.buffer,data.byteOffset,data.byteLength);
 }
+export function materialOp(op,...args){
+  return JSON.parse(request(words(10),[Buffer.from(JSON.stringify([op,...args]))]));
+}
 export function animationGraph(assets,rows,order=null){
   return JSON.parse(request(words(9),[Buffer.from(JSON.stringify([assets,rows,order]))]));
 }
