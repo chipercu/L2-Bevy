@@ -157,15 +157,10 @@ export function mountEditor() {
     #l2-editor:not([data-section="static-mesh"]) .mesh-markers,#l2-editor.game .mesh-markers{display:none}
     #l2-editor .mesh-tools{margin-top:12px;border-top:1px solid #39424e}
     #l2-editor .mesh-tools label{display:block;color:#aab8cc;font-size:12px;margin-top:10px}
-    #l2-editor .mesh-tools :is(select,input){display:block;width:100%;min-width:0;box-sizing:border-box;color:#fff;background:#17202c;border:1px solid #435267;padding:6px;border-radius:4px;margin-top:4px}
+    #l2-editor .mesh-tools select{display:block;width:100%;min-width:0;box-sizing:border-box;color:#fff;background:#17202c;border:1px solid #435267;padding:6px;border-radius:4px;margin-top:4px}
     #l2-editor .mesh-tools small,#l2-editor [data-panel="static-mesh"] small{display:block;color:#adbed1;line-height:1.45;margin:8px 0}
-    #l2-editor .mesh-list{max-height:260px;overflow:auto;display:grid;gap:2px}
-    #l2-editor .mesh-list button{display:flex;align-items:center;gap:6px;text-align:left;min-width:0;background:#293442;border:1px solid transparent}
-    #l2-editor .mesh-list span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    #l2-editor .mesh-list button[aria-pressed="true"]{background:#214567;border-color:#6ba5d7}
     #l2-editor .mesh-details{overflow-wrap:anywhere;white-space:pre-line;color:#d1deed;font-variant-numeric:tabular-nums;line-height:1.55}
     #l2-editor .mesh-name{color:#ffcc83;font-weight:600;overflow-wrap:anywhere}
-    #l2-editor .mesh-packages{padding-left:14px;overflow-wrap:anywhere;font-size:12px;color:#efc799}
     #l2-editor.game{display:block}
     #l2-editor.game > :not(#scene){display:none}
     #l2-editor.game #scene{width:100%;height:100%}

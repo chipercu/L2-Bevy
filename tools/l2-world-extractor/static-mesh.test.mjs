@@ -179,3 +179,10 @@ function compareLandmarks(region){
   const dy=b.location[1]-a.location[1],dz=b.location[2]-a.location[2];
   assert.ok(Math.abs(dz+dy*Math.tan(a.rotation[2]*Math.PI/32768))<1.1);
 }
+
+test("scene placement identity is independent of map selection and list filters",()=>{
+  const rows=["17_22","17_23"].flatMap(id=>rowsFor({
+    map:{file:id+".unr"},models:[],actors:[{ref:434,levelIndex:1,status:"missing-package"}]
+  }));
+  assert.deepEqual(rows.map(r=>r.instanceId),["00110016000001b2","00110017000001b2"]);
+});
