@@ -32,7 +32,7 @@ fn read(p: &Path) -> R<Vec<u8>> {
     }
     Ok(fs::read(p)?)
 }
-fn package(path: &Path) -> R<(String, Vec<u8>, usize)> {
+pub(crate) fn package(path: &Path) -> R<(String, Vec<u8>, usize)> {
     let mut data = read(path)?;
     let bytes = data.len();
     let digest = hash(&data)?;

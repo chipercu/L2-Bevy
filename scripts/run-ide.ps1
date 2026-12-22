@@ -56,7 +56,7 @@ try {
         if ((Test-Path -LiteralPath 'content/.registry/registry.json') -and
             (!(Test-Path -LiteralPath 'assets/world/environment/sky.ktx2') -or
              !(Test-Path -LiteralPath 'assets/world/environment/lights.l2e'))) {
-            & $node scripts/prepare-environment.mjs
+            & .\.local\editor-tools\asset-index.exe --build-environment
             if ($LASTEXITCODE -ne 0) { Write-Warning 'Environment unavailable. Using the basic sky.' }
         }
     }

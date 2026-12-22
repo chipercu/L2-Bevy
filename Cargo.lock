@@ -3312,6 +3312,7 @@ version = "0.1.0"
 dependencies = [
  "l2-assets",
  "l2-mesh",
+ "l2-textures",
  "l2-ue2",
  "l2-world",
  "serde_json",

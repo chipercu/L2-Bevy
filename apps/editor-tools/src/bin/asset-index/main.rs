@@ -4,7 +4,7 @@ use std::{env, fs, io, path::Path};
 mod bake_lamps;
 mod material_map;
 mod mesh_placements;
-mod scene_lights;
+use l2_export::scene_lights;
 
 fn classify(ext: &str) -> Option<&'static str> {
     match ext.to_ascii_lowercase().as_str() {
@@ -249,6 +249,21 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(windows)]
+    if let [cmd] = args.as_slice()
+        && let Some(mode) = l2_export::world::Mode::parse(cmd)
+    {
+        let result = l2_export::world::run(&env::current_dir()?, mode, || {
+            let roots = saved_roots(config)?;
+            let value = roots.first().ok_or_else(|| {
+                io::Error::other("Выберите оригинальный клиент в настройках редактора")
+            })?;
+            Ok(local_path(value)?.to_owned())
+        })
+        .map_err(|e| io::Error::other(e.to_string()))?;
+        println!("{result}");
+        return Ok(());
+    }
     #[cfg(windows)]
     if matches!(
         args.first().map(String::as_str),

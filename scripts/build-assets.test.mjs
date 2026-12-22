@@ -4,10 +4,44 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import {createHash} from "node:crypto";
-import {exportEnvironment,exportHeight,exportWorld,levelLamps} from "./export-world.mjs";
-import {buildHeights,needsBuild} from "./build-assets.mjs";
+import {worldWorker,needsBuild} from "./build-assets.mjs";
+import {execFileSync} from "node:child_process";
 import {publishCollection} from "./content-tree.mjs";
 import {buildLibrary} from "./asset-batch.mjs";
+
+function run(root,args,packages,label){
+  const worker=path.join(root,".local/editor-tools/asset-index.exe");
+  if(!fs.existsSync(worker))throw Error("Сначала запустите scripts/build-asset-index.ps1");
+  const input=[];
+  for(const data of packages){
+    if(!Buffer.isBuffer(data)||data.length<36||data.length>256*1024*1024)throw Error("Размер пакета · "+label);
+    const header=Buffer.alloc(4);
+    header.writeUInt32LE(data.length);
+    input.push(header,data);
+  }
+  try{
+    return execFileSync(worker,args,{
+      input:Buffer.concat(input),maxBuffer:1024*1024,windowsHide:true,timeout:30000,stdio:"pipe"
+    });
+  }catch(e){
+    throw Error("Ошибка экспорта · "+label+" · "+(e.stderr?.toString().trim()||e.message),{cause:e});
+  }
+}
+
+function exportHeight(root,id,map,texture){
+  return run(root,["--export-height",id],[map,texture],"высоты "+id);
+}
+
+function exportEnvironment(root,sky,levels){
+  return run(root,["--export-environment"],[sky,...levels],"окружение");
+}
+
+function levelLamps(root,map){
+  return JSON.parse(run(root,["--level-lamps"],[map],"освещение BSP"));
+}
+
+const buildHeights=root=>worldWorker(root,"--build-heights");
+const exportWorld=(root,{environmentOnly=false}={})=>worldWorker(root,environmentOnly?"--export-environment-content":"--export-world");
 
 function fixture(t){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"build-assets-"));
@@ -153,5 +187,40 @@ test("native environment agrees with Level order and rejects invalid sky or swap
   put(root,"content/Maps/placements.json","unrelated");
   assert.deepEqual(exportWorld(root,{environmentOnly:true}),["environment.json"]);
   assert.deepEqual(fs.readFileSync(path.join(root,"content/Maps/environment.json")),expected);
+  assert.deepEqual(fs.readdirSync(path.join(root,"temp")),[]);
+});
+
+test("offline world build matches sky stream and lights, corrupt sky leaves all outputs untouched",async t=>{
+  const {textureArray}=await import("./material-stream.mjs");
+  const {storeLevels,textureDir,levelFile}=await import("./texture-levels.mjs");
+  const root=fixture(t),maps=["17_22","17_23"];
+  const digest=data=>createHash("sha256").update(data).digest("hex");
+  const names=["Textures.WhiteCloud","Textures.Cloud_Final04","Textures.StarField_largeStar02","moon.Default_Moon"];
+  const frames=names.map((_,i)=>({w:512,h:512,pixels:Buffer.alloc(512*512*4,32+i)}));
+  const records=names.map((name,i)=>{
+    const surface={width:512,height:512,levels:1,digest:digest(frames[i].pixels)};
+    storeLevels(textureDir(root),surface,frames[i].pixels);
+    return {id:String(i+1).repeat(16),path:"L2_Skies."+name,kind:"texture",surface,links:[],dependencies:[]};
+  });
+  publishCollection(root,"sky",records,{});
+  const regions=maps.map(id=>{
+    put(root,"content/Maps/"+id+"/Terrain/height.bin",id);
+    return {id,heightHash:digest(id)};
+  });
+  put(root,"content/Maps/placements.json",JSON.stringify({regions}));
+  const rows=["-81820 147756 200 15 140 25 100 1 3 80 0"];
+  put(root,"content/Maps/environment.json",JSON.stringify({schema:1,maps,rows}));
+  const expected=await textureArray(".",512,frames);
+  const lights=execFileSync(".local/editor-tools/asset-index.exe",["--environment"],{input:rows[0],windowsHide:true});
+  const files=worldWorker(root,"--build-world");
+  assert.equal(files.length,4);
+  const read=name=>fs.readFileSync(path.join(root,name));
+  assert.deepEqual(read("assets/world/environment/lights.l2e"),lights);
+  assert.deepEqual(read("assets/world/environment/sky.ktx2"),expected);
+  put(root,files[0],"previous");
+  fs.writeFileSync(levelFile(textureDir(root),records[3].surface),"broken");
+  const before=files.map(read);
+  assert.throws(()=>worldWorker(root,"--build-world"),/KTX2/);
+  assert.deepEqual(files.map(read),before);
   assert.deepEqual(fs.readdirSync(path.join(root,"temp")),[]);
 });

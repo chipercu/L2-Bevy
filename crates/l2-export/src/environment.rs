@@ -26,18 +26,36 @@ fn row(light: &Light) -> io::Result<String> {
 }
 
 pub fn export(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
-    check_sky(&package(&mut input)?).map_err(Error::other)?;
+    let sky = package(&mut input)?;
+    let maps = START_REGIONS
+        .iter()
+        .map(|_| package(&mut input))
+        .collect::<io::Result<Vec<_>>>()?;
+    if input.read(&mut [0])? != 0 {
+        return Err(Error::other("invalid environment input"));
+    }
+    write_environment(&sky, &maps, &mut output)
+}
+
+pub(crate) fn write_environment(
+    sky: &[u8],
+    levels: &[Vec<u8>],
+    mut output: impl Write,
+) -> io::Result<()> {
+    check_sky(sky).map_err(Error::other)?;
+    if levels.len() != START_REGIONS.len() {
+        return Err(Error::other("invalid region count"));
+    }
     let mut maps = Vec::new();
     let mut rows = Vec::new();
-    for tile in START_REGIONS {
+    for (tile, map) in START_REGIONS.into_iter().zip(levels) {
         maps.push(format!("\"{}_{}\"", tile[0], tile[1]));
-        let map = package(&mut input)?;
-        let sources = lights(&map, Some(tile.map(|v| v as u32))).map_err(Error::other)?;
+        let sources = lights(map, Some(tile.map(|v| v as u32))).map_err(Error::other)?;
         for light in sources {
             rows.push(format!("\"{}\"", row(&light)?));
         }
     }
-    if rows.is_empty() || rows.len() > 4096 || input.read(&mut [0])? != 0 {
+    if rows.is_empty() || rows.len() > 4096 {
         return Err(Error::other("invalid environment input"));
     }
     writeln!(

@@ -116,3 +116,91 @@ mod tests {
         assert!(encode(2, &[vec![0; 16]], true).is_err());
     }
 }
+
+/// Read a single authored sRGB KTX2 texture. Include generated tail levels,
+/// so callers can verify the authored prefix and select a specific mip.
+pub fn read_rgba(bytes: &[u8], width: usize, height: usize) -> io::Result<Vec<Vec<u8>>> {
+    let invalid = || Error::other("Invalid Content RGBA KTX2");
+    if !width.is_power_of_two()
+        || !height.is_power_of_two()
+        || width.max(height) > 4096
+        || width * height > 2048 * 2048
+        || bytes.len() < 148
+        || bytes.len() > 24 * 1024 * 1024
+        || !bytes.starts_with(b"\xabKTX 20\xbb\r\n\x1a\n")
+    {
+        return Err(invalid());
+    }
+    let u = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+    let count = width.max(height).ilog2() as usize + 1;
+    let d = 80 + 24 * count;
+    if [
+        u(12),
+        u(16),
+        u(20),
+        u(24),
+        u(28),
+        u(32),
+        u(36),
+        u(40),
+        u(44),
+        u(48),
+        u(52),
+    ] != [43, 1, width, height, 0, 0, 1, count, 2, d, 92]
+        || bytes[56..80].iter().any(|v| *v != 0)
+        || d + 92 > bytes.len()
+        || u(d) != 92
+        || u(d + 8) != 88 * 65536 + 2
+        || bytes[d + 12] != 1
+        || bytes[d + 14] != 2
+        || bytes[d + 20] != 4
+    {
+        return Err(invalid());
+    }
+    let mut offset = d + 92;
+    let mut levels = Vec::new();
+    for i in (0..count).rev() {
+        let p = 80 + 24 * i;
+        let size = (width >> i).max(1) * (height >> i).max(1) * 4;
+        let n = u(p + 8);
+        if u(p) != offset
+            || u(p + 16) != size
+            || u(p + 4) | u(p + 12) | u(p + 20) != 0
+            || n == 0
+            || n > bytes.len() - offset
+        {
+            return Err(invalid());
+        }
+        let pixels = zstd::bulk::decompress(&bytes[offset..offset + n], size)?;
+        if pixels.len() != size {
+            return Err(invalid());
+        }
+        levels.push(pixels);
+        offset += n;
+    }
+    if offset != bytes.len() {
+        return Err(invalid());
+    }
+    levels.reverse();
+    Ok(levels)
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+    #[test]
+    fn rejects_invalid_texture_headers_and_offsets() {
+        for size in [0, 12, 147, 148, 256] {
+            let b = vec![0; size];
+            assert!(read_rgba(&b, 512, 512).is_err());
+        }
+        let frames = vec![crate::pyramid(vec![42; 16 * 16 * 4], 16).unwrap()];
+        let mut data = encode(16, &frames, true).unwrap();
+        // Single-image Content uses layerCount=0 rather than a one-layer array.
+        data[32..36].fill(0);
+        let levels = read_rgba(&data, 16, 16).unwrap();
+        assert_eq!(levels.concat(), frames[0]);
+        data[80] ^= 1;
+        assert!(read_rgba(&data, 16, 16).is_err());
+    }
+}

@@ -8,7 +8,13 @@ import {origin} from "../tools/l2-world-extractor/legacy/bsp-direct-geometry.mjs
 import {png,rgba} from "../tools/l2-world-extractor/textures.mjs";
 import {replay} from "../web/bsp-selection.mjs";
 import {visible} from "../web/bsp-scene.mjs";
-import {levelLamps} from "./export-world.mjs";
+function levelLamps(root,map){
+  const header=Buffer.alloc(4);
+  header.writeUInt32LE(map.length);
+  return JSON.parse(execFileSync(path.join(root,".local/editor-tools/asset-index.exe"),["--level-lamps"],{
+    input:Buffer.concat([header,map]),windowsHide:true,timeout:30000,maxBuffer:1024*1024
+  }));
+}
 
 export function projectChart({matrix:m,rect},p){
   return [0,1].map(k=>rect[k]+m[12+k]+p[0]*m[k]+p[1]*m[k+4]+p[2]*m[k+8]);

@@ -3,7 +3,10 @@
 pub mod catalog;
 pub mod environment;
 pub mod mesh_plan;
+pub mod scene_lights;
 pub mod usx;
+#[cfg(windows)]
+pub mod world;
 
 use l2_world::terrain::{
     format::{FLAG_EDGE_TURN, FLAG_VISIBILITY, Heightfield},
