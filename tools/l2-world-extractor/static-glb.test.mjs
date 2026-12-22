@@ -12,7 +12,7 @@ import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {scanMap} from "./static-mesh.mjs";
-import {nativeMeshes,compileModels,mergeGraphs} from "./static-glb.mjs";
+import {nativeMeshes,compileModels,mergeGraphs,excludedMeshError} from "./static-glb.mjs";
 import {placementPacket} from "../../web/static-world.mjs";
 import {buildPlacements,placementSnapshot} from "../../scripts/mesh-placements.mjs";
 import {shaderSurface} from "../../scripts/mesh-surfaces.mjs";
@@ -139,6 +139,19 @@ test("USX rejects unknown revisions, truncated streams and unsupported sections"
   }
 });
 
+test("UV0 exclusions require the matching package, export and decoder failure",()=>{
+  const sha="f35de0cf513c389e9fed3ef54bb9cf1426a186d71099be49a48351cb0102076d";
+  const entry={classPath:"Engine.StaticMesh",ref:32,path:"FX_E_S.Flameset.fx_e_fire_ani10"};
+  const error="Invalid USX non-finite UV";
+  assert.equal(excludedMeshError(sha,entry,error),true);
+  assert.equal(excludedMeshError("0".repeat(64),entry,error),false);
+  for(const patch of [{ref:31},{path:"FX_E_S.Other"},{classPath:"Engine.Model"}]){
+    assert.equal(excludedMeshError(sha,{...entry,...patch},error),false);
+  }
+  assert.equal(excludedMeshError(sha,entry,"Invalid USX UV count"),false);
+  assert.equal(excludedMeshError(sha,entry,undefined),false);
+});
+
 const lindvior="Lindvior_Field_S.usx";
 test("Lindvior Fence resolves duplicate triangles from surviving UV1",{
   skip:!fs.existsSync(".local/editor-tools/asset-index.exe")||!fs.existsSync(clientFile("StaticMeshes/"+lindvior))
@@ -208,7 +221,7 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
     fs.readdirSync(clientFile("StaticMeshes")).filter(f=>/\.usx$/i.test(f)):packages;
   let checked=0,recovered=0,ranges=0,partial=0,restoredUV1=0,models=0,short=0,generated=0;
   let rebuiltShort=0,keptShort=0;
-  const rejected=[];
+  const rejected=[],excluded=[];
   for(const file of selected){
     let raw;
     const pkg=scanPackage(fs.readFileSync(clientFile("StaticMeshes/"+file)),file,
@@ -224,7 +237,8 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
         catch(reason){
           assert.match(String(reason),/UV value/);
           assert.match(result.error,/non-finite UV/);
-          rejected.push(e.path);
+          if(excludedMeshError(pkg.sha256,e,result.error))excluded.push(e.path);
+          else rejected.push(e.path);
           continue;
         }
         repaired=true;
@@ -261,7 +275,7 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
     assert.equal(i,meshes.length);
   }
   assert.ok(checked>0);
-  t.diagnostic(JSON.stringify({packages:selected.length,checked,recovered,ranges,partial,restoredUV1,models,short,rebuiltShort,keptShort,generated,rejected}));
+  t.diagnostic(JSON.stringify({packages:selected.length,checked,recovered,ranges,partial,restoredUV1,models,short,rebuiltShort,keptShort,generated,excluded,rejected}));
 });
 
 const skip=![...packages.map(f=>clientFile("StaticMeshes/"+f)),clientFile("Maps/17_22.unr"),clientFile("Maps/17_23.unr")].every(f=>fs.existsSync(f));

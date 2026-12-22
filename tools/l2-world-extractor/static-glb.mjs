@@ -161,6 +161,22 @@ export function mergeGraphs(graphs){
   return {schema:1,issues,assets};
 }
 
+// ADR 146. Only downgrade a confirmed decoder error for the exact source
+// revision. A repaired export (including one supported by a newer decoder)
+// goes through the normal success path.
+const excludedUV0=new Map([
+  ["f35de0cf513c389e9fed3ef54bb9cf1426a186d71099be49a48351cb0102076d",
+    {ref:32,path:"FX_E_S.Flameset.fx_e_fire_ani10"}],
+  ["e9cd5ad6d2733bbf84c0ed94665a4754822da1f004e5db00be05823eadc1f720",
+    {ref:4,path:"Steel_castle_Ctower_S.Iron_C_side_cap"}]
+]);
+
+export function excludedMeshError(sha,entry,error){
+  const known=excludedUV0.get(sha);
+  return !!known&&error==="Invalid USX non-finite UV"&&
+    entry.classPath==="Engine.StaticMesh"&&entry.ref===known.ref&&entry.path===known.path;
+}
+
 function encodePackage(root,file,sha,selected,dir,models,errors,warnings){
   let raw;
   const pkg=scanPackage(fs.readFileSync(file),path.basename(file),{textureMetadata:false,onPackage:r=>raw=r});
@@ -170,11 +186,18 @@ function encodePackage(root,file,sha,selected,dir,models,errors,warnings){
     file:path.basename(file),packageHash:sha,ref:e.ref,path:e.path,classPath:e.classPath
   }));
   const exports=selected.map(t=>pkg.exports[t.ref-1]);
-  let i=0;
+  let i=0,excluded=0;
   for(const g of nativeMeshes(root,path.basename(file),sha,raw.data,exports)){
     const t=selected[i++];
-    if(g.error){errors.push({path:t.path,error:g.error});continue;}
-    if(t.path!==exports[i-1].path)throw Error("USX changed during export");
+    const entry=exports[i-1];
+    if(t.path!==entry.path)throw Error("USX changed during export");
+    if(g.error){
+      if(excludedMeshError(sha,entry,g.error)){
+        excluded++;
+        warnings.push(t.path+" · исключено из импорта: повреждён UV0 (ADR 146)");
+      }else errors.push({path:t.path,error:g.error});
+      continue;
+    }
     rows.push({ref:t.ref,sections:g.sections});
     const {bytes}=g,digest=hash(bytes);
     const dest=path.join(dir,digest+".glb");
@@ -191,7 +214,7 @@ function encodePackage(root,file,sha,selected,dir,models,errors,warnings){
     const unused=g.zeroNormals.filter(i=>!generated.has(i)).length;
     if(unused)warnings.push(t.path+" · нулевые нормали без треугольников ненулевой площади: "+unused);
   }
-  return {rows,data:raw.data};
+  return {rows,data:raw.data,excluded};
 }
 
 // Build a package independently of map placements into a fresh scratch project.
@@ -203,8 +226,8 @@ export async function compilePackage(root,workspace,client,group){
   const source=clientFile(entry.file,client);
   if(!source||!fs.lstatSync(source).isFile()||fs.statSync(source).size!==entry.bytes)
     throw Error("Изменился исходный файл "+entry.file);
-  const {rows}=encodePackage(root,source,entry.hash,null,dir,models,errors,warnings);
-  if(models.length+errors.length!==entry.mesh)throw Error("Число моделей отличается от плана");
+  const {rows,excluded}=encodePackage(root,source,entry.hash,null,dir,models,errors,warnings);
+  if(models.length+errors.length+excluded!==entry.mesh)throw Error("Число моделей отличается от плана");
   if(!models.length)return {models,errors,warnings};
   try{
     const roots=rows.map(({ref,sections})=>ref+":"+sections.map(s=>s.material.ref).join(",")).join(";");
