@@ -133,6 +133,18 @@ export function placementSnapshot(workspace){
   return {revision:report.revision,regions,models};
 }
 
+// Editor startup needs only the models referenced by the prepared chunks.
+// Keep catalog, offline build and release consumers on their complete snapshot.
+export function sceneModels(snapshot){
+  const ids=new Set();
+  for(const region of snapshot.regions)for(const chunk of region.chunks){
+    for(const actor of chunk.instances)ids.add(actor.assetId);
+  }
+  const models=snapshot.models.filter(m=>ids.delete(m.assetId));
+  check(!ids.size,"Нет модели для размещения");
+  return {...snapshot,models};
+}
+
 export function buildPlacements(root,workspace,client,revision){
   const catalog=libraryCatalog(workspace);
   check(revision&&catalog.current===revision,"Версия изменилась. Обновите библиотеку.");

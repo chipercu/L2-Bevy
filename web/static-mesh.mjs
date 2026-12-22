@@ -80,7 +80,7 @@ export function mountStaticMesh(panel,tools,root){
     if(!active)return;
     select(id?placements.get(id)?.row??null:fallback);
   });
-  mountWorld(tools,gizmo.snapshot);
+  const sceneReady=mountWorld(tools,gizmo.snapshot);
   const preview=mountPreview(tools,queue,()=>placements.get(selected?.instanceId)?.group??[]);
   function draw(){
     markers=[];
@@ -166,7 +166,7 @@ export function mountStaticMesh(panel,tools,root){
       activate(true);
     }
   });
-  return Object.assign(activate,{gizmo});
+  return Object.assign(activate,{gizmo,sceneReady});
   async function activate(visible){
     if(active===visible)return;
     active=visible;

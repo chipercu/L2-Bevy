@@ -14,7 +14,8 @@ const sha=b=>createHash("sha256").update(b).digest("hex");
 const digest=/^[a-f0-9]{64}$/;
 const cache=root=>path.join(root,"assets/textures");
 const pending=new Map();
-let lastIndex;
+// Bound retained descriptors to the latest scene and latest full catalog.
+const lastIndex=new Map();
 function check(ok){if(!ok)throw Error("Повреждена сборка материалов Static Mesh");}
 function write(file,bytes){
   const tmp=file+"."+randomUUID()+".tmp";
@@ -265,13 +266,18 @@ export async function withMeshMaterials(root,snapshot){
   const attributes=path.join(root,"content/.registry/attributes",revision+".json");
   const animations=(library(root).animations??[]).filter(c=>c.source?.length);
   const key=sha(JSON.stringify([6,revision,fs.existsSync(attributes)?sha(fs.readFileSync(attributes)):null,animations]));
-  const dir=cache(root),job=path.join(dir,key);
+  // Even within one revision the set of maps can change. Separate in-flight
+  // builds as well as completed entries, regardless of request order.
+  const scope=snapshot.regions?"scene":"catalog";
+  const selection=sha(JSON.stringify(snapshot.models.map(m=>m.assetId).sort()));
+  const dir=cache(root),job=path.join(dir,key,scope,selection);
   fs.mkdirSync(dir,{recursive:true});
-  let index=lastIndex?.job===job?lastIndex.index:null;
+  const previous=lastIndex.get(scope);
+  let index=previous?.job===job?previous.index:null;
   if(!index||index.generated.some(hash=>!fs.existsSync(path.join(dir,hash+".ktx2")))){
     if(!pending.has(job))pending.set(job,build(root,snapshot,animations,key).finally(()=>pending.delete(job)));
     index=await pending.get(job);
-    lastIndex={job,index};
+    lastIndex.set(scope,{job,index});
   }
   // Overrides and missing slots can be edited independently on each request.
   applyMeshDefaults(snapshot,structuredClone(index));

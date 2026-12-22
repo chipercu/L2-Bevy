@@ -106,5 +106,5 @@ export function mountWorld(panel,onSnapshot=()=>{}){
   });
   toggle.onchange=refresh;
   window.addEventListener("l2-glb-update",refresh);
-  refresh();
+  return refresh();
 }

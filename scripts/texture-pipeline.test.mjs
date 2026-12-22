@@ -248,6 +248,19 @@ test("sequence edits are atomic, enforce compatible frames and survive reload",a
   assert.equal(library(root).revision,2);
 });
 
+import {sceneModels} from "./mesh-placements.mjs";
+
+test("scene includes shared placements once and keeps the complete catalog intact",()=>{
+  const models=["a","b","unused"].map(assetId=>({assetId}));
+  const chunk=(...ids)=>({instances:ids.map(assetId=>({assetId}))});
+  const snapshot={regions:[{chunks:[chunk("b"),chunk("a")]},{chunks:[chunk("a")]}],models};
+  const scene=sceneModels(snapshot);
+  assert.deepEqual(scene.models,models.slice(0,2));
+  assert.equal(snapshot.models.length,3);
+  assert.deepEqual(sceneModels({regions:[],models}).models,[]);
+  assert.throws(()=>sceneModels({...snapshot,models:models.slice(0,1)}),/Нет модели/);
+});
+
 import {withMeshMaterials,meshSlots} from "./mesh-materials.mjs";
 import {preparedPacket} from "../web/static-glb.mjs";
 import {mappedSlots} from "../web/asset-compiler.mjs";
@@ -301,7 +314,11 @@ test("mesh materials recover independent slots, reuse KTX2 and keep edits above 
     [id,{file,sha256:digest,bytes:bytes.length}],[tex,{file:"textures/"+map+".ktx2",sha256:map,bytes:image.length}]
   ]));
   const load=async()=>withMeshMaterials(root,{revision,models:[{assetId:id,vertices:3,triangles:3,game:{digest,bytes:bytes.length}}],registry:{assets:[a,b,mesh]}});
-  const [first,other]=await Promise.all([load(),load()]);
+  const scene=()=>withMeshMaterials(root,{revision,regions:[],models:[{assetId:id,vertices:3,triangles:3,game:{digest,bytes:bytes.length}}]});
+  const [first,other,placed]=await Promise.all([load(),load(),scene()]);
+  assert.deepEqual(placed.models,first.models);
+  assert.deepEqual(placed.autoMaterials,first.autoMaterials);
+  assert.deepEqual(await scene(),placed);
   const model=first.models[0];
   assert.equal(mappedSlots(model),2);
   assert.deepEqual(model.game.missing,[1]);

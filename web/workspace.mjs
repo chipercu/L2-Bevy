@@ -324,7 +324,7 @@ function mountPackageViewer(root,sources){
   return asset=>open(asset);
 }
 
-export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bottom,select,chooseBottom,mesh}){
+export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bottom,select,chooseBottom,mesh,sceneReady}){
   const find=s=>root.querySelector(s);
   const log=msg=>{
     const output=find("#editor-console pre");
@@ -590,6 +590,12 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
   let loadId=0;
   async function reload(){
     const id=++loadId;
+    // Prioritize the scene over the library on first open. A missing or
+    // invalid manifest also settles refresh(), keeping import accessible.
+    if(id===1){
+      await sceneReady;
+      if(id!==loadId)return;
+    }
     const [glbs,index]=await Promise.allSettled([catalogSnapshot(),fetch("/asset-compiler/sources",{cache:"no-store"}).then(async r=>{
       if(!r.ok)throw Error("Каталог недоступен. Проверьте источник в настройках редактора и запуск L2 - Run Client.");
       const catalogId=r.headers.get("X-L2-Catalog");
