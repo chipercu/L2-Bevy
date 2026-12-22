@@ -95,7 +95,7 @@ fn selection(kind: &str, h: &HeaderMap) -> Result<Vec<String>, &'static str> {
                 Ok(vec![format!("--{kind}"), revision.into()])
             }
         }
-        "rebuild" => Ok(vec!["--rebuild".into()]),
+        "rebuild" => Ok(vec!["--restore-library".into()]),
         _ => Ok(vec![]),
     }
 }
@@ -174,16 +174,8 @@ impl Jobs {
 
 fn command(kind: &str) -> Command {
     let (program, arguments): (&str, &[&str]) = match kind {
-        "terrain" => (
-            "powershell.exe",
-            &[
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "scripts/prepare-chunks.ps1",
-            ],
-        ),
+        "terrain" => (".local/editor-tools/prepare-chunks.exe", &[]),
+        "rebuild" => (".local/editor-tools/asset-index.exe", &[]),
         "glb" => (".local/editor-tools/asset-index.exe", &["--import-usx"]),
         "trial" => ("node", &["scripts/import-trial.mjs"]),
         "plan" => ("node", &["scripts/plan-import.mjs"]),
@@ -341,6 +333,19 @@ mod tests {
         h.insert("x-l2-revision", id.parse().unwrap());
         assert_eq!(selection("placements", &h).unwrap(), ["--placements", &id]);
         assert_eq!(selection("animations", &h).unwrap(), [id.as_str()]);
+    }
+    #[test]
+    fn rebuild_and_terrain_use_installed_native_tools() {
+        assert_eq!(
+            selection("rebuild", &HeaderMap::new()).unwrap(),
+            ["--restore-library"]
+        );
+        for (kind, name) in [("rebuild", "asset-index"), ("terrain", "prepare-chunks")] {
+            assert_eq!(
+                command(kind).as_std().get_program(),
+                std::ffi::OsStr::new(&format!(".local/editor-tools/{name}.exe"))
+            );
+        }
     }
     #[test]
     fn bounded_log_keeps_utf8() {

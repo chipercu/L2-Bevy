@@ -1,7 +1,9 @@
 //! Native regional USX import. The registry pointer is the final commit.
 use super::{mesh_plan, usx};
 use l2_ue2::inventory;
+mod library;
 mod publication;
+pub use library::restore_library;
 mod rebuild;
 pub use rebuild::rebuild_assets;
 mod selection;

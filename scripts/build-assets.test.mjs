@@ -242,3 +242,20 @@ test("offline world build matches sky stream and lights, corrupt sky leaves all 
   assert.deepEqual(files.map(read),before);
   assert.deepEqual(fs.readdirSync(path.join(root,"temp")),[]);
 });
+
+test("native terrain checks authored matrices before writing outputs without Node",t=>{
+  const root=fixture(t),exe=path.resolve(".local/editor-tools/asset-index.exe");
+  const reference=JSON.parse(fs.readFileSync("scripts/terrain-reference.json"));
+  for(const [region,rows] of Object.entries(reference)){
+    const layers=rows.map(({ref,mask,u,v})=>({
+      Texture:ref,AlphaMap:mask,TerrainMatrix:Object.fromEntries(
+        ["XPlane","YPlane","ZPlane","WPlane"].map((name,i)=>[name,{X:u[i],Y:v[i]}]))
+    }));
+    if(region==="17_23")layers[0].TerrainMatrix.XPlane.X+=0.001;
+    put(root,"ref/source/Maps/"+region+"/terrain-layers.json",JSON.stringify([{layers}]));
+  }
+  assert.throws(()=>execFileSync(exe,["--build-terrain","ref","out"],{
+    cwd:root,env:{SystemRoot:process.env.SystemRoot,PATH:""},windowsHide:true,stdio:"pipe"
+  }),/Matrix changed 17_23/);
+  assert(!fs.existsSync(path.join(root,"out")));
+});

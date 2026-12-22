@@ -6,7 +6,7 @@ import {openRanges,supply} from "./package-ranges.mjs";
 import {loadInventory} from "../tools/l2-world-extractor/static-mesh.mjs";
 import {exportFile,exportTemp} from "./export-temp.mjs";
 import {decodeLevels,workingKtx,levelFile,readLevels,storeLevels,promoteLevels,textureDir} from "./texture-levels.mjs";
-import {placementFile,syncTree,registry,history,snapshot,meshFolder,publish,publishCollection,libraryCatalog,contentView,restoreManifest} from "./content-tree.mjs";
+import {placementFile,syncTree,registry,history,snapshot,meshFolder,publish,publishCollection,libraryCatalog,contentView} from "./content-tree.mjs";
 import {glbProfile} from "../web/static-glb.mjs";
 import {fileURLToPath,pathToFileURL} from "node:url";
 // Local bridge to the Rust batch worker. It requests one verified source at a
@@ -411,21 +411,18 @@ export function publishMeshes(root,workspace,catalog){
 
 // Rebuild from working files alone, even if the generated index was removed.
 export function rebuildLibrary(root,workspace=root){
-  const index=history(workspace);
-  check(index,"Сначала экспортируйте модели");
-  const {current}=index;
-  return rebuildSnapshot(root,workspace,snapshot(workspace,current));
+  const {current}=history(workspace);
+  buildLibrary(workspace);
+  check(history(workspace).current===current,"Версия изменилась. Обновите библиотеку.");
+  return current;
 }
 
 // Restore the active build without publishing a new revision or modifying edits.
 export function buildLibrary(root){
-  const {current}=history(root);
-  const state=snapshot(root,current);
-  check(Object.keys(state.imports).length===1&&digest.test(state.build),"Unsupported Content collections");
-  return rebuildSnapshot(root,root,state,state.build);
+  return registry(root,["--restore-library"]);
 }
 
-function rebuildSnapshot(root,workspace,{assets,imports},expected){
+function rebuildSnapshot(root,workspace,{assets,imports}){
   const records=new Map(assets.map(a=>[a.id,a]));
   check(imports.staticMesh,"Сначала экспортируйте модели");
   const {models:order,ids,...report}=imports.staticMesh;
@@ -434,7 +431,6 @@ function rebuildSnapshot(root,workspace,{assets,imports},expected){
   for(const a of owned)delete a.working;
   const outputs=compile(workspace,models,indexAssets(assets));
   writeSurfaces(workspace,owned,outputs);
-  if(expected)return restoreManifest(workspace,assets,outputs,expected);
   return publishCollection(workspace,"staticMesh",owned,{...report,models:order},outputs);
 }
 
@@ -581,12 +577,7 @@ export function buildPlacements(root,workspace,client,revision){
 
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const root=fileURLToPath(new URL("../",import.meta.url));
-  if(process.argv[2]==="--build-library"){
-    console.log("Built manifest",buildLibrary(root));
-    const {placementSnapshot}=await import("./content-tree.mjs");
-    const snapshot=placementSnapshot(root);
-    console.log("Models",snapshot.models.length,"regions",snapshot.regions.map(r=>r.id));
-  }else if(process.argv[2]==="--placements"){
+  if(process.argv[2]==="--placements"){
     try{
       const {report,changed,digest}=buildPlacements(root,root,process.env.L2_EDITOR_IMPORT_ROOT,process.argv[3]);
       console.log("Размещения · локальная проверка · "+(changed?"отчёт обновлён":"без изменений")+" · "+digest.slice(0,12));
@@ -643,10 +634,6 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
       const revision=importSurfaces(root,root,process.env.L2_EDITOR_IMPORT_ROOT,process.argv[3],process.argv[4]);
       console.log("Материалы модели готовы · версия "+revision.slice(0,12));
     }catch(error){console.error(error.message);process.exitCode=1;}
-  }else if(process.argv[2]==="--rebuild"){
-    const revision=rebuildLibrary(root);
-    console.log("Сборка из локальных GLB · "+revision.slice(0,12));
-    console.log("Моделей · "+libraryCatalog(root).models.length);
   }else{
     throw Error("Неизвестная операция библиотеки");
   }

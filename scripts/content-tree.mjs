@@ -341,13 +341,6 @@ export function snapshot(root,revision){
   return contentView(root,revision,"snapshot");
 }
 
-export function restoreManifest(root,assets,outputs,expected){
-  const graph=assets.map(({id,kind,path,links,dependencies})=>({id,kind,path,links,dependencies}));
-  const build=registry(root,["--restore-asset-manifest",expected],json([graph,Object.fromEntries(outputs)]));
-  check(build===expected);
-  return build;
-}
-
 export function publish(root,assets,imports,outputs,previous){
   const header=json([previous,Object.fromEntries(outputs)]);
   const doc=json({schema:1,assets,imports});

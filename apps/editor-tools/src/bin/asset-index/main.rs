@@ -3,6 +3,8 @@ use l2_ue2 as asset_package;
 use std::{env, fs, io, path::Path};
 mod bake_lamps;
 mod material_map;
+#[cfg(windows)]
+mod terrain;
 use l2_export::scene_lights;
 use l2_world::placements as mesh_placements;
 
@@ -221,6 +223,16 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let result = (|| -> Result<String, Box<dyn std::error::Error>> {
         let input = io::stdin().lock();
         match args {
+            [cmd, args @ ..] if cmd == "--build-terrain" && args.len() <= 2 => {
+                terrain::build(&root, &stage, args)
+            }
+            [cmd] if cmd == "--restore-library" || cmd == "--build-library" => {
+                let (build, request) = l2_export::catalog::restore_library(&root, &stage)?;
+                if cmd == "--build-library" {
+                    mesh_placements::report::snapshot(&request)?;
+                }
+                Ok(build)
+            }
             [cmd] if cmd == "--rebuild-assets" => {
                 l2_export::catalog::rebuild_assets(&root, &stage, input)
             }
@@ -269,6 +281,9 @@ fn main() -> io::Result<()> {
         args.first().map(String::as_str),
         Some(
             "--asset-history"
+                | "--build-terrain"
+                | "--restore-library"
+                | "--build-library"
                 | "--rebuild-assets"
                 | "--publish-collection"
                 | "--read-assets"

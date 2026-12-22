@@ -310,7 +310,7 @@ fn select(models: &[V], mut ids: HashSet<String>, scene: bool) -> R<Vec<V>> {
     }
     Ok(result)
 }
-fn snapshot(req: &V) -> R<V> {
+pub fn snapshot(req: &V) -> R<V> {
     let report: V = serde_json::from_slice(&fs::read("content/Maps/placements.json")?)?;
     if report["schema"] != 2 || report["revision"] != req["revision"] {
         return Err("Версия изменилась. Обновите библиотеку.".into());

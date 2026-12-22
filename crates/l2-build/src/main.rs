@@ -85,8 +85,8 @@ fn build(startup: bool) -> R<()> {
     }
     let tasks: &[(&str, &[&str])] = &[
         (".local/editor-tools/asset-index.exe", &["--build-world"]),
-        ("node", &["scripts/asset-batch.mjs", "--build-library"]),
-        ("node", &["scripts/prepare-terrain-materials.mjs"]),
+        (".local/editor-tools/asset-index.exe", &["--build-library"]),
+        (".local/editor-tools/asset-index.exe", &["--build-terrain"]),
         (".local/editor-tools/prepare-chunks.exe", &[]),
         ("node", &["scripts/bsp-project.mjs", "--build-scene"]),
     ];

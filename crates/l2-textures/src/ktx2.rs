@@ -300,3 +300,57 @@ mod read_tests {
         assert!(read_rgba(&data, 16, 16).is_err());
     }
 }
+
+/// Read only the mip used for a 256px terrain tile. Frames share a level.
+pub fn terrain_frames(bytes: &[u8], count: usize) -> io::Result<Vec<u8>> {
+    let invalid = || Error::other("invalid terrain material KTX2");
+    if bytes.len() < 172
+        || !bytes.starts_with(b"\xabKTX 20\xbb\r\n\x1a\n")
+        || !(1..=128).contains(&count)
+    {
+        return Err(invalid());
+    }
+    let word = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+    let size = word(20);
+    if word(12) != 43
+        || word(44) != 2
+        || word(32) != if count == 1 { 0 } else { count }
+        || !size.is_power_of_two()
+        || size > 2048
+        || size != word(24)
+    {
+        return Err(invalid());
+    }
+    let mip = size.ilog2().saturating_sub(8) as usize;
+    if word(40) <= mip {
+        return Err(invalid());
+    }
+    let at = 80 + 24 * mip;
+    let wide = |i: usize| -> io::Result<usize> {
+        let n = u64::from_le_bytes(bytes.get(i..i + 8).ok_or_else(invalid)?.try_into().unwrap());
+        n.try_into().map_err(|_| invalid())
+    };
+    let start = wide(at)?;
+    let end = start.checked_add(wide(at + 8)?).ok_or_else(invalid)?;
+    let expected = 4 * (size >> mip).pow(2) * count;
+    if wide(at + 16)? != expected || start < at + 24 {
+        return Err(invalid());
+    }
+    let data = zstd::bulk::decompress(bytes.get(start..end).ok_or_else(invalid)?, expected)?;
+    if data.len() != expected {
+        return Err(invalid());
+    }
+    Ok(data)
+}
+#[test]
+fn terrain_mip_checks_layer_count_and_offset() {
+    let frame = vec![7; chain_size(512).unwrap()];
+    let mut array = encode(512, &[frame.clone(), frame], true).unwrap();
+    assert_eq!(
+        terrain_frames(&array, 2).unwrap(),
+        vec![7; 256 * 256 * 4 * 2]
+    );
+    assert!(terrain_frames(&array, 1).is_err());
+    array[104..112].fill(255);
+    assert!(terrain_frames(&array, 2).is_err());
+}

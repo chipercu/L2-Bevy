@@ -90,7 +90,7 @@ fn input(a: &V, g: &V) -> R<V> {
     }
     Ok(json!({"ref":source["ref"],"texture":base["id"],"fade":tint}))
 }
-fn surface(a: &V, r: &V, g: &V) -> R<V> {
+pub fn surface(a: &V, r: &V, g: &V) -> R<V> {
     let ty = text(&r["type"])?;
     let links = list(&a["links"])?;
     let deps = list(&a["dependencies"])?;

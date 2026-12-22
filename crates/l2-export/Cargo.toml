@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 serde_json = {version="=1.0.157", features=["preserve_order","float_roundtrip"]}
 l2-mesh.workspace = true
+l2-materials.workspace = true
 l2-ue2.workspace = true
 l2-world.workspace = true
 l2-assets.workspace = true
