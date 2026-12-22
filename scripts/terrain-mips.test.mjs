@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { diffuseChain, maskChain, texture2D } from './terrain-mips.mjs';
+import { diffuseChain, maskChain, texture2D } from './texture-levels.mjs';
 
 const pixels = Buffer.from([0,0,0,0, 255,255,255,255, 0,0,0,0, 255,255,255,255]);
 const level = {w:2,h:2,pixels};
@@ -24,4 +24,25 @@ test('BSP KTX2 preserves a rectangular 2D texture down to a single texel',()=>{
     assert.deepEqual([0,1,2].map(i=>Number(file.readBigUInt64LE(96+24*i))),[32,8,4]);
     assert.deepEqual([...diffuseChain([input]).at(-1)],[127,127,127,127]);
   }
+});
+
+test("native texture profiles retain reference byte stream from e93f423",async()=>{
+  const {createHash}=await import("node:crypto");
+  const {textureG16,animationArray,textureSource}=await import("./texture-levels.mjs");
+  const hash=createHash("sha256");
+  function sample(w,h,stride=4){
+    const pixels=Buffer.alloc(w*h*stride);
+    for(let i=0;i<pixels.length;i++)pixels[i]=(i*i+17*i+13)&255;
+    return {w,h,pixels};
+  }
+  for(const [w,h] of [[1,1],[2,4],[256,128],[128,256],[512,512]]){
+    const levels=[sample(w,h)];
+    hash.update(texture2D(levels));
+    hash.update(textureG16([sample(w,h,2)]));
+    hash.update(animationArray([levels,levels]));
+    for(const mip of diffuseChain(levels))hash.update(mip);
+  }
+  hash.update(textureSource(3,5,sample(3,5).pixels));
+  for(const mip of maskChain([[sample(4,4)],[sample(16,16)]],16))hash.update(mip);
+  assert.equal(hash.digest("hex"),"0ddc51a3421da3e9e5d30be0802f42926f24e6ce37e996ac187ec857147c1632");
 });

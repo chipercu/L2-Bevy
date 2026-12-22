@@ -3,8 +3,92 @@
 import fs from "node:fs";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
-import {zstdDecompressSync} from "node:zlib";
-import {texture2D,textureSource,textureG16} from "./terrain-mips.mjs";
+import {Worker,workerData,MessageChannel,receiveMessageOnPort} from "node:worker_threads";
+import {spawn} from "node:child_process";
+import {fileURLToPath} from "node:url";
+
+// The editor exposes synchronous image readers. Keep one framed Rust stream
+// on another thread so pipe backpressure never blocks its own reader.
+if(workerData?.texturePort){
+  const {texturePort:port,signal}=workerData;
+  const exe=fileURLToPath(new URL("../.local/editor-tools/asset-index.exe",import.meta.url));
+  const child=spawn(exe,["--texture-stream"],{windowsHide:true,stdio:["pipe","pipe","inherit"]});
+  let failure,pending=false,header=Buffer.alloc(8),offset=0,data;
+  function finish(error){
+    pending=false;
+    port.postMessage(error?{error}:{data},error?[]:[data.buffer]);
+    Atomics.store(signal,0,1);
+    Atomics.notify(signal,0);
+    offset=0;data=null;
+  }
+  function fail(e){
+    failure=e.message;
+    if(pending)finish(failure);
+  }
+  child.on("error",fail);
+  child.stdin.on("error",fail);
+  child.stdout.on("error",fail);
+  child.on("close",()=>fail(Error("Пересоберите asset-index.exe")));
+  port.on("message",request=>{
+    pending=true;
+    if(failure)return finish(failure);
+    child.stdin.write(request);
+  });
+  child.stdout.on("data",chunk=>{
+    if(!pending)return;
+    if(!data){
+      const count=chunk.copy(header,offset);
+      offset+=count;
+      if(offset<8)return;
+      chunk=chunk.subarray(count);
+      const size=header.readUInt32LE(4);
+      if(size>192*1024*1024)return fail(Error("Texture response limit"));
+      data=Buffer.alloc(size);
+      offset=0;
+    }
+    offset+=chunk.copy(data,offset);
+    if(offset===data.length)finish(header.readUInt32LE()?data.toString():null);
+  });
+}
+
+let session;
+function stream(){
+  const {port1,port2}=new MessageChannel();
+  const signal=new Int32Array(new SharedArrayBuffer(4));
+  const worker=new Worker(new URL(import.meta.url),{
+    workerData:{texturePort:port2,signal},transferList:[port2],execArgv:[]
+  });
+  worker.on("error",()=>{if(session?.worker===worker)session=null;});
+  worker.unref();
+  port1.unref();
+  return {worker,port:port1,signal};
+}
+function words(...values){
+  const bytes=Buffer.alloc(values.length*4);
+  values.forEach((n,i)=>{check(Number.isSafeInteger(n)&&n>=0);bytes.writeUInt32LE(n,4*i);});
+  return bytes;
+}
+function request(header,parts){
+  const size=header.length+parts.reduce((n,b)=>n+b.length,0);
+  check(size<=160*1024*1024);
+  const packet=Buffer.allocUnsafeSlow(4+size);
+  packet.writeUInt32LE(size);
+  let offset=4;
+  for(const part of [header,...parts]){packet.set(part,offset);offset+=part.length;}
+  const {worker,port,signal}=session??=stream();
+  Atomics.store(signal,0,0);
+  port.postMessage(packet,[packet.buffer]);
+  if(Atomics.wait(signal,0,0,60000)==="timed-out"){
+    worker.terminate();session=null;throw Error("Texture stream timeout");
+  }
+  const {error,data}=receiveMessageOnPort(port).message;
+  if(error)throw Error(error);
+  return Buffer.from(data.buffer,data.byteOffset,data.byteLength);
+}
+export function animationGraph(assets,rows,order=null){
+  return JSON.parse(request(words(9),[Buffer.from(JSON.stringify([assets,rows,order]))]));
+}
+
 
 const limit=24*1024*1024;
 const sha=b=>createHash("sha256").update(b).digest("hex");
@@ -25,43 +109,72 @@ function read(file){
 }
 export function legacyLevels(file,id){
   const data=read(file);
-  const raw=file.endsWith(".zst")?zstdDecompressSync(data,{maxOutputLength:limit}):data;
+  const raw=file.endsWith(".zst")?request(words(4),[data]):data;
   check(raw.length&&sha(raw)===id);
   return raw;
 }
 
-// Strict reader for our own single-face RGBA8 and R16 + Zstd profiles.
-export function decodeLevels(bytes,s,firstOnly=false){
-  check(bytes.length>=148&&bytes.length<=limit&&bytes.subarray(0,12).toString("hex")==="ab4b5458203230bb0d0a1a0a");
-  const u=i=>bytes.readUInt32LE(i),size=i=>Number(bytes.readBigUInt64LE(i));
-  const width=u(20),height=u(24),count=u(40),levels=s?.levels??1,dfd=80+24*count;
-  const g16=s?.format==="G16",stride=g16?2:4,descriptor=g16?44:92;
-  check(validSize(width,height)&&count>=1&&count<=13&&Number.isInteger(levels)&&levels>=1&&levels<=count&&
-    (g16?u(12)===70:u(12)===43||u(12)===37)&&u(16)===(g16?2:1)&&!u(28)&&!u(32)&&u(36)===1&&u(44)===2&&
-    u(48)===dfd&&u(52)===descriptor&&dfd+descriptor<=bytes.length&&bytes.subarray(56,80).every(x=>!x));
-  if(s)check(s.width===width&&s.height===height&&[width,height].every(n=>Number.isInteger(Math.log2(n)))&&
-    (g16?count===levels&&count<=1+Math.log2(Math.max(width,height)):u(12)===43&&count===1+Math.log2(Math.max(width,height))));
-  else check(count===1);
-  check(u(dfd)===descriptor&&u(dfd+8)===((descriptor-4)*65536+2)&&bytes[dfd+12]===1&&bytes[dfd+14]===(u(12)===43?2:1)&&bytes[dfd+20]===stride);
-  if(g16)check(!u(dfd+4)&&u(dfd+12)===0x010101&&!u(dfd+16)&&u(dfd+20)===2&&
-    !u(dfd+24)&&u(dfd+28)===0x000f0000&&!u(dfd+32)&&!u(dfd+36)&&u(dfd+40)===65535);
-  let offset=dfd+descriptor;
-  const result=[];
-  for(let i=count-1;i>=0;i--){
-    const at=80+24*i,start=size(at),n=size(at+8);
-    const w=Math.max(1,width>>i),h=Math.max(1,height>>i),raw=stride*w*h;
-    check(start===offset&&n>0&&start+n<=bytes.length&&size(at+16)===raw);
-    offset+=n;
-    if(firstOnly&&i)continue;
-    const pixels=zstdDecompressSync(bytes.subarray(start,offset),{maxOutputLength:raw});
-    check(pixels.length===raw);
-    result[i]={w,h,pixels};
+function split(bytes,w,h,stride=4){
+  const levels=[];
+  for(let offset=0;offset<bytes.length;){
+    const n=w*h*stride;
+    check(n>0&&offset+n<=bytes.length);
+    levels.push({w,h,pixels:bytes.subarray(offset,offset+n)});
+    offset+=n;w=Math.max(1,w>>1);h=Math.max(1,h>>1);
   }
-  check(offset===bytes.length);
+  return levels;
+}
+function pixels(levels,stride=4){
+  const {w,h}=levels[0];
+  return levels.map((m,i)=>{
+    check(m.w===Math.max(1,w>>i)&&m.h===Math.max(1,h>>i)&&m.pixels.length===stride*m.w*m.h);
+    return m.pixels;
+  });
+}
+export function diffuseChain(levels){
+  const {w,h}=levels[0];
+  const chain=pixels(levels);
+  if(levels.at(-1).w===1&&levels.at(-1).h===1)return chain;
+  const data=request(words(1,w,h,chain.length,1,0),chain);
+  return split(data,w,h).map((m,i)=>chain[i]??m.pixels);
+}
+export function maskChain(channels,side){
+  const parts=channels.flatMap(levels=>[words(levels[0].w,levels[0].h,levels.length),...pixels(levels)]);
+  return split(request(words(3,side,side,channels.length,1,0),parts),side,side).map(m=>m.pixels);
+}
+export function textureArray(side,chains,srgb){
+  const count=Math.log2(side)+1;
+  check(chains.every(c=>c.length===count&&c.every((v,i)=>v.length===4*(side>>i)**2)));
+  return request(words(0,side,side,count,chains.length,srgb?16:24),chains.flat());
+}
+export function animationArray(frames){
+  check(frames.length>=2&&frames.length<=256);
+  const {w,h}=frames[0][0];
+  if(frames.some(c=>c[0].w!==w||c[0].h!==h))throw Error("Размеры кадров различаются");
+  const chains=frames.map(diffuseChain);
+  return request(words(0,w,h,chains[0].length,frames.length,16),chains.flat());
+}
+export function texture2D(levels){
+  return request(words(0,levels[0].w,levels[0].h,levels.length,1,0),pixels(levels));
+}
+export function textureSource(w,h,bytes){
+  return request(words(0,w,h,1,1,1),[bytes]);
+}
+export function textureG16(levels){
+  return request(words(0,levels[0].w,levels[0].h,levels.length,1,2),pixels(levels,2));
+}
+export function decodeLevels(bytes,s,firstOnly=false){
+  check(bytes.length>=148&&bytes.length<=limit);
+  const width=s?s.width:bytes.readUInt32LE(20),height=s?s.height:bytes.readUInt32LE(24);
+  const levels=s?.levels??1,g16=s?.format==="G16";
+  let data;
+  try{
+    data=request(words(2,width,height,levels,1,(s?0:1)|(g16?2:0)|(firstOnly?4:0)),[bytes]);
+  }catch(error){throw Error("Повреждена рабочая текстура KTX2 · "+error.message,{cause:error});}
+  const result=split(data,width,height,g16?2:4);
   if(s&&!firstOnly)check(sha(Buffer.concat(result.slice(0,levels).map(m=>m.pixels)))===s.digest);
   return result;
 }
-
 export function workingKtx(dir,s){
   const file=levelFile(dir,s);
   if(fs.existsSync(file)){
@@ -77,14 +190,7 @@ export function workingKtx(dir,s){
 
 function encodeLevels(s,pixels){
   check(sha(pixels)===s.digest);
-  let offset=0;
-  const levels=Array.from({length:s.levels??1},(_,i)=>{
-    const w=Math.max(1,s.width>>i),h=Math.max(1,s.height>>i);
-    const start=offset;offset+=(s.format==="G16"?2:4)*w*h;
-    return {w,h,pixels:pixels.subarray(start,offset)};
-  });
-  check(offset===pixels.length);
-  return s.format==="G16"?textureG16(levels):texture2D(levels);
+  return request(words(0,s.width,s.height,s.levels??1,1,s.format==="G16"?2:0),[pixels]);
 }
 export function readLevels(dir,s){
   const file=levelFile(dir,s);
@@ -96,9 +202,7 @@ export function firstLevel(dir,s){
     const bytes=read(levelFile(dir,s));
     if(s.sha)check(sha(bytes)===s.sha);
     const [{pixels}]=decodeLevels(bytes,s,!!s.sha);
-    const rgba=Buffer.alloc(s.width*s.height*4,255);
-    for(let i=0;i<pixels.length;i+=2)rgba.fill(pixels[i+1],2*i,2*i+3);
-    return rgba;
+    return request(words(5),[pixels]);
   }
   const file=levelFile(dir,s);
   if(!fs.existsSync(file))return readLevels(dir,s).subarray(0,4*s.width*s.height);

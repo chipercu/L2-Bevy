@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {terrainProfile,tileFrames,terrainFiles,palette,descriptor} from "./terrain-world.mjs";
 import {terrainSlots,validTerrainKey,uniquePaths} from "./world-content.mjs";
-import {animationArray,texture2D} from "./terrain-mips.mjs";
+import {animationArray,texture2D} from "./texture-levels.mjs";
 
 test("world matching preserves groups, rejects duplicate paths and limits terrain targets",()=>{
   const item={path:"City.Group.Stone",kind:"texture"};

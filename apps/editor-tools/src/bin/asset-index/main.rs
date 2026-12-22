@@ -279,6 +279,9 @@ fn main() -> io::Result<()> {
     ) {
         return registry_command(&args).map_err(|e| io::Error::other(e.to_string()));
     }
+    if args == ["--texture-stream"] {
+        return l2_textures::stream::serve(io::stdin().lock(), io::stdout().lock());
+    }
     if args == ["--asset-manifest"] {
         use std::io::Write;
         let bytes = l2_assets::read_manifest(io::stdin().lock())

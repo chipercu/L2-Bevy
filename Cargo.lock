@@ -3333,6 +3333,7 @@ dependencies = [
 name = "l2-textures"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "zstd",
 ]
 

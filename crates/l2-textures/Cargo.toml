@@ -7,4 +7,5 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde_json = {version="=1.0.157", features=["preserve_order","float_roundtrip"]}
 zstd = { version = "=0.13.3", default-features = false }

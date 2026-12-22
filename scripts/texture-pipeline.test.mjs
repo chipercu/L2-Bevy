@@ -9,7 +9,7 @@ import {readLevels,storeLevels,levelFile,firstLevel,decodeLevels,storeInputImage
 import {findEncoder,gpuVariants} from "./release-textures.mjs";
 import {texturePath} from "../web/asset-manager.mjs";
 import {stageTextures,activateTextures} from "./migrate-textures.mjs";
-import {texture2D} from "./terrain-mips.mjs";
+import {texture2D} from "./texture-levels.mjs";
 import {fillTextures} from "./asset-batch.mjs";
 import {publishCollection} from "./content-tree.mjs";
 import {syncTree,textureReader,texturePixels} from "./content-tree.mjs";
@@ -134,7 +134,7 @@ test("Khronos encodes real BC, ASTC and ETC2 blocks with complete mip chains",{s
 });
 
 import {resolveAnimations,mergeAnimations} from "./texture-animations.mjs";
-import {animationArray} from "./terrain-mips.mjs";
+import {animationArray} from "./texture-levels.mjs";
 import {importGraph} from "../web/material-import.mjs";
 import {readSequence} from "./material-sequences.mjs";
 import {fresh,make,lower,frameAt,timeline} from "../web/material-model.mjs";

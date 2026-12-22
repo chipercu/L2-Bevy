@@ -215,7 +215,7 @@ test("edit Content in place, honor slot overrides, reject stale input and restor
   const graph=fresh("Floor");graph.sourceId=b.id;graph.size=256;
   const source={id:b.id,hash:b.packageHash,ref:12};
   const payload={source,graph,id:b.id,revision:0};
-  const {texture2D}=await import("./terrain-mips.mjs");
+  const {texture2D}=await import("./texture-levels.mjs");
   const stream=async(_,job)=>job({texture(w,count,firstAlpha,frame){
     assert.equal(count,1);
     assert.equal(frame(0).toString("ascii",0,4),"MAT1");

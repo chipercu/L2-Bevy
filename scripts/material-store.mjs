@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
 import {lower,timeline,sampleUV} from "../web/material-model.mjs";
-import {animationArray} from "./terrain-mips.mjs";
+import {animationArray} from "./texture-levels.mjs";
 import {withMaterialStream} from "./material-stream.mjs";
 import {applyAttributes} from "./material-attributes.mjs";
 import {syncTree,treeInfo} from "./content-tree.mjs";

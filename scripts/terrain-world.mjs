@@ -1,6 +1,6 @@
 import {zstdDecompressSync} from "node:zlib";
 import {config,terrainSlots,worldIndex} from "./world-content.mjs";
-import {textureArray,diffuseChain,maskChain} from "./terrain-mips.mjs";
+import {textureArray,diffuseChain,maskChain} from "./texture-levels.mjs";
 
 export const palette="textures/terrain/diffuse.ktx2";
 const slotPath=region=>"world/regions/"+region+"/terrain/";

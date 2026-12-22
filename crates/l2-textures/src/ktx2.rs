@@ -36,35 +36,80 @@ pub fn encode(side: usize, frames: &[Vec<u8>], srgb: bool) -> io::Result<Vec<u8>
     {
         return Err(Error::other("invalid texture array"));
     }
-    let count = side.ilog2() as usize + 1;
+    pack(
+        side,
+        side,
+        frames,
+        srgb,
+        false,
+        side.ilog2() as usize + 1,
+        frames.len() > 1,
+    )
+}
+
+pub(crate) fn pack(
+    width: usize,
+    height: usize,
+    frames: &[Vec<u8>],
+    srgb: bool,
+    g16: bool,
+    count: usize,
+    array: bool,
+) -> io::Result<Vec<u8>> {
+    let stride = if g16 { 2 } else { 4 };
+    let size: usize = (0..count)
+        .map(|i| (width >> i).max(1) * (height >> i).max(1) * stride)
+        .sum();
+    if frames.iter().any(|v| v.len() != size) {
+        return Err(Error::other("invalid texture chain"));
+    }
+    let descriptor = if g16 { 44 } else { 92 };
     let header = 80 + 24 * count;
-    let mut out = vec![0u8; header + 92];
+    let mut out = vec![0u8; header + descriptor];
     out[..12].copy_from_slice(b"\xabKTX 20\xbb\r\n\x1a\n");
-    let layers = if frames.len() == 1 { 0 } else { frames.len() };
+    let layers = if array { frames.len() } else { 0 };
     let fields = [
-        if srgb { 43 } else { 37 },
-        1,
-        side,
-        side,
+        if g16 {
+            70
+        } else if srgb {
+            43
+        } else {
+            37
+        },
+        if g16 { 2 } else { 1 },
+        width,
+        height,
         0,
         layers,
         1,
         count,
         2,
         header,
-        92,
+        descriptor,
     ];
     for (dst, value) in out[12..].chunks_exact_mut(4).zip(fields) {
         dst.copy_from_slice(&(value as u32).to_le_bytes());
     }
     let dfd = &mut out[header..];
-    dfd[0] = 92;
-    dfd[8..16].copy_from_slice(&[2, 0, 88, 0, 1, 1, if srgb { 2 } else { 1 }, 0]);
-    dfd[20] = 4;
+    dfd[0] = descriptor as u8;
+    dfd[8..16].copy_from_slice(&[
+        2,
+        0,
+        (descriptor - 4) as u8,
+        0,
+        1,
+        1,
+        if srgb { 2 } else { 1 },
+        0,
+    ]);
+    dfd[20] = stride as u8;
     let alpha = if srgb { 31 } else { 15 };
     for (sample, channel) in dfd[28..].chunks_exact_mut(16).zip([0, 1, 2, alpha]) {
         sample[0] = channel.min(3) * 8;
-        sample[2] = 7;
+        sample[2] = if g16 { 15 } else { 7 };
+        if g16 {
+            sample[13] = 255;
+        }
         sample[3] = channel;
         sample[12] = 255;
     }
@@ -72,8 +117,7 @@ pub fn encode(side: usize, frames: &[Vec<u8>], srgb: bool) -> io::Result<Vec<u8>
     let mut raw = Vec::new();
     let mut compressor = CCtx::create();
     for i in (0..count).rev() {
-        let w = side >> i;
-        let start = end - w * w * 4;
+        let start = end - (width >> i).max(1) * (height >> i).max(1) * stride;
         raw.clear();
         for frame in frames {
             raw.extend_from_slice(&frame[start..end]);
@@ -120,9 +164,21 @@ mod tests {
 /// Read a single authored sRGB KTX2 texture. Include generated tail levels,
 /// so callers can verify the authored prefix and select a specific mip.
 pub fn read_rgba(bytes: &[u8], width: usize, height: usize) -> io::Result<Vec<Vec<u8>>> {
+    unpack(bytes, width, height, false, false, false)
+}
+
+pub(crate) fn unpack(
+    bytes: &[u8],
+    width: usize,
+    height: usize,
+    g16: bool,
+    single: bool,
+    first: bool,
+) -> io::Result<Vec<Vec<u8>>> {
     let invalid = || Error::other("Invalid Content RGBA KTX2");
-    if !width.is_power_of_two()
-        || !height.is_power_of_two()
+    if width == 0
+        || height == 0
+        || (!single && (!width.is_power_of_two() || !height.is_power_of_two()))
         || width.max(height) > 4096
         || width * height > 2048 * 2048
         || bytes.len() < 148
@@ -132,7 +188,20 @@ pub fn read_rgba(bytes: &[u8], width: usize, height: usize) -> io::Result<Vec<Ve
         return Err(invalid());
     }
     let u = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
-    let count = width.max(height).ilog2() as usize + 1;
+    let count = u(40);
+    let max = width.max(height).ilog2() as usize + 1;
+    if count == 0 || count > max || (single && count != 1) || (!single && !g16 && count != max) {
+        return Err(invalid());
+    }
+    let stride = if g16 { 2 } else { 4 };
+    let descriptor = if g16 { 44 } else { 92 };
+    let format = if g16 {
+        70
+    } else if single && u(12) == 37 {
+        37
+    } else {
+        43
+    };
     let d = 80 + 24 * count;
     if [
         u(12),
@@ -146,22 +215,45 @@ pub fn read_rgba(bytes: &[u8], width: usize, height: usize) -> io::Result<Vec<Ve
         u(44),
         u(48),
         u(52),
-    ] != [43, 1, width, height, 0, 0, 1, count, 2, d, 92]
-        || bytes[56..80].iter().any(|v| *v != 0)
-        || d + 92 > bytes.len()
-        || u(d) != 92
-        || u(d + 8) != 88 * 65536 + 2
+    ] != [
+        format,
+        if g16 { 2 } else { 1 },
+        width,
+        height,
+        0,
+        0,
+        1,
+        count,
+        2,
+        d,
+        descriptor,
+    ] || bytes[56..80].iter().any(|v| *v != 0)
+        || d + descriptor > bytes.len()
+        || u(d) != descriptor
+        || u(d + 8) != (descriptor - 4) * 65536 + 2
         || bytes[d + 12] != 1
-        || bytes[d + 14] != 2
-        || bytes[d + 20] != 4
+        || bytes[d + 14] != if format == 43 { 2 } else { 1 }
+        || bytes[d + 20] != stride as u8
+        || (g16
+            && [
+                u(d + 4),
+                u(d + 12),
+                u(d + 16),
+                u(d + 20),
+                u(d + 24),
+                u(d + 28),
+                u(d + 32),
+                u(d + 36),
+                u(d + 40),
+            ] != [0, 0x010101, 0, 2, 0, 0xf0000, 0, 0, 65535])
     {
         return Err(invalid());
     }
-    let mut offset = d + 92;
+    let mut offset = d + descriptor;
     let mut levels = Vec::new();
     for i in (0..count).rev() {
         let p = 80 + 24 * i;
-        let size = (width >> i).max(1) * (height >> i).max(1) * 4;
+        let size = (width >> i).max(1) * (height >> i).max(1) * stride;
         let n = u(p + 8);
         if u(p) != offset
             || u(p + 16) != size
@@ -170,6 +262,10 @@ pub fn read_rgba(bytes: &[u8], width: usize, height: usize) -> io::Result<Vec<Ve
             || n > bytes.len() - offset
         {
             return Err(invalid());
+        }
+        if first && i != 0 {
+            offset += n;
+            continue;
         }
         let pixels = zstd::bulk::decompress(&bytes[offset..offset + n], size)?;
         if pixels.len() != size {

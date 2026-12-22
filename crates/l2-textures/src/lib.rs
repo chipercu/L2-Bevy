@@ -149,3 +149,6 @@ mod tests {
         assert_eq!(decode_block(&block, Format::Dxt5)[1][3], 36);
     }
 }
+
+mod animation;
+pub mod stream;

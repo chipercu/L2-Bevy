@@ -1,4 +1,5 @@
 import path from "node:path";
+import {pathToFileURL} from "node:url";
 import fs from "node:fs";
 import {clientRoot,clientFile} from "./client-sources.mjs";
 import {openRanges,streamAnimations} from "./package-ranges.mjs";
@@ -27,92 +28,23 @@ export async function scanAnimations(root,assets,client=clientRoot(root),progres
   return rows;
 }
 
-// Animation edges form a separate functional graph. A loop is a valid clip,
-// never an input dependency of the material DAG.
-export function resolveAnimations(assets,rows){
-  const refs=new Map(),paths=new Map(),nodes=new Map(),incoming=new Set(),seen=new Set();
-  const issues=[],clips=[];
-  for(const a of assets)if(a.kind==="texture"){
-    refs.set(a.file+"#"+a.ref,a);
-    const key=a.path.toLowerCase();
-    paths.set(key,paths.has(key)?null:a);
-  }
-  for(const r of rows){
-    const a=refs.get(r.file+"#"+r.ref);
-    check(a&&a.path===r.path&&!nodes.has(a.id),"Изменились данные AnimNext · "+r.path);
-    const next=r.next>0?refs.get(r.file+"#"+r.next):r.next<0&&r.target?paths.get(r.target.toLowerCase()):null;
-    if(r.next&&(!next||next.path.toLowerCase()!==r.target?.toLowerCase())){
-      issues.push({path:r.path,target:r.target,ref:r.next,reason:"unresolved"});
-      nodes.set(a.id,{a,r,broken:true});continue;
-    }
-    nodes.set(a.id,{a,r,next});
-    if(next)incoming.add(next.id);
-  }
-  const rated=r=>r.min!==undefined||r.max!==undefined;
-  function walk(n){
-    if(seen.has(n.a.id)||!n.next)return;
-    const chain=[],at=new Map();
-    let cursor=n;
-    while(cursor&&!at.has(cursor.a.id)){
-      if(chain.length>=4096||cursor.broken){
-        issues.push({path:n.a.path,reason:cursor.broken?"broken-chain":"length"});return;
-      }
-      at.set(cursor.a.id,chain.length);
-      chain.push(cursor);
-      seen.add(cursor.a.id);
-      const a=cursor.next;
-      cursor=a&&(nodes.get(a.id)??{a,r:{}});
-    }
-    // The persistent torch flame has an open AnimNext chain. Loop its
-    // playback only, keeping all original links and any later edit intact.
-    const torch=!cursor&&n.a.path.toLowerCase()==="fx_e_t.flameset.de_fire_0000";
-    const loop=!!cursor||torch;
-    const loopStart=cursor?at.get(cursor.a.id):0;
-    if(chain.length<2){issues.push({path:n.a.path,reason:"self"});return;}
-    const frames=chain.map(x=>x.a.id);
-    const source=chain.map(({a,r})=>({id:a.id,file:a.file,packageHash:a.packageHash,ref:a.ref,
-      next:r.next,target:r.target,min:r.min,max:r.max,prime:r.prime}));
-    const rates=chain.filter(x=>rated(x.r));
-    const r=rates[0]?.r??{};
-    const flags=[];
-    if(torch)flags.push("loop-playback");
-    if(!rates.length)flags.push("no-rate");
-    if(r.min!==r.max)flags.push("range");
-    if(r.min>r.max)flags.push("inverted");
-    if(rates.some(x=>x.r.min!==r.min||x.r.max!==r.max))flags.push("per-frame");
-    if(chain.some(x=>x.r.prime))flags.push("prime");
-    if(chain.some(x=>!x.a.surface||x.a.surface.format==="G16"))flags.push("missing-pixels");
-    if(new Set(chain.map(x=>[x.a.surface?.width,x.a.surface?.height].join("x"))).size!==1)flags.push("dimensions");
-    // Explicit editor policy, not an inferred engine default.
-    const fps=[r.max,r.min].find(v=>v>0&&v<=240)??10;
-    if(fps!==r.max&&fps!==r.min)flags.push("preview-rate");
-    const first=n.a;
-    const name=first.path.split(".").at(-1);
-    const stem=name.replace(/[_-]?\d+$/,"");
-    clips.push({schema:1,id:"anim-"+first.id,entry:first.id,name:stem||name,
-      frames,fps,loop,loopStart,source,flags});
-  }
-  const ordered=[...nodes.values()].sort((a,b)=>Number(rated(b.r))-Number(rated(a.r))||
-    a.a.path.localeCompare(b.a.path,"en",{numeric:true})||a.a.id.localeCompare(b.a.id));
-  for(const n of ordered)if(!incoming.has(n.a.id))walk(n);
-  for(const n of ordered)walk(n);
-  return {clips,issues};
-}
+import {animationGraph} from "./texture-levels.mjs";
 
-export function mergeAnimations(previous,imported){
-  const old=new Map(previous.map(c=>[c.id,c]));
-  const result=imported.map(c=>{
-    const p=old.get(c.id);
-    if(!p?.edited)return c;
-    check(JSON.stringify(p.source)===JSON.stringify(c.source),"Изменился источник правки "+p.name);
-    old.delete(c.id);
-    return p;
+export function resolveAnimations(assets,rows){
+  // Preserve the editor's ICU ordering for numeric names in cyclic clips.
+  const textures=assets.filter(a=>a.kind==="texture").map(({id,path,file,ref,packageHash,surface})=>
+    ({id,path,file,ref,packageHash,surface:surface&&{width:surface.width,height:surface.height,format:surface.format}}));
+  const ids=new Map(textures.map(a=>[a.file+"#"+a.ref,a.id]));
+  const rated=r=>r.min!==undefined||r.max!==undefined;
+  const order=rows.map((_,i)=>i).sort((i,j)=>{
+    const a=rows[i],b=rows[j];
+    return Number(rated(b))-Number(rated(a))||a.path.localeCompare(b.path,"en",{numeric:true})||
+      String(ids.get(a.file+"#"+a.ref)).localeCompare(ids.get(b.file+"#"+b.ref));
   });
-  for(const p of old.values())if(p.edited){
-    check(!p.source?.length,"Изменился источник правки "+p.name);
-    result.push(p);
-  }
-  return result;
+  return animationGraph(textures,rows,order);
+}
+export function mergeAnimations(previous,imported){
+  return animationGraph(previous,imported);
 }
 
 // Use the same tree transaction as local materials. Keep editor adjustments
@@ -134,4 +66,11 @@ export async function importAnimations(root,revision,client,progress=()=>{}){
     syncTree(root,null,{...old,animations,revision:old.revision+1},true);
   progress("Анимации · "+clips.length+" · циклов "+report.loops+" · проблем "+issues.length);
   return report;
+}
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+try{
+  const report=await importAnimations(process.cwd(),process.argv[2],process.env.L2_EDITOR_IMPORT_ROOT,console.log);
+  if(report.issues.length)process.exitCode=2;
+}catch(error){console.error(error.message);process.exitCode=1;}
 }

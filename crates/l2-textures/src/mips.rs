@@ -22,23 +22,30 @@ fn srgb(v: f64) -> u8 {
 
 /// Append only the missing levels of a square material map, largest first.
 /// RGB is averaged in linear space. Alpha follows the original RGBA8 rounding order.
-pub fn pyramid(mut pixels: Vec<u8>, mut side: usize) -> Result<Vec<u8>, &'static str> {
+pub fn pyramid(pixels: Vec<u8>, side: usize) -> Result<Vec<u8>, &'static str> {
     if !side.is_power_of_two() || side > 1024 || pixels.len() != side * side * 4 {
         return Err("invalid material level");
     }
+    Ok(complete(pixels, side, side))
+}
+
+pub(crate) fn complete(mut pixels: Vec<u8>, mut w: usize, mut h: usize) -> Vec<u8> {
     let lut = &*LINEAR;
     let mut start = 0;
     pixels.reserve(pixels.len() / 3);
-    while side > 1 {
-        let stride = 4 * side;
+    while w > 1 || h > 1 {
+        let stride = 4 * w;
+        let dx = if w > 1 { 4 } else { 0 };
+        let dy = if h > 1 { stride } else { 0 };
         let next = pixels.len();
-        side /= 2;
-        for y in 0..side {
-            for x in 0..side {
+        w = (w / 2).max(1);
+        h = (h / 2).max(1);
+        for y in 0..h {
+            for x in 0..w {
                 let first = start + 2 * y * stride + 8 * x;
                 for c in 0..4 {
                     let mut sum = 0.0;
-                    for offset in [0, 4, stride, stride + 4] {
+                    for offset in [0, dx, dy, dy + dx] {
                         let v = pixels[first + offset + c];
                         sum += if c == 3 {
                             f64::from(v) / 255.0
@@ -56,7 +63,7 @@ pub fn pyramid(mut pixels: Vec<u8>, mut side: usize) -> Result<Vec<u8>, &'static
         }
         start = next;
     }
-    Ok(pixels)
+    pixels
 }
 
 #[test]
