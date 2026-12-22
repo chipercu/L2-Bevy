@@ -12,7 +12,7 @@ import {scanPackage} from "./materials/package-tables.mjs";
 import {readMaterialProperties} from "./materials/properties.mjs";
 import {geometry} from "./usx-geometry.mjs";
 import {scanMap,loadInventory} from "./static-mesh.mjs";
-import {planModels,nativeMeshes,compileModels,mergeGraphs,excludedMeshError} from "./static-glb.mjs";
+import {runGraphQueue,planModels,nativeMeshes,compileModels,mergeGraphs,excludedMeshError} from "./static-glb.mjs";
 import {placementPacket} from "../../web/static-world.mjs";
 import {buildPlacements,placementSnapshot} from "../../scripts/mesh-placements.mjs";
 import {shaderSurface} from "../../scripts/mesh-surfaces.mjs";
@@ -279,11 +279,53 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
 });
 
 const skip=![...packages.map(f=>clientFile("StaticMeshes/"+f)),clientFile("Maps/17_22.unr"),clientFile("Maps/17_23.unr")].every(f=>fs.existsSync(f));
+function compareGraphBatches(queue){
+  const expected=[],actual=[],seen=[];
+  let retained=0,batch=[];
+  for(const row of queue){
+    if(retained+row.bytes>48*1024*1024&&batch.length){
+      expected.push(batch);
+      batch=[];
+      retained=0;
+    }
+    if(!row.empty){
+      batch.push(row);
+      retained+=row.decoded;
+    }
+  }
+  if(batch.length)expected.push(batch);
+  batch=[];
+  runGraphQueue(".",queue,row=>{
+    seen.push(row);
+    if(row.empty)return false;
+    batch.push(row);
+    return true;
+  },()=>{
+    if(batch.length)actual.push(batch);
+    batch=[];
+  });
+  assert.deepEqual(seen,queue);
+  assert.deepEqual(actual,expected);
+  return actual.map(group=>group.length);
+}
+
+test("USX plan replays boundaries after empty and oversized packages",{
+  skip:!fs.existsSync(".local/editor-tools/asset-index.exe")
+},()=>{
+  const m=1024*1024;
+  const rows=[[20,19],[25,25,true],[29,29],[1,1],[50,50,true],[55,54],[1,1]];
+  const queue=rows.map(([bytes,decoded,empty])=>({bytes:bytes*m,decoded:decoded*m,empty}));
+  assert.deepEqual(compareGraphBatches(queue),[2,1,1,1]);
+  assert.deepEqual(compareGraphBatches(queue.map(row=>({...row,empty:true}))),[]);
+  assert.deepEqual(compareGraphBatches([]),[]);
+});
+
 test("USX plan matches the original regional selection order",{
   skip:skip||!fs.existsSync(".local/editor-tools/asset-index.exe")
 },t=>{
   const sources=new Map();
-  const {regions}=loadInventory(".",sources);
+  const sizes=new Map();
+  const {regions}=loadInventory(".",sources,clientRoot(),sizes);
   assert.equal(regions.length,2);
   const targets=new Map();
   for(const r of regions)for(const m of r.models){
@@ -298,7 +340,8 @@ test("USX plan matches the original regional selection order",{
   }
   assert.ok(expected.length>0);
   assert.deepEqual(planModels(".",sources,regions),expected);
-  t.diagnostic(JSON.stringify({packages:expected.length,models:targets.size}));
+  const batches=compareGraphBatches(expected.map(({sha})=>({sha,...sizes.get(sha)})));
+  t.diagnostic(JSON.stringify({packages:expected.length,models:targets.size,batches}));
 });
 
 test("USX plan preserves last metadata and skips unused packages",{

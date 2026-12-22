@@ -48,9 +48,65 @@ pub fn export(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
     output.flush()
 }
 
+const GRAPH_LIMIT: u64 = 48 * 1024 * 1024;
+
+/// One (file size, retained decoded size) pair per selected USX, in plan
+/// order. Zero retained bytes means no exported rows. The check precedes
+/// decoding, so even a rejected source can start a new batch.
+pub fn batches(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
+    let count = word(&mut input)?;
+    if count > 65536 {
+        return Err(Error::other("USX batch plan too large"));
+    }
+    let mut retained = 0u64;
+    let mut starts = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let file = u64::from(word(&mut input)?);
+        let decoded = u64::from(word(&mut input)?);
+        if file == 0 {
+            return Err(Error::other("Invalid USX file size"));
+        }
+        // A single large file is allowed. Never emit an empty batch.
+        let flush = retained != 0 && retained + file > GRAPH_LIMIT;
+        if flush {
+            retained = 0;
+        }
+        starts.push(u8::from(flush));
+        retained += decoded;
+    }
+    if input.read(&mut [0])? != 0 {
+        return Err(Error::other("Trailing USX batch data"));
+    }
+    output.write_all(&starts)?;
+    output.flush()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn graph_batches_distinguish_disk_and_retained_sizes() {
+        let max = GRAPH_LIMIT as u32;
+        let mut output = Vec::new();
+        // Exact fit, then one byte over, then an oversized single package.
+        let input = bytes(&[5, max, max - 4, 4, 4, 1, 1, max + 1, max + 1, 3, 2]);
+        batches(&input[..], &mut output).unwrap();
+        assert_eq!(output, [0, 0, 1, 1, 1]);
+        // No output rows: check disk size first, never charge decoded bytes.
+        let input = bytes(&[5, 1, 1, max - 1, 0, max - 1, 1, max, 0, max + 1, 1]);
+        output.clear();
+        batches(&input[..], &mut output).unwrap();
+        assert_eq!(output, [0, 0, 0, 1, 0]);
+    }
+
+    #[test]
+    fn bad_batch_request_has_no_output() {
+        for data in [&[65537][..], &[1, 10], &[1, 0, 1], &[1, 10, 1, 2]] {
+            let mut output = Vec::new();
+            assert!(batches(&bytes(data)[..], &mut output).is_err());
+            assert!(output.is_empty());
+        }
+    }
     fn bytes(words: &[u32]) -> Vec<u8> {
         words.iter().flat_map(|n| n.to_le_bytes()).collect()
     }

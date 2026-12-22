@@ -297,32 +297,69 @@ export function planModels(root,sources,regions){
   return groups;
 }
 
+// Inventory sizes give the normal path a single planning round trip.
+// An empty export can only reduce retained bytes before the next boundary.
+// Replay with actual empty results before committing that boundary.
+export function runGraphQueue(root,queue,encode,flush){
+  if(!queue.length)return;
+  if(queue.length>65536)throw Error("USX batch plan too large");
+  const input=Buffer.alloc(4+queue.length*8);
+  input.writeUInt32LE(queue.length);
+  queue.forEach(({bytes,decoded},i)=>{
+    input.writeUInt32LE(bytes,4+i*8);
+    input.writeUInt32LE(decoded,8+i*8);
+  });
+  const exe=path.resolve(root,".local/editor-tools/asset-index.exe");
+  function plan(){
+    const {status,stdout,stderr,error}=spawnSync(exe,["--plan-usx-batches"],{
+      input,windowsHide:true,maxBuffer:1024*1024,timeout:30000
+    });
+    if(error)throw error;
+    if(status!==0)throw Error("USX batches · "+stderr.toString("utf8").trim());
+    if(stdout.length!==queue.length||stdout[0]||stdout.some(x=>x>1))
+      throw Error("Invalid USX batch response");
+    return stdout;
+  }
+  let starts=plan(),changed=false;
+  for(let i=0;i<queue.length;i++){
+    if(starts[i]&&changed){
+      starts=plan();
+      changed=false;
+    }
+    if(starts[i])flush();
+    if(!encode(queue[i])){
+      input.writeUInt32LE(0,8+i*8);
+      changed=true;
+    }
+  }
+  flush();
+}
+
 function importModels(root,workspace,client,dir){
   const sources=new Map();
-  const inventory=loadInventory(root,sources,client);
+  const sizes=new Map();
+  const inventory=loadInventory(root,sources,client,sizes);
   const graphs=[],inputs=[];
   const models=[],errors=[],warnings=[...inventory.warnings];
-  let start=0,retained=0;
+  let start=0;
   function flush(){
     if(!inputs.length)return;
     graphs.push(assetGraph(root,client,inputs,models.slice(start)));
     inputs.length=0;
     start=models.length;
-    retained=0;
   }
   fs.mkdirSync(dir,{recursive:true});
-  for(const {sha,file,selected} of planModels(root,sources,inventory.regions)){
-    if(retained+fs.statSync(file).size>48*1024*1024)flush();
+  const queue=planModels(root,sources,inventory.regions).map(group=>({...group,...sizes.get(group.sha)}));
+  runGraphQueue(root,queue,({sha,file,selected,decoded})=>{
     const {rows,data}=encodePackage(root,file,sha,selected,dir,models,errors,warnings);
-    if(rows.length){
-      inputs.push({file:path.basename(file),sha,rows,data});
-      retained+=data.length;
-    }
-  }
+    if(data.length!==decoded)throw Error("USX decoded size changed");
+    if(!rows.length)return false;
+    inputs.push({file:path.basename(file),sha,rows,data});
+    return true;
+  },flush);
   const unlinked=inventory.regions.reduce((sum,r)=>sum+r.summary.actors-r.summary.resolved,0);
 
   if(!models.length)throw Error("Нет доступных моделей для экспорта. Проверьте USX");
-  flush();
   const registry=mergeGraphs(graphs);
   if(registry.issues)warnings.push("Проверьте связи ресурсов · "+registry.issues);
   const catalog={schema:1,models,errors,warnings,unlinked,registry};

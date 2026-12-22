@@ -109,7 +109,7 @@ export function inventory(maps,packages){
     packages:packages.map(meta),regions};
 }
 
-export function loadInventory(root,sources=null,client=clientRoot(root)){
+export function loadInventory(root,sources=null,client=clientRoot(root),sizes=null){
   if(!client)throw Error("Выберите клиент в настройках редактора");
   const maps=[],warnings=[];
   for(const file of ["17_22.unr","17_23.unr"]){
@@ -130,11 +130,15 @@ export function loadInventory(root,sources=null,client=clientRoot(root)){
   for(const file of files){
     if(!/\.usx$/i.test(file)||!wanted.has(key(packageName(file))))continue;
     try{
-      const p=scanPackage(read(clientFile("StaticMeshes/"+file,client)),file,{textureMetadata:false});
+      let decoded;
+      const p=scanPackage(read(clientFile("StaticMeshes/"+file,client)),file,{
+        textureMetadata:false,onPackage:raw=>{decoded=raw.data.length;}
+      });
       if(p.issues.length)throw Error("Invalid package references");
       if(!packages.some(q=>key(q.package)===key(p.package)&&q.sha256===p.sha256)){
         packages.push(p);
         sources?.set(p.sha256,path.join(dir,file));
+        sizes?.set(p.sha256,{bytes:p.bytes,decoded});
       }
     }catch(err){
       warnings.push(file+" · "+(err.code??err.message));
