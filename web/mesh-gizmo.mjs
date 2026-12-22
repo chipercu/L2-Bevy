@@ -34,6 +34,31 @@ export function modify(start,mode,i,amount){
   return a;
 }
 
+// YXZ Euler display in scene axes. Keep the stored quaternion until an angle changes.
+export function degrees([x,y,z,w]){
+  const factor=2/(x*x+y*y+z*z+w*w);
+  const pitch=Math.max(-1,Math.min(1,factor*(w*x-y*z)));
+  const singular=Math.abs(pitch)>1-1e-12;
+  return [
+    Math.asin(pitch),
+    singular?Math.atan2(factor*(w*y-x*z),1-factor*(y*y+z*z)):
+      Math.atan2(factor*(x*z+w*y),1-factor*(x*x+y*y)),
+    singular?0:Math.atan2(factor*(x*y+w*z),1-factor*(x*x+z*z))
+  ].map(r=>r*180/Math.PI);
+}
+export function orientation(angles){
+  const t=angles.map(v=>(v%360)*Math.PI/360);
+  const [a,b,c]=t.map(Math.cos),[x,y,z]=t.map(Math.sin);
+  return [x*b*c+a*y*z,a*y*c-x*b*z,a*b*z-x*y*c,a*b*c+x*y*z];
+}
+export function fieldPose(entry,field,axis,value,angles=degrees(entry.a.rotation)){
+  const next=fromArray(flatten(entry.a));
+  if(field==="position")next.position[axis]=value-entry.origin[axis];
+  if(field==="scale")next.scale[axis]=value;
+  if(field==="rotation")next.rotation=orientation(angles.map((v,i)=>i===axis?value:v));
+  return validPose(flatten(next),entry.original)?next:null;
+}
+
 export function mountMeshGizmo(panel,canvas,draw,hit){
   const bar=panel.querySelector("[data-mesh-edit]");
   const note=bar.querySelector("output");
@@ -47,7 +72,7 @@ export function mountMeshGizmo(panel,canvas,draw,hit){
   let changes={};
   function snapshot(data,session){
     end(true);
-    epoch=session;entries.clear();queue.length=0;pending=null;handles=[];undo=[];
+    epoch=session;entries.clear();queue.length=0;pending=null;handles=[];undo=[];redo=[];
     if(data){
       if(revision!==data.revision){
         revision=data.revision;changes={};
@@ -64,20 +89,53 @@ export function mountMeshGizmo(panel,canvas,draw,hit){
   }
   function choose(next){
     end(true);pending=null;
-    if(id!==next)undo=[];
+    if(id!==next){undo=[];redo=[];rotation=null;}
     id=next;
     bar.hidden=!entries.has(id);
     if(entries.size)send("select:"+epoch+":"+(bar.hidden?"":id));
     update();
   }
+  const fields=bar.querySelector("[data-fields]");
+  const labels={position:"Положение, м",rotation:"Поворот, °",scale:"Масштаб"};
+  fields.innerHTML=Object.entries(labels).map(([field,label])=>
+    '<fieldset><legend>'+label+'</legend>'+axes.map((axis,i)=>
+      '<label>'+axis+'<input type="number" step="any" data-field="'+field+'" data-axis="'+i+'" aria-label="'+label+' '+axis+'"></label>').join("")+'</fieldset>'
+  ).join("");
+  let redo=[],angles,rotation;
+  const notify=()=>panel.dispatchEvent?.(new CustomEvent("mesh-state",{bubbles:true}));
   function update(){
+    notify();
     const e=entries.get(id);
     if(!e)return;
-    const a=e.a,fmt=v=>v.map(x=>x.toFixed(3)).join(" · ");
-    note.textContent="XYZ, м: "+fmt(world(e,a))+"\nМасштаб: "+fmt(a.scale)+"\nПоворот XYZW: "+fmt(a.rotation);
-    bar.querySelector("[data-undo]").disabled=!undo.length;
-    for(const b of bar.querySelectorAll("[data-mode]"))b.setAttribute("aria-pressed",String(b.dataset.mode===mode));
+    if(rotation!==e.a.rotation){
+      rotation=e.a.rotation;angles=degrees(rotation);
+    }
+    const pose={position:world(e,e.a),rotation:angles,scale:e.a.scale};
+    for(const input of bar.querySelectorAll("[data-field]")){
+      const n=pose[input.dataset.field][+input.dataset.axis];
+      input.value=String(input.dataset.field==="scale"&&Math.abs(n)<1e-6?n:+n.toFixed(6));
+    }
+    note.textContent="";
   }
+  fields.onkeydown=e=>{
+    if(e.key==="Escape"){update();e.target.blur();}
+    else if(e.key==="Enter"){e.preventDefault();e.target.blur();}
+    e.stopPropagation();
+  };
+  fields.onchange=({target})=>{
+    const e=entries.get(id);
+    if(!e||drag)return;
+    const {field,axis}=target.dataset,i=+axis;
+    const next=fieldPose(e,field,i,target.valueAsNumber,angles);
+    if(!next){
+      update();
+      note.textContent=field==="scale"?"Укажите ненулевой масштаб с исходным знаком (до 1000×).":"Введите конечное число.";
+      return;
+    }
+    remember(fromArray(flatten(e.a)));
+    if(field==="rotation"){angles[i]=target.valueAsNumber;rotation=next.rotation;}
+    apply(next);save();
+  };
   function apply(next){
     const e=entries.get(id);
     if(!validPose(flatten(next),e.original))return;
@@ -85,7 +143,7 @@ export function mountMeshGizmo(panel,canvas,draw,hit){
     send("pose:"+epoch+":"+id+":"+flatten(next).join(","),true);
     update();draw();
   }
-  function remember(a){undo.push(a);if(undo.length>50)undo.shift();}
+  function remember(a){redo=[];undo.push(a);if(undo.length>50)undo.shift();}
   function save(){
     const e=entries.get(id);
     if(!e)return;
@@ -95,16 +153,32 @@ export function mountMeshGizmo(panel,canvas,draw,hit){
     try{localStorage.setItem(key(),JSON.stringify(changes));}
     catch{note.textContent+="\nХранение недоступно, правка действует до перезагрузки.";}
   }
+  const modes={move:"move",rotate:"turn",scale:"scale"};
+  function enabled(key){
+    return entries.has(id)&&!!(modes[key]||key==="undo"&&undo.length||key==="redo"&&redo.length);
+  }
+  function action(key){
+    if(!enabled(key))return;
+    end(true);
+    if(modes[key]){mode=modes[key];notify();draw();return;}
+    const [source,dest]=key==="undo"?[undo,redo]:[redo,undo];
+    dest.push(fromArray(flatten(entries.get(id).a)));
+    apply(source.pop());save();
+  }
   bar.onclick=e=>{
-    if(drag||!entries.has(id))return;
-    const b=e.target.closest("button");
-    if(!b)return;
-    if(b.dataset.mode){mode=b.dataset.mode;update();draw();return;}
-    if(b.hasAttribute("data-reset")){
-      const entry=entries.get(id);remember(fromArray(flatten(entry.a)));apply(entry.original);
-    }else if(undo.length)apply(undo.pop());
-    save();
+    if(drag||!entries.has(id)||!e.target.closest("[data-reset]"))return;
+    const entry=entries.get(id);
+    remember(fromArray(flatten(entry.a)));apply(entry.original);save();
   };
+  window.addEventListener("keydown",e=>{
+    if(!entries.has(id)||e.altKey||document.pointerLockElement||
+       panel.closest(".game,.playing")||e.target.closest?.("input,select,textarea,[contenteditable]"))return;
+    const key=e.ctrlKey||e.metaKey?(e.code==="KeyZ"?(e.shiftKey?"redo":"undo"):null):
+      ({KeyG:"move",KeyR:"rotate",KeyS:"scale"})[e.code];
+    if(!key)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(!e.repeat)action(key);
+  },true);
   function paint(ctx,matrix,w,h){
     handles=[];
     const e=entries.get(id);
@@ -187,7 +261,7 @@ export function mountMeshGizmo(panel,canvas,draw,hit){
     const {fallback}=pending;pending=null;
     hit(entries.has(found)?found:null,fallback);
   });
-  return {snapshot,choose,paint,down,point:key=>{
+  return {enabled,action,pressed:key=>modes[key]===mode,snapshot,choose,paint,down,point:key=>{
     const e=entries.get(key);return e&&world(e,e.a);
   }};
 }

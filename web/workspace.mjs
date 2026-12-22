@@ -324,7 +324,7 @@ function mountPackageViewer(root,sources){
   return asset=>open(asset);
 }
 
-export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bottom,select,chooseBottom}){
+export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bottom,select,chooseBottom,mesh}){
   const find=s=>root.querySelector(s);
   const log=msg=>{
     const output=find("#editor-console pre");
@@ -367,6 +367,12 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
       const op=bspTools.querySelector('[data-op="'+id+'"]');
       const src=op||bspPanel.querySelector('[data-edit="'+id+'"]');
       b.title=b.ariaLabel=lamps?({save:"Сохранить свет · Ctrl+S",scale:"Радиус · R"})[id]??title:title;
+      if(root.dataset.section==="static-mesh"){
+        b.disabled=!mesh.enabled(id);
+        if(op)b.setAttribute("aria-pressed",String(mesh.pressed(id)));
+        if(id==="save")b.title=b.ariaLabel="Правки сохраняются автоматически в браузере";
+        continue;
+      }
       if(lamps){
         b.disabled=!worldLights.enabled(id);
         if(op)b.setAttribute("aria-pressed",worldLights.pressed(id));
@@ -384,11 +390,13 @@ export function mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bot
     info.hidden=!active||selected.textContent==="Нет выбора"||!selected.textContent;
   };
   root.addEventListener("bsp-state",sync);
+  root.addEventListener("mesh-state",sync);
   const tag=textNode("span","","selection-tag");
   find("#scene").append(tag);
   toolbar.onclick=e=>{
     const id=e.target.closest("[data-action]")?.dataset.action;
     if(id==="import")return chooseBottom("compiler");
+    if(id&&root.dataset.section==="static-mesh")return mesh.action(id);
     if(id&&root.dataset.section==="world-light")return worldLights.action(id);
     if(id){
       (bspTools.querySelector('[data-op="'+id+'"]')||bspPanel.querySelector('[data-edit="'+id+'"]')).click();

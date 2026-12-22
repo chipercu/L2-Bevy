@@ -368,7 +368,7 @@ export function mountPreview(panel,queue,regionRows){
       button.disabled=radius.disabled=busy;
       group.disabled=busy||!plan?.count;
       button.textContent=current==="single"?"Скрыть модель":singleText;
-      group.textContent=current==="group"?"Скрыть группу":"Показать рядом";
+      group.textContent=current==="group"?"Скрыть группу":"Группа в радиусе";
     }
     note.textContent=noteText;
     controls(false);

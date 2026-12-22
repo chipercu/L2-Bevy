@@ -37,6 +37,12 @@ export function pickMarker(markers,x,y){
 export function mountStaticMesh(panel,tools,root){
   tools.innerHTML=`
     <h3>Размещения</h3>
+    <label><input type="checkbox" data-mesh-world checked> Модели на карте</label>
+    <label><input type="checkbox" data-mesh-markers> Все метки размещений</label>
+    <small data-mesh-stats role="status"></small>
+    <p data-summary role="status">Чтение карты…</p>
+    <small data-warning></small>
+
     <label>Карта<select data-region disabled></select></label>
     <label>Наличие модели<select data-status>
       <option value="all">Все объекты</option><option value="found">Модель найдена</option>
@@ -47,24 +53,12 @@ export function mountStaticMesh(panel,tools,root){
     <p style="color:${colors[0]}">● Нет привязки</p>
     <small>ЛКМ · выбрать поверхность<br>Двойной щелчок · приблизить</small>
     <small>Выберите модель на карте или включите метки для выбора по точке. Метки видны сквозь рельеф.</small>
-    <button data-clear>Сбросить фильтры</button>`;
-  panel.innerHTML=`
-    <h3>Static Mesh</h3>
-    <label><input type="checkbox" data-mesh-world checked> Модели на карте</label>
-    <label><input type="checkbox" data-mesh-markers> Все метки размещений</label>
-    <small data-mesh-stats role="status"></small>
-    <p data-summary role="status">Чтение карты…</p>
-    <small data-warning></small>
-    <div class="mesh-name">Выберите объект</div>
-    <div data-mesh-edit hidden>
-      <div class="buttons"><button data-mode="move">Сдвиг</button><button data-mode="turn">Поворот</button><button data-mode="scale">Масштаб</button></div>
-      <small>Тяните вдоль оси. Shift · точно, Ctrl · шаг, Esc · отменить. Правки сохраняются в этом браузере для текущей версии.</small>
-      <output style="white-space:pre-wrap;font-size:11px"></output>
-      <div class="buttons"><button data-undo>Отменить</button><button data-reset>Исходная поза</button></div>
-    </div>
-    <div class="mesh-details"></div>
-    <button data-focus disabled>К объекту</button>
-    <button data-glb hidden>Показать GLB 1:1</button>
+    <button data-clear>Сбросить фильтры</button>
+    <small data-results></small>
+    <div class="mesh-list"></div>
+    <div class="buttons"><button data-prev>Назад</button><button data-next>Далее</button></div>
+    <details><summary data-missing></summary><ul class="mesh-packages"></ul></details>
+<details data-inspect><summary>Отдельный предпросмотр</summary><small>Скрывает сцену и показывает исходную модель или группу до 32 объектов. Радиус задаёт область поиска соседей. Локальные правки не учитываются.</small>    <button data-glb hidden>Показать GLB 1:1</button>
     <small data-glb-info></small>
     <div data-nearby-tools hidden>
       <div class="buttons">
@@ -75,11 +69,20 @@ export function mountStaticMesh(panel,tools,root){
       </div>
       <small data-nearby-info aria-live="polite"></small>
     </div>
-    <small data-results></small>
-    <div class="mesh-list"></div>
-    <div class="buttons"><button data-prev>Назад</button><button data-next>Далее</button></div>
-    <details><summary data-missing></summary><ul class="mesh-packages"></ul></details>`;
-  const get=s=>panel.querySelector(s);
+</details>`;
+  panel.innerHTML=`
+    <h3>Экземпляр на карте</h3>
+    <div class="mesh-name">Выберите объект</div>
+    <div data-mesh-edit hidden>
+      <div data-fields></div>
+      <output role="status"></output>
+      <small>Enter · применить, Esc · отменить ввод. Правки сохраняются в этом браузере.</small>
+      <button data-reset>Исходная поза</button>
+    </div>
+    <small data-place-info></small>
+    <button data-focus disabled>К объекту</button>
+`;
+  const get=s=>panel.querySelector(s)??tools.querySelector(s);
   const map=tools.querySelector("[data-region]"),status=tools.querySelector("[data-status]");
   const pkg=tools.querySelector("[data-package]"),search=tools.querySelector("input");
   const canvas=root.querySelector("#scene-canvas");
@@ -108,8 +111,8 @@ export function mountStaticMesh(panel,tools,root){
     }
     select(rows.find(r=>r.instanceId===id));
   });
-  mountWorld(panel,gizmo.snapshot);
-  const preview=mountPreview(panel,queue,()=>rows);
+  mountWorld(tools,gizmo.snapshot);
+  const preview=mountPreview(tools,queue,()=>rows);
   function draw(){
     markers=[];
     if(!active||!matrix||!ctx||root.classList.contains("game"))return;
@@ -169,23 +172,12 @@ export function mountStaticMesh(panel,tools,root){
     gizmo.choose(active?row?.instanceId:null);
     selected=row;
     preview.reset(row);
-    const details=get(".mesh-details");
+    const details=get("[data-place-info]");
     get("[data-focus]").disabled=!row?.point;
     get(".mesh-name").textContent=row?row.actor.name+" · № "+row.actor.ref:"Выберите объект";
     details.textContent="";
     if(row){
-      const {actor:a,mesh}=row;
-      const show=v=>Array.isArray(v)?v.join(", "):v??"нет в записи";
-      details.textContent=[
-        row.path,labels[a.status]??a.status,a.error,
-        "Ссылка StaticMesh "+show(a.meshRef),
-        row.found?"Экспорт модели "+mesh.target.ref:"",
-        "Location · UE "+show(a.location),
-        row.point?"XYZ · м "+row.point.map(n=>n.toFixed(3)).join(", "):"",
-        "Rotation "+show(a.rotation),"DrawScale "+show(a.drawScale),
-        "DrawScale3D "+show(a.drawScale3D),"PrePivot "+show(a.prePivot),
-        "StaticMeshInstance "+show(a.instanceRef)
-      ].filter(Boolean).join("\n");
+      details.textContent=row.point&&gizmo.point(row.instanceId)?"":row.actor.error||"Размещение недоступно для правки. Проверьте слой моделей и привязку.";
       page=Math.floor(matches.indexOf(row)/size);
     }
     results();draw();
@@ -285,7 +277,7 @@ export function mountStaticMesh(panel,tools,root){
       activate(true);
     }
   });
-  return activate;
+  return Object.assign(activate,{gizmo});
   async function activate(visible){
     if(active===visible)return;
     active=visible;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {modify,rowId,validPose} from "../web/mesh-gizmo.mjs";
+import {degrees,orientation,fieldPose,modify,rowId,validPose} from "../web/mesh-gizmo.mjs";
 
 const base={position:[1,2,3],rotation:[0,0,0,1],scale:[-1,2,3]};
 const values=a=>[...a.position,...a.rotation,...a.scale];
@@ -62,6 +62,25 @@ test("drag, cancel, undo and reload affect only the selected placement",async t=
   const restored=mountMeshGizmo({querySelector:()=>({ ...bar })},canvas,()=>{},()=>{});
   restored.snapshot(data(),2);
   assert.deepEqual(restored.point("a"),[0.5,0,0]);
-  bar.onclick({target:{closest:()=>({dataset:{},hasAttribute:()=>false})}});
+  edit.action("undo");
   assert.deepEqual(edit.point("a"),[0,0,0]);
+});
+
+test("Euler YXZ round trips including vertical pitch and mirrored poses",()=>{
+  for(const angles of [[0,90,0],[17,-112,37],[90,45,15],[-90,110,30],[148,12,-55]]){
+    const q=orientation(angles),r=orientation(degrees(q));
+    const dot=q.reduce((sum,v,i)=>sum+v*r[i],0);
+    assert.ok(Math.abs(Math.abs(dot)-1)<1e-10);
+  }
+});
+test("numeric edit changes one world coordinate without modifying the source",()=>{
+  const e={origin:[100,200,300],original:base,a:base};
+  const moved=fieldPose(e,"position",2,297.25);
+  assert.deepEqual(moved.position,[1,2,-2.75]);
+  assert.deepEqual(base.position,[1,2,3]);
+  assert.equal(fieldPose(e,"scale",0,1),null);
+  assert.equal(fieldPose(e,"scale",0,0),null);
+  assert.equal(fieldPose(e,"position",1,NaN),null);
+  assert.deepEqual(fieldPose(e,"scale",0,-2).scale,[-2,2,3]);
+  assert.deepEqual(fieldPose(e,"rotation",1,90).rotation,orientation([0,90,0]));
 });

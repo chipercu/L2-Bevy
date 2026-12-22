@@ -249,7 +249,7 @@ export function mountEditor() {
     return ready;
   };
   globalThis.l2EditorCommands = [];
-  mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bottom,select,chooseBottom});
+  mountWorkspace({root,header,left,right,bspTools,bspPanel,nav,bottom,select,chooseBottom,mesh:meshSection.gizmo});
   for(const b of root.querySelectorAll("[data-command]")) b.onclick = () => {
     if(globalThis.l2EditorCommands.length < 8) globalThis.l2EditorCommands.push(b.dataset.command);
     get("scene-canvas").focus();

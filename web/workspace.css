@@ -350,3 +350,15 @@
 #scene .character-mode small {color:#b4c6cf}
 @media(max-width:600px){#scene .character-mode > div {flex-wrap:wrap;justify-content:center;gap:4px;padding:6px}#scene .character-mode strong {width:100%;text-align:center}}
 @media(max-width:1100px){#scene .character-mode span {display:none}}
+
+#l2-editor[data-section=static-mesh] :is(#pick-mode,[data-action=save]) {display:none}
+#l2-editor [data-mesh-edit] fieldset {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;border:0;padding:0;margin:14px 0;min-width:0}
+#l2-editor [data-mesh-edit] legend {font-size:12px;color:#c7d1df;padding:0 0 6px}
+#l2-editor [data-mesh-edit] fieldset label {display:flex;align-items:center;gap:4px;min-width:0;font:bold 11px monospace;color:#ff8490}
+#l2-editor [data-mesh-edit] label:nth-of-type(2) {color:#89ef86}
+#l2-editor [data-mesh-edit] label:nth-of-type(3) {color:#78baff}
+#l2-editor [data-mesh-edit] input {appearance:textfield;box-sizing:border-box;width:100%;min-width:0;background:#131923;color:#fff;border:1px solid #455365;border-radius:4px;padding:6px 3px;font:12px monospace}
+#l2-editor [data-mesh-edit] input::-webkit-inner-spin-button {appearance:none}
+#l2-editor [data-mesh-edit] input:focus {outline:1px solid var(--accent)}
+#l2-editor [data-mesh-edit] output {color:#ffcc85;font-size:12px}
+#l2-editor .mesh-tools details {margin-top:12px;font-size:12px}
