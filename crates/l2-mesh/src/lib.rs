@@ -3,6 +3,7 @@ mod geometry;
 mod glb;
 mod normals;
 pub mod runtime;
+mod uv1;
 
 use l2_ue2::mesh::Source;
 use std::io::{self, Error, Read, Write};
@@ -51,7 +52,10 @@ pub fn export(file: &str, hash: &str, mut r: impl Read, mut out: impl Write) -> 
         let data = source
             .mesh(id)
             .and_then(|mesh| {
-                let g = geometry::decode(&mesh)?;
+                let g = geometry::decode(
+                    &mesh,
+                    mesh.native.as_ptr() as usize - bytes.as_ptr() as usize,
+                )?;
                 source.check_model(g.model_ref)?;
                 glb::encode(file, hash, id, &mesh, g)
             })

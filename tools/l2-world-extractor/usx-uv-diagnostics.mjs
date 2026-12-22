@@ -69,3 +69,48 @@ export function compareCorners(tail,end,stream,indices,uv){
   }
   return {faces,invalid,repeated,nonFinite,validChanged,conflictingVertices:conflicts.size};
 }
+
+// Independent reference: group records by ordered XYZ and section, then
+// disambiguate with the original UV1 prefix only (never previous guesses).
+export function completeUV1(tail,base,stream,indices,sections,channels,prefix){
+  const faces=indices.length/6,size=60+24*channels;
+  if(faces<64||faces>=8192||![2,3].includes(channels))return null;
+  const tag=Buffer.from([64|(faces&63),faces>>6]);
+  let start;
+  for(let i=tail.indexOf(tag,4);i>=0;i=tail.indexOf(tag,i+1)){
+    if(tail.readUInt32LE(i-4)!==base+i+2+size*faces)continue;
+    if(start!==undefined)return null;
+    start=i+2;
+  }
+  if(start===undefined||start+size*faces>tail.length)return null;
+  const groups=new Map(),used=new Set(),pairs=new Map();
+  for(let i=0;i<faces;i++){
+    const at=start+i*size;
+    if(tail.readUInt32LE(at+36)!==channels)return null;
+    const key=tail.toString('hex',at,at+36)+':'+tail.readUInt32LE(at+size-8);
+    if(!groups.has(key))groups.set(key,[]);
+    const group=groups.get(key);
+    if(group.length>=8)return null;
+    group.push(at);
+  }
+  const pair=(at,j)=>tail.subarray(at+64+j*8,at+72+j*8);
+  for(const s of sections){
+    for(let i=s.first;i<s.first+3*s.faces;i+=3){
+      const ids=[0,1,2].map(k=>indices.readUInt16LE(2*(i+k)));
+      const key=ids.map(id=>stream.toString('hex',24*id,24*id+12)).join('')+':'+s.slot;
+      const matches=groups.get(key)?.filter(at=>ids.every((id,j)=>
+        8*id>=prefix.length||pair(at,j).equals(prefix.subarray(8*id,8*id+8))));
+      if(matches?.length!==1||used.has(matches[0]))return null;
+      const [at]=matches;
+      used.add(at);
+      for(const [j,id] of ids.entries()){
+        const p=pair(at,j);
+        if(pairs.has(id)&&!pairs.get(id).equals(p))return null;
+        if(!Number.isFinite(p.readFloatLE())||!Number.isFinite(p.readFloatLE(4)))return null;
+        pairs.set(id,p);
+      }
+    }
+  }
+  if(used.size!==faces||pairs.size!==stream.length/24)return null;
+  return Buffer.concat(Array.from({length:pairs.size},(_,i)=>pairs.get(i)));
+}

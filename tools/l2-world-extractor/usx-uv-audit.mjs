@@ -52,7 +52,7 @@ for(const file of fs.readdirSync(clientFile('StaticMeshes')).filter(f=>/\.usx$/i
     summary.required+=usage.required;
     summary.overruns+=usage.overruns;
     summary.status[usage.status]=(summary.status[usage.status]??0)+1;
-    rows.push({usage,path:e.path,count:g.count,partial:g.partialUV,slots});
+    rows.push({restoredUV1:g.partialUV[0][0]===1&&g.additional.length>0,usage,path:e.path,count:g.count,partial:g.partialUV,slots});
   }
 }
 console.log(JSON.stringify({revision,summary,errors,rows}));

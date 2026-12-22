@@ -139,6 +139,25 @@ test("USX rejects unknown revisions, truncated streams and unsupported sections"
   }
 });
 
+const lindvior="Lindvior_Field_S.usx";
+test("Lindvior Fence resolves duplicate triangles from surviving UV1",{
+  skip:!fs.existsSync(".local/editor-tools/asset-index.exe")||!fs.existsSync(clientFile("StaticMeshes/"+lindvior))
+},()=>{
+  let raw;
+  const pkg=scanPackage(fs.readFileSync(clientFile("StaticMeshes/"+lindvior)),lindvior,
+    {textureMetadata:false,onPackage:r=>raw=r});
+  const e=pkg.exports.find(x=>x.path==="Lindvior_Field_S.Lindvior_Base_Fence_S");
+  const g=geometry(pkg,raw,e,true);
+  assert.deepEqual(g.partialUV,[[1,11313]]);
+  assert.equal(g.additional[0].length,11483*8);
+  const [result]=nativeMeshes(".",lindvior,pkg.sha256,raw.data,[e]);
+  assert.equal(result.uvSets,2);
+  const doc=json(result.bytes);
+  const view=doc.bufferViews[doc.accessors[doc.meshes[0].primitives[0].attributes.TEXCOORD_1].bufferView];
+  const start=28+result.bytes.readUInt32LE(12)+view.byteOffset;
+  assert.ok(result.bytes.subarray(start,start+view.byteLength).equals(g.additional[0]));
+});
+
 function checkRecovered(result,g,reference){
   const expected=json(reference);
   const extras=expected.meshes[0].extras;
@@ -182,7 +201,7 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
 },async t=>{
   const selected=process.env.L2_VERIFY_ALL_USX==="1"?
     fs.readdirSync(clientFile("StaticMeshes")).filter(f=>/\.usx$/i.test(f)):packages;
-  let checked=0,recovered=0,ranges=0,partial=0,models=0,short=0,generated=0;
+  let checked=0,recovered=0,ranges=0,partial=0,restoredUV1=0,models=0,short=0,generated=0;
   const rejected=[];
   for(const file of selected){
     let raw;
@@ -214,6 +233,7 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
         recovered++;
         if(g.sections.some(s=>s.sourceBounds))ranges++;
         if(g.partialUV.length)partial++;
+        if(g.partialUV[0]?.[0]===1&&result.uvSets>=2)restoredUV1++;
         if(g.modelRef)models++;
         if(g.shortNormals.length)short++;
         if(result.faceNormals.length)generated++;
@@ -228,7 +248,7 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
     assert.equal(i,meshes.length);
   }
   assert.ok(checked>0);
-  t.diagnostic(JSON.stringify({packages:selected.length,checked,recovered,ranges,partial,models,short,generated,rejected}));
+  t.diagnostic(JSON.stringify({packages:selected.length,checked,recovered,ranges,partial,restoredUV1,models,short,generated,rejected}));
 });
 
 const skip=![...packages.map(f=>clientFile("StaticMeshes/"+f)),clientFile("Maps/17_22.unr"),clientFile("Maps/17_23.unr")].every(f=>fs.existsSync(f));

@@ -1,4 +1,4 @@
-import {invalidUsage,compareCorners} from './usx-uv-diagnostics.mjs';
+import {invalidUsage,compareCorners,completeUV1} from './usx-uv-diagnostics.mjs';
 // Version/license pairs with observed exports passing the complete indexed UV
 // render-stream checks. Do not infer support for other layouts in a package.
 const observedLicenses=new Map([
@@ -136,7 +136,10 @@ export function geometry(pkg,{data,names},e,recover=false){
     const cornerAudit=channels===1?compareCorners(data.subarray(c.pos(),end),end,stream,indices,uv):null;
     throw Object.assign(Error("UV value"),{problems,channels,count,modelRef,cornerAudit});
   }
+  const restored=partialUV[0]?.[0]===1?
+    completeUV1(data.subarray(c.pos(),e.offset+e.size),c.pos(),stream,indices,sections,channels,additional[0]):null;
   additional.length-=partialUV.length;
+  if(restored)additional.push(restored);
   return {modelRef,partialUV,shortNormals,count,indexCount,position,normal,indices,uv,additional,sections,zeroNormals:[...zero],
     renderEnd:c.pos()-e.offset,opaqueBytes:c.left()};
 }

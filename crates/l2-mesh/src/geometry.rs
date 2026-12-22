@@ -82,7 +82,7 @@ fn validate(sections: &mut [Section], indices: &[u8], count: usize) -> Result<()
     Ok(())
 }
 
-pub fn decode(mesh: &Mesh<'_>) -> Result<Geometry> {
+pub fn decode(mesh: &Mesh<'_>, base: usize) -> Result<Geometry> {
     let mut r = Reader::new(mesh.native);
     let bounds = r.take(25)?;
     if bounds[24] != 1 {
@@ -128,6 +128,7 @@ pub fn decode(mesh: &Mesh<'_>) -> Result<Geometry> {
     }
     let mut uv = Vec::new();
     let mut partial_uv = Vec::new();
+    let mut prefix = None;
     for i in 0..channels {
         let n = r.compact()? as usize;
         if n == 0 || n > count || (i == 0 && n != count) {
@@ -142,6 +143,9 @@ pub fn decode(mesh: &Mesh<'_>) -> Result<Geometry> {
         }
         r.take(4)?;
         if n < count {
+            if i == 1 {
+                prefix = Some(data)
+            }
             partial_uv.push([i, n]);
         } else if !partial_uv.is_empty() {
             return Err("non-contiguous UV channels");
@@ -149,7 +153,7 @@ pub fn decode(mesh: &Mesh<'_>) -> Result<Geometry> {
             uv.push(data);
         }
     }
-    let channels = uv.len();
+
     let indices = r.compact()? as usize;
     if !(3..=3_000_000).contains(&indices) || !indices.is_multiple_of(3) {
         return Err("index count");
@@ -209,11 +213,27 @@ pub fn decode(mesh: &Mesh<'_>) -> Result<Geometry> {
     for channel in &uv[1..] {
         bin.extend_from_slice(channel);
     }
+    let mut channels_out = uv.len();
+    if let Some(prefix) = prefix {
+        let offset = mesh.native.len() - r.remaining();
+        if let Some(data) = crate::uv1::complete(
+            &mesh.native[offset..],
+            base + offset,
+            stream,
+            faces,
+            &sections,
+            channels,
+            prefix,
+        ) {
+            bin.extend_from_slice(&data);
+            channels_out += 1;
+        }
+    }
     let convert = |v: [f32; 3]| [0, 2, 1].map(|k| (f64::from(v[k]) / 100.) as f32);
     Ok(Geometry {
         count,
         indices,
-        channels,
+        channels: channels_out,
         sections,
         zero,
         opaque: r.remaining(),
@@ -269,15 +289,18 @@ mod tests {
     }
 
     fn read(native: &[u8]) -> Result<Geometry> {
-        decode(&Mesh {
-            path: "Test.Triangle".into(),
-            slots: vec![Material {
-                reference: None,
-                path: None,
-            }],
-            size: native.len(),
-            native,
-        })
+        decode(
+            &Mesh {
+                path: "Test.Triangle".into(),
+                slots: vec![Material {
+                    reference: None,
+                    path: None,
+                }],
+                size: native.len(),
+                native,
+            },
+            0,
+        )
     }
 
     #[test]
