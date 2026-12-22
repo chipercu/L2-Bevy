@@ -17,7 +17,6 @@ const b=pack("StaticMeshes/B.usx",{kind:"mesh",path:"B.Log",ref:1,classPath:"Eng
   [["a.WOOD","Engine.Texture"]]);
 
 import {createHash} from "node:crypto";
-import {openRanges} from "./package-ranges.mjs";
 import {readLevels,storeLevels,promoteLevels,levelFile} from "./texture-levels.mjs";
 
 test("external palette participates in source invalidation",()=>{
@@ -113,25 +112,6 @@ test("trial counts both working encodings and game outputs, never writes into a 
   const stale=spawnSync(path.resolve(".local/editor-tools/asset-index.exe"),["--trial"],{cwd:dir,input:"{}",encoding:"utf8",windowsHide:true,env:{...process.env,L2_EDITOR_IMPORT_ROOT:dir}});
   assert.notEqual(stale.status,0);assert.match(stale.stderr,/Источник/);
   assert.equal(fs.readdirSync(dir).length,6);
-});
-
-test("ranged reads validate block boundaries, sizes and changed data",t=>{
-  const file=path.join(temporary(t),"sample.utx");
-  const block=1024*1024,data=Buffer.alloc(block*2+33);
-  data.writeUInt32LE(0x9e2a83c1);
-  data.fill(32,block-4,block+7);
-  fs.writeFileSync(file,data);
-  const source=openRanges(file,"sample.utx",data.length);
-  try{
-    assert.equal(source.hash,sha(data));
-    assert.deepEqual(source.read(block-7,16),data.subarray(block-7,block+9));
-    assert.throws(()=>source.read(-1,1));
-    assert.throws(()=>source.read(data.length,1));
-    const fd=fs.openSync(file,"r+");
-    try{fs.writeSync(fd,Buffer.from([1]),0,1,block*2);}
-    finally{fs.closeSync(fd);}
-    assert.throws(()=>source.read(block*2,1),/Изменился/);
-  }finally{source.close();}
 });
 
 test("scoped IDs separate duplicate names without choosing an ambiguous typed import",()=>{
@@ -240,6 +220,14 @@ test("plan and trial use stdio and leave no reports in the project",async t=>{
     return {code:res.status,body:await res.json()};
   };
   const {token}=(await request("status")).body;
+  const materials=await request("materials");
+  assert.equal(materials.code,200);
+  assert.deepEqual(materials.body.targets,{});
+  assert.ok(materials.body.terrainSlots.length>0);
+  const packet=Buffer.from([1,0,0,0,1,0,0,0,255,0,0,255]);
+  const upload=await fetch(origin+"/asset-compiler/materials/image",{method:"POST",headers:{origin,"x-l2-token":token,"content-type":"application/octet-stream"},body:packet});
+  assert.equal(upload.status,200);
+  assert.equal((await upload.json()).image,sha(packet));
   for(const kind of ["plan","trial"]){
     assert.equal((await request(kind,token)).code,202);
     if(kind==="plan")assert.equal((await request(kind,token)).code,409);

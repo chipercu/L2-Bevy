@@ -144,3 +144,37 @@ pub(super) fn scan(
     };
     scan_animations(root, revision, Input(&input), &mut out)
 }
+
+#[test]
+fn verified_ranges_and_changed_package() -> R<()> {
+    let dir = std::env::temp_dir().join(format!("range-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    fs::create_dir(dir.join("Textures"))?;
+    let path = dir.join("Textures/sample.utx");
+    let block = 1 << 20;
+    let mut data = vec![0; block * 2 + 33];
+    data[..4].copy_from_slice(&0x9e2a83c1u32.to_le_bytes());
+    data[block - 4..block + 7].fill(32);
+    fs::write(&path, &data)?;
+    let a = json!({"file":"Textures/sample.utx","packageHash":hash(&data)?});
+    let input = RefCell::new(Cursor::new(vec![]));
+    let mut pipe = Pipe {
+        input: &input,
+        bytes: vec![],
+        source: load(&dir, &a)?,
+        external: None,
+        record: None,
+        event: |_: V, _: &[u8]| -> R<Vec<u8>> { Ok(vec![]) },
+    };
+    writeln!(pipe, "{}", json!({"range":[block-7,16]}))?;
+    assert_eq!(input.borrow().get_ref(), &data[block - 7..block + 9]);
+    for start in [json!(-1), json!(data.len())] {
+        pipe.bytes.clear();
+        assert!(writeln!(pipe, "{}", json!({"range":[start,1]})).is_err());
+    }
+    data[block * 2] = 1;
+    fs::write(&path, data)?;
+    assert!(load(&dir, &a).is_err());
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}

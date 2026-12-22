@@ -226,6 +226,7 @@ fn component(name: &str) -> bool {
         && !name.chars().any(|c| c < ' ' || "<>:\"/\\|?*".contains(c))
 }
 mod publish;
+pub(crate) use publish::compact_json;
 pub use publish::sync;
 fn location(root: &Path, row: &V) -> R<PathBuf> {
     let (dir, name, ext) = (text(&row["dir"])?, text(&row["name"])?, text(&row["ext"])?);

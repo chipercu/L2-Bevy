@@ -161,7 +161,21 @@ function mergeAnimations(previous,imported){
 
 import {animationArray} from "./texture-levels.mjs";
 import {importGraph} from "../web/material-import.mjs";
-import {readSequence,readRamp} from "./material-attributes.mjs";
+import {materialOp} from "./texture-levels.mjs";
+function check(ok){if(!ok)throw Error("attribute bounds")}
+function readSequence(bytes,names,resolve){
+  const steps=materialOp("sequence",names,bytes.toString("hex"))
+    .map(([ref,seconds,action])=>({targetId:resolve(ref),seconds,action}));
+  if(steps.length&&steps.every(s=>s.targetId))return steps;
+}
+
+function payload(data,obj){
+  check(Number.isSafeInteger(obj.offset)&&obj.offset>=0&&Number.isSafeInteger(obj.size)&&obj.size>=0&&obj.offset+obj.size<=data.length);
+  return data.subarray(obj.offset,obj.offset+obj.size).toString("hex");
+}
+function readRamp(data,names,obj){
+  if(obj?.classPath==="Engine.Palette")return materialOp("ramp",names,payload(data,obj))??undefined;
+}
 import {fresh,make,lower as previewGraph,frameAt,timeline} from "../web/material-model.mjs";
 import {compileGraph} from "./material-store.mjs";
 function lower(doc){
@@ -285,7 +299,7 @@ import {withMeshMaterials,meshSlots} from "./mesh-materials.mjs";
 import {preparedPacket} from "../web/static-glb.mjs";
 import {mappedSlots} from "../web/asset-compiler.mjs";
 
-import {applyAttributes} from "./material-attributes.mjs";
+import {applyAttributes} from "./content-tree.mjs";
 
 test("legacy billboard metadata is separate from vertex-only requests and requires a matching snapshot",t=>{
   const root=temp(t),dir=path.join(root,"content/.registry/attributes");

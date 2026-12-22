@@ -1,4 +1,3 @@
-import {applyAttributes} from "./material-attributes.mjs";
 import {createHash} from "node:crypto";
 import {spawnSync} from "node:child_process";
 import {firstLevel,levelFile,validSize} from "./texture-levels.mjs";
@@ -124,12 +123,24 @@ const json=value=>Buffer.from(JSON.stringify(value));
 const digest=hash;
 export const meshFolder=root=>path.join(root,"content/.registry/meshes");
 const pointer=root=>path.join(root,"content/.registry/registry.json");
+export function materialFile(root,op,input,id="-"){
+  return rawRegistry(root,["--material-file",op,id],input);
+}
+export const colors=(root,id)=>materialFile(root,"colors",undefined,id);
+export function applyAttributes(root,revision,assets){
+  const [meshes,updated]=JSON.parse(materialFile(root,"attributes",JSON.stringify(assets),revision));
+  updated.forEach((a,i)=>Object.assign(assets[i],a));
+  return meshes??{};
+}
 export function registry(root,args,input){
+  return rawRegistry(root,args,input).toString().trim();
+}
+function rawRegistry(root,args,input){
   const exe=fileURLToPath(new URL("../.local/editor-tools/asset-index.exe",import.meta.url));
   const result=spawnSync(exe,args,{cwd:root,input,windowsHide:true,maxBuffer:512*1024*1024});
   if(result.error)throw result.error;
   if(result.status!==0)throw Error(result.stderr.toString()||"Ошибка реестра Content");
-  return result.stdout.toString().trim();
+  return result.stdout;
 }
 
 export function history(root){
@@ -166,32 +177,8 @@ export function publishCollection(root,name,records,report,outputs=new Map()){
 
 
 export function libraryCatalog(root,revision,{textures=false}={}){
-  const index=history(root);
-  if(!index){
-    if(revision)throw Error("Нет такой версии");
-    return {schema:1,models:[]};
-  }
-  revision??=index.current;
-  const [assets,models,outputs,report,issues]=contentView(root,revision,"catalog");
-  const colors=applyAttributes(root,revision,assets);
-  const files=new Map(outputs.map(a=>[a.id,a]));
-  const byId=new Map(assets.map(a=>[a.id,a]));
-  const batch=bindingBatch(byId,files);
-  for(const model of models){
-    const {assetId:id,game}=model,mesh=byId.get(id);
-    if(mesh.billboard===true)(game??model).billboard=true;
-    if(!game)continue;
-    if(colors[id])game.colors=colors[id];
-    if(mesh.surface){
-      game.surfaces=[];
-      for(const slot of mesh.surface.slots)batch.add(game.surfaces,mesh,slot);
-    }
-  }
-  batch.flush();
-  return {schema:1,models,...report,registry:{schema:1,issues,assets:assets.map(({working,surface,...a})=>textures&&a.kind==="texture"&&surface?{...a,surface}:a)},
-    revision,current:index.current,versions:index.versions};
+  return JSON.parse(registry(root,["--read-assets",textures?"editor-textures":"editor-models",revision??"current"]));
 }
-
 
 export function worldSources(root,revision){
   check(digest.test(revision));
@@ -199,9 +186,8 @@ export function worldSources(root,revision){
 }
 
 export function meshInputs(root,revision){
-  const [{assets},outputs]=contentView(root,revision,"inputs");
+  const [{assets},outputs]=contentView(root,revision,"mesh-inputs");
   const files=new Map(outputs.map(a=>[a.id,a]));
-  applyAttributes(root,revision,assets);
   return {byId:new Map(assets.map(a=>[a.id,a])),files};
 }
 

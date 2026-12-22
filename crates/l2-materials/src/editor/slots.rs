@@ -84,7 +84,7 @@ mod tests {
 
 // The caller resolves identifiers in the immutable revision. Do not derive a
 // material or a texture from a file name.
-pub(super) fn bindings(rows: &V) -> R<V> {
+pub fn bindings(rows: &V) -> R<V> {
     let mut out = vec![];
     for row in list(rows)? {
         let slot = row["slot"].as_u64().ok_or_else(invalid)?;

@@ -182,7 +182,7 @@ fn command(kind: &str) -> Command {
         "trial" => (".local/editor-tools/asset-index.exe", &["--trial"]),
         "plan" => (".local/editor-tools/asset-index.exe", &["--plan-source"]),
         "animations" => (".local/editor-tools/asset-index.exe", &["--animations"]),
-        "attributes" => ("node", &["scripts/material-attributes.mjs"]),
+        "attributes" => (".local/editor-tools/asset-index.exe", &["--attributes"]),
         _ => ("node", &["scripts/asset-batch.mjs"]),
     };
     let mut cmd = Command::new(program);

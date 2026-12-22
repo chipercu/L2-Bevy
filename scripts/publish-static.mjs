@@ -1,6 +1,6 @@
 // Local release builds consume only the validated snapshot and referenced blobs.
 // The runtime reads flat section packets, never the editor registry or graphs.
-import {colors as vertexColors} from "./material-attributes.mjs";
+import {colors as vertexColors} from "./content-tree.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {createHash} from "node:crypto";

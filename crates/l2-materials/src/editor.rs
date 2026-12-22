@@ -205,7 +205,7 @@ fn hex(v: &V, n: usize) -> bool {
                 .all(|x| x.is_ascii_hexdigit() && !x.is_ascii_uppercase())
     })
 }
-fn attributes(entries: &V, doc: &V, flags: &V, revision: &V) -> R<V> {
+pub fn attributes(entries: &V, doc: &V, flags: &V, revision: &V) -> R<V> {
     for d in [doc, flags] {
         if !d.is_null() && (d["schema"] != 1 || d["revision"] != *revision) {
             return Err(invalid());
@@ -304,7 +304,7 @@ fn valid_target(key: &str, terrain: &V) -> R<bool> {
         list(terrain)?.iter().any(|s| s == key)
     })
 }
-fn assignments(state: &V, terrain: &V) -> R<V> {
+pub fn assignments(state: &V, terrain: &V) -> R<V> {
     let mut out = json!({});
     let mut by_id = std::collections::HashMap::new();
     for m in list(&state["materials"])? {
@@ -436,6 +436,7 @@ fn edit(mut state: V, command: &V, terrain: &V) -> R<V> {
 }
 
 mod slots;
+pub use slots::bindings as catalog_bindings;
 pub fn process(bytes: &[u8]) -> R<Vec<u8>> {
     let q: V = serde_json::from_slice(bytes)?;
     let out = match text(&q[0])? {

@@ -211,7 +211,12 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         && cmd == "--read-assets"
     {
         use std::io::Write;
-        let bytes = if mode == "carry" {
+        let bytes = if matches!(
+            mode.as_str(),
+            "editor-textures" | "editor-models" | "mesh-inputs"
+        ) {
+            l2_export::catalog::editor_view(&root, mode, revision)?
+        } else if mode == "carry" {
             l2_export::catalog::carry(&root, revision, io::stdin().lock())?
         } else if mode == "batch" {
             l2_export::catalog::batch(&root, revision)?
@@ -226,7 +231,16 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         println!("{index}");
         return Ok(());
     }
-    let stage = root.join("temp").join(format!(
+    let bsp = env::var_os("L2_BSP_PROJECT_DIR")
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
+    // Atomic publication requires the staging directory to share the destination volume.
+    let temp = if args.first().is_some_and(|s| s == "--material-file") {
+        bsp.clone().unwrap_or_else(|| root.join("temp"))
+    } else {
+        root.join("temp")
+    };
+    let stage = temp.join(format!(
         "registry-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -236,6 +250,23 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     assets::safe(&stage)?;
     fs::create_dir_all(stage.parent().unwrap())?;
     fs::create_dir(&stage)?;
+    if let [cmd, op, id] = args
+        && cmd == "--material-file"
+    {
+        use std::io::Write;
+        let folder = bsp.unwrap_or_else(|| root.join("content/.registry"));
+        let mut input = vec![];
+        io::stdin().take((160 << 20) + 1).read_to_end(&mut input)?;
+        let result = if input.len() > 160 << 20 {
+            Err("material packet too large".into())
+        } else {
+            l2_export::catalog::material_file(&root, &stage, &folder, op, id, &input)
+        };
+        let _ = fs::remove_file(stage.join("write.tmp"));
+        let _ = fs::remove_dir(stage);
+        io::stdout().lock().write_all(&result?)?;
+        return Ok(());
+    }
     let result = (|| -> Result<String, Box<dyn std::error::Error>> {
         let input = io::stdin().lock();
         match args {
@@ -338,6 +369,7 @@ fn main() -> io::Result<()> {
                 | "--rebuild-assets"
                 | "--publish-collection"
                 | "--read-assets"
+                | "--material-file"
                 | "--publish-assets"
                 | "--restore-asset-manifest"
                 | "--rollback-assets"
@@ -367,7 +399,7 @@ fn main() -> io::Result<()> {
         || args == ["--plan-source"]
         || matches!(
             args.first().map(String::as_str),
-            Some("--batch" | "--model-materials" | "--textures" | "--animations")
+            Some("--batch" | "--model-materials" | "--textures" | "--animations" | "--attributes")
         )
     {
         let requested = env::var("L2_EDITOR_IMPORT_ROOT").map_err(io::Error::other)?;
@@ -386,7 +418,7 @@ fn main() -> io::Result<()> {
         }
         if matches!(
             args[0].as_str(),
-            "--batch" | "--model-materials" | "--textures" | "--animations"
+            "--batch" | "--model-materials" | "--textures" | "--animations" | "--attributes"
         ) {
             return materials::run(source, &args, || {
                 saved_roots(config).is_ok_and(|v| v.first() == Some(&requested))

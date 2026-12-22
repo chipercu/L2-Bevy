@@ -920,6 +920,14 @@ async function compareBatch(dir,client,current,prior,built){
   assert.equal(rebuildLibrary(".",dir),again.revision);
   assert.equal(publishMeshes(".",dir,prior),again.revision);
   syncTree(dir);
+  const attrs=nativeMaterials(".",dir,client,["--attributes",again.revision]);
+  const folder=path.join(dir,"content/.registry/attributes");
+  const saved=JSON.parse(fs.readFileSync(path.join(folder,again.revision+".json")));
+  assert.equal(saved.revision,again.revision);
+  assert.equal(Object.keys(saved.meshes).length,attrs.meshes);
+  assert.equal(Object.keys(saved.cubes).length,attrs.cubes);
+  assert.deepEqual(saved.missing,attrs.missing);
+  assert.throws(()=>nativeMaterials(".",dir,client,["--attributes","0".repeat(64)]),/Версия/);
   const scan=nativeMaterials(".",dir,client,["--animations",again.revision]);
   assert.equal(scan.revision,again.revision);
   assert.ok(Array.isArray(scan.issues));

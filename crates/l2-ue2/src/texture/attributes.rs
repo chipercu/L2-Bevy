@@ -46,6 +46,56 @@ fn streams(r: &mut Reader<'_>, n: usize) -> Result<(usize, usize)> {
 fn scan(stem: &str, size: usize, selection: &str) -> Result<String> {
     let (input, out) = (&mut io::stdin().lock(), &mut io::stdout().lock());
     let p = streamed(input, out, size)?;
+    collect(stem, selection, &p, |o, n| request(input, out, o, n))
+}
+pub struct Tables<'a> {
+    p: crate::Package,
+    data: &'a [u8],
+    stem: &'a str,
+}
+impl<'a> Tables<'a> {
+    pub fn new(data: &'a [u8], stem: &'a str) -> Result<Self> {
+        Ok(Self {
+            p: crate::parse(data)?,
+            data,
+            stem,
+        })
+    }
+    pub fn names(&self) -> &[String] {
+        &self.p.names
+    }
+    pub fn object(&self, id: i32) -> Result<(String, String, &[u8])> {
+        let e = self
+            .p
+            .exports
+            .get(
+                usize::try_from(id)
+                    .ok()
+                    .and_then(|i| i.checked_sub(1))
+                    .ok_or("invalid ref")?,
+            )
+            .ok_or("missing object")?;
+        Ok((
+            self.p.path(self.stem, e.class)?,
+            self.p.path(self.stem, id)?,
+            self.data
+                .get(e.offset as usize..)
+                .and_then(|s| s.get(..e.size as usize))
+                .ok_or("object bounds")?,
+        ))
+    }
+    pub fn attributes(&self, selection: &str) -> Result<String> {
+        collect(self.stem, selection, &self.p, |o, n| {
+            Ok(self.data.get(o..o + n).ok_or("attribute bounds")?.to_vec())
+        })
+    }
+}
+fn collect(
+    stem: &str,
+    selection: &str,
+    p: &crate::Package,
+    mut load: impl FnMut(usize, usize) -> Result<Vec<u8>>,
+) -> Result<String> {
     let mut rows = Vec::new();
     for pair in selection.split(',') {
         let (id, n) = pair.split_once(':').ok_or("selection")?;
@@ -60,9 +110,9 @@ fn scan(stem: &str, size: usize, selection: &str) -> Result<String> {
         if len == 0 || len > 32 * 1024 * 1024 {
             return Err("export size");
         }
-        let bytes = request(input, out, e.offset as usize, len)?;
+        let bytes = load(e.offset as usize, len)?;
         let mut r = Reader { data: &bytes };
-        let props = properties(&mut r, &p, false)?;
+        let props = properties(&mut r, p, false)?;
         if class == "Engine.Cubemap" && n == 0 {
             rows.push(format!(r#"{{"ref":{id},"faces":{:?}}}"#, props.faces));
         } else if class == "Engine.StaticMesh" && n > 0 {

@@ -39,3 +39,7 @@
 ## ADR 173 · Импорт ресурсов и дерево Content
 
 asset-index.exe принимает --plan-source, --trial, --batch, --model-materials, --textures и --animations. Для --sync-content запрос layoutRequest включает расчёт имён, проверку конфликтов и поколения дерева. Источник импорта должен совпадать с активной настройкой редактора. Удалены scripts/plan-import.mjs, scripts/plan-inventory.mjs и scripts/import-trial.mjs. Команда размещений остаётся в scripts/asset-batch.mjs. В Git 289 файлов .mjs вместо 292.
+
+## ADR 174 · Каталог и Material Editor
+
+Удалены scripts/material-attributes.mjs и scripts/package-ranges.mjs. В Git осталось 287 файлов .mjs вместо 289. Проекции каталога, импорт атрибутов, хранение входных изображений и карт, проверка ревизии при записи и расчёт назначений перенесены в Rust. Через API без Node.js проверены чтение библиотеки и двоичная загрузка изображения. Для текущего каталога с автоматически собранными графами и интерактивных команд редактирования остаётся JS-обработчик. Подробнее см. ADR 174.

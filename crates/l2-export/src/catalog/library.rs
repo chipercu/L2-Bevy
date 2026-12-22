@@ -1,10 +1,16 @@
 //! Restore generated files without changing the active Content revision.
 use super::*;
+mod view;
+pub use view::editor_view;
+mod targets;
+pub use targets::targets;
+mod files;
+pub use files::material_file;
 mod animations;
 pub use animations::scan_animations;
 mod batch;
 mod import;
-pub use import::{Selection, animation_report, import_batch};
+pub use import::{Selection, animation_report, import_attributes, import_batch};
 mod carry;
 pub use batch::batch;
 pub use carry::carry;

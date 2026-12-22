@@ -52,6 +52,37 @@ impl Operations {
     }
 }
 
+#[cfg(windows)]
+async fn material_files(action: &str, payload: &[u8]) -> Result<Reply, Error> {
+    let mut cmd = Command::new(std::env::current_exe()?.with_file_name("asset-index.exe"));
+    cmd.creation_flags(0x08000000);
+    let mut child = cmd
+        .args(["--material-file", action, "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .ok_or("missing stdin")?
+        .write_all(payload)
+        .await?;
+    let result = child.wait_with_output().await?;
+    if !result.status.success() {
+        return Ok(api::error(
+            422,
+            "Проверьте данные материала и файлы библиотеки",
+        ));
+    }
+    let bytes = if action == "image" {
+        serde_json::to_vec(&json!({"image":std::str::from_utf8(&result.stdout)?}))?
+    } else {
+        result.stdout
+    };
+    Ok(binary(200, bytes, "application/json"))
+}
 struct Call {
     header: Vec<u8>,
     payload: Bytes,
@@ -100,6 +131,48 @@ impl Operations {
         Ok(tx)
     }
     pub async fn call(&self, op: &str, args: Value, payload: Bytes, kind: &'static str) -> Reply {
+        #[cfg(windows)]
+        if op == "materials" {
+            let task = if args.get("action").is_none() {
+                Some((
+                    "state",
+                    include_bytes!("../../../scripts/terrain-reference.json").as_slice(),
+                ))
+            } else if args["action"] == "image" && args["json"] == false {
+                Some(("image", payload.as_ref()))
+            } else {
+                None
+            };
+            if let Some((action, data)) = task {
+                return material_files(action, data)
+                    .await
+                    .unwrap_or_else(|_| api::error(422, "Ошибка библиотеки материалов"));
+            }
+        }
+        #[cfg(windows)]
+        if op == "catalog"
+            && let Some(revision) = args.as_str()
+        {
+            let revision = revision.to_owned();
+            // Historical views carry no live assignments or generated overrides.
+            let result = tokio::task::spawn_blocking(move || {
+                let root = std::env::current_dir().ok()?;
+                let raw = l2_assets::pointer(&root).ok()?;
+                let index = l2_assets::history(raw.as_deref()).ok()?;
+                if index["current"] == revision {
+                    return None;
+                }
+                Some(l2_export::catalog::editor_view(&root, "editor-models", &revision).ok())
+            })
+            .await;
+            match result {
+                Ok(Some(Some(bytes))) => return binary(200, bytes, kind),
+                Ok(Some(None)) => {
+                    return api::error(404, "Проверьте реестр или пересоберите модели");
+                }
+                _ => {}
+            }
+        }
         let native = matches!(op, "sync" | "reload" | "content" | "move" | "refresh");
         if native {
             let reply = match self.content(op, &args).await {

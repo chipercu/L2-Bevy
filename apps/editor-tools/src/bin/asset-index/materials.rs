@@ -6,7 +6,7 @@ pub fn run(
     valid: impl Fn() -> bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (revision, selection) = match args {
-        [cmd, rev] if matches!(cmd.as_str(), "--textures" | "--animations") => {
+        [cmd, rev] if matches!(cmd.as_str(), "--textures" | "--animations" | "--attributes") => {
             (rev, Selection::Images)
         }
         [cmd, rev] if cmd == "--batch" => (rev, Selection::All),
@@ -26,7 +26,9 @@ pub fn run(
     ));
     fs::create_dir(&stage)?;
     let images = matches!(selection, Selection::Images);
-    let result = if images {
+    let result = if args[0] == "--attributes" {
+        l2_export::catalog::import_attributes(&root, source, &stage, revision, valid)
+    } else if images {
         super::textures::run(
             &root,
             source,
@@ -44,6 +46,17 @@ pub fn run(
     let report = result?;
     if std::env::var_os("L2_IMPORT_JSON").is_some() {
         println!("{report}");
+        return Ok(());
+    }
+    if args[0] == "--attributes" {
+        let missing = report["missing"].as_array().unwrap().len();
+        println!(
+            "Цвет вершин · {} моделей, билбордов · {}, Cubemap · {}, неполных карт · {missing}",
+            report["meshes"], report["billboards"], report["cubes"]
+        );
+        if missing > 0 {
+            std::process::exit(2)
+        }
         return Ok(());
     }
     if images {

@@ -226,7 +226,12 @@ fn describe(
 }
 // Match JSON.stringify's decimal thresholds in editable files.
 fn pretty(value: &V) -> R<String> {
-    let mut s = serde_json::to_string_pretty(value)?;
+    normalize_json(serde_json::to_string_pretty(value)?)
+}
+pub(crate) fn compact_json(value: &V) -> R<String> {
+    normalize_json(serde_json::to_string(value)?)
+}
+fn normalize_json(mut s: String) -> R<String> {
     if !s.contains('.') && !s.contains("e-") && !s.contains("e+") {
         return Ok(s);
     }

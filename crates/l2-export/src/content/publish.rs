@@ -1,5 +1,6 @@
 //! Publish a planned tree, keeping the previous files until the pointer switches.
 mod layout;
+pub(crate) use layout::compact_json;
 mod plan;
 use super::*;
 use std::{collections::HashSet, io::Write};

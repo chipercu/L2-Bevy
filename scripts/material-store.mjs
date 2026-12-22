@@ -1,5 +1,5 @@
 // Local editor only. The browser supplies IDs, never paths or shader text.
-import {decodeLevels,levelFile,validSize,firstLevel,textureDir,readInputImage,storeInputImage} from "./texture-levels.mjs";
+import {decodeLevels,levelFile,validSize,firstLevel,textureDir} from "./texture-levels.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {randomUUID,createHash} from "node:crypto";
@@ -7,9 +7,9 @@ import {plan as validateGraph} from "../web/material-model.mjs";
 export function compileGraph(graph){return materialOp("lowerGraph",validateGraph(graph));}
 import {animationArray,materialOp} from "./texture-levels.mjs";
 import {withMaterialStream} from "./material-stream.mjs";
-import {applyAttributes} from "./material-attributes.mjs";
+import {applyAttributes,materialFile} from "./content-tree.mjs";
 import {syncTree,treeInfo} from "./content-tree.mjs";
-import {sourceCatalog,terrainSlots,validTerrainKey,worldIndex} from "./world-content.mjs";
+import {terrainSlots,validTerrainKey} from "./world-content.mjs";
 import {terrainBuild,terrainPacket} from "./terrain-world.mjs";
 import {libraryCatalog} from "./content-tree.mjs";
 
@@ -21,21 +21,10 @@ function file(root,id,ext){
   check(digest.test(id));
   return path.join(folder(root),id+ext);
 }
-function blob(root,bytes,ext){
-  const id=sha(bytes),dest=file(root,id,ext);
-  fs.mkdirSync(folder(root),{recursive:true});
-  if(!fs.existsSync(dest))fs.writeFileSync(dest,bytes,{flag:"wx"});
-  else check(sha(fs.readFileSync(dest))===id,"Повреждён ресурс материала");
-  return id;
-}
-export const editorInput=(root,id)=>readInputImage(folder(root),id);
-const index=root=>path.join(folder(root),"library.json");
-export function library(root){
-  if(!fs.existsSync(index(root)))return {schema:1,revision:0,materials:[],bindings:{}};
-  const state=JSON.parse(fs.readFileSync(index(root),"utf8"));
-  check(state.schema===1&&Number.isSafeInteger(state.revision)&&Array.isArray(state.materials)&&state.bindings);
-  return state;
-}
+const blob=(root,bytes)=>materialFile(root,"blob",bytes).toString();
+const storeImage=(root,bytes)=>materialFile(root,"image",bytes).toString();
+export const editorInput=(root,id)=>materialFile(root,"input",undefined,id);
+export const library=root=>JSON.parse(materialFile(root,"library"));
 const terrainKeys=terrainSlots.map(row=>row.key);
 export function assignments({materials,bindings}){
   return materialOp("assignments",{materials,bindings},terrainKeys);
@@ -48,20 +37,6 @@ function editLibrary(state,command){
   if(updated.selected===undefined)delete state.selected;
   else state.selected=updated.selected;
 }
-function linkedMaterials(state,assets){
-  const links={};
-  const edits=new Map(state.materials.filter(m=>m.source).map(m=>[m.id,m.source]));
-  if(!edits.size)return links;
-  const nodes=new Map(assets.map(a=>[a.id,a]));
-  for(const mesh of assets)if(mesh.kind==="mesh"){
-    for(const {targetId,slot} of mesh.links){
-      const source=edits.get(targetId);
-      if(source&&matchesSource(nodes.get(targetId),source)&&Number.isInteger(slot))
-        links["m:"+mesh.id+":"+slot]=targetId;
-    }
-  }
-  return links;
-}
 function matchesSource(node,source){
   return node?.kind==="material"&&source?.id===node.id&&digest.test(node.packageHash)&&
     source.hash===node.packageHash&&source.ref===node.ref;
@@ -73,21 +48,11 @@ function checkSource(root,source){
 }
 // A Content edit follows every matching source. Explicit assignments
 // always win, including when a user later edits the original graph.
-export function bspTargets(root,state){
-  const edits=new Map(state.materials.filter(m=>m.source).map(m=>[m.id,m.source]));
-  const bindings={};
-  if(edits.size){
-    const catalog=sourceCatalog(root);
-    const world=catalog&&worldIndex(root,catalog);
-    if(world)for(const [key,f] of Object.entries(catalog)){
-      const a=world.names.get(f.name.toLowerCase());
-      if(a&&edits.has(a.id)&&matchesSource(a,edits.get(a.id))&&
-        ![-118,-93,-261,-129].includes(f.material)&&f.wall?.length!==0)bindings["b:"+key]=a.id;
-    }
-  }
-  for(const [k,id] of Object.entries(state.bindings))if(k.startsWith("b:"))bindings[k]=id;
-  return assignments({...state,bindings});
+function targets(root,state,op){
+  const {materials,bindings}=state;
+  return JSON.parse(materialFile(root,op,JSON.stringify([{materials,bindings},terrainKeys])));
 }
+export const bspTargets=(root,state)=>targets(root,state,"bsp-targets");
 
 export function terrainAssets(root,state=library(root)){
   return terrainBuild(root,assignments(state),id=>overrideImage(root,id));
@@ -102,11 +67,7 @@ export function liveTerrain(root,slot,ref){
   return terrainPacket(terrainBuild(root,targets,id=>overrideImage(root,id)??sceneImage(root,id)));
 }
 
-function projectTargets(root,state,assets){
-  if(!state.materials.some(m=>m.source))return assignments(state);
-  const automatic=linkedMaterials(state,assets??libraryCatalog(root).registry?.assets??[]);
-  return {...bspTargets(root,state),...assignments({...state,bindings:{...automatic,...state.bindings}})};
-}
+const projectTargets=(root,state)=>targets(root,state,"targets");
 
 // Only the material slots actually selected by the model compiler consume
 // arrays. Reuse arrays by the ordered KTX2 hashes, independent of playback.
@@ -155,7 +116,7 @@ function animateSlots(project,models,clips){
 export function withBindings(project,snapshot){
   const state=library(project);
   const models=new Map(snapshot.models.map(m=>[m.assetId,m]));
-  for(const [target,binding] of Object.entries(projectTargets(project,state,snapshot.registry?.assets))){
+  for(const [target,binding] of Object.entries(projectTargets(project,state))){
     const [kind,id,slot]=target.split(":");
     const model=models.get(id);
     if(kind==="m"&&model)(model.overrides??={})[slot]=binding;
@@ -181,12 +142,8 @@ function cacheSample(root,w,{bytes:color,detail,alpha},profile,animation,layers,
   return entry;
 }
 export function overrideImage(root,id){
-  let p=file(root,id,".ktx2");
-  if(!fs.existsSync(p))p=path.join(root,"assets/textures",id+".ktx2");
-  if(!fs.existsSync(p))return;
-  const b=fs.readFileSync(p);
-  check(sha(b)===id,"Повреждена текстура материала");
-  return b;
+  const data=materialFile(root,"map",undefined,id);
+  return data.length?data:undefined;
 }
 export function overrideBsp(root,table,ref){
   const normal=ref>=0x20000000;
@@ -245,7 +202,7 @@ export function materialApi(root,run,lookup,stream=withMaterialStream){
             const frames=images.map(row=>{
               const pixels=firstLevel(textureDir(root),row);
               const head=Buffer.alloc(8);head.writeUInt32LE(row.width);head.writeUInt32LE(row.height,4);
-              return storeInputImage(folder(root),Buffer.concat([head,pixels]));
+              return storeImage(root,Buffer.concat([head,pixels]));
             });
             return reply(200,{frames,fps:clip.fps,loop:clip.loop,loopStart:clip.loopStart});
           }
@@ -260,7 +217,7 @@ export function materialApi(root,run,lookup,stream=withMaterialStream){
         }
         const w=bytes.readUInt32LE(),h=bytes.readUInt32LE(4);
         check(validSize(w,h)&&bytes.length===8+w*h*4);
-        return reply(200,{image:storeInputImage(folder(root),bytes)});
+        return reply(200,{image:storeImage(root,bytes)});
       }
       if(!["/draft","/preview","/save","/assign","/revert","/animation"].includes(route))return reply(404);
       const {revision,id,graph,target,source,clip}=JSON.parse(req.bytes);
@@ -302,7 +259,7 @@ export function materialApi(root,run,lookup,stream=withMaterialStream){
         check(!missingUV,"Эта комбинация слоёв с разными UV пока недоступна");
         const count=animation?.count??1,total=count+(extra?.length??0);
         check(total*w*w*4<=64*1024*1024,"Массив больше 64 МиБ. Уменьшите размер материала");
-        const encode=(nodes,i=0)=>encodeMap(nodes,w,i,id=>readInputImage(folder(root),id));
+        const encode=(nodes,i=0)=>encodeMap(nodes,w,i,id=>editorInput(root,id));
         const frame=i=>i<count?encode(color,i):encode(extra[i-count]);
         if(route==="/preview"){
           const bake=async data=>{
@@ -362,13 +319,10 @@ export function materialApi(root,run,lookup,stream=withMaterialStream){
           "Для одного из слотов нет цвета вершин. Проверьте импорт USX");
       }
       state.revision++;
-      fs.mkdirSync(folder(root),{recursive:true});
       if(!process.env.L2_BSP_PROJECT_DIR&&route!=="/assign"){
         syncTree(root,null,state);
       }else{
-        const temp=path.join(folder(root),randomUUID()+".tmp");
-        fs.writeFileSync(temp,JSON.stringify(state,null,2),{flag:"wx"});
-        fs.renameSync(temp,index(root));
+        materialFile(root,"commit",JSON.stringify(state));
       }
       return reply(200,{...state,terrainSlots,targets});
     }catch(err){

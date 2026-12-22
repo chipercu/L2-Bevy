@@ -2,7 +2,9 @@
 use super::*;
 use l2_materials::editor::{batch_graph, batch_sources, finish_batch, surface, surface_context};
 
+mod attributes;
 mod transport;
+pub use attributes::import_attributes;
 
 fn filename(s: &V) -> R<String> {
     let d = text(&s["digest"])?;
