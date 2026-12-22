@@ -6,16 +6,12 @@ import {placementSnapshot} from "./content-tree.mjs";
 import {scanPackage,packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
 import {clientFile,clientRoot} from "./client-sources.mjs";
 // Mounted only by the loopback editor. No standalone listener or HTML shell.
-import {createHash,randomBytes} from "node:crypto";
+import {createHash} from "node:crypto";
 import {promisify} from "node:util";
 import {spawn,execFile} from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {libraryCatalog} from "./content-tree.mjs";
-import {glbFolder} from "./content-tree.mjs";
-import {resolveStatic} from "./static-security.mjs";
-
-
 // The index receives a package buffer, never a path supplied by the browser.
 async function runIndex(project,args,bytes){
   const exe=path.join(project,".local","editor-tools","asset-index.exe");
@@ -34,7 +30,7 @@ export function nativePreview(project,name,bytes,ref,level){
   return runIndex(project,["--preview",packageName(name),String(ref),String(level)],bytes);
 }
 
-export function assetCompiler(project,port,onExport=()=>{}){
+export function assetCompiler(project,onExport=()=>{}){
   let tree,tiles,problem;
   function updateTree(startup=false){
     try{
@@ -47,12 +43,9 @@ export function assetCompiler(project,port,onExport=()=>{}){
     }catch(e){problem=e.code||e.message;console.warn("Content:",problem);}
   }
   updateTree(true);
-  const token=randomBytes(32).toString("hex");
-  const origin="http://127.0.0.1:"+port;
   let task={state:"idle",log:"",exit:null};
   let child=null;
   let plannedSource,plan,trialReport;
-  let scan;
   let changing=false;
   async function index(args=[]){
     const exe=path.join(project,".local","editor-tools","asset-index.exe");
@@ -79,15 +72,12 @@ export function assetCompiler(project,port,onExport=()=>{}){
     if(changing)return reply(409,{error:"Дождитесь окончания переключения"});
     const input=await readInput(req,reply);
     if(!input)return;
-    if(!Object.hasOwn(input,"path"))return reply(200,{paths:await index(["--roots"])});
     if(changing||child||inspecting)return reply(409,{error:"Дождитесь завершения текущей операции"});
     const name=typeof input.path==="string"?input.path.trim():"";
     if(!name||/[\x00-\x1f]/.test(name))return reply(400,{error:"Укажите путь к папке клиента"});
     changing=true;
     try{
       const paths=await index([input.remove===true?"--remove-root":"--set-root",name]);
-      catalogId=randomBytes(16).toString("hex");
-      scan=undefined;
       plan=trialReport=plannedSource=undefined;
       if(["plan","trial"].includes(task.kind))task={state:"idle",log:"",exit:null};
       onExport();
@@ -104,10 +94,8 @@ export function assetCompiler(project,port,onExport=()=>{}){
   }
 
   let inspecting=false;
-  let catalogId=randomBytes(16).toString("hex");
   async function inspect(req,reply){
     if(inspecting||changing)return reply(409,{error:"Дождитесь завершения чтения пакета"});
-    if(req.headers["x-l2-catalog"]!==catalogId)return reply(409,{error:"Источник изменился. Обновите список файлов."});
     const preview=req.url==="/asset-compiler/preview";
     inspecting=true;
     try{
@@ -193,10 +181,6 @@ export function assetCompiler(project,port,onExport=()=>{}){
       res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});
       res.end(JSON.stringify(body));
     };
-    if(req.headers.host!=="127.0.0.1:"+port||
-       (req.headers.origin!==undefined&&req.headers.origin!==origin)||
-       (req.headers["sec-fetch-site"]&&req.headers["sec-fetch-site"]!=="same-origin"))
-      return reply(403);
     if(req.method==="GET"){
       if(req.url==="/asset-compiler/content.json")return reply(problem?409:200,problem?{error:problem}:tree);
       const attribute=/^\/asset-compiler\/colors\/([a-f0-9]{64})$/.exec(req.url);
@@ -224,14 +208,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
         if(plannedSource!==handle.activeRoot())return reply(409);
         return reply(200,trialReport?{...plan,trial:trialReport}:plan);
       }
-      if(req.url==="/asset-compiler/status")return reply(200,{...task,token});
-      if(req.url==="/asset-compiler/sources"){
-        try{
-          res.setHeader("X-L2-Catalog",catalogId);
-          scan??=sources().finally(()=>{scan=null;});
-          return reply(200,await scan);
-        }catch{return reply(503,{error:"Запустите L2 - Run Client для сборки каталога Rust"});}
-      }
+      if(req.url==="/asset-compiler/status")return reply(200,task);
       const catalog=/^\/asset-compiler\/catalog\.json(?:\?revision=([a-f0-9]{64}))?$/.exec(req.url);
       if(catalog){
         try{
@@ -240,22 +217,9 @@ export function assetCompiler(project,port,onExport=()=>{}){
         }
         catch{return reply(catalog[1]?404:503,{error:"Проверьте реестр или пересоберите модели"});}
       }
-      const base=glbFolder(project);
-      const name=/^\/asset-compiler\/([a-f0-9]{64}\.glb)$/.exec(req.url)?.[1];
-      if(!name)return reply(404);
-      try{
-        const file=await resolveStatic({base,file:path.join(base,name)});
-        if(!file)return reply(403);
-        const bytes=await fs.readFile(file);
-        res.writeHead(200,{"Content-Type":"model/gltf-binary","Cache-Control":"no-store"});
-        res.end(bytes);
-      }catch(err){
-        return reply(404);
-      }
-      return;
+      return reply(404);
     }
     if(req.method!=="POST")return reply(405);
-    if(req.headers.origin!==origin||req.headers["x-l2-token"]!==token)return reply(403);
     if(req.url==="/asset-compiler/content"){
       const input=await readInput(req,reply);
       if(!input)return;

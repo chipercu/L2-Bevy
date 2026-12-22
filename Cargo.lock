@@ -3383,10 +3383,12 @@ name = "l2-editor-server"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "getrandom",
  "http-body-util",
  "hyper",
  "hyper-util",
  "percent-encoding",
+ "serde_json",
  "tokio",
  "tokio-util",
 ]

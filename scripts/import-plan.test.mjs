@@ -180,8 +180,8 @@ test("USX estimate includes transitive dependencies once, even with cycles and o
 });
 
 test("plan and trial use IPC and leave no reports in the project",async t=>{
-  const {assetCompiler}=await import("./asset-tools.mjs");
-  const root=fs.realpathSync(temporary(t)),port=8137,host="127.0.0.1:"+port;
+  const restart=(await import("./editor-fixture.mjs")).editorFixture(t);
+  const root=fs.realpathSync(temporary(t));
   fs.mkdirSync(path.join(root,".local"));
   fs.writeFileSync(path.join(root,".local/editor-settings.ini"),"[sources]\nroot="+root+"\n");
   const scripts=path.join(root,"scripts");
@@ -189,13 +189,11 @@ test("plan and trial use IPC and leave no reports in the project",async t=>{
   fs.writeFileSync(path.join(scripts,"plan-import.mjs"),'process.send({packages:[{file:"A.usx"}]});');
   fs.writeFileSync(path.join(scripts,"import-trial.mjs"),
     'process.once("message",plan=>process.send({rows:plan.packages}));');
-  let handle=assetCompiler(root,port);
+  const origin=await restart(root);
   const request=async (name,token)=>{
-    const headers={host,origin:"http://"+host,"x-l2-token":token,"x-l2-source":encodeURIComponent(root)};
-    let code,body;
-    await handle({headers,url:"/asset-compiler/"+name,method:token?"POST":"GET"},
-      {writeHead(status){code=status;},end(bytes){body=JSON.parse(bytes);}});
-    return {code,body};
+    const headers=token?{origin,"x-l2-token":token,"x-l2-source":encodeURIComponent(root)}:{};
+    const res=await fetch(origin+"/asset-compiler/"+name,{headers,method:token?"POST":"GET"});
+    return {code:res.status,body:await res.json()};
   };
   const {token}=(await request("status")).body;
   for(const kind of ["plan","trial"]){
@@ -212,7 +210,7 @@ test("plan and trial use IPC and leave no reports in the project",async t=>{
     assert.equal(report.body.packages[0].file,"A.usx");
     if(kind==="trial")assert.deepEqual(report.body.trial.rows,report.body.packages);
   }
-  handle=assetCompiler(root,port);
+  await restart(root);
   assert.equal((await request("plan-report")).code,404);
   assert(!fs.existsSync(path.join(root,"target")));
   assert(!fs.existsSync(path.join(root,"data")));

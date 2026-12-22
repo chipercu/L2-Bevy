@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 process.title = 'l2-bevy-server';
 
-const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const project = process.argv.includes('--editor-worker') ? process.cwd() : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const root = path.join(project, 'web');
 const assets = path.join(project, 'assets');
 const port = Number(process.env.VITE_DEV_PORT || process.env.PORT || 8030);
@@ -28,7 +28,8 @@ const lights=local && (await import('./light-store.mjs')).lightStore(project,pro
 const bsp = local && (await import('./bsp-project.mjs')).localBsp(project,port,process.env.L2_BSP_PROJECT_DIR);
 let staticInventory;
 const custom=local && (await import("./material-store.mjs"));
-const compiler=local && (await import('./asset-tools.mjs')).assetCompiler(project,port,()=>{staticInventory=undefined;});
+const workerKey=local&&randomUUID();
+const compiler=local && (await import('./asset-tools.mjs')).assetCompiler(project,()=>{staticInventory=undefined;});
 const bindHost = loopback ? '127.0.0.1' : '0.0.0.0';
 const publicHost = process.env.VITE_PUBLIC_HOST || 'fuzzy-app.ru';
 const sslDir = process.env.VITE_SSL_DIR || 'C:/Users/chipe/Desktop/SSL-SERT/ssl-fuzzy-app';
@@ -97,6 +98,7 @@ async function packed(file, stat, encoding) {
   return compressed.get(key);
 }
 async function send(req, res) {
+  if(local && req.headers["x-l2-worker"]!==workerKey){res.writeHead(403);res.end();return;}
   if (loopback && (req.headers.host !== `127.0.0.1:${port}` || req.headers['sec-fetch-site'] === 'cross-site')) {
     res.writeHead(403);
     res.end();
@@ -247,7 +249,7 @@ if(local){
   process.stdin.once("end",()=>process.exit(0));
   process.stdin.resume();
   const pipe=String.raw`\\.\pipe\l2-editor-`+randomUUID();
-  server.listen(pipe,()=>console.log(pipe));
+  server.listen(pipe,()=>console.log(pipe+" "+workerKey));
 }else server.listen(port, bindHost, () => {
   console.log(loopback ? `[l2-bevy] http://127.0.0.1:${port}/` : `[l2-bevy] https://${publicHost}/`);
   console.log(`[l2-bevy] listen ${bindHost}:${port}`);

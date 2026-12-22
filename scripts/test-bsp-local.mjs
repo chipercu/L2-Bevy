@@ -8,12 +8,13 @@ import {get} from 'node:http';
 import {existsSync,readFileSync,mkdtempSync,mkdirSync,copyFileSync,writeFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createServer as createHttpServer} from 'node:http';
+import {editorFixture} from "./editor-fixture.mjs";
+import {clientRoot} from "./client-sources.mjs";
 import {scanPackage} from '../tools/l2-world-extractor/materials/package-tables.mjs';
 import {openPackage} from '../tools/l2-world-extractor/legacy/unreal-package.mjs';
 import {readTexture,rgba} from '../tools/l2-world-extractor/textures.mjs';
 import {readMaterialProperties} from '../tools/l2-world-extractor/materials/properties.mjs';
-import {nativeTables,nativePreview,assetCompiler} from './asset-tools.mjs';
+import {nativeTables,nativePreview} from './asset-tools.mjs';
 
 async function localServer(t,mode){
   const socket = createServer();
@@ -348,6 +349,7 @@ test('local BSP server needs no certificates and only accepts its own loopback h
 
 test("editor switches client roots without merging packages or changing a rejected selection",
   {skip:!existsSync(".local/editor-tools/asset-index.exe")},async t=>{
+    const restart=editorFixture(t);
     const project=mkdtempSync(join(tmpdir(),"l2-sources-"));
     t.after(()=>rmSync(project,{recursive:true,force:true}));
     mkdirSync(join(project,".local/editor-tools"),{recursive:true});
@@ -356,26 +358,34 @@ test("editor switches client roots without merging packages or changing a reject
     for(const dir of [first,second])mkdirSync(join(dir,"StaticMeshes"),{recursive:true});
     writeFileSync(join(first,"StaticMeshes/Test.usx"),"1");
     writeFileSync(join(second,"StaticMeshes/Test.usx"),"22");
-    let handler;
-    const server=createHttpServer((req,res)=>handler(req,res));
-    server.listen(0,"127.0.0.1");
-    await once(server,"listening");
-    t.after(()=>server.close());
-    const {port}=server.address();
-    const origin="http://127.0.0.1:"+port;
+    const origin=await restart(project);
     const url=origin+"/asset-compiler/";
-    function restart(){handler=assetCompiler(project,port);}
-    restart();
     const token=async()=> (await (await fetch(url+"status")).json()).token;
     const post=async(path,key,remove=false)=>fetch(url+"source-root",{method:"POST",
       headers:{origin,"X-L2-Token":key,"Content-Type":"application/json"},body:JSON.stringify({path,remove})});
     const key=await token();
+    const mesh="1".repeat(64)+".glb";
+    const dir=join(project,"content/.registry/meshes");
+    mkdirSync(dir,{recursive:true});
+    writeFileSync(join(dir,mesh),"fixture");
+    const model=await fetch(url+mesh);
+    assert.equal(model.status,200);
+    assert.equal(model.headers.get("content-type"),"model/gltf-binary");
+    assert.equal(await model.text(),"fixture");
+    assert.equal((await fetch(url+mesh+"?raw=1")).status,404);
+    assert.equal((await fetch(url+"f".repeat(64)+".glb")).status,404);
+    const invalid=(body,type="application/json")=>fetch(url+"source-root",{method:"POST",
+      headers:{origin,"X-L2-Token":key,"Content-Type":type},body});
+    assert.equal((await invalid("[]")).status,400);
+    assert.equal((await invalid("invalid")).status,400);
+    assert.equal((await invalid("{}","text/plain")).status,415);
+    assert.equal((await invalid(" ".repeat(16385))).status,413);
     // A catalog request can compile every material in the owner's Content.
     // Exercise it here against the isolated project, even on a cold cache.
     const catalogResponse=await fetch(url+"catalog.json");
     assert.equal(catalogResponse.status,200);
     assert.deepEqual((await catalogResponse.json()).models,[]);
-    assert.equal(handler.activeRoot(),null);
+    assert.equal(clientRoot(project),null);
     assert.deepEqual(await (await fetch(url+"sources")).json(),[]);
     assert.equal((await post(first,"bad")).status,403);
     assert.equal((await fetch(url+"source-root")).status,404);
@@ -383,7 +393,7 @@ test("editor switches client roots without merging packages or changing a reject
     assert.equal((await post("relative",key)).status,422);
     assert.equal((await post(project,key)).status,422);
     assert.equal((await post(first+"\n"+second,key)).status,400);
-    assert.equal(handler.activeRoot(),first);
+    assert.equal(clientRoot(project),first);
     const catalog=(await fetch(url+"sources")).headers.get("x-l2-catalog");
     const inspect=(file,token)=>fetch(url+"tables",{method:"POST",headers:{
       origin,"X-L2-Token":token,"X-L2-Catalog":catalog,"Content-Type":"application/json"
@@ -416,7 +426,8 @@ test("editor switches client roots without merging packages or changing a reject
     assert.deepEqual((await (await post(second,key)).json()).paths,[second,first]);
     assert.equal((await inspect('StaticMeshes/Test.usx',key)).status,409);
     assert.equal((await preview(1)).status,409);
-    restart();
+    await restart(project);
+    assert.equal((await post(first,key)).status,403);
     assert.deepEqual((await (await post(undefined,await token())).json()).paths,[second,first]);
     assert.deepEqual(await (await fetch(url+"sources")).json(),[{kind:"mesh",name:"StaticMeshes/Test.usx",bytes:2}]);
     assert.equal((await post(first,await token())).status,200);
@@ -424,7 +435,7 @@ test("editor switches client roots without merging packages or changing a reject
     const next=await token();
     assert.deepEqual((await (await post(first,next,true)).json()).paths,[second]);
     assert.deepEqual((await (await post(second,next,true)).json()).paths,[]);
-    assert.equal(handler.activeRoot(),null);
+    assert.equal(clientRoot(project),null);
     assert(existsSync(join(first,"StaticMeshes/Test.usx")));
   });
 

@@ -1072,7 +1072,7 @@ test("18_16 wagon pivot is parallel to the yaw axis, so transform order remains 
 });
 
 test("editor GLB command publishes from the native worker in a separate workspace",{skip:skip||!fs.existsSync(".local/editor-tools/asset-index.exe"),timeout:180000},async t=>{
-  const {assetCompiler}=await import("../../scripts/asset-tools.mjs");
+  const start=(await import("../../scripts/editor-fixture.mjs")).editorFixture(t);
   const project=fs.mkdtempSync(path.join(os.tmpdir(),"l2-native-"));
   t.after(()=>fs.rmSync(project,{recursive:true,force:true,maxRetries:3}));
   const worker=".local/editor-tools/asset-index.exe";
@@ -1080,22 +1080,21 @@ test("editor GLB command publishes from the native worker in a separate workspac
   fs.copyFileSync(worker,path.join(project,worker));
   const source=clientRoot(".");
   fs.writeFileSync(path.join(project,".local/editor-settings.ini"),"[sources]\nroot="+source+"\n");
-  const done=Promise.withResolvers();
-  const handle=assetCompiler(project,18071,done.resolve);
-  const headers={host:"127.0.0.1:18071",origin:"http://127.0.0.1:18071"};
+  const origin=await start(project);
+  const headers={origin};
   async function request(method,name){
-    let code,body;
-    await handle({method,headers,url:"/asset-compiler/"+name},{
-      writeHead(status){code=status;},end(bytes){body=JSON.parse(bytes);}
-    });
-    return {code,body};
+    const res=await fetch(origin+"/asset-compiler/"+name,{method,headers});
+    return {code:res.status,body:await res.json()};
   }
   headers["x-l2-token"]=(await request("GET","status")).body.token;
   assert.equal((await request("POST","glb")).code,409);
   headers["x-l2-source"]=encodeURIComponent(source);
   assert.equal((await request("POST","glb")).code,202);
-  await done.promise;
-  const {body}=await request("GET","status");
+  let body;
+  do{
+    await new Promise(resolve=>setTimeout(resolve,250));
+    ({body}=await request("GET","status"));
+  }while(body.state==="running");
   assert.equal(body.state,"done",body.log);
   assert.ok(libraryCatalog(project).models.length>0);
 });

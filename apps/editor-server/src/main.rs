@@ -19,7 +19,10 @@ use tokio_util::io::ReaderStream;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Body = UnsyncBoxBody<Bytes, Error>;
 type Reply = Response<Body>;
+mod api;
 struct Editor {
+    session: api::Session,
+    worker_key: HeaderValue,
     host: String,
     pipe: String,
 }
@@ -66,8 +69,7 @@ fn isolated(mut res: Reply) -> Reply {
 
 fn worker_route(url: &str) -> bool {
     let path = url.split('?').next().unwrap_or_default();
-    url.starts_with("/asset-compiler/")
-        || url.starts_with("/bsp-local/")
+    url.starts_with("/bsp-local/")
         || url.starts_with("/assets/bsp-local/")
         || matches!(
             url,
@@ -83,10 +85,13 @@ fn worker_route(url: &str) -> bool {
 }
 
 #[cfg(windows)]
-async fn forward(mut req: Request<Incoming>, pipe: &str) -> Result<Reply, Error> {
+async fn forward(
+    mut req: Request<UnsyncBoxBody<Bytes, hyper::Error>>,
+    editor: &Editor,
+) -> Result<Reply, Error> {
     use tokio::net::windows::named_pipe::ClientOptions;
     let stream = loop {
-        match ClientOptions::new().open(pipe) {
+        match ClientOptions::new().open(&editor.pipe) {
             Ok(s) => break s,
             Err(e) if e.raw_os_error() == Some(231) => {
                 tokio::time::sleep(Duration::from_millis(2)).await
@@ -99,6 +104,8 @@ async fn forward(mut req: Request<Incoming>, pipe: &str) -> Result<Reply, Error>
         let _ = conn.await;
     });
     req.headers_mut()
+        .insert("x-l2-worker", editor.worker_key.clone());
+    req.headers_mut()
         .insert(CONNECTION, HeaderValue::from_static("close"));
     let mut res = tx.send_request(req).await?;
     res.headers_mut().remove(CONNECTION);
@@ -106,11 +113,14 @@ async fn forward(mut req: Request<Incoming>, pipe: &str) -> Result<Reply, Error>
 }
 
 #[cfg(not(windows))]
-async fn forward(_: Request<Incoming>, _: &str) -> Result<Reply, Error> {
+async fn forward(
+    _: Request<UnsyncBoxBody<Bytes, hyper::Error>>,
+    _: &Editor,
+) -> Result<Reply, Error> {
     Err("Editor worker requires Windows".into())
 }
 
-async fn route(req: Request<Incoming>, editor: &Editor) -> Reply {
+async fn route(req: Request<Incoming>, editor: &Arc<Editor>) -> Reply {
     let url = req.uri().path_and_query().map_or("/", |v| v.as_str());
     if url.len() > 8192 {
         return small(414, "");
@@ -120,11 +130,16 @@ async fn route(req: Request<Incoming>, editor: &Editor) -> Reply {
         let yes = ready.join("sky.ktx2").exists() && ready.join("lights.l2e").exists();
         return uncached("application/json", if yes { "true" } else { "false" });
     }
+    if url.starts_with("/asset-compiler/") {
+        return api::handle(req, editor).await;
+    }
     if worker_route(url) {
-        return forward(req, &editor.pipe).await.unwrap_or_else(|e| {
-            eprintln!("editor worker: {e}");
-            small(502, "")
-        });
+        return forward(req.map(|b| b.boxed_unsync()), editor)
+            .await
+            .unwrap_or_else(|e| {
+                eprintln!("editor worker: {e}");
+                small(502, "")
+            });
     }
     if req.method() != "GET" && req.method() != "HEAD" {
         let mut r = small(405, "");
@@ -301,10 +316,7 @@ async fn static_file(raw: &str, head: bool) -> Reply {
     let body = if head {
         small(200, "").into_body()
     } else {
-        let stream = ReaderStream::with_capacity(data, 65536);
-        StreamBody::new(futures_util::TryStreamExt::map_ok(stream, Frame::data))
-            .map_err(Error::from)
-            .boxed_unsync()
+        file_body(data)
     };
     Response::builder()
         .header(CONTENT_TYPE, mime(&file.to_string_lossy()))
@@ -314,6 +326,12 @@ async fn static_file(raw: &str, head: bool) -> Reply {
         .unwrap()
 }
 
+fn file_body(data: fs::File) -> Body {
+    let stream = ReaderStream::with_capacity(data, 65536);
+    StreamBody::new(futures_util::TryStreamExt::map_ok(stream, Frame::data))
+        .map_err(Error::from)
+        .boxed_unsync()
+}
 #[tokio::main]
 async fn main() -> Result<(), Error> {
     if !cfg!(windows) {
@@ -347,7 +365,13 @@ async fn main() -> Result<(), Error> {
             println!("{line}")
         }
     });
-    let editor = Arc::new(Editor { host, pipe });
+    let (pipe, key) = pipe.split_once(' ').ok_or("Invalid worker handshake")?;
+    let editor = Arc::new(Editor {
+        host,
+        pipe: pipe.to_owned(),
+        worker_key: key.parse()?,
+        session: api::Session::new()?,
+    });
     println!("[l2-bevy] listen {}", editor.host);
     let limit = Arc::new(tokio::sync::Semaphore::new(128));
     // Hold stdin until shutdown. Child::wait closes its stdin when it owns it.
@@ -448,7 +472,6 @@ mod tests {
     #[test]
     fn routes() {
         for path in [
-            "/asset-compiler/status",
             "/bsp-local/terrain?slot=1",
             "/bsp-project",
             "/pkg/x.wasm",

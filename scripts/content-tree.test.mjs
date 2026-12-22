@@ -148,21 +148,13 @@ test("the project browser keeps package boundaries, type, aliases and references
 });
 
 test("editor restart restores moved names without changing imports and prevents a second file taking the same name",async t=>{
-  const {assetCompiler}=await import("./asset-tools.mjs");
-  const {createServer}=await import("node:http");
-  const {once}=await import("node:events");
+  const restart=(await import("./editor-fixture.mjs")).editorFixture(t);
   const {root,a,current}=fixture(t);
   const duplicate={...a,id:"4".repeat(16),path:"Town.Test.Brick"};
   publishCollection(root,"extra",[duplicate],{});
   const rev=libraryCatalog(root).current;
   assert.notEqual(rev,current);
-  let handler;
-  const server=createServer((req,res)=>handler(req,res));
-  server.listen(0,"127.0.0.1");await once(server,"listening");
-  t.after(()=>server.close());
-  const port=server.address().port,origin="http://127.0.0.1:"+port;
-  const url=origin+"/asset-compiler/";
-  handler=assetCompiler(root,port);
+  const origin=await restart(root),url=origin+"/asset-compiler/";
   const {token}=await (await fetch(url+"status")).json();
   const save=payload=>fetch(url+"content",{method:"POST",body:JSON.stringify(payload),
     headers:{origin,"content-type":"application/json","x-l2-token":token}});
@@ -173,7 +165,7 @@ test("editor restart restores moved names without changing imports and prevents 
   const doc=await res.json();
   assert.equal((await save(change)).status,409);
   assert.equal((await save({...change,id:duplicate.id,generation:doc.generation})).status,409);
-  handler=assetCompiler(root,port);
+  await restart(root);
   const restored=await (await fetch(url+"content.json")).json();
   assert.equal(restored.rows.find(r=>r.id===a.id).name,"Walk");
   assert.equal(restored.current,rev);

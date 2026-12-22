@@ -388,9 +388,6 @@ export function libraryCatalog(root,revision,{textures=false}={}){
     revision,current:index.current,versions:index.versions};
 }
 
-export function glbFolder(root){
-  return meshFolder(root);
-}
 
 export function worldSources(root,revision){
   check(digest.test(revision));
