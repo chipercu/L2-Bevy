@@ -2,11 +2,10 @@ import {plan as validateGraph} from "../web/material-model.mjs";
 export function compileGraph(graph){return materialOp("lowerGraph",validateGraph(graph));}
 import {materialOp} from "./texture-levels.mjs";
 import {materialFile} from "./content-tree.mjs";
-import {terrainSlots,validTerrainKey} from "./world-content.mjs";
-import {terrainBuild,terrainPacket} from "./terrain-world.mjs";
+import {terrainSlots,config} from "./world-content.mjs";
+import {command} from "./bsp-project.mjs";
 
 function check(ok,msg="Неверные данные материала"){if(!ok)throw Error(msg);}
-export const editorInput=(root,id)=>materialFile(root,"input",undefined,id);
 export const library=root=>JSON.parse(materialFile(root,"library"));
 const terrainKeys=terrainSlots.map(row=>row.key);
 export function assignments({materials,bindings}){
@@ -18,30 +17,26 @@ function targets(root,state,op){
 }
 export const bspTargets=(root,state)=>targets(root,state,"bsp-targets");
 
-export function terrainAssets(root,state=library(root)){
-  return terrainBuild(root,assignments(state),id=>overrideImage(root,id));
-}
-export function liveTerrain(root,slot,ref,sample){
-  const targets=assignments(library(root));
-  if(slot){
-    const draft=sample;
-    check(validTerrainKey(slot)&&draft?.root===root,"Обновите предпросмотр слоя");
-    targets[slot]=draft.entry;
+// Release packaging consumes the same L2TP packet as the local editor.
+export function terrainAssets(root){
+  const data=command(root,"terrain",{});
+  check(data.toString("ascii",0,4)==="L2TP");
+  const files=new Map();
+  let at=4;
+  for(const key of [...Object.keys(config).map(id=>"world/regions/"+id+"/terrain/layers.l2t"),"textures/terrain/diffuse.ktx2"]){
+    const n=data.readUInt32LE(at);
+    at+=4;
+    check(n<=data.length-at);
+    files.set(key,data.subarray(at,at+n));
+    at+=n;
   }
-  return terrainPacket(terrainBuild(root,targets,id=>overrideImage(root,id)??(sample?.entry.digest===id?sample.color:sample?.entry.normal===id?sample.detail:undefined)));
+  check(at===data.length);
+  return files;
 }
-
 export function overrideImage(root,id){
   const data=materialFile(root,"map",undefined,id);
   return data.length?data:undefined;
 }
-export function overrideBsp(root,table,ref){
-  const normal=ref>=0x20000000;
-  const m=Object.values(table).find(v=>v.ref+(normal?0x10000000:0)===ref);
-  const key=normal?m?.normal:m?.digest;
-  if(key)return overrideImage(root,key);
-}
-
 export function encodeMap(order,size,frame,readImage){
   const {packets,images}=materialOp("encodeMap",size,order,frame);
   const parts=[Buffer.from(packets[0])];

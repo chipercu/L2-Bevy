@@ -11,7 +11,7 @@ use std::{
     fs,
     path::Path,
 };
-mod scene;
+pub(crate) mod scene;
 type R<T> = Result<T, Box<dyn std::error::Error>>;
 fn text(v: &V) -> R<&str> {
     v.as_str().ok_or("Ожидается строка".into())
@@ -46,19 +46,27 @@ fn digest(s: &str) -> R<&str> {
     Ok(s)
 }
 const CONFIG: &[u8] = include_bytes!("../../../../../scripts/terrain-reference.json");
-struct Job<'a> {
+pub(crate) struct Job<'a> {
     root: &'a Path,
     stage: &'a Path,
     folder: &'a Path,
 }
-impl Job<'_> {
-    fn file(&self, op: &str, id: &str, data: &[u8]) -> R<Vec<u8>> {
+impl<'a> Job<'a> {
+    pub(crate) fn new(root: &'a Path, stage: &'a Path, folder: &'a Path) -> Self {
+        Self {
+            root,
+            stage,
+            folder,
+        }
+    }
+
+    pub(crate) fn file(&self, op: &str, id: &str, data: &[u8]) -> R<Vec<u8>> {
         material_file(self.root, self.stage, self.folder, op, id, data)
     }
     fn state(&self) -> R<V> {
         Ok(serde_json::from_slice(&self.file("state", "-", CONFIG)?)?)
     }
-    fn library(&self) -> R<V> {
+    pub(crate) fn library(&self) -> R<V> {
         Ok(serde_json::from_slice(&self.file("library", "-", &[])?)?)
     }
     fn blob(&self, data: &[u8]) -> R<String> {
@@ -91,7 +99,7 @@ impl Job<'_> {
         }
         Ok(serde_json::from_slice(&fs::read(path)?)?)
     }
-    fn levels(&self, s: &V, expected: Option<&str>) -> R<Vec<u8>> {
+    pub(crate) fn levels(&self, s: &V, expected: Option<&str>) -> R<Vec<u8>> {
         if s["format"] == "G16" {
             return Err("Карта G16 не подходит для цветового входа".into());
         }
@@ -534,7 +542,7 @@ fn vertex(b: &V) -> bool {
         Some(-4 | -7 | -10 | -15 | -16 | -17)
     )
 }
-fn terrain_keys() -> R<V> {
+pub(crate) fn terrain_keys() -> R<V> {
     let config: V = serde_json::from_slice(CONFIG)?;
     let mut keys = vec![];
     for (region, layers) in config.as_object().ok_or("terrain")? {

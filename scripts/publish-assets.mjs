@@ -153,8 +153,8 @@ async function* inventory(){
     const {terrainAssets}=await import("./material-store.mjs");
     overrides=new Map(terrainAssets(project));
     if(hasBsp){
-      const {openProject}=await import("./bsp-project.mjs");
-      overrides.set(bspPath,(await openProject(project)).release());
+      const {command}=await import("./bsp-project.mjs");
+      overrides.set(bspPath,command(project,"release"));
     }
   }
   if(process.argv.includes("--release")&&await fs.stat(path.join(project,"content/Maps/17_22/Lighting/lights.json"))

@@ -1,5 +1,6 @@
+// Reference implementation for terrain-world.test.mjs.
 import {zstdDecompressSync} from "node:zlib";
-import {config,terrainSlots,worldIndex} from "./world-content.mjs";
+import {config,terrainSlots} from "./world-content.mjs";
 import {textureArray,diffuseChain,maskChain} from "./texture-levels.mjs";
 
 export const palette="textures/terrain/diffuse.ktx2";
@@ -101,26 +102,4 @@ export function terrainFiles(world,bindings,read,weights=false){
   for(const [region,rows] of layers)files.set(slotPath(region)+"layers.l2t",descriptor(region,rows,chains.length));
   files.set(palette,textureArray(256,chains,true));
   return files;
-}
-
-let cached;
-export function terrainBuild(root,bindings,read){
-  const world=worldIndex(root);
-  if(!world)return;
-  const key=JSON.stringify([world.current,terrainSlots.map(s=>bindings[s.key])]);
-  if(root!==cached?.root||key!==cached.key){
-    const files=terrainFiles(world,bindings,read);
-    cached={root,key,files};
-  }
-  return cached.files;
-}
-
-export function terrainPacket(files){
-  if(!files)throw Error("Нет реестра Content");
-  const parts=[Buffer.from("L2TP")];
-  for(const name of [...Object.keys(config).map(r=>slotPath(r)+"layers.l2t"),palette]){
-    const body=files.get(name),size=Buffer.alloc(4);
-    size.writeUInt32LE(body.length);parts.push(size,body);
-  }
-  return Buffer.concat(parts);
 }

@@ -83,7 +83,13 @@ fn image(root: &Path, s: &V) -> R<(u32, u32, u32, Vec<u8>)> {
     }
     Ok((w, h, n, pixels))
 }
-fn frames(dir: &Path, root: &Path, d: &str, count: usize) -> R<Vec<Vec<u8>>> {
+fn frames(
+    dir: &Path,
+    root: &Path,
+    d: &str,
+    count: usize,
+    sample: Option<&[u8]>,
+) -> R<Vec<Vec<u8>>> {
     if d.len() != 64 || !d.bytes().all(|x| x.is_ascii_hexdigit()) {
         return Err("invalid texture id".into());
     }
@@ -92,7 +98,11 @@ fn frames(dir: &Path, root: &Path, d: &str, count: usize) -> R<Vec<Vec<u8>>> {
         file = root.join(format!("assets/textures/{d}.ktx2"))
     }
     safe(&file)?;
-    let bytes = fs::read(file)?;
+    let bytes = if let Some(b) = sample {
+        b.to_vec()
+    } else {
+        fs::read(file)?
+    };
     if hash(&bytes)? != d {
         return Err("override hash mismatch".into());
     }
@@ -143,7 +153,7 @@ fn check_reference(dir: &Path, id: &str, rows: &[V]) -> R<()> {
     Ok(())
 }
 pub fn build(root: &Path, stage: &Path, args: &[String]) -> R<String> {
-    build_or_validate(root, stage, args, None)
+    build_or_validate(root, stage, args, None, None)
 }
 /// Compile all candidate layers and check masks before committing an assignment.
 pub(super) fn validate(root: &Path, bindings: &V) -> R<()> {
@@ -153,13 +163,14 @@ pub(super) fn validate(root: &Path, bindings: &V) -> R<()> {
             profile(b)?;
         }
     }
-    build_or_validate(root, root, &[], Some(bindings)).map(|_| ())
+    build_or_validate(root, root, &[], Some(bindings), None).map(|_| ())
 }
 fn build_or_validate(
     root: &Path,
     stage: &Path,
     args: &[String],
     candidate: Option<&V>,
+    mut preview: Option<&mut Preview>,
 ) -> R<String> {
     let config: V = serde_json::from_str(include_str!(
         "../../../../../scripts/terrain-reference.json"
@@ -184,7 +195,7 @@ fn build_or_validate(
         .join("material-editor");
     let index = dir.join("library.json");
     safe(&index)?;
-    let bindings: V = if let Some(next) = candidate {
+    let mut bindings: V = if let Some(next) = candidate {
         next.clone()
     } else if index.try_exists()? {
         let state: V = serde_json::from_slice(&fs::read(index)?)?;
@@ -199,7 +210,19 @@ fn build_or_validate(
     };
     let initial = l2_assets::pointer(root)?;
     let history = l2_assets::history(initial.as_deref())?;
-    let state: V = if candidate.is_some() {
+    if let Some(p) = preview.as_ref() {
+        if let Some(slot) = p.args["slot"].as_str().filter(|s| !s.is_empty()) {
+            if !keys.iter().any(|k| k == slot) || !p.args["sample"].is_object() {
+                return Err("Обновите предпросмотр слоя".into());
+            }
+            bindings[slot] = p.args["sample"].clone();
+        }
+        let key = json!([history["current"], bindings]);
+        if key == p.cache.key && !p.cache.files.is_empty() {
+            return Ok(String::new());
+        }
+    }
+    let state: V = if candidate.is_some() || preview.is_some() {
         // This check reads only referenced source layers. Verify the snapshot once.
         l2_assets::verified(
             root,
@@ -267,7 +290,11 @@ fn build_or_validate(
                     }
                     chains.push(op(&[1, w, h, n, 1, 0], &data)?);
                 } else {
-                    chains.extend(frames(&dir, root, key, p[2] as usize)?)
+                    let sample = preview
+                        .as_ref()
+                        .filter(|t| t.args["sample"]["digest"] == key)
+                        .map(|t| t.pixels);
+                    chains.extend(frames(&dir, root, key, p[2] as usize, sample)?)
                 }
             }
             bytes.extend(slices[key].to_le_bytes());
@@ -284,10 +311,17 @@ fn build_or_validate(
             if extended {
                 bytes.extend(p.into_iter().flat_map(f32::to_le_bytes))
             }
+            if preview.is_some() {
+                continue;
+            }
             let (w, h, n, data) = levels(&row["mask"])?;
             let mut mask: Vec<u8> = [w, h, n].into_iter().flat_map(u32::to_le_bytes).collect();
             mask.extend(data);
             masks.push(mask);
+        }
+        if preview.is_some() {
+            files.push((format!("{prefix}layers.l2t"), bytes));
+            continue;
         }
         let mut packed = vec![];
         for group in masks.chunks(4) {
@@ -327,6 +361,11 @@ fn build_or_validate(
     if candidate.is_some() {
         return Ok(String::new());
     }
+    if let Some(p) = preview.take() {
+        p.cache.key = json!([history["current"], bindings]);
+        p.cache.files = files;
+        return Ok(String::new());
+    }
     for (name, data) in &files {
         store(stage, &out.join(name), data, true)?
     }
@@ -348,5 +387,48 @@ mod tests {
             profile(&json!({"animation":{"fps":10,"loopStart":1,"count":3}})).unwrap()[..4],
             [10., 1., 3., 0.]
         );
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Cache {
+    key: V,
+    files: Vec<(String, Vec<u8>)>,
+}
+struct Preview<'a> {
+    cache: &'a mut Cache,
+    args: &'a V,
+    pixels: &'a [u8],
+}
+impl Cache {
+    pub(crate) fn live(&mut self, root: &Path, args: &V, data: &[u8]) -> R<(u32, Vec<u8>)> {
+        let path = args["path"].as_str();
+        if l2_assets::pointer(root)?.is_none() {
+            if path.is_some() {
+                return Ok((204, vec![]));
+            }
+            return Err("Нет реестра Content".into());
+        }
+        let n = args["split"].as_u64().unwrap_or_default() as usize;
+        let mut preview = Preview {
+            cache: self,
+            args,
+            pixels: data.get(..n).ok_or("invalid terrain sample")?,
+        };
+        build_or_validate(root, root, &[], None, Some(&mut preview))?;
+        if let Some(path) = path {
+            return Ok(self
+                .files
+                .iter()
+                .find(|(k, _)| k == path)
+                .map(|(_, b)| (200, b.clone()))
+                .unwrap_or((204, vec![])));
+        }
+        let mut out = b"L2TP".to_vec();
+        for (_, v) in &self.files {
+            out.extend((v.len() as u32).to_le_bytes());
+            out.extend(v)
+        }
+        Ok((200, out))
     }
 }

@@ -1,4 +1,10 @@
 //! Model400 runtime cells and L2BSP001. Keep first-use order for cells and images.
+mod materials;
+mod project;
+mod worker;
+pub use worker::serve;
+mod atlas;
+mod model;
 mod prepare;
 mod source;
 use serde_json::{Value as V, json};

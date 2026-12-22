@@ -88,7 +88,7 @@ fn build(startup: bool) -> R<()> {
         (".local/editor-tools/asset-index.exe", &["--build-library"]),
         (".local/editor-tools/asset-index.exe", &["--build-terrain"]),
         (".local/editor-tools/prepare-chunks.exe", &[]),
-        ("node", &["scripts/bsp-project.mjs", "--build-scene"]),
+        (".local/editor-tools/asset-index.exe", &["--build-scene"]),
     ];
     for (exe, args) in tasks {
         let status = Command::new(exe).args(*args).status()?;

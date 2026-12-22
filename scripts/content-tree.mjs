@@ -147,11 +147,6 @@ export function libraryCatalog(root,revision,{textures=false}={}){
   return JSON.parse(registry(root,["--read-assets",textures?"editor-textures":"editor-models",revision??"current"]));
 }
 
-export function worldSources(root,revision){
-  check(digest.test(revision));
-  return snapshot(root,revision).assets;
-}
-
 export function meshInputs(root,revision){
   const [{assets},outputs]=contentView(root,revision,"mesh-inputs");
   const files=new Map(outputs.map(a=>[a.id,a]));

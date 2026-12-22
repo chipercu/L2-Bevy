@@ -1,6 +1,5 @@
 import {spawn} from "node:child_process";
 import {once} from "node:events";
-import fs from "node:fs";
 import {createServer} from "node:net";
 import path from "node:path";
 
@@ -23,10 +22,6 @@ export function editorFixture(t,env={}){
       port=listener.address().port;
       await new Promise(resolve=>listener.close(resolve));
     }
-    const scripts=path.join(root,"scripts");
-    fs.mkdirSync(scripts,{recursive:true});
-    const worker=path.join(scripts,"asset-tools.mjs");
-    if(!fs.existsSync(worker))fs.writeFileSync(worker,"import "+JSON.stringify(new URL("./asset-tools.mjs",import.meta.url).href)+";");
     server=spawn(path.resolve(".local/editor-tools/l2-editor-server.exe"),[],{
       cwd:root,windowsHide:true,env:{...process.env,...env,VITE_DEV_PORT:String(port)}
     });

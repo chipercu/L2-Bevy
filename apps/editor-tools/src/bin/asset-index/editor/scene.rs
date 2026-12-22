@@ -7,11 +7,11 @@ fn index<'a>(rows: &'a V, k: &str) -> R<Index<'a>> {
 fn key(v: &V) -> &str {
     v.as_str().unwrap_or("")
 }
-struct Graphs<'a> {
-    assets: Index<'a>,
-    files: Index<'a>,
-    edits: Index<'a>,
-    clips: Index<'a>,
+pub(crate) struct Graphs<'a> {
+    pub(crate) assets: Index<'a>,
+    pub(crate) files: Index<'a>,
+    pub(crate) edits: Index<'a>,
+    pub(crate) clips: Index<'a>,
 }
 impl Graphs<'_> {
     fn graph(&self, asset: &V, nested: bool) -> R<(V, V, V)> {
@@ -104,7 +104,7 @@ impl Graphs<'_> {
         Ok((graph, inputs, compiled))
     }
 
-    fn compile(&self, job: &Job, asset: &V, nested: bool) -> R<V> {
+    pub(crate) fn compile(&self, job: &Job, asset: &V, nested: bool, world: bool) -> R<V> {
         let (graph, inputs, c) = match self.graph(asset, nested) {
             Ok(x) => x,
             Err(e) => return Ok(json!({"reason":"graph","message":e.to_string()})),
@@ -113,7 +113,7 @@ impl Graphs<'_> {
             return Ok(json!({"reason":"unused"}));
         }
         let plan = op(
-            json!(["compileMap",c,inputs,{"legacy":flag(&asset["surface"]),"edited":nested,"size":graph["size"]}]),
+            json!(["compileMap",c,inputs,{"legacy":!world&&flag(&asset["surface"]),"edited":nested,"size":graph["size"]}]),
         )?;
         if flag(&plan["reason"]) || flag(&plan["legacy"]) {
             return Ok(plan);
@@ -291,7 +291,7 @@ impl Graphs<'_> {
                     continue;
                 }
                 if t["kind"] == "material" && cache[target].is_null() {
-                    cache[target] = self.compile(job, t, false)?
+                    cache[target] = self.compile(job, t, false, false)?
                 }
                 let r = &cache[target];
                 let b = &r["binding"];
@@ -352,7 +352,7 @@ impl Graphs<'_> {
                     let k = num(&l["slot"])?.to_string();
                     let name = format!("edit-{target}");
                     if cache[&name].is_null() {
-                        cache[&name] = self.compile(job, self.assets[target], true)?
+                        cache[&name] = self.compile(job, self.assets[target], true, false)?
                     }
                     let r = &cache[&name];
                     if r["reason"] == "unused" {

@@ -42,7 +42,7 @@ fn mip(r: &mut Reader<'_>, end: usize, size: u32) -> Result<usize> {
     stop.checked_sub(bytes).ok_or("invalid mip extent")
 }
 
-fn inspect_package(bytes: &[u8], region: &str) -> Result<String> {
+pub fn inspect_package(bytes: &[u8], region: &str) -> Result<String> {
     // Only these two original Level models have independently verified section ends.
     let (license, model, length, start, charts, surfaces) = match region {
         "17_22" => (37, "Model400", 2663180, 1120687, 764, 1067),

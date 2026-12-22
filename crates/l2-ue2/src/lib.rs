@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 
 mod actor;
+pub mod bsp;
 pub mod environment;
 pub mod inventory;
 pub mod lightmaps;

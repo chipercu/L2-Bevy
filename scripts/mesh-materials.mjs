@@ -1,22 +1,9 @@
-// Compile immutable source graphs once. User material documents stay separate.
-import fs from "node:fs";
-import path from "node:path";
-import {createHash,randomUUID} from "node:crypto";
-import {withMaterialStream} from "./material-stream.mjs";
 import {materialFile} from "./content-tree.mjs";
-import {compileGraph,encodeMap,editorInput} from "./material-store.mjs";
-import {materialOp,levelFile,textureDir,decodeLevels} from "./texture-levels.mjs";
+import {compileGraph} from "./material-store.mjs";
+import {materialOp} from "./texture-levels.mjs";
 import {plan as validateGraph} from "../web/material-model.mjs";
-
-const sha=b=>createHash("sha256").update(b).digest("hex");
 const digest=/^[a-f0-9]{64}$/;
-const cache=root=>path.join(root,"assets/textures");
 function check(ok){if(!ok)throw Error("Повреждена сборка материалов Static Mesh");}
-function write(file,bytes){
-  const tmp=file+"."+randomUUID()+".tmp";
-  fs.writeFileSync(tmp,bytes,{flag:"wx"});
-  fs.renameSync(tmp,file);
-}
 
 // Only use populated L2M1 ranges. Check the actual object reference before
 // applying an automatically inferred binding to an otherwise untextured model.
@@ -36,10 +23,6 @@ export function meshSlots(bytes,mesh){
   }
   return slots;
 }
-export async function compile(root,asset,byId,files,clips,edits,world=false){
-  return withMaterialStream(root,request=>compileMap(root,asset,byId,files,clips,edits,world,request));
-}
-
 // Send one dependency closure. Only the images reached by the native walk
 // participate in the output resolution and texture budget.
 export function sourceGraph(asset,byId,files,clips,edits,inputs){
@@ -85,61 +68,6 @@ export function sourceGraph(asset,byId,files,clips,edits,inputs){
   if(compiled.secondaryUV!=null)graph.notes.push("Второй слой использует UV"+compiled.secondaryUV+". Образец показывает общую развёртку.");
   if(compiled.uvChannel)graph.notes.push("Секция требует UV"+compiled.uvChannel+". Проверьте каналы модели перед назначением.");
   return {graph,compiled};
-}
-
-async function compileMap(root,asset,byId,files,clips,edits,world,request){
-  const inputs=new Map();
-  let graph,lowered;
-  try{({graph,compiled:lowered}=sourceGraph(asset,byId,files,clips,edits,inputs));}
-  catch(e){return {reason:"graph",message:e.message};}
-  if(edits&&!graph.applied.length)return {reason:"unused"};
-  const {color,profile,animation,layers,extra,uvChannel,secondaryUV,maskUV}=lowered;
-  const plan=materialOp("compileMap",lowered,Object.fromEntries(inputs),{
-    legacy:!!(!world&&asset.surface),edited:!!edits,size:graph.size
-  });
-  if(plan.reason||plan.legacy)return plan;
-  let {alpha,hash}=plan;
-  if(!hash){
-    const {side,raw}=plan,count=raw.length;
-    const original=new Map();
-    function levels(key){
-      if(!original.has(key)){
-        const meta=inputs.get(key);
-        if(!meta&&edits){
-          const packet=editorInput(root,key);
-          const levels=[{w:packet.readUInt32LE(),h:packet.readUInt32LE(4),pixels:packet.subarray(8)}];
-          original.set(key,levels);
-          return levels;
-        }
-        const data=fs.readFileSync(levelFile(textureDir(root),meta));
-        check(sha(data)===key);
-        original.set(key,decodeLevels(data,meta));
-      }
-      return original.get(key);
-    }
-    const read=key=>{
-      const [{w,h,pixels}]=levels(key);
-      const head=Buffer.alloc(8);
-      head.writeUInt32LE(w);head.writeUInt32LE(h,4);
-      return Buffer.concat([head,pixels]);
-    };
-    const {bytes,alpha:transparent}=await request.texture(side,count,!!layers,i=>{
-      const order=extra&&i?extra[i-1]:color;
-      const key=raw[i];
-      if(!key)return encodeMap(order,side,i,read);
-      const header=Buffer.alloc(8);
-      header.write("RAW1");
-      header.writeUInt32LE(side,4);
-      return Buffer.concat([header,...levels(key).map(m=>m.pixels)]);
-    });
-    alpha||=transparent;
-    hash=sha(bytes);
-    const file=path.join(cache(root),hash+".ktx2");
-    if(!fs.existsSync(file)||sha(fs.readFileSync(file))!==hash)write(file,bytes);
-  }
-  if(profile?.[26]===-1)profile[26]=asset.classPath==="Engine.Shader"?0:alpha?2:0;
-  return {binding:{sourceId:asset.id,digest:hash,alpha,profile,animation,layers,uvChannel,secondaryUV,maskUV},
-    generated:hash!==plan.original,notes:graph.notes};
 }
 
 export async function withMeshMaterials(root,snapshot){

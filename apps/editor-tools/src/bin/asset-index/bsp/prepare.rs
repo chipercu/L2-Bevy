@@ -32,7 +32,7 @@ fn area(p: &[P]) -> f64 {
 }
 
 // Only the pinned V188 source uses these repair limits.
-fn walls(q: &V) -> R<V> {
+pub(super) fn walls(q: &V) -> R<V> {
     let points = list(&q["points"])?
         .iter()
         .map(vec3)
@@ -96,7 +96,7 @@ fn walls(q: &V) -> R<V> {
     }
     Ok(V::Array(selected))
 }
-fn install(q: &V) -> R<V> {
+pub(super) fn install(q: &V) -> R<V> {
     let mut points = list(&q["points"])?.to_vec();
     let mut faces = list(&q["faces"])?.to_vec();
     let mut seen = HashSet::new();
@@ -142,7 +142,7 @@ fn install(q: &V) -> R<V> {
     Ok(json!({"points":points,"faces":faces,"walls":!added.is_empty()}))
 }
 
-fn materials(q: &V) -> R<V> {
+pub(super) fn materials(q: &V) -> R<V> {
     let mut nodes = vec![];
     let mut images = vec![];
     let mut jobs = vec![];
@@ -263,7 +263,7 @@ fn contains(n: [f64; 4], poly: &[P], tri: &[P]) -> bool {
 fn plane(p: &V) -> R<[f64; 4]> {
     Ok([num(&p[0])?, num(&p[1])?, num(&p[2])?, num(&p[3])?])
 }
-fn lights(q: &V) -> R<V> {
+pub(super) fn lights(q: &V) -> R<V> {
     let charts = list(&q["charts"])?;
     let mut by_surface: HashMap<usize, Vec<usize>> = HashMap::new();
     let (mut local, mut sun, mut height) = (0, 0, 0);

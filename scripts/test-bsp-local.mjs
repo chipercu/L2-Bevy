@@ -56,7 +56,7 @@ test("native WASM encodings and lighting edits stay compatible with publication"
   assert.deepEqual(Buffer.from(bytes),Buffer.from(store.load().data));
 });
 
-async function localServer(t,mode,withoutNode=false){
+async function localServer(t,mode,withoutNode=mode==="--local-bsp"){
   const socket = createServer();
   socket.listen(0,'127.0.0.1');
   await once(socket,'listening');
@@ -90,6 +90,36 @@ async function localServer(t,mode,withoutNode=false){
   });
   return {address,status,port};
 }
+
+test("BSP catalog, images, recovery and saved runtime work without Node on PATH",{
+  skip:!existsSync("content/Maps/17_22/BSP/base/surfaces.json")||!existsSync("content/.registry/registry.json")
+},async t=>{
+  const {address}=await localServer(t,"--local-bsp");
+  const get=async key=>{
+    const response=await fetch(address+key);
+    assert.equal(response.status,200,key);
+    return response;
+  };
+  const catalog=await (await get("bsp-local/catalog")).json();
+  assert.ok(catalog["172/0"].wall);
+  const graphs=await (await get("bsp-local/graphs")).json();
+  assert.ok(graphs.roots[-316]);
+  const image=Buffer.from(await (await get("assets/bsp-local/-316.png")).arrayBuffer());
+  assert.equal(image.toString("ascii",1,4),"PNG");
+  const state=await (await get("bsp-project")).json();
+  const post=async (key,token)=>fetch(address+key,{method:"POST",
+    headers:{origin:new URL(address).origin,"content-type":"application/json"},
+    body:JSON.stringify({draft:state.draft,previous:state.version,token})});
+  const draft=await post("bsp-local/draft",null);
+  assert.equal(draft.status,200);
+  const {token}=await draft.json();
+  assert.equal((await post("bsp-project",null)).status,400);
+  const saved=await post("bsp-project",token);
+  assert.equal(saved.status,200);
+  const {version}=await saved.json();
+  const packet=Buffer.from(await (await get("bsp-local/game?version="+version)).arrayBuffer());
+  assert.equal(packet.toString("ascii",0,8),"L2BSP001");
+});
 
 test("UNR inventory and cached HTTP response work without Node on PATH",{
   skip:!existsSync(clientFile("Maps/17_22.unr"))||!existsSync(clientFile("Maps/17_23.unr"))

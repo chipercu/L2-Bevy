@@ -358,6 +358,15 @@ fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
     #[cfg(windows)]
+    if args.len() == 1
+        && matches!(
+            args[0].as_str(),
+            "--editor-operations" | "--bsp-command" | "--build-scene"
+        )
+    {
+        return bsp::serve(&args[0]).map_err(|e| io::Error::other(e.to_string()));
+    }
+    #[cfg(windows)]
     if args.first().is_some_and(|a| a == "--map-diagnostics") {
         return inventory::diagnostics(config, &args[1..])
             .map_err(|e| io::Error::other(e.to_string()));

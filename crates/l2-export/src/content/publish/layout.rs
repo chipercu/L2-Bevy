@@ -262,7 +262,11 @@ fn normalize_json(mut s: String) -> R<String> {
                     if x == 0. {
                         out.push('0')
                     } else if (1e-6..1e21).contains(&x.abs()) {
-                        out.push_str(&x.to_string())
+                        if v.contains(['e', 'E']) {
+                            out.push_str(&x.to_string())
+                        } else {
+                            out.push_str(v.strip_suffix(".0").unwrap_or(v))
+                        }
                     } else {
                         let mut num = format!("{x:e}");
                         if x.abs() >= 1e21 {
@@ -432,4 +436,14 @@ fn names_and_numbers() -> R<()> {
         "[\n  0.000001,\n  1,\n  1e-8,\n  \"1.0\"\n]"
     );
     Ok(())
+}
+
+#[test]
+fn compact_numbers_preserve_surface_hashes() {
+    // ECMAScript chooses the even digit for this halfway value.
+    let input = json!([1_000_000_000_000_000.25_f64, -0.0, 1.0, "1.0"]);
+    assert_eq!(
+        compact_json(&input).unwrap(),
+        r#"[1000000000000000.2,0,1,"1.0"]"#
+    );
 }

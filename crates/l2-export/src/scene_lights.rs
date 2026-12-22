@@ -5,7 +5,7 @@ use std::io::{self, Read, Write};
 fn invalid() -> io::Error {
     io::Error::other("Invalid environment source")
 }
-pub(crate) fn compile(text: &str) -> io::Result<Vec<u8>> {
+pub fn compile(text: &str) -> io::Result<Vec<u8>> {
     let mut out = b"L2E1".to_vec();
     let count = u32::try_from(text.lines().count()).map_err(|_| invalid())?;
     if count > 4096 {

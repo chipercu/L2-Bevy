@@ -1,8 +1,8 @@
 # Перенос инструментов редактора на Rust
 
-Исходная точка 8996700. В Git числятся 308 файлов `.mjs`. Из них 83 в scripts, 173 в tools и 52 в web. В число входят тесты. Для повторного подсчёта в PowerShell используем `(git ls-files -- '*.mjs' | Measure-Object).Count`.
+Исходная точка 8996700. На тот момент в Git числились 308 файлов `.mjs`. Из них 83 в scripts, 173 в tools и 52 в web. В число входят тесты. Для повторного подсчёта в PowerShell используем `(git ls-files -- '*.mjs' | Measure-Object).Count`.
 
-## Порядок работ
+## Порядок работ до ADR 175
 
 1. **l2-assets**. Реестр Content завершён по ADR 151–155. Общий реестр Content, проверка связей и файлов, снимки и история версий, публикация, восстановление сборки из Content. Сохраняем порядок записей и байты JSON, от которых зависят идентификаторы.
 2. **l2-export**. Завершён для USX, высот и окружения двух стартовых регионов (ADR 150, 156). В сборке проекта остаются отдельные этапы материалов рельефа, чанков и BSP.
@@ -91,3 +91,19 @@ asset-index.exe принимает --plan-source, --trial, --batch, --model-mate
 | apps/editor-server | В operations.rs остаётся запуск scripts/asset-tools.mjs для terrain, draft, save, lightmaps, graphs, bspCatalog, game, png и ktx2. |
 | l2-build | В main.rs остаётся node scripts/bsp-project.mjs --build-scene. Необходимо также проверить внешних вызывающих, включая publish-assets, publish-static, compile-l2pack и сценарии production. |
 | Браузер и проверки | web/static-mesh.mjs, web/editor.mjs и web/material-model.mjs выполняются в браузере. scripts/test-client.ps1 по-прежнему вызывает node --test. |
+
+## Блок 3 · 22.12.2026 · ADR 177
+
+Завершены блоки 1–3 из 7. Из 286 файлов .mjs осталось 283, в том числе 59 в scripts, 172 в tools и 52 в web. Удалены scripts/asset-tools.mjs, scripts/bsp-materials.mjs и scripts/bsp-lightmaps.mjs. В apps и crates больше нет запуска Node.js для операций редактора или сборки BSP.
+
+| Потребитель | Реализация |
+| --- | --- |
+| editor-server | Запускает asset-index --editor-operations через L2OP. Обработчики draft, save, game, graphs, bspCatalog, lightmaps, png, ktx2 и terrain работают в Rust. |
+| l2-ue2 и l2-export | Разбор Model и UPolys, проверка освещения, общий код проектов, версий и кэша игровой сцены. |
+| editor-tools | В bsp/project.rs собран сценарий работы с проектом, в model.rs восстановление поверхностей и привязка карт света, в materials.rs графы и текстуры, в atlas.rs выдача изображений. terrain.rs готовит L2TP и предпросмотр правок. |
+| l2-build | Передаёт построение и установку сцены asset-index --build-scene. Команда требует актуального комплекта из scripts/build-asset-index.ps1. |
+| Внешние сценарии | scripts/publish-assets.mjs пока вызывает через scripts/bsp-project.mjs и scripts/material-store.mjs нативные команды выпуска сцены и рельефа. scripts/terrain-world.mjs остался эталоном только для теста. |
+
+Сверка с результатом старых сценариев на 17_22 дала побайтное совпадение surfaces.json (261 691 байт), графов (49 815), пакета рельефа (1 073 497) и scene.l2b (7 603 251, SHA-256 5f2b8238219e8be0bd49068fd28423fcf8919c0cd740217d6cdcc019d5e15d7d). Каталог совпал после разбора JSON. Совпали метаданные освещения, пиксели восьми атласов и миниатюры -316. Из-за блоков PNG без сжатия ответ с освещением вырос с 338 136 до 2 697 636 байт. При повреждённом surfaces.json повторная сборка в изолированной копии сохранила уже установленную сцену.
+
+Следующий блок 4 охватывает подготовку мира вне редактора, миграции Content, команды импорта, материалы и профили текстур выпуска. Далее остаются блоки 5–7 по списку выше. scripts/run-ide.ps1 всё ещё требует node при запуске и для проверки синтаксиса модулей. Node.js также требуется сценариям публикации, L2PACK и тестам в scripts/test-client.ps1.

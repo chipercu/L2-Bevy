@@ -1,4 +1,4 @@
-//! Private, length-prefixed requests to the remaining JS asset operations.
+//! Private, length-prefixed requests to the native BSP and terrain tools.
 //! One owner drains each response even if the HTTP client has disconnected.
 use super::*;
 use serde_json::{Value, json};
@@ -139,8 +139,8 @@ struct Call {
 }
 impl Operations {
     async fn start(port: u16) -> Result<mpsc::Sender<Call>, Error> {
-        let mut child = Command::new("node")
-            .arg("scripts/asset-tools.mjs")
+        let mut child = Command::new(std::env::current_exe()?.with_file_name("asset-index.exe"))
+            .arg("--editor-operations")
             .env("VITE_DEV_PORT", port.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

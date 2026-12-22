@@ -1,5 +1,4 @@
 import {bspTargets} from "../scripts/material-store.mjs";
-import {brushFrame} from "../scripts/bsp-materials.mjs";
 import {bspBase,compileFiles} from "../scripts/bsp-project.mjs";
 import {clientFile} from "../scripts/client-sources.mjs";
 import test from "node:test";
@@ -10,13 +9,6 @@ import path from "node:path";
 import {compileScene,loadScene,revision,visible,recordOffset,uvNeighbors} from "../web/bsp-scene.mjs";
 import {replay,selectGeometry} from "../web/bsp-selection.mjs";
 import {openProject,projectPaths} from "../scripts/bsp-project.mjs";
-
-test("uncompiled BSP texture bases follow Location minus PrePivot exactly once",()=>{
-  const polygon={base:[7,8,9],textureU:[2,0,0],textureV:[0,2,0]};
-  const frame=brushFrame({Location:{x:-50,y:30,z:4},PrePivot:{x:1,y:-2,z:4}},polygon);
-  assert.deepEqual(frame,{origin:[-44,40,9],axes:[polygon.textureU,polygon.textureV]});
-  assert.throws(()=>brushFrame({location:[0,0,0]},polygon));
-});
 
 test("editor paths separate work, generated cells and previous installations",()=>{
   const root=path.resolve("project"),paths=projectPaths(root);
@@ -398,7 +390,7 @@ test("previous BSP project is read in place and next save only persists edits an
   assert.deepEqual(reopened.recover(),{token:null});
 });
 
-import {projectChart,containsTriangle,inspectLightmaps} from "../scripts/bsp-lightmaps.mjs";
+import {projectChart,containsTriangle,command} from "../scripts/bsp-project.mjs";
 
 test("lightmap mapping uses world coordinates, atlas offsets and all triangle corners",()=>{
   const chart={matrix:[2,0,0,0,0,0,0,0,0,-3,0,0,4,8,0,1],rect:[12,24,16,16]};
@@ -426,7 +418,7 @@ test("installed BSP lightmaps bind by zone and match the saved UV channels",{
   assert.equal(new Set(charts.flatMap(c=>c.sources.map(([id])=>id))).size,59);
   assert.equal(comparison.total,comparison.matched+comparison.uncertain+comparison.withoutChart);
   assert.equal(comparison.matched,charts.reduce((n,c)=>n+c.triangles,0));
-  const control=inspectLightmaps(process.cwd(),"17_23");
+  const control=JSON.parse(command(process.cwd(),"control"));
   assert.deepEqual([control.charts.length,control.corners,control.local,control.sun],[1,4,0,8]);
   assert.equal(new Set(control.images).size,8);
 });
