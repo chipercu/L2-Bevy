@@ -25,7 +25,7 @@ const hasBsp=await fs.lstat(path.join(root,bspPath)).then(s=>s.isFile(),e=>{
   if(e.code==="ENOENT")return false;
   throw e;
 });
-const hasStatic=preview&&await fs.lstat((await import("./placement-file.mjs")).placementFile(path.dirname(root))).then(s=>s.isFile(),e=>{
+const hasStatic=preview&&await fs.lstat((await import("./content-tree.mjs")).placementFile(path.dirname(root))).then(s=>s.isFile(),e=>{
   if(e.code==="ENOENT")return false;
   throw e;
 });

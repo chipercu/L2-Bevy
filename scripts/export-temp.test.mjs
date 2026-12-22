@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import {exportTemp,exportFile} from "./export-temp.mjs";
-import {placementFile} from "./placement-file.mjs";
+import {placementFile} from "./content-tree.mjs";
 import {bspLocalFile} from "./bsp-paths.mjs";
 
 function fixture(t){

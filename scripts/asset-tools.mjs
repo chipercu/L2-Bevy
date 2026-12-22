@@ -2,7 +2,7 @@ import {colors} from "./material-attributes.mjs";
 import {initialTree,textureReader,syncTree,treeInfo,reveal,swatch,texturePixels} from "./content-tree.mjs";
 import {materialApi} from "./material-store.mjs";
 import {withMeshMaterials} from "./mesh-materials.mjs";
-import {placementSnapshot,sceneModels} from "./mesh-placements.mjs";
+import {placementSnapshot} from "./content-tree.mjs";
 import {scanPackage,packageName} from "../tools/l2-world-extractor/materials/package-tables.mjs";
 import {clientFile,clientRoot} from "./client-sources.mjs";
 // Mounted only by the loopback editor. No standalone listener or HTML shell.
@@ -215,7 +215,7 @@ export function assetCompiler(project,port,onExport=()=>{}){
       }
       if(req.url==="/asset-compiler/materials")return materials(req,reply);
       if(req.url==="/asset-compiler/placements.json"){
-        try{return reply(200,await withMeshMaterials(project,sceneModels(placementSnapshot(project))));}
+        try{return reply(200,await withMeshMaterials(project,placementSnapshot(project,true)));}
         catch{return reply(409,{error:"Обновите размещения в редакторе"});}
       }
       if(req.url==="/asset-compiler/plan-report"){

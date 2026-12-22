@@ -3351,6 +3351,10 @@ dependencies = [
 [[package]]
 name = "l2-world"
 version = "0.1.0"
+dependencies = [
+ "l2-assets",
+ "serde_json",
+]
 
 [[package]]
 name = "lazy_static"

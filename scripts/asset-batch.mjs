@@ -3,10 +3,10 @@ import {spawn} from "node:child_process";
 import {createHash,randomUUID} from "node:crypto";
 import {clientFile,clientRoot} from "./client-sources.mjs";
 import {openRanges,supply} from "./package-ranges.mjs";
-import {placementFile} from "./placement-file.mjs";
-import {exportTemp} from "./export-temp.mjs";
+import {loadInventory} from "../tools/l2-world-extractor/static-mesh.mjs";
+import {exportFile,exportTemp} from "./export-temp.mjs";
 import {decodeLevels,workingKtx,levelFile,readLevels,storeLevels,promoteLevels,textureDir} from "./texture-levels.mjs";
-import {syncTree,registry,history,snapshot,meshFolder,publish,publishCollection,libraryCatalog,contentView,restoreManifest} from "./content-tree.mjs";
+import {placementFile,syncTree,registry,history,snapshot,meshFolder,publish,publishCollection,libraryCatalog,contentView,restoreManifest} from "./content-tree.mjs";
 import {glbProfile} from "../web/static-glb.mjs";
 import {fileURLToPath,pathToFileURL} from "node:url";
 // Local bridge to the Rust batch worker. It requests one verified source at a
@@ -554,11 +554,35 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
   }
 }
 
+export function compilePlacements(root,workspace,client,revision){
+  const catalog=libraryCatalog(workspace);
+  check(revision&&catalog.current===revision,"Версия изменилась. Обновите библиотеку.");
+  const {regions,packages,warnings}=loadInventory(root,null,client);
+  const input={revision,warnings,packages:packages.map(({file,sha256,version,license})=>({file,sha256,version,license})),
+    models:catalog.models.map(({assetId,ref,file,path,packageHash,game})=>({assetId,ref,file,path,packageHash,game})),
+    regions:regions.map(({map,issues,models,actors})=>({map,issues,models:models.map(({ref,target})=>({ref,target})),
+      actors:actors.map(({ref,levelIndex,location,rotation,drawScale,drawScale3D,prePivot,meshRef,error,tags})=>
+        ({ref,levelIndex,location,rotation,drawScale,drawScale3D,prePivot,meshRef,invalid:!!error,
+          rotationRate:tags?.some(t=>t.name==="RotationRate")}))}))};
+  return JSON.parse(registry(workspace,["--world-report"],Buffer.from(JSON.stringify(input))));
+}
+
+export function buildPlacements(root,workspace,client,revision){
+  const report=compilePlacements(root,workspace,client,revision);
+  const bytes=Buffer.from(JSON.stringify(report)+"\n");
+  const folder=path.join(workspace,"content/Maps");
+  const file=placementFile(workspace);
+  fs.mkdirSync(folder,{recursive:true});
+  check(libraryCatalog(workspace).current===revision,"Версия изменилась. Обновите библиотеку.");
+  const changed=!fs.existsSync(file)||!fs.readFileSync(file).equals(bytes);
+  if(changed)exportFile(workspace,file,bytes);
+  return {report,changed,digest:hash(bytes)};
+}
+
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const root=fileURLToPath(new URL("../",import.meta.url));
   if(process.argv[2]==="--placements"){
     try{
-      const {buildPlacements}=await import("./mesh-placements.mjs");
       const {report,changed,digest}=buildPlacements(root,root,process.env.L2_EDITOR_IMPORT_ROOT,process.argv[3]);
       console.log("Размещения · локальная проверка · "+(changed?"отчёт обновлён":"без изменений")+" · "+digest.slice(0,12));
       for(const region of report.regions){

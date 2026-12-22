@@ -1,6 +1,6 @@
 //! Local placement audit. One L2H1 frame, then numeric actor rows on stdin.
 //! No paths from the client or the editor are interpreted by this tool.
-use l2_world::terrain::{
+use crate::terrain::{
     format::Heightfield,
     reference::{self, CHUNK_CELLS, REFERENCE_ORIGIN},
 };
@@ -73,6 +73,55 @@ fn row(h: &Heightfield, line: &str, output: &mut impl Write) -> io::Result<()> {
     if fields.next().is_some() {
         return Err(invalid());
     }
+    match transform(
+        h,
+        TransformInput {
+            source,
+            angle,
+            uniform,
+            axes: [x, y, z],
+            pivot,
+        },
+    )? {
+        Err(reason) => writeln!(output, r#"{{"ref":{id},"reason":"{reason}"}}"#),
+        Ok(Pose {
+            chunk: [cx, cy],
+            origin,
+            position,
+            rotation,
+            scale,
+        }) => writeln!(
+            output,
+            r#"{{"ref":{id},"chunk":[{cx},{cy}],"origin":{origin:?},"position":{position:?},"rotation":{rotation:?},"scale":{scale:?}}}"#
+        ),
+    }
+}
+
+#[cfg(all(feature = "editor", windows))]
+pub mod report;
+
+struct TransformInput {
+    source: [f64; 3],
+    angle: [i32; 3],
+    uniform: f32,
+    axes: [f32; 3],
+    pivot: [f64; 3],
+}
+struct Pose {
+    chunk: [usize; 2],
+    origin: [f64; 3],
+    position: [f32; 3],
+    rotation: [f32; 4],
+    scale: [f32; 3],
+}
+fn transform(h: &Heightfield, input: TransformInput) -> io::Result<Result<Pose, &'static str>> {
+    let TransformInput {
+        source,
+        angle,
+        uniform,
+        axes: [x, y, z],
+        pivot,
+    } = input;
     let scale = [x * uniform, z * uniform, y * uniform];
     let error = if pivot != [0.; 3] {
         Some("pivot")
@@ -82,11 +131,11 @@ fn row(h: &Heightfield, line: &str, output: &mut impl Write) -> io::Result<()> {
         None
     };
     if let Some(reason) = error {
-        return writeln!(output, r#"{{"ref":{id},"reason":"{reason}"}}"#);
+        return Ok(Err(reason));
     }
     let local = reference::ue_to_local(source, REFERENCE_ORIGIN);
     let Some([cx, cy]) = cell(h, local) else {
-        return writeln!(output, r#"{{"ref":{id},"reason":"outside"}}"#);
+        return Ok(Err("outside"));
     };
     let mut origin = reference::vertex_with(
         h,
@@ -101,17 +150,20 @@ fn row(h: &Heightfield, line: &str, output: &mut impl Write) -> io::Result<()> {
         return Err(invalid());
     }
     let rotation = orientation(angle);
-    writeln!(
-        output,
-        r#"{{"ref":{id},"chunk":[{cx},{cy}],"origin":{origin:?},"position":{position:?},"rotation":{rotation:?},"scale":{scale:?}}}"#
-    )
+    Ok(Ok(Pose {
+        chunk: [cx, cy],
+        origin,
+        position,
+        rotation,
+        scale,
+    }))
 }
 
 fn compile(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
     let mut length = [0; 4];
     input.read_exact(&mut length)?;
     let length = u32::from_le_bytes(length) as usize;
-    if !(40..=l2_world::terrain::format::MAX_FILE_BYTES).contains(&length) {
+    if !(40..=crate::terrain::format::MAX_FILE_BYTES).contains(&length) {
         return Err(invalid());
     }
     let mut bytes = vec![0; length];

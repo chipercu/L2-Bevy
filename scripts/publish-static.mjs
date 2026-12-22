@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {createHash} from "node:crypto";
 import {treeInfo,textureReader} from "./content-tree.mjs";
-import {placementSnapshot} from "./mesh-placements.mjs";
+import {placementSnapshot} from "./content-tree.mjs";
 import {withMeshMaterials} from "./mesh-materials.mjs";
 import {overrideImage} from "./material-store.mjs";
 import {preparedPacket} from "../web/static-glb.mjs";

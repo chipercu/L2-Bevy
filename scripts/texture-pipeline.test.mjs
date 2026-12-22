@@ -249,19 +249,6 @@ test("sequence edits are atomic, enforce compatible frames and survive reload",a
   assert.equal(library(root).revision,2);
 });
 
-import {sceneModels} from "./mesh-placements.mjs";
-
-test("scene includes shared placements once and keeps the complete catalog intact",()=>{
-  const models=["a","b","unused"].map(assetId=>({assetId}));
-  const chunk=(...ids)=>({instances:ids.map(assetId=>({assetId}))});
-  const snapshot={regions:[{chunks:[chunk("b"),chunk("a")]},{chunks:[chunk("a")]}],models};
-  const scene=sceneModels(snapshot);
-  assert.deepEqual(scene.models,models.slice(0,2));
-  assert.equal(snapshot.models.length,3);
-  assert.deepEqual(sceneModels({regions:[],models}).models,[]);
-  assert.throws(()=>sceneModels({...snapshot,models:models.slice(0,1)}),/Нет модели/);
-});
-
 import {withMeshMaterials,meshSlots} from "./mesh-materials.mjs";
 import {preparedPacket} from "../web/static-glb.mjs";
 import {mappedSlots} from "../web/asset-compiler.mjs";

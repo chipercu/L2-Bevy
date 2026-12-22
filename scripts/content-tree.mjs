@@ -403,3 +403,14 @@ export function meshInputs(root,revision){
   applyAttributes(root,revision,assets);
   return {byId:new Map(assets.map(a=>[a.id,a])),files};
 }
+
+export function placementFile(root){
+  return path.join(root,"content/Maps/placements.json");
+}
+
+export function placementSnapshot(workspace,scene=false){
+  const {current:revision,models}=libraryCatalog(workspace);
+  const input={revision,scene,models:models.map(({assetId,vertices,triangles,game,uvSets})=>
+    ({assetId,vertices,triangles,game,...(uvSets?{uvSets}:{})}))};
+  return JSON.parse(registry(workspace,["--world-snapshot"],Buffer.from(JSON.stringify(input))));
+}

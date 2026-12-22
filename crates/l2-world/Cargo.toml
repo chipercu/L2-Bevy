@@ -5,3 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[features]
+editor = ["dep:serde_json","dep:l2-assets"]
+
+[target.'cfg(windows)'.dependencies]
+serde_json = {version="=1.0.157", features=["preserve_order","float_roundtrip"],optional=true}
+l2-assets = {workspace=true,optional=true}

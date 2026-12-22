@@ -3,8 +3,8 @@ use l2_ue2 as asset_package;
 use std::{env, fs, io, path::Path};
 mod bake_lamps;
 mod material_map;
-mod mesh_placements;
 use l2_export::scene_lights;
+use l2_world::placements as mesh_placements;
 
 fn classify(ext: &str) -> Option<&'static str> {
     match ext.to_ascii_lowercase().as_str() {
@@ -412,6 +412,11 @@ fn main() -> io::Result<()> {
         }
         if args == ["--environment"] {
             return scene_lights::export();
+        }
+        #[cfg(windows)]
+        if args == ["--world-report"] || args == ["--world-snapshot"] {
+            return mesh_placements::report::run(args == ["--world-snapshot"])
+                .map_err(|e| io::Error::other(format!("Ошибка расчёта размещений · {e}")));
         }
         if args == ["--placements"] {
             return mesh_placements::export();

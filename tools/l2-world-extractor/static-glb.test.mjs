@@ -160,10 +160,9 @@ function runGraphQueue(root,queue,encode,flush){
 
 
 import {placementPacket} from "../../web/static-world.mjs";
-import {buildPlacements,placementSnapshot} from "../../scripts/mesh-placements.mjs";
 import {shaderSurface} from "../../scripts/mesh-surfaces.mjs";
-import {batchFrames} from "../../scripts/asset-batch.mjs";
-import {textureReader,syncTree} from "../../scripts/content-tree.mjs";
+import {buildPlacements,batchFrames} from "../../scripts/asset-batch.mjs";
+import {placementSnapshot,textureReader,syncTree} from "../../scripts/content-tree.mjs";
 import {importBatch,importSurfaces,migrateLibrary,publishMeshes,rebuildLibrary} from "../../scripts/asset-batch.mjs";
 import {publishCollection,libraryCatalog} from "../../scripts/content-tree.mjs";
 import {groupPreview,previewPacket,preparedPacket} from "../../web/static-glb.mjs";
@@ -987,6 +986,10 @@ function checkPlacements(dir,catalog){
   const rows=snapshot.regions.flatMap(r=>r.chunks.flatMap(c=>c.instances));
   assert.equal(rows.length,first.report.regions.reduce((n,r)=>n+r.counts.assigned,0));
   assert(!("source" in rows[0])&&!("path" in snapshot.models[0]));
+  const ids=new Set(rows.map(row=>row.assetId));
+  const scene=placementSnapshot(dir,true);
+  assert.deepEqual(scene.models,snapshot.models.filter(m=>ids.has(m.assetId)));
+  assert.deepEqual(scene.regions,snapshot.regions);
   const packet=placementPacket(7,snapshot);
   const view=new DataView(packet.buffer);
   assert.equal(packet.byteLength,8+76*rows.length);

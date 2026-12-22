@@ -12,5 +12,5 @@ l2-mesh.workspace = true
 l2-export.workspace = true
 l2-textures.workspace = true
 l2-materials.workspace = true
-l2-world.workspace = true
+l2-world = {workspace=true,features=["editor"]}
 l2-ue2.workspace = true
