@@ -184,9 +184,11 @@ function encodePackage(root,file,sha,selected,dir,models,errors,warnings){
     const corrected=g.sections.filter(s=>s.sourceBounds).length;
     if(corrected)warnings.push(t.path+" · границы секций по индексам: "+corrected);
     if(g.partialUV.length)warnings.push(t.path+" · неполные исходные UV: "+g.partialUV.map(([i,n])=>(i<g.uvSets?"восстановлен ":"пропущен ")+"UV"+i+" ("+n+"/"+g.vertices+")").join(", "));
-    if(g.shortNormals.length)warnings.push(t.path+" · нормализованы короткие нормали: "+g.shortNormals.length);
+    const generated=new Set(g.faceNormals);
+    const preserved=g.shortNormals.filter(i=>!generated.has(i)).length;
+    if(preserved)warnings.push(t.path+" · сохранено направление коротких нормалей: "+preserved);
     if(g.faceNormals.length)warnings.push(t.path+" · нормали по треугольникам: "+g.faceNormals.length);
-    const unused=g.zeroNormals.length-g.faceNormals.length;
+    const unused=g.zeroNormals.filter(i=>!generated.has(i)).length;
     if(unused)warnings.push(t.path+" · нулевые нормали без треугольников ненулевой площади: "+unused);
   }
   return {rows,data:raw.data};

@@ -166,7 +166,9 @@ function checkRecovered(result,g,reference){
   if(g.shortNormals.length)extras.shortNormals=g.shortNormals;
   const bin=b=>b.subarray(28+b.readUInt32LE(12));
   const actual=bin(result.bytes),original=bin(reference);
-  const directions=new Map(g.zeroNormals.map(i=>[i,{sum:[0,0,0],largest:[0,0,0]}]));
+  const short=new Set(g.shortNormals);
+  const directions=new Map([...g.zeroNormals,...short].sort((a,b)=>a-b)
+    .map(i=>[i,{sum:[0,0,0],largest:[0,0,0],faces:[]}]));
   const length=v=>Math.hypot(...v);
   for(let j=0;directions.size&&j<g.indexCount;j+=3){
     const ids=[0,1,2].map(k=>g.indices.readUInt16LE((j+k)*2));
@@ -177,13 +179,16 @@ function checkRecovered(result,g,reference){
     for(const id of ids){
       const d=directions.get(id);
       if(!d)continue;
+      if(short.has(id)&&length(cross))d.faces.push(cross);
       d.sum=d.sum.map((n,k)=>n+cross[k]);
       if(length(cross)>length(d.largest))d.largest=cross;
     }
   }
   const generated=[];
-  for(const [id,{sum,largest}] of directions){
+  for(const [id,{sum,largest,faces}] of directions){
     if(!length(largest))continue;
+    if(short.has(id)&&(length(sum)<=1e-10*length(largest)||
+      faces.some(face=>face.reduce((dot,x,k)=>dot+x*sum[k],0)<=0)))continue;
     generated.push(id);
     const dir=length(sum)>1e-10*length(largest)?sum:largest;
     const offset=(g.count+id)*12;
@@ -202,6 +207,7 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
   const selected=process.env.L2_VERIFY_ALL_USX==="1"?
     fs.readdirSync(clientFile("StaticMeshes")).filter(f=>/\.usx$/i.test(f)):packages;
   let checked=0,recovered=0,ranges=0,partial=0,restoredUV1=0,models=0,short=0,generated=0;
+  let rebuiltShort=0,keptShort=0;
   const rejected=[];
   for(const file of selected){
     let raw;
@@ -235,7 +241,14 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
         if(g.partialUV.length)partial++;
         if(g.partialUV[0]?.[0]===1&&result.uvSets>=2)restoredUV1++;
         if(g.modelRef)models++;
-        if(g.shortNormals.length)short++;
+        if(g.shortNormals.length){
+          short++;
+          const rebuilt=new Set(result.faceNormals);
+          for(const id of g.shortNormals){
+            if(rebuilt.has(id))rebuiltShort++;
+            else keptShort++;
+          }
+        }
         if(result.faceNormals.length)generated++;
       }else assert.ok(result.bytes.equals(glb(g,source)),"GLB mismatch "+e.path);
       assert.deepEqual(result.sections,g.sections);
@@ -248,7 +261,7 @@ test("native USX batches preserve GLB bytes, UV sets, normals and section refere
     assert.equal(i,meshes.length);
   }
   assert.ok(checked>0);
-  t.diagnostic(JSON.stringify({packages:selected.length,checked,recovered,ranges,partial,restoredUV1,models,short,generated,rejected}));
+  t.diagnostic(JSON.stringify({packages:selected.length,checked,recovered,ranges,partial,restoredUV1,models,short,rebuiltShort,keptShort,generated,rejected}));
 });
 
 const skip=![...packages.map(f=>clientFile("StaticMeshes/"+f)),clientFile("Maps/17_22.unr"),clientFile("Maps/17_23.unr")].every(f=>fs.existsSync(f));
