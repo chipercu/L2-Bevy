@@ -1,3 +1,4 @@
+import {invalidUsage} from './usx-uv-diagnostics.mjs';
 // Version/license pairs with observed exports passing the complete indexed UV
 // render-stream checks. Do not infer support for other layouts in a package.
 const observedLicenses=new Map([
@@ -62,6 +63,7 @@ export function geometry(pkg,{data,names},e,recover=false){
   }
   const channels=c.compact();
   requireValue(channels>=1&&channels<=4,"UV layout");
+  const invalidUV=[];
   const [uv,...additional]=Array.from({length:channels},(_,i)=>{
     const n=c.compact();
     requireValue(n===count||(recover&&i>0&&n>0&&n<count),"UV count");
@@ -70,7 +72,11 @@ export function geometry(pkg,{data,names},e,recover=false){
     const data=c.take(n*8);
     requireValue(c.take(4).readUInt32LE()===i,"UV channel");
     c.take(4);
-    for(let at=0;at<data.length;at+=4)requireValue(Number.isFinite(data.readFloatLE(at)),"UV value");
+    const bad=[];
+    for(let at=0;at<data.length;at+=8){
+      if(!Number.isFinite(data.readFloatLE(at))||!Number.isFinite(data.readFloatLE(at+4)))bad.push(at/8);
+    }
+    if(bad.length)invalidUV.push({channel:i,vertices:bad});
     return data;
   });
   const indexCount=c.compact();
@@ -123,6 +129,11 @@ export function geometry(pkg,{data,names},e,recover=false){
     requireValue(low===s.lo&&high===s.hi,"section extrema");
   }
   requireValue(offset===indexCount,"section coverage");
+  // Keep strict rejection. Diagnostics refer only to verified index ranges.
+  if(invalidUV.length){
+    const problems=invalidUsage(invalidUV,indices,sections);
+    throw Object.assign(Error("UV value"),{problems,channels,count,modelRef});
+  }
   additional.length-=partialUV.length;
   return {modelRef,partialUV,shortNormals,count,indexCount,position,normal,indices,uv,additional,sections,zeroNormals:[...zero],
     renderEnd:c.pos()-e.offset,opaqueBytes:c.left()};
