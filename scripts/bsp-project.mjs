@@ -2,11 +2,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import {randomUUID} from "node:crypto";
-import {installWalls,revision} from "../web/bsp-scene.mjs";
+import {revision} from "../web/bsp-scene.mjs";
 
 import {bspTargets,library,overrideBsp} from "./material-store.mjs";
 import {materials} from "./bsp-materials.mjs";
-import {sourceCatalog} from "./world-content.mjs";
+import {sourceCatalog,prepareBsp,replayInput} from "./world-content.mjs";
 
 export function bspBase(root){
   const base=path.join(root,"content/Maps/17_22/BSP/base");
@@ -58,15 +58,9 @@ function pack(topology,cells,zones,textures,root,bindings){
 
 export function compileFiles(mesh,draft,bindings={},expected){
   if(draft?.base!==mesh.base)throw Error("Файл от другой версии BSP");
-  const moves=draft.moves;
-  if(!Array.isArray(moves)||moves.length>512||JSON.stringify(moves).length>2*1024*1024)throw Error("Превышен лимит правок");
-  const rotation=moves.map(row=>row?.[5]==="rotate"?row.slice(2,5).map(v=>{
-    const r=v*Math.PI/180;
-    return [Math.sin(r),Math.cos(r)];
-  }):null);
   const faces=mesh.faces.map(({key,kind,vertices,material,flags,retired,program,defaultBinding,size,axes,origin})=>
     ({key,kind,vertices,material,flags,retired,program,defaultBinding,size,axes,origin}));
-  const input={expected,source:mesh.points,moves,rotation,faces,bindings,walls:!!mesh.walls};
+  const input={expected,...replayInput(mesh,draft.moves),faces,bindings,walls:!!mesh.walls};
   const output=native("--bsp-compile",Buffer.from(JSON.stringify(input)));
   if(expected!==undefined)return output;
   let cursor=0;
@@ -106,11 +100,7 @@ export async function openProject(root,override){
     console.warn("BSP materials unavailable",err.message);
     catalog=sourceCatalog(root)??{};
   }
-  for(const face of mesh.faces){
-    const saved=catalog[face.key];
-    if(saved)Object.assign(face,saved,{flags:face.flags??saved.flags});
-  }
-  installWalls(mesh,catalog);
+  Object.assign(mesh,prepareBsp("install",{points:mesh.points,faces:mesh.faces,catalog}));
   const options={cwd:root,env:{...process.env,L2_BSP_PROJECT_DIR:override?path.resolve(override):""}};
   const get=()=>JSON.parse(native("--bsp-state",Buffer.alloc(0),options));
   const recover=()=>JSON.parse(native("--bsp-recover",Buffer.alloc(0),options)).recovery;

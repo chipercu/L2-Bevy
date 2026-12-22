@@ -225,6 +225,7 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let result = (|| -> Result<String, Box<dyn std::error::Error>> {
         let input = io::stdin().lock();
         match args {
+            [cmd] if cmd == "--sync-content" => l2_export::content::sync(&root, &stage, input),
             [cmd, args @ ..] if cmd == "--build-terrain" && args.len() <= 2 => {
                 terrain::build(&root, &stage, args)
             }
@@ -267,7 +268,8 @@ fn main() -> io::Result<()> {
     if let [mode] = args.as_slice()
         && matches!(
             mode.as_str(),
-            "--bsp-source"
+            "--bsp-prepare"
+                | "--bsp-source"
                 | "--bsp-legacy"
                 | "--bsp-runtime"
                 | "--bsp-state"
@@ -300,6 +302,7 @@ fn main() -> io::Result<()> {
         args.first().map(String::as_str),
         Some(
             "--asset-history"
+                | "--sync-content"
                 | "--build-terrain"
                 | "--restore-library"
                 | "--build-library"

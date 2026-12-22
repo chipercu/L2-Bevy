@@ -1,4 +1,5 @@
 //! Model400 runtime cells and L2BSP001. Keep first-use order for cells and images.
+mod prepare;
 mod source;
 use serde_json::{Value as V, json};
 use std::{
@@ -382,6 +383,9 @@ fn images(cells: &[u8], normals: &[i32]) -> R<Vec<i32>> {
     Ok(ids)
 }
 fn process(mode: &str, mut input: &[u8]) -> R<Vec<u8>> {
+    if mode == "--bsp-prepare" {
+        return prepare::run(input);
+    }
     if mode == "--bsp-source" {
         let data = take(&mut input)?;
         return source::load(data, input);

@@ -1,4 +1,9 @@
-import {gludinWalls} from "./bsp-walls.mjs";
+import {prepareBsp} from "./world-content.mjs";
+
+function gludinWalls(mesh,{nodes,polygons,positions}){
+  const fragments=polygons.map(({ref,face,ids},i)=>({key:ref+"/"+face,points:ids.map(id=>positions[id]),plane:nodes[i].p}));
+  return new Map(prepareBsp("walls",{points:mesh.points,faces:mesh.faces,fragments}));
+}
 import {bspSource,sourceCatalog,worldIndex,hash as checksum} from "./world-content.mjs";
 import {compile} from "./mesh-materials.mjs";
 import {library,overrideImage} from "./material-store.mjs";
@@ -78,32 +83,23 @@ export async function materials(root,mesh){
   const world=worldIndex(root,catalog);
   if(!world)throw Error("Импортируйте библиотеку Content");
   const {names,byId,files}=world;
-  const textures=new Map(),graphs={nodes:[],roots:{}},images=new Map(),visited=new Set();
+  const textures=new Map(),graphs={nodes:[],roots:{}},images=new Map();
   fs.mkdirSync(path.join(root,"assets/textures"),{recursive:true});
   const clips=new Map((library(root).animations??[]).filter(c=>c.source?.length).map(c=>[c.entry,c]));
-  function visit(a){
-    if(!a||visited.has(a.id))return;
-    visited.add(a.id);
-    graphs.nodes.push(a);
-    if(a.kind==="texture"&&a.surface?.format!=="G16")images.set(a.id,world.image(a));
-    for(const link of a.links)visit(byId.get(link.targetId));
-    if(a.ir?.profile)for(const id of [a.ir.profile.image,a.ir.profile.opacity])visit(byId.get(id));
-  }
-  for(const f of Object.values(catalog)){
-    const ref=f.material,a=names.get(f.name.toLowerCase());
-    if(!a)continue;
-    f.content=a.id;
-    graphs.roots[ref]=a.id;
-    if(!textures.has(ref)){
-      visit(a);
-      const profile=a.ir?.profile;
-      const image=images.get(a.id)??images.get(profile?.image??a.surface?.texture);
+  const plan=prepareBsp("materials",{catalog,assets:Object.fromEntries(byId),clips:[...clips.keys()],
+    names:Object.fromEntries([...names].map(([name,a])=>[name,a.id]))});
+  graphs.roots=plan.roots;
+  graphs.nodes=plan.nodes.map(id=>byId.get(id));
+  for(const id of plan.images)images.set(id,world.image(byId.get(id)));
+  for(const [key,id] of Object.entries(plan.content))catalog[key].content=id;
+  for(const job of plan.jobs){
+      const f=catalog[job.key],ref=f.material,a=byId.get(job.id),profile=a.ir?.profile,image=images.get(job.image);
       let bytes=image?.bytes,program,binding,notes;
-      if(profile?.kind==="wavePreview"&&ref===-316){
+      if(job.mode==="water"){
         const mask=images.get(profile.opacity)?.levels[0].pixels;
         if(!mask?.length||!mask.every((v,i)=>i%4!==3||v===mask[3]))throw Error("Неоднородная маска воды");
         program={kind:profile.kind,motion:profile.motion,tint:[0.35,0.85,1,mask[3]/255]};
-      }else if(a.kind==="material"||clips.has(a.id)){
+      }else if(job.mode==="graph"){
         const result=await compile(root,a,byId,files,clips,null,true);
         const b=result.binding;
         if(!b||b.uvChannel||b.secondaryUV!=null||b.maskUV!=null)
@@ -113,7 +109,7 @@ export async function materials(root,mesh){
         // Map-local imports are negative. Use a stable draw key per source
         // and reject a collision with an explicit override at compilation.
         if(ref>=0||ref< -65535)throw Error("Недопустимая ссылка BSP");
-        binding={...b,ref:0x1fffffff+ref,size:bytes.readUInt32LE(20)};
+        binding={...b,ref:job.draw,size:bytes.readUInt32LE(20)};
         notes=result.notes;
       }
       if(!bytes)throw Error("Не подготовлена текстура BSP · "+f.name);
@@ -126,8 +122,9 @@ export async function materials(root,mesh){
       }};
       textures.set(ref,entry);
       if(binding)textures.set(binding.ref,entry);
-    }
-    const t=textures.get(ref);
+  }
+  for(const key of Object.keys(plan.content)){
+    const f=catalog[key],t=textures.get(f.material);
     f.size=t.size;
     if(t.program)f.program=t.program;
     if(t.binding)f.defaultBinding=t.binding;

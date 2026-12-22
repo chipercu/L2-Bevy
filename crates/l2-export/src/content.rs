@@ -225,7 +225,9 @@ fn component(name: &str) -> bool {
         && !matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         && !name.chars().any(|c| c < ' ' || "<>:\"/\\|?*".contains(c))
 }
-fn target(root: &Path, row: &V) -> R<PathBuf> {
+mod publish;
+pub use publish::sync;
+fn location(root: &Path, row: &V) -> R<PathBuf> {
     let (dir, name, ext) = (text(&row["dir"])?, text(&row["name"])?, text(&row["ext"])?);
     if !matches!(
         dir.split('/').next(),
@@ -252,10 +254,17 @@ fn target(root: &Path, row: &V) -> R<PathBuf> {
     safe(&file)?;
     for p in file.ancestors().take_while(|p| *p != root) {
         use std::os::windows::fs::MetadataExt;
+        if !p.try_exists()? {
+            continue;
+        }
         if fs::symlink_metadata(p)?.file_attributes() & 0x400 != 0 {
             return Err("reparse point".into());
         }
     }
+    Ok(file)
+}
+fn target(root: &Path, row: &V) -> R<PathBuf> {
+    let file = location(root, row)?;
     if row["sha"] != hash(&read(&file, 256 << 20)?)? {
         return Err("Файл изменён вне редактора".into());
     }

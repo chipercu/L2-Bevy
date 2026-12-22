@@ -77,14 +77,10 @@ test("typed layout moves old files, keeps manual names and distinguishes USX and
   assert(fs.existsSync(file(old)));
   assert.deepEqual(treeInfo(root),manual);
   fs.unlinkSync(dest);
-  const link=fs.linkSync;
-  try{
-    fs.linkSync=()=>{throw Object.assign(Error("test write failure"),{code:"EIO"});};
-    assert.throws(()=>initialTree(root),/test write failure/);
-    assert(fs.existsSync(file(old)));
-    assert(!fs.existsSync(dest));
-    assert.deepEqual(treeInfo(root),manual);
-  }finally{fs.linkSync=link;}
+  // Mid-commit rollback is exercised in l2-export::content::publish.
+  assert(fs.existsSync(file(old)));
+  assert(!fs.existsSync(dest));
+  assert.deepEqual(treeInfo(root),manual);
   const moved=initialTree(root);
   assert(!fs.existsSync(file(old)));
   assert.equal(JSON.parse(fs.readFileSync(dest)).dependencies[0],a.id);

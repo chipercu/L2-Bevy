@@ -1,4 +1,3 @@
-import {exportTemp} from "./export-temp.mjs";
 import {applyAttributes} from "./material-attributes.mjs";
 import {createHash,randomUUID} from "node:crypto";
 import {spawnSync} from "node:child_process";
@@ -32,17 +31,17 @@ export function location(dir,name){
     dir.length+name.length<=190,"Проверьте имя и папку внутри "+roots.join(", "));
   return dir+"/"+name;
 }
-function directory(base,parts,create){
+function directory(base,parts,allowMissing){
   for(const p of [base,...parts.map((_,i)=>path.join(base,...parts.slice(0,i+1)))]){
-    if(create&&!stat(p))fs.mkdirSync(p);
+    if(allowMissing&&!stat(p))continue;
     check(stat(p)?.isDirectory(),"Проверьте папку проекта. Ссылки запрещены.");
   }
   return path.join(base,...parts);
 }
-function target(base,row,create=false){
+function target(base,row,allowMissing=false){
   location(row.dir,row.name);
   check([".anim.json",".material.json",".texture.json",".object.json",".glb",".ktx2",".rgba",".rgba.zst"].includes(row.ext));
-  return path.join(directory(base,row.dir.split("/"),create),row.name+row.ext);
+  return path.join(directory(base,row.dir.split("/"),allowMissing),row.name+row.ext);
 }
 
 function folderFor(a){
@@ -109,10 +108,6 @@ export function treeInfo(root){
   return index(path.join(root,"content"));
 }
 const logical=r=>(r.dir+"/"+r.name+r.ext).normalize().toLowerCase();
-function verify(p,row){
-  check(stat(p)?.isFile()&&sha(fs.readFileSync(p))===row.sha,
-    "Файл изменён вне редактора. Сохраните его отдельно и верните исходную версию · "+row.dir+"/"+row.name+row.ext);
-}
 // Preserve AssetId, original object path, slots and source identity. File
 // operations use the previous manifest as the ownership and integrity check.
 export function syncTree(root,change=null,pending=null,animationsOnly=false){
@@ -187,8 +182,7 @@ export function syncTree(root,change=null,pending=null,animationsOnly=false){
     if(before){
       const from=target(base,before,true);
       if(stat(from)){
-        verify(from,before);
-        remove.push(from);
+        remove.push(before.id);
         if(!same&&row.sha===before.sha){
           // A pure move can reuse the verified working file. Never link to
           // immutable registry blobs. Keep rollback copies until publication.
@@ -209,58 +203,16 @@ export function syncTree(root,change=null,pending=null,animationsOnly=false){
   }
   for(const row of old.rows)if(!ids.has(row.id)){
     const file=target(base,row,true);
-    if(stat(file)){verify(file,row);remove.push(file);}
+    if(stat(file))remove.push(row.id);
   }
   if(old.layout===layout&&!pending&&!change&&!changes.length&&!remove.length&&old.current===current&&old.materials===custom.revision)return old;
   const doc={schema:1,layout:animationsOnly?old.layout:layout,current,materials:custom.revision,generation:randomUUID(),rows};
-  const job=exportTemp(root,"tree"),stage=job.dir,saved=[],added=[];
-  try{
-    for(const [i,c] of changes.entries()){
-      if(c.move!==undefined)continue;
-      const temp=path.join(stage,"new"+i);
-      if(c.source)fs.copyFileSync(c.source,temp,fs.constants.COPYFILE_FICLONE);
-      else fs.writeFileSync(temp,c.data,{flag:"wx"});
-      verify(temp,c.row);
-    }
-    const manifest=path.join(stage,"next.json");
-    fs.writeFileSync(manifest,JSON.stringify(doc),{flag:"wx"});
-    check(index(base).generation===old.generation,"Каталог изменился. Обновите список.");
-    for(const [i,p] of remove.entries()){
-      const backup=path.join(stage,"old"+i);
-      fs.renameSync(p,backup);saved.push([backup,p]);
-    }
-    for(const [i,c] of changes.entries()){
-      const flags=fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE;
-      if(c.move===undefined)fs.copyFileSync(path.join(stage,"new"+i),c.file,flags);
-      else{
-        const backup=saved[c.move][0];
-        try{fs.linkSync(backup,c.file);}
-        catch(e){
-          if(!["EPERM","ENOSYS","ENOTSUP","EOPNOTSUPP","EXDEV"].includes(e.code))throw e;
-          fs.copyFileSync(backup,c.file,flags);
-        }
-      }
-      added.push(c.file);
-    }
-    if(pending){
-      const file=path.join(directory(base,[".registry","material-editor"],true),"library.json");
-      const next=path.join(stage,"materials.json"),backup=path.join(stage,"previous.json");
-      fs.writeFileSync(next,JSON.stringify(pending,null,2),{flag:"wx"});
-      if(stat(file)){
-        check(stat(file).isFile());
-        fs.copyFileSync(file,backup);
-        saved.push([backup,file]);
-      }else added.push(file);
-      fs.renameSync(next,file);
-    }
-    fs.renameSync(manifest,path.join(db,"tree.json"));
-  }catch(e){
-    for(const p of added)fs.unlinkSync(p);
-    for(const [backup,p] of saved)fs.renameSync(backup,p);
-    job.close();
-    throw e;
-  }
-  job.close();
+  const plan={previous:old.generation,tree:doc,remove,
+    pending:pending?JSON.stringify(pending,null,2):null,
+    changes:changes.map(({row,move,data,source})=>({
+      id:row.id,move,data:data?.toString("utf8"),source:source&&path.basename(source)
+    }))};
+  registry(root,["--sync-content"],Buffer.from(JSON.stringify(plan)));
   return doc;
 }
 
