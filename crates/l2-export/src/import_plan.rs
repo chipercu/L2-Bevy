@@ -1,4 +1,5 @@
 //! Conservative import planning. Typed references count every candidate for budgeting.
+mod trial;
 use serde_json::{Value as V, json};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -256,6 +257,10 @@ pub fn run(input: impl Read, out: impl Write) -> io::Result<()> {
     }
     let mut q: V = serde_json::from_slice(&bytes)?;
     drop(bytes);
+    if q["operation"] == "trial" {
+        serde_json::to_writer(out, &trial::groups(&q)?)?;
+        return Ok(());
+    }
     if q.get("entries").is_none() {
         q["entries"] = json!({});
         #[cfg(windows)]

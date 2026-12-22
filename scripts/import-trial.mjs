@@ -33,44 +33,15 @@ const MiB=1024*1024;
 const hash=b=>createHash("sha256").update(b).digest("hex");
 const mib=n=>(n/MiB).toFixed(1).replace(".",",")+" МиБ";
 const sum=(rows,fn)=>rows.reduce((n,p)=>n+fn(p),0);
-const usx=p=>/\.usx$/i.test(p.file)&&p.mesh>0;
-const ordered=(a,b)=>a.bytes-b.bytes||a.file.localeCompare(b.file,"en");
-const unique=rows=>[...new Set(rows)];
+import {registry} from "./content-tree.mjs";
 
 export function groups(packages,selection=[]){
-  const index=new Map(packages.map(p=>[p.file,p]));
-  if(index.size!==packages.length)throw Error("Повтор пакета в плане");
-  const candidates=packages.filter(usx).sort(ordered);
-  const closure=root=>{
-    const set=new Set([root]);
-    for(const p of set){
-      if(!p||p.error||!/^(StaticMeshes|SysTextures|Textures)\/[^/\\:\x00-\x1f]+\.(usx|utx)$/i.test(p.file)||
-         !/^[a-f0-9]{64}$/.test(p.hash)||!Number.isSafeInteger(p.bytes)||p.bytes<36||p.bytes>256*MiB)
-        throw Error("Проверьте состав и целостность плана");
-      for(const file of p.dependencies)set.add(index.get(file));
-    }
-    return [...set];
-  };
-  if(!Array.isArray(selection)||selection.length>16||unique(selection).length!==selection.length)
-    throw Error("Выберите до 16 разных пакетов");
-  if(selection.length)return selection.map(key=>{
-    const matches=candidates.filter(r=>r.hash===key);
-    if(matches.length!==1)throw Error("Выбранный пакет отсутствует или неоднозначен");
-    return closure(matches[0]);
-  });
-  if(!candidates.length)throw Error("В плане нет моделей USX");
-  // Sample four size strata. Include high fan-out and the largest graph
-  // deliberately, so the result is not a projection of the complete library.
-  const sample=[];
-  for(let i=0;i<4;i++){
-    const part=candidates.slice(Math.floor(i*candidates.length/4),Math.floor((i+1)*candidates.length/4));
-    if(!part.length)continue;
-    sample.push(part[Math.floor(part.length/2)],part.at(-1),
-      part.reduce((a,b)=>a.dependencies.length>=b.dependencies.length?a:b));
-  }
-  const heavy=candidates.map(p=>[p,sum(closure(p),d=>d.bytes)]).sort((a,b)=>b[1]-a[1]);
-  sample.push(heavy[0][0],candidates.find(p=>p.qualified),candidates.find(p=>p.review),candidates.find(p=>!p.dependencies.length));
-  return unique(sample.filter(Boolean)).map(closure);
+  const ranks=new Map(packages.map(p=>p.file).sort((a,b)=>a.localeCompare(b,"en")).map((file,i)=>[file,i]));
+  const rows=packages.map(({file,hash,bytes,dependencies,mesh,qualified,review,error})=>
+    ({file,hash,bytes,dependencies,mesh,qualified,review,error,rank:ranks.get(file)}));
+  const input=Buffer.from(JSON.stringify({operation:"trial",packages:rows,selection}));
+  const batches=JSON.parse(registry(process.cwd(),["--import-plan"],input));
+  return batches.map(indices=>indices.map(i=>packages[i]));
 }
 
 function available(dir){

@@ -5,7 +5,7 @@ import {clientFile,clientRoot} from "./client-sources.mjs";
 import {openRanges,supply} from "./package-ranges.mjs";
 import {loadInventory} from "../tools/l2-world-extractor/static-mesh.mjs";
 import {exportFile,exportTemp} from "./export-temp.mjs";
-import {decodeLevels,workingKtx,levelFile,readLevels,storeLevels,promoteLevels,textureDir} from "./texture-levels.mjs";
+import {workingKtx,levelFile,readLevels,storeLevels,promoteLevels,textureDir} from "./texture-levels.mjs";
 import {placementFile,syncTree,registry,history,snapshot,meshFolder,publish,publishCollection,libraryCatalog,contentView} from "./content-tree.mjs";
 import {glbProfile} from "../web/static-glb.mjs";
 import {fileURLToPath,pathToFileURL} from "node:url";
@@ -450,44 +450,11 @@ export function migrateLibrary(root,workspace=root){
 }
 
 export async function importBatch(root,workspace,client,revision,progress=()=>{},observe){
-  const index=history(workspace);
-  check(index&&revision===index.current,"Версия изменилась. Обновите библиотеку.");
-  const [state,generated]=contentView(workspace,revision,"inputs");
-  const byId=indexAssets(state.assets);
-  const models=state.imports.staticMesh?.models;
-  check(models?.length,"Сначала экспортируйте модели.");
-  const outputs=new Map(),cached=new Map(),pending=new Map();
-  for(const {id,file,sha256,bytes} of generated){
-    if(!file)continue;
-    const a=byId.get(id);
-    check(a&&/^[a-z]+\/[a-f0-9]{64}\.[a-z0-9]+$/.test(file)&&file.split("/")[1].startsWith(sha256));
-    const local=path.join(workspace,"assets",file);
-    if(a.kind==="mesh"){
-      check(verified(local,sha256).length===bytes,"Пересоберите модели");
-    }else if(a.surface){
-      let alpha=false;
-      if(a.kind==="texture"){
-        check(digest.test(a.surface.digest));
-        const image=workingKtx(textureDir(workspace),a.surface);
-        check(hash(image)===sha256,"Изменился KTX2");
-        alpha=a.surface.format!=="G16"&&decodeLevels(image,a.surface).slice(0,a.surface.levels).some(({pixels})=>{
-          for(let i=3;i<pixels.length;i+=4)if(pixels[i]!==255)return true;
-          return false;
-        });
-        if(alpha)a.surface.hasAlpha=true;
-      }
-      if(a.surface.format!=="G16")cached.set(id,alpha?2:1);
-      if(a.kind!=="texture"&&(!fs.existsSync(local)||hash(fs.readFileSync(local))!==sha256))continue;
-    }
-    outputs.set(id,{file,sha256,bytes});
-  }
-  let ready=0;
-  for(const id of models){
-    const mesh=byId.get(id),m=mesh.working;
-    check(outputs.has(id)&&digest.test(m.digest),"Пересоберите модели");
-    if(mesh.surface){ready++;continue;}
-    pending.set(id,null);
-  }
+  const [state,files,cache,ids]=contentView(workspace,revision,"batch");
+  const byId=indexAssets(state.assets),models=state.imports.staticMesh.models;
+  const outputs=new Map(Object.entries(files)),cached=new Map(Object.entries(cache));
+  for(const [id,mode] of cached)if(mode===2)byId.get(id).surface.hasAlpha=true;
+  const pending=new Map(ids.map(id=>[id,null])),ready=models.length-ids.length;
   const job=exportTemp(workspace,"stage"),stage=job.dir;
   try{
     let result={accepted:[],rejected:[],results:new Map(),packages:0,requested:new Set()};

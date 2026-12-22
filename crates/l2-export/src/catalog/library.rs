@@ -1,5 +1,7 @@
 //! Restore generated files without changing the active Content revision.
 use super::*;
+mod batch;
+pub use batch::batch;
 use l2_assets::{history, manifest, read_catalog, store};
 use l2_textures::stream::process;
 
@@ -17,6 +19,9 @@ fn transform(header: &[u32], payload: &[u8]) -> R<Vec<u8>> {
     Ok(process(&input)?)
 }
 fn texture(root: &Path, s: &V) -> R<V> {
+    Ok(inspect_texture(root, s)?.0)
+}
+fn inspect_texture(root: &Path, s: &V) -> R<(V, bool)> {
     let digest = text(&s["digest"])?;
     let size = |v: &V| {
         v.as_u64()
@@ -40,6 +45,7 @@ fn texture(root: &Path, s: &V) -> R<V> {
     let dir = root.join("content/.registry/textures");
     let file = dir.join(format!("{digest}-{w}x{h}-{n}{suffix}.ktx2"));
     safe(&file)?;
+    let alpha;
     let data = if file.try_exists()? || g16 {
         let data = read(&file)?;
         let stride = if g16 { 2 } else { 4 };
@@ -51,6 +57,7 @@ fn texture(root: &Path, s: &V) -> R<V> {
         if hash(raw.get(..len as usize).ok_or("short texture")?)? != digest {
             return Err("texture digest mismatch".into());
         }
+        alpha = !g16 && raw[..len as usize].chunks_exact(4).any(|v| v[3] != 255);
         data
     } else {
         let legacy = dir.join(format!("{digest}.rgba"));
@@ -62,10 +69,14 @@ fn texture(root: &Path, s: &V) -> R<V> {
         if hash(&raw)? != digest {
             return Err("legacy texture digest mismatch".into());
         }
+        alpha = raw.chunks_exact(4).any(|v| v[3] != 255);
         transform(&[0, w, h, n, 1, 0], &raw)?
     };
     let sha = hash(&data)?;
-    Ok(json!({"file":format!("textures/{sha}.ktx2"),"sha256":sha,"bytes":data.len()}))
+    Ok((
+        json!({"file":format!("textures/{sha}.ktx2"),"sha256":sha,"bytes":data.len()}),
+        alpha,
+    ))
 }
 
 /// Only promote a repair candidate after checking both pixels and encoded bytes.

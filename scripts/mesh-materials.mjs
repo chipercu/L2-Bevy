@@ -42,9 +42,6 @@ export function meshSlots(bytes,mesh){
   }
   return slots;
 }
-const single=nodes=>nodes.length===2&&["texture","animated"].includes(nodes[0].type)&&
-  nodes[1].inputs[1]===null&&[1,1,0,0,0].every((v,i)=>nodes[0].values[i]===v)?nodes[0]:null;
-
 export async function compile(root,asset,byId,files,clips,edits,world=false){
   return withMaterialStream(root,request=>compileMap(root,asset,byId,files,clips,edits,world,request));
 }
@@ -63,21 +60,15 @@ async function compileMap(root,asset,byId,files,clips,edits,world,request){
     return clip?{...clip,frames:clip.frames.map(image)}:{image:image(t.id)};
   },undefined,edits);}catch(e){return {reason:"graph",message:e.message};}
   if(edits&&!graph.applied)return {reason:"unused"};
-  const {color,profile,animation,layers,extra,uvChannel,secondaryUV,maskUV,missingUV,normal}=lower(graph);
-  if(missingUV)return {reason:"uv"};
-  if(normal)return {reason:"normal"};
-  // Prefer existing verified simple profiles, including emissive and animated surfaces.
-  if(!world&&!edits&&!uvChannel&&asset.surface&&!layers&&!color.at(-1).inputs[1]&&!profile?.slice(0,4).some(Boolean)&&profile?.[26]!==4)
-    return {legacy:true};
-  // A single unmodified map needs no resampling and no additional KTX2.
-  const direct=single(color);
-  const base=direct&&inputs.get(direct.image??direct.frames[0]);
-  let alpha=!!base?.hasAlpha,hash=base&&direct?.image;
-  if(!hash||layers||animation){
-    const sequence=layers?.[0]===-23||color.some(n=>["sequence","fire","sampleUV"].includes(n.type));
-    const side=Math.min(sequence?256:1024,Math.max(edits?graph.size:128,...[...inputs.values()].flatMap(s=>[s.width,s.height])));
-    const count=animation?.count??layers?.[2]??1;
-    if(count*side*side*4>64*1024*1024)return {reason:"budget"};
+  const lowered=lower(graph);
+  const {color,profile,animation,layers,extra,uvChannel,secondaryUV,maskUV}=lowered;
+  const plan=materialOp("compileMap",lowered,Object.fromEntries(inputs),{
+    legacy:!!(!world&&asset.surface),edited:!!edits,size:graph.size
+  });
+  if(plan.reason||plan.legacy)return plan;
+  let {alpha,hash}=plan;
+  if(!hash){
+    const {side,raw}=plan,count=raw.length;
     const original=new Map();
     function levels(key){
       if(!original.has(key)){
@@ -102,9 +93,8 @@ async function compileMap(root,asset,byId,files,clips,edits,world,request){
     };
     const {bytes,alpha:transparent}=await request.texture(side,count,!!layers,i=>{
       const order=extra&&i?extra[i-1]:color;
-      const source=single(order),key=source?.image??source?.frames?.[i];
-      const meta=inputs.get(key);
-      if(meta?.width!==side||meta.height!==side)return encodeMap(order,side,i,read);
+      const key=raw[i];
+      if(!key)return encodeMap(order,side,i,read);
       const header=Buffer.alloc(8);
       header.write("RAW1");
       header.writeUInt32LE(side,4);
@@ -117,7 +107,7 @@ async function compileMap(root,asset,byId,files,clips,edits,world,request){
   }
   if(profile?.[26]===-1)profile[26]=asset.classPath==="Engine.Shader"?0:alpha?2:0;
   return {binding:{sourceId:asset.id,digest:hash,alpha,profile,animation,layers,uvChannel,secondaryUV,maskUV},
-    generated:hash!==direct?.image,notes:graph.notes};
+    generated:hash!==plan.original,notes:graph.notes};
 }
 
 async function build(root,snapshot,animations,key){

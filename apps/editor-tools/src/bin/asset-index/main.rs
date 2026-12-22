@@ -203,7 +203,11 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         && cmd == "--read-assets"
     {
         use std::io::Write;
-        let bytes = assets::read_catalog(&root, mode, revision)?;
+        let bytes = if mode == "batch" {
+            l2_export::catalog::batch(&root, revision)?
+        } else {
+            assets::read_catalog(&root, mode, revision)?
+        };
         io::stdout().lock().write_all(&bytes)?;
         return Ok(());
     }
