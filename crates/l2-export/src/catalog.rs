@@ -2,6 +2,8 @@
 use super::{mesh_plan, usx};
 use l2_ue2::inventory;
 mod publication;
+mod rebuild;
+pub use rebuild::rebuild_assets;
 mod selection;
 use publication::publish;
 use selection::{boundaries, select};
@@ -274,11 +276,24 @@ fn encode(client: &Path, stage: &Path, s: &Source, batch: &mut Batch, c: &mut Ca
 
 fn runtime(model: &V, a: &V, stage: &Path) -> R<(String, usize)> {
     let digest = text(&model["digest"])?;
-    let b = fs::read(stage.join(format!("{digest}.glb")))?;
+    let bytes = compile_glb(model, a, &stage.join(format!("{digest}.glb")))?;
+    let sha = hash(&bytes)?;
+    fs::write(stage.join(format!("{sha}.l2m")), &bytes)?;
+    Ok((sha, bytes.len()))
+}
+
+fn compile_glb(model: &V, a: &V, path: &Path) -> R<Vec<u8>> {
+    safe(path)?;
+    if fs::metadata(path)?.len() > 16 * 1024 * 1024 {
+        return Err("GLB size".into());
+    }
+    let digest = text(&model["digest"])?;
+    let b = fs::read(path)?;
     if hash(&b)? != digest || a["path"] != model["path"] {
-        return Err("GLB identity".into());
+        return Err("Не совпадает SHA-256 или путь GLB".into());
     }
     let (doc, bin) = glb(&b)?;
+    rebuild::profile(&b, &doc, bin, model)?;
     let parts = array(&doc["meshes"][0]["extras"]["sections"])?;
     let links = array(&a["links"])?;
     if links.len() != parts.len() {
@@ -309,10 +324,7 @@ fn runtime(model: &V, a: &V, stage: &Path) -> R<(String, usize)> {
             l["targetId"].as_str().unwrap_or("")
         ));
     }
-    let bytes = l2_mesh::runtime::compile(&meta, bin)?;
-    let sha = hash(&bytes)?;
-    fs::write(stage.join(format!("{sha}.l2m")), &bytes)?;
-    Ok((sha, bytes.len()))
+    Ok(l2_mesh::runtime::compile(&meta, bin)?)
 }
 
 fn trial(client: &Path, stage: &Path, group: &V, c: &mut Catalog) -> R<()> {

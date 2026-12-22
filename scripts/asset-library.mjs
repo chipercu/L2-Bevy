@@ -40,9 +40,8 @@ function verified(file,id){
   return bytes;
 }
 
-function store(file,bytes,id,generated=false){
+function store(file,bytes,id){
   if(!fs.existsSync(file))atomic(file,bytes);
-  else if(generated&&fs.lstatSync(file).isFile()&&hash(fs.readFileSync(file))!==id)atomic(file,bytes);
   verified(file,id);
 }
 
@@ -205,83 +204,45 @@ export function glbFolder(root){
   return meshFolder(root);
 }
 
-function compile(root,workspace,models,byId){
-  const frames=[],outputs=new Map();
-  function frame(buffer){
-    const length=Buffer.alloc(4);
-    length.writeUInt32LE(buffer.length);
-    frames.push(length,buffer);
-  }
-  for(const m of models){
-    const asset=byId.get(m.assetId);
-    check(asset?.kind==="mesh"&&asset.path===m.path&&asset.packageHash===m.packageHash&&asset.ref===m.ref&&
-      digest.test(m.digest)&&!asset.working,"Неверная привязка GLB");
-    const b=verified(path.join(meshFolder(workspace),m.digest+".glb"),m.digest);
-    const {mesh,bin,doc}=glbProfile(Uint8Array.from(b).buffer,m);
-    const sections=mesh.extras.sections;
-    check(sections.length===asset.links.length&&!m.path.includes("\t"));
-    let primitive=0;
-    const slots=sections.map((s,i)=>{
-      const link=asset.links[i];
-      check(s.slot===i&&link.slot===i&&(link.ref??null)===(s.material.ref??null)&&
-        (link.path??null)===(s.material.path??null),"Различаются слоты GLB");
-      if(s.faces){
-        const part=mesh.primitives[primitive++];
-        check(part?.extras.sourceSlot===i&&doc.accessors[part.indices].count===s.faces*3);
-      }
-      return [s.first,s.faces*3,link.targetId??""].join(",");
-    });
-    check(primitive===mesh.primitives.length);
-    const identity=asset.qualified?[m.path,asset.packageHash,asset.ref].join("\0"):m.path;
-    frame(Buffer.from([identity,m.assetId,m.vertices,m.triangles*3,...slots].join("\t")));
-    frame(b.subarray(bin));
-    const {game,...working}=m;
-    asset.working=working;
-  }
-  const exe=path.resolve(root,".local/editor-tools/asset-index.exe");
-  const result=spawnSync(exe,["--compile-meshes"],{windowsHide:true,timeout:60000,
-    input:Buffer.concat([...frames,Buffer.alloc(4)]),maxBuffer:64*1024*1024});
-  if(result.error)throw result.error;
-  check(result.status===0,"Сборка Rust · "+result.stderr.toString().trim());
-  const out=result.stdout;
-  let offset=0;
-  for(const m of models){
-    const n=out.readUInt32LE(offset);
-    offset+=4;
-    const bytes=out.subarray(offset,offset+n);
-    check(bytes.length===n&&bytes.toString("ascii",0,4)==="L2M1"&&bytes.readBigUInt64LE(4)===BigInt("0x"+m.assetId));
-    offset+=n;
-    const sha256=hash(bytes),file="meshes/"+sha256+".l2m";
-    store(path.join(workspace,"assets",file),bytes,sha256,true);
-    outputs.set(m.assetId,{file,sha256,bytes:n});
-  }
-  check(offset===out.length);
-  return outputs;
+function rebuildFiles(root,rows){
+  if(!rows.length)return new Map();
+  const input=rows.map(row=>JSON.stringify(row)+"\n").join("");
+  const files=new Map(JSON.parse(registry(root,["--rebuild-assets"],input)));
+  check(files.size===rows.length&&rows.every(row=>files.has(row.id)));
+  return files;
 }
 
+function compile(workspace,models,byId){
+  const rows=models.map(model=>{
+    const asset=byId.get(model.assetId);
+    check(asset?.kind==="mesh"&&!asset.working,"Неверная привязка GLB");
+    const {id,kind,path,packageHash,ref,qualified,links}=asset;
+    const {game,...working}=model;
+    asset.working=working;
+    return {id,kind,path,packageHash,ref,qualified,links,model:working};
+  });
+  return rebuildFiles(workspace,rows);
+}
 
 function writeSurfaces(root,assets,outputs,byId=new Map(assets.map(a=>[a.id,a])),checkDisk){
+  const materials=[];
   for(const a of assets){
     const s=a.surface;
     if(!s||a.kind==="mesh")continue;
     checkDisk?.();
-    let bytes,folder,ext;
+
     if(s.type==="texture"){
       check(digest.test(s.digest));
-      bytes=workingKtx(textureDir(root),s);
-      folder="textures";ext="ktx2";
+      const bytes=workingKtx(textureDir(root),s),sha256=hash(bytes);
+      outputs.set(a.id,{file:"textures/"+sha256+".ktx2",sha256,bytes:bytes.length});
     }else{
       const textureRef=a.links.find(l=>l.property===(s.type==="finalBlend"?"Material":"Diffuse"))?.ref;
       const normalized=shaderSurface(a,{...s,textureRef},byId);
       check(JSON.stringify(normalized)===JSON.stringify(s),"Неверное описание материала");
-      bytes=json({schema:1,...s});
-      folder="materials";ext="json";
+      materials.push({id:a.id,kind:"material",descriptor:JSON.stringify({schema:1,...s})});
     }
-    const sha256=hash(bytes),file=folder+"/"+sha256+"."+ext;
-    // Local textures already have the requested bytes in Content.
-    if(s.type!=="texture")store(path.join(root,"assets",file),bytes,sha256,true);
-    outputs.set(a.id,{file,sha256,bytes:bytes.length});
   }
+  for(const [id,file] of rebuildFiles(root,materials))outputs.set(id,file);
 }
 
 // Fill only catalogued images without a payload. Decode and validate the whole
@@ -456,7 +417,7 @@ export function publishMeshes(root,workspace,catalog){
   const byId=validate(assets);
   check(assets.filter(a=>a.kind==="mesh").length===models.length,"Неполный список моделей");
   carrySurfaces(workspace,assets);
-  const outputs=compile(root,workspace,models,byId);
+  const outputs=compile(workspace,models,byId);
   writeSurfaces(workspace,assets,outputs);
   return publishCollection(workspace,"staticMesh",assets,
     {...report,issues:registry.issues,models:models.map(m=>m.assetId)},outputs);
@@ -485,14 +446,7 @@ function rebuildSnapshot(root,workspace,{assets,imports},expected){
   const models=order.map(id=>records.get(id).working);
   const owned=ids?ids.map(id=>records.get(id)):assets;
   for(const a of owned)delete a.working;
-  const byId=validate(assets),outputs=new Map();
-  // The Rust compiler bounds the combined output of a single invocation.
-  for(let i=0;i<models.length;){
-    let end=i,size=0;
-    while(end<models.length&&size<16*1024*1024)size+=models[end++].bytes;
-    for(const [id,out] of compile(root,workspace,models.slice(i,end),byId))outputs.set(id,out);
-    i=end;
-  }
+  const outputs=compile(workspace,models,validate(assets));
   writeSurfaces(workspace,owned,outputs);
   if(expected)return restoreManifest(workspace,assets,outputs,expected);
   return publishCollection(workspace,"staticMesh",owned,{...report,models:order},outputs);

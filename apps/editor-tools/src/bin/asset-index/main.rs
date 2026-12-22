@@ -213,6 +213,9 @@ fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let result = (|| -> Result<String, Box<dyn std::error::Error>> {
         let input = io::stdin().lock();
         match args {
+            [cmd] if cmd == "--rebuild-assets" => {
+                l2_export::catalog::rebuild_assets(&root, &stage, input)
+            }
             [cmd] if cmd == "--publish-assets" => assets::publish_editor(&root, &stage, input),
             [cmd, id] if cmd == "--restore-asset-manifest" => {
                 assets::restore_manifest(&root, &stage, id, input)
@@ -240,6 +243,7 @@ fn main() -> io::Result<()> {
         args.first().map(String::as_str),
         Some(
             "--asset-history"
+                | "--rebuild-assets"
                 | "--publish-assets"
                 | "--restore-asset-manifest"
                 | "--rollback-assets"
