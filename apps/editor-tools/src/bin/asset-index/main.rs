@@ -190,9 +190,63 @@ fn update_sources(config: &Path, value: &str, remove: bool) -> io::Result<Vec<St
     Ok(roots)
 }
 
+#[cfg(windows)]
+fn registry_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    use l2_assets as assets;
+    use std::io::Read;
+    let root = env::current_dir()?;
+    if args == ["--asset-history"] {
+        let index = assets::history(assets::pointer(&root)?.as_deref())?;
+        println!("{index}");
+        return Ok(());
+    }
+    let stage = root.join("temp").join(format!(
+        "registry-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    assets::safe(&stage)?;
+    fs::create_dir_all(stage.parent().unwrap())?;
+    fs::create_dir(&stage)?;
+    let result = (|| -> Result<String, Box<dyn std::error::Error>> {
+        let input = io::stdin().lock();
+        match args {
+            [cmd] if cmd == "--publish-assets" => assets::publish_editor(&root, &stage, input),
+            [cmd, id] if cmd == "--restore-asset-manifest" => {
+                assets::restore_manifest(&root, &stage, id, input)
+            }
+            [cmd, id] if cmd == "--rollback-assets" => {
+                let mut data = vec![];
+                input.take(16 * 1024 * 1024).read_to_end(&mut data)?;
+                assets::rollback(&root, &stage, id, &data)?;
+                Ok("ok".to_owned())
+            }
+            _ => Err("invalid registry command".into()),
+        }
+    })();
+    let _ = fs::remove_file(stage.join("write.tmp"));
+    let _ = fs::remove_dir(stage);
+    println!("{}", result?);
+    Ok(())
+}
+
 fn main() -> io::Result<()> {
     let config = Path::new(".local/editor-settings.ini");
     let args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(windows)]
+    if matches!(
+        args.first().map(String::as_str),
+        Some(
+            "--asset-history"
+                | "--publish-assets"
+                | "--restore-asset-manifest"
+                | "--rollback-assets"
+        )
+    ) {
+        return registry_command(&args).map_err(|e| io::Error::other(e.to_string()));
+    }
     if args == ["--asset-manifest"] {
         use std::io::Write;
         let bytes = l2_assets::read_manifest(io::stdin().lock())

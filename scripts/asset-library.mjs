@@ -46,13 +46,17 @@ function store(file,bytes,id,generated=false){
   verified(file,id);
 }
 
+function registry(root,args,input){
+  const exe=fileURLToPath(new URL("../.local/editor-tools/asset-index.exe",import.meta.url));
+  const result=spawnSync(exe,args,{cwd:root,input,windowsHide:true,maxBuffer:16*1024*1024});
+  if(result.error)throw result.error;
+  if(result.status!==0)throw Error(result.stderr.toString()||"Ошибка реестра Content");
+  return result.stdout.toString().trim();
+}
+
 function history(root){
-  if(fs.existsSync(path.join(root,"content/registry.json")))throw Error("Выполните node scripts/migrate-content.mjs для перехода на новые папки Content");
-  if(!fs.existsSync(pointer(root)))return null;
-  const index=JSON.parse(fs.readFileSync(pointer(root)));
-  check(index.schema===1&&Array.isArray(index.versions)&&index.versions.every(v=>digest.test(v))&&
-    index.versions.includes(index.current));
-  return index;
+  if(!fs.existsSync(pointer(root))&&!fs.existsSync(path.join(root,"content/registry.json")))return null;
+  return JSON.parse(registry(root,["--asset-history"]));
 }
 
 function validate(assets){
@@ -78,32 +82,18 @@ function snapshot(root,revision){
   return data;
 }
 
-function writeBuild(root,assets,outputs,expected){
-  const exe=fileURLToPath(new URL("../.local/editor-tools/asset-index.exe",import.meta.url));
+function restoreManifest(root,assets,outputs,expected){
   const graph=assets.map(({id,kind,path,links,dependencies})=>({id,kind,path,links,dependencies}));
-  const result=spawnSync(exe,["--asset-manifest"],{
-    input:json([graph,Object.fromEntries(outputs)]),windowsHide:true,maxBuffer:256*1024*1024
-  });
-  if(result.error)throw result.error;
-  if(result.status!==0)throw Error(result.stderr.toString()||"Ошибка сборки манифеста");
-  const bytes=result.stdout;
-  const header=Buffer.from('{"schema":1,"assets":[');
-  check(bytes.subarray(0,header.length).equals(header),"Пересоберите asset-index.exe");
-  const build=hash(bytes);
-  if(expected)check(build===expected,"Generated manifest differs from Content: "+build);
-  store(buildFile(root,build),bytes,build,true);
+  const build=registry(root,["--restore-asset-manifest",expected],json([graph,Object.fromEntries(outputs)]));
+  check(build===expected);
   return build;
 }
 
-function publish(root,assets,imports,outputs){
-  const build=writeBuild(root,assets,outputs);
-  const doc=json({schema:1,assets,imports,build}),current=hash(doc);
-  store(versionFile(root,current),doc,current);
-  const index=history(root);
-  if(index?.current!==current){
-    const versions=[current,...(index?.versions??[]).filter(v=>v!==current)];
-    atomic(pointer(root),json({schema:1,current,versions}));
-  }
+function publish(root,assets,imports,outputs,previous){
+  const header=json([previous,Object.fromEntries(outputs)]);
+  const doc=json({schema:1,assets,imports});
+  const current=registry(root,["--publish-assets"],Buffer.concat([header,Buffer.from("\n"),doc]));
+  check(digest.test(current),"Пересоберите asset-index.exe");
   return current;
 }
 
@@ -139,7 +129,7 @@ export function publishCollection(root,name,records,report,outputs=new Map()){
     imports[name].ids=[...incoming].sort();
     assets.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
   }
-  return publish(root,assets,imports,files);
+  return publish(root,assets,imports,files,index?.current);
 }
 
 // Validate both the source revision and the working/runtime files before
@@ -328,7 +318,7 @@ export async function fillTextures(root,client,revision,progress=()=>{},verify=(
   const saved=fs.existsSync(report)?fs.readFileSync(report):null;
   const placements=saved&&JSON.parse(saved);
   check(history(root).current===revision,"Изменилась версия библиотеки");
-  const current=publish(root,state.assets,state.imports,outputs);
+  const current=publish(root,state.assets,state.imports,outputs,revision);
   let updated=false;
   try{
     if(placements?.revision===revision){
@@ -338,7 +328,7 @@ export async function fillTextures(root,client,revision,progress=()=>{},verify=(
     syncTree(root);
   }catch(error){
     if(history(root).current===current){
-      atomic(pointer(root),json(index));
+      registry(root,["--rollback-assets",current],json(index));
       if(updated)atomic(report,saved);
     }
     throw error;
@@ -504,7 +494,7 @@ function rebuildSnapshot(root,workspace,{assets,imports},expected){
     i=end;
   }
   writeSurfaces(workspace,owned,outputs);
-  if(expected)return writeBuild(workspace,assets,outputs,expected);
+  if(expected)return restoreManifest(workspace,assets,outputs,expected);
   return publishCollection(workspace,"staticMesh",owned,{...report,models:order},outputs);
 }
 
@@ -613,7 +603,7 @@ export async function importBatch(root,workspace,client,revision,progress=()=>{}
     if(missing.length)progress("Подготовка игровых файлов · "+missing.length);
     writeSurfaces(workspace,missing,outputs,byId,observe?.checkDisk);
     check(history(workspace).current===revision,"Версия изменилась. Обновите библиотеку.");
-    const current=result.accepted.length?publish(workspace,state.assets,state.imports,outputs):revision;
+    const current=result.accepted.length?publish(workspace,state.assets,state.imports,outputs,revision):revision;
     const report={revision:current,total:models.length,ready,added:result.accepted.length,
       packages:result.packages,decoded:result.results.size,built:missing.length,
       rejected:result.rejected.map(r=>({...r,
