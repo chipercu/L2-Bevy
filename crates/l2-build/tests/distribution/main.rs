@@ -356,3 +356,26 @@ mod packs;
 
 mod production;
 mod publication;
+
+#[test]
+fn incomplete_startup_and_failed_preflight_keep_outputs() {
+    let p = Project::new();
+    let lights = "assets/world/environment/lights.l2e";
+    p.put(lights, b"previous");
+    success(p.run(&["build", "--if-missing"]));
+    rejected(p.run(&["build"]), "Missing Content input");
+    let needs = || parse(&success(p.run(&["needs-build"])));
+    for name in [
+        "Maps/placements.json",
+        "Maps/17_22/Terrain/height.bin",
+        "Maps/17_23/Terrain/height.bin",
+    ] {
+        p.put(&format!("content/{name}"), "input");
+    }
+    assert_eq!(needs(), false);
+    p.put("content/Maps/environment.json", "{}");
+    p.put("content/.registry/registry.json", "{}");
+    assert_eq!(needs(), true);
+    rejected(p.run(&["build", "--if-missing"]), "zones.bzp1");
+    assert_eq!(fs::read(p.path(lights)).unwrap(), b"previous");
+}

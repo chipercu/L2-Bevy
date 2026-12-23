@@ -209,3 +209,36 @@ pub fn run(client: &Path, selection: &[String], valid: impl Fn() -> bool) -> R<(
     }
     Ok(())
 }
+
+#[test]
+fn trial_counts_working_files_and_game_outputs() -> R<()> {
+    let root = std::env::temp_dir().join(format!(
+        "l2-footprint-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    fs::create_dir(&root)?;
+    let mut files = HashMap::new();
+    let result = (|| -> R<()> {
+        for (name, size) in [
+            ("a.rgba.zst", 2),
+            ("b.rgba", 3),
+            ("c.glb", 4),
+            ("d.l2m", 5),
+            ("e.ktx2", 6),
+            ("f.json", 2),
+        ] {
+            fs::write(root.join(name), vec![0; size])?;
+        }
+        measure(&root, &root, &mut files)
+    })();
+    fs::remove_dir_all(&root)?;
+    result?;
+    assert_eq!(
+        footprint(&files),
+        json!({"glb":4,"mesh":5,"levels":5,"ktx":6,"other":2,"total":22})
+    );
+    Ok(())
+}

@@ -5,7 +5,7 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-asset-index.ps1 -Test
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 # build-asset-index.ps1 -Test already runs the l2-build distribution tests.
-node --test scripts/build-assets.test.mjs scripts/texture-pipeline.test.mjs scripts/content-tree.test.mjs scripts/import-plan.test.mjs scripts/test-bsp-local.mjs tools/bsp-scene.test.mjs tools/l2-world-extractor/static-mesh.test.mjs tools/l2-world-extractor/static-glb.test.mjs scripts/terrain-world.test.mjs
+node --test scripts/texture-pipeline.test.mjs scripts/test-bsp-local.mjs tools/bsp-scene.test.mjs tools/l2-world-extractor/static-glb.test.mjs
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & (Join-Path $PSScriptRoot 'test-build-cache.ps1')
 try {
@@ -26,8 +26,17 @@ try {
     if (!$previousRustc) {
         $env:RUSTC = (Get-Command rustc.exe -CommandType Application | Select-Object -First 1).Source
     }
-    cargo test --locked -p l2-build --test browser -- --ignored --nocapture
+    # Editor integration tests need the staged server built above.
+    cargo test --locked -p l2-editor-tools --test world -- --ignored --nocapture
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    $previousMaps = $env:L2_TEST_MAPS
+    try {
+        $env:L2_TEST_MAPS = '1'
+        cargo test --locked -p l2-build --test browser -- --ignored --nocapture
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    } finally {
+        $env:L2_TEST_MAPS = $previousMaps
+    }
     cargo check --locked --all-targets
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     # Only bsp_preview currently has example tests. Type-check all other examples above.

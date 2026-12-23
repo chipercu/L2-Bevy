@@ -18,12 +18,3 @@ import {readFileSync} from "node:fs";
 export const config=JSON.parse(readFileSync(new URL("./terrain-reference.json",import.meta.url)));
 export const terrainSlots=Object.entries(config).flatMap(([region,list])=>
   list.map(({ref,mask},i)=>({key:"t:"+region+":"+i,region,slot:i,ref,mask})));
-export const validTerrainKey=key=>terrainSlots.some(row=>row.key===key);
-export function uniquePaths(assets){
-  const names=new Map();
-  for(const a of assets)if(a.kind==="material"||a.kind==="texture"){
-    const name=a.path.toLowerCase();
-    names.set(name,names.has(name)?null:a);
-  }
-  return names;
-}

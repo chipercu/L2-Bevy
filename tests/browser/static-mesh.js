@@ -50,3 +50,85 @@ test("scene placement identity is independent of map selection and list filters"
   }));
   assert.deepEqual(rows.map(r=>r.instanceId),["00110016000001b2","00110017000001b2"]);
 });
+
+const {report,inspected,pivot}=await (await fetch('./maps.json')).json();
+if(report)test("two original Level arrays match every actor and preserve source properties",()=>{
+  for(const r of inspected.regions){
+    const rows=rowsFor(r);
+    assert.equal(rows.length,r.actors.length);
+    const seen=new Map();
+    for(const {actor,mesh} of rows){
+      if(seen.has(actor.meshRef))assert.equal(mesh,seen.get(actor.meshRef));
+      seen.set(actor.meshRef,mesh);
+    }
+    assert.equal(seen.size,r.models.length);
+  }
+  const [a,b]=report.regions;
+  compareLandmarks(a);
+  assert.deepEqual(a.summary,{actors:1933,inLevel:1933,located:1933,resolved:a.summary.resolved,invalid:0,instances:1658});
+  assert.deepEqual(b.summary,{actors:473,inLevel:473,located:473,resolved:b.summary.resolved,invalid:0,instances:351});
+  assert(a.summary.resolved>=365&&b.summary.resolved>=122);
+  assert.deepEqual([a.models.length,b.models.length],[310,55]);
+  assert.equal(new Set(report.regions.flatMap(r=>r.actors.map(x=>x.id))).size,2406);
+  const known=report.regions.flatMap(r=>r.models.filter(m=>m.target&&
+    ["gludio_tree_s.usx","gl_v_s.usx","fx_e_s.usx"].includes(m.target.file.toLowerCase())));
+  assert.equal(new Set(known.map(m=>m.target.path)).size,62);
+  assert.equal(a.actors.filter(x=>x.rotation!==null).length,1628);
+  assert.equal(b.actors.filter(x=>x.rotation!==null).length,422);
+  assert.equal(a.actors.filter(x=>x.drawScale3D!==null).length,40);
+  assert(!/rawHex|frameHex|"tags"/.test(JSON.stringify(inspected)));
+  for(const [region,moved,zero] of [[a,12,3118],[b,0,550]]){
+    const tag=(actor,name)=>actor.tags.find(t=>t.name===name)?.decoded?.value??null;
+    const mismatch=region.actors.filter(x=>!tag(x,"ColLocation")||
+      x.location.some((n,i)=>n!==tag(x,"ColLocation")[i]));
+    assert.equal(mismatch.length,moved);
+    assert.deepEqual(region.actors.filter(x=>placementIssue(x)).map(x=>x.ref),[zero]);
+    for(const x of region.actors){
+      assert.deepEqual(x.rotation,tag(x,"SwayRotationOrig"));
+      assert.equal(x.prePivot,null);
+      assert.equal(x.drawScale,tag(x,"DrawScale"));
+      assert.deepEqual(x.drawScale3D,tag(x,"DrawScale3D"));
+    }
+  }
+  assert.equal(a.actors.filter(x=>x.drawScale3D?.some(n=>n<0)).length,15);
+  assert.equal(a.actors.filter(x=>x.drawScale3D&&x.drawScale!==null).length,16);
+});
+
+if(pivot)test("18_16 retains source pivots and never previews them as origin pivots",()=>{
+  const {actors}=pivot;
+  const cases=actors.filter(a=>a.levelIndex!==null&&a.prePivot);
+  assert.equal(cases.length,8);
+  for(const actor of cases){
+    assert.match(placementIssue(actor),/PrePivot/);
+    assert.deepEqual(actor.prePivot,actor.tags.find(t=>t.name==="PrePivot").decoded.value);
+  }
+  const reflected=cases.find(a=>a.ref===80);
+  assert.deepEqual(reflected.prePivot,[0,-400,0]);
+  assert.equal(placementCommand(reflected),"static-preview:show|4,14899,0|0.5|-0.5,1,1|0,-400,0");
+  assert.deepEqual(cases.find(a=>a.ref===752).prePivot,[0,0,50]);
+});
+
+function compareLandmarks(region){
+  const actor=ref=>region.actors.find(a=>a.ref===ref);
+  const pathOf=a=>region.models.find(m=>m.ref===a.meshRef).path;
+  // Recover the local position of the same nested door frame from three
+  // independent pairs of source origins. No mesh bounds are used here.
+  const local=[[466,802],[438,2199],[459,6914]].map(([building,door])=>{
+    const a=actor(building),b=actor(door);
+    assert.equal(pathOf(a),"GL_V_S.GL_Azit01_out_body");
+    assert.ok(pathOf(b).endsWith(".H_Frame_01"));
+    const [x,y,z]=b.location.map((v,i)=>v-a.location[i]);
+    const yaw=a.rotation[1]*Math.PI/32768;
+    return [(x*Math.cos(yaw)+y*Math.sin(yaw))/(a.drawScale3D?.[0]??1),
+      y*Math.cos(yaw)-x*Math.sin(yaw),z];
+  });
+  for(const p of local.slice(1)){
+    assert.ok(Math.hypot(...p.map((x,i)=>x-local[0][i]))<4);
+    assert.ok(Math.abs(p[0]+local[0][0])>100);
+  }
+  const a=actor(850),b=actor(6686);
+  assert.equal(pathOf(a),pathOf(b));
+  assert.deepEqual(a.rotation,b.rotation);
+  const dy=b.location[1]-a.location[1],dz=b.location[2]-a.location[2];
+  assert.ok(Math.abs(dz+dy*Math.tan(a.rotation[2]*Math.PI/32768))<1.1);
+}

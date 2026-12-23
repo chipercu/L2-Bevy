@@ -227,13 +227,6 @@ export function storeLevels(dir,s,pixels){
   }
   check(readLevels(dir,s).equals(pixels));
 }
-export function promoteLevels(stage,dir,s){
-  const from=levelFile(stage,s),to=levelFile(dir,s);
-  if(fs.existsSync(to)){readLevels(dir,s);return;}
-  readLevels(stage,s);
-  fs.mkdirSync(dir,{recursive:true});
-  fs.renameSync(from,to);
-}
 
 // Material graph input packets include two dimensions before the pixels.
 // Retain their existing IDs so old saved nodes continue to resolve.

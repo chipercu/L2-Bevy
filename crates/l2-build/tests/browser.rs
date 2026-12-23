@@ -71,6 +71,8 @@ fn allowed(file: &str) -> bool {
                 | "crates/l2-build/tests/two-blobs.hex"
         ))
 }
+#[path = "browser/maps.rs"]
+mod maps;
 #[path = "browser/release.rs"]
 mod release;
 fn module_sources(
@@ -119,6 +121,7 @@ fn installed_mesh() -> PathBuf {
 
 async fn serve(
     fixture: Bytes,
+    maps: Bytes,
     req: Request<Incoming>,
     prefix: &str,
     tx: mpsc::Sender<Value>,
@@ -146,6 +149,9 @@ async fn serve(
             Ok(data) => response(200, "application/json", data),
             Err(e) => response(500, "text/plain", e.to_string().into_bytes()),
         });
+    }
+    if req.method() == "GET" && file == "tests/browser/maps.json" {
+        return Ok(response(200, "application/json", maps.to_vec()));
     }
     if req.method() == "GET" && file == "tests/browser/release.json" {
         return Ok(response(200, "application/json", fixture.to_vec()));
@@ -188,6 +194,7 @@ async fn browser_modules() -> R<()> {
     SystemRandom::new().fill(&mut nonce).unwrap();
     let id = format!("{:032x}", u128::from_le_bytes(nonce));
     let fixture = release::fixture(&id)?;
+    let (maps, map_count) = maps::fixture(&id)?;
     let prefix = format!("/{id}/");
     let url = format!(
         "http://{}{prefix}tests/browser/index.html",
@@ -233,6 +240,7 @@ async fn browser_modules() -> R<()> {
                 let prefix = prefix.clone();
                 let tx = tx.clone();
                 let fixture = fixture.clone();
+                let maps = maps.clone();
                 tokio::spawn(async move {
                     let _ = http1::Builder::new()
                         .serve_connection(
@@ -241,7 +249,8 @@ async fn browser_modules() -> R<()> {
                                 let path = prefix.clone();
                                 let tx = tx.clone();
                                 let fixture = fixture.clone();
-                                async move { serve(fixture, req, &path, tx).await }
+                                let maps = maps.clone();
+                                async move { serve(fixture, maps, req, &path, tx).await }
                             }),
                         )
                         .await;
@@ -256,6 +265,6 @@ async fn browser_modules() -> R<()> {
     if !installed {
         eprintln!("No installed BSP collision mesh, skipping V188 coverage");
     }
-    assert_eq!(report["count"], 86 + usize::from(installed));
+    assert_eq!(report["count"], 87 + map_count + usize::from(installed));
     Ok(())
 }

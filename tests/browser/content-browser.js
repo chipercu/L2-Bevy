@@ -21,3 +21,19 @@ test("the project browser keeps package boundaries, type, aliases and references
   assert.deepEqual(findContent(rows,{ids:new Set(shader.used)})[0].deps,["bb"]);
   assert.equal(findContent(rows,{group:"source",query:"Town"}).length,1);
 });
+
+import {animated} from "../../web/material-graph.mjs";
+
+test("only animation reachable from the selected material requires a time slider",()=>{
+  const texture={classPath:"Engine.Texture",links:[]};
+  const shader={classPath:"Engine.Shader",links:[{targetId:"input"}]};
+  const nodes=new Map([["input",texture],["other",{classPath:"Engine.FadeColor"}]]);
+  assert(!animated(texture,nodes));
+  assert(!animated(shader,nodes));
+  for(const name of ["TexPanner","FadeColor","TexOscillator"]){
+    nodes.set("input",{classPath:"Engine."+name,links:[]});
+    assert(animated(shader,nodes));
+  }
+  nodes.set("input",shader);
+  assert(!animated(shader,nodes));
+});

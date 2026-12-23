@@ -10,21 +10,8 @@ import fs from "node:fs";
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const hash=/^[0-9a-f]{64}$/;
 
-const roots=["StaticMeshes","Textures","SysTextures","Materials","Objects"];
 function check(ok,msg="Некорректная запись Content"){if(!ok)throw Error(msg);}
 const stat=p=>fs.lstatSync(p,{throwIfNoEntry:false});
-const device=/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(\.|$)/i;
-const invalid=/[<>:"/\\|?*\x00-\x1f]/g;
-function safe(s){
-  return typeof s==="string"&&s.length>0&&s.length<=100&&s.trim()===s&&
-    !s.startsWith(".")&&!s.endsWith(".")&&!device.test(s)&&s.replace(invalid,"")===s;
-}
-export function location(dir,name){
-  const parts=typeof dir==="string"?dir.split("/"):[];
-  check(roots.includes(parts[0])&&parts.length<=12&&parts.every(safe)&&safe(name)&&
-    dir.length+name.length<=190,"Проверьте имя и папку внутри "+roots.join(", "));
-  return dir+"/"+name;
-}
 function directory(base,parts,allowMissing){
   for(const p of [base,...parts.map((_,i)=>path.join(base,...parts.slice(0,i+1)))]){
     if(allowMissing&&!stat(p))continue;
@@ -39,11 +26,6 @@ function index(base){
   const doc=JSON.parse(fs.readFileSync(file));
   check(doc.schema===1&&Array.isArray(doc.rows)&&typeof doc.generation==="string");
   return doc;
-}
-// Matching manifests have already been synchronized. A manual refresh still
-// checks the filesystem and restores missing files.
-export function initialTree(root){
-  return syncTree(root,null,null,false,true)??treeInfo(root);
 }
 export function treeInfo(root){
   return index(path.join(root,"content"));
@@ -76,14 +58,6 @@ export function texturePixels(root,row){
   const pixels=firstLevel(dir,row);
   check(pixels.length>=w*h*4);
   return pixels.subarray(0,w*h*4);
-}
-export function swatch(root,row){
-  const pixels=texturePixels(root,row);
-  const {width:w,height:h}=row;
-  const image=Buffer.alloc(64*64*4);
-  for(let y=0;y<64;y++)for(let x=0;x<64;x++)
-    image.writeUInt32LE(pixels.readUInt32LE((Math.floor(y*h/64)*w+Math.floor(x*w/64))*4),(y*64+x)*4);
-  return image;
 }
 
 const json=value=>Buffer.from(JSON.stringify(value));

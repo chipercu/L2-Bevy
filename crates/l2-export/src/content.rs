@@ -346,3 +346,46 @@ mod tests {
         assert!(component("Дорожка 2"));
     }
 }
+
+#[test]
+fn working_levels_are_immutable_and_support_legacy_rgba() -> R<()> {
+    let dir = std::env::temp_dir().join(format!(
+        "l2-content-levels-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    fs::create_dir(&dir)?;
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(dir.clone());
+    let pixels = vec![147; 65536];
+    let digest = hash(&pixels)?;
+    let row =
+        serde_json::json!({"digest":digest,"width":128,"height":128,"levels":1,"ext":".ktx2"});
+    let data = process(&[0, 128, 128, 1, 1, 0], &pixels)?;
+    assert!(data.len() < pixels.len());
+    let folder = dir.join("content/.registry/textures");
+    let dest = folder.join(format!("{digest}-128x128-1.ktx2"));
+    let stage = dir.join("stage");
+    fs::create_dir(&stage)?;
+    for _ in 0..2 {
+        l2_assets::store(&stage, &dest, &data, false)?;
+        assert!(preview(&dir, &row, false, false)? == pixels);
+    }
+    fs::write(&dest, [0; 5])?;
+    assert!(preview(&dir, &row, false, false).is_err());
+    assert!(l2_assets::store(&stage, &dest, &data, false).is_err());
+    fs::remove_file(&dest)?;
+    fs::write(folder.join(format!("{digest}.rgba")), &pixels)?;
+    assert!(preview(&dir, &row, false, false)? == pixels);
+    l2_assets::store(&stage, &dest, &data, false)?;
+    assert!(preview(&dir, &row, false, false)? == pixels);
+    assert!(process(&[0, 128, 128, 1, 1, 0], &[0; 12]).is_err());
+    Ok(())
+}

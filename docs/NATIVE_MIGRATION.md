@@ -295,3 +295,15 @@ asset-index.exe принимает --plan-source, --trial, --batch, --model-mate
 | USX, GLB, размещения, пакетная обработка и публикация | static-mesh.test.mjs, static-glb.test.mjs |
 
 На Windows прошли fmt, check для семи пакетов, 217 обычных тестов Rust в шести пакетах, отдельно 87 проверок Chrome и обе конфигурации WASM. Финальный набор Node.js прошёл без пропусков, 89 из 89. Linux и GitHub Actions не запускались. Полный сценарий test-client.ps1 с обслуживанием кэша не запускался.
+
+## ADR 194
+
+Из обязательного запуска Node.js убраны пять файлов с 26 проверками. Удалены также scripts/terrain-world.mjs и tools/l2-world-extractor/legacy/height-from-unr.mjs после переключения последних потребителей. В Git осталось 125 файлов .mjs из 132.
+
+Команда `cargo test --locked -p l2-editor-tools --test world -- --include-ignored` проверяет сборку мира, рельеф, план импорта и реестр. Для двух проверок HTTP нужен сервер, собранный scripts/build-asset-index.ps1. Для явной проверки сравнений с эталоном задайте L2_ARCHIVE_CLIENT. Нужны Maps/17_22.unr, Maps/17_23.unr, Maps/SkyLevel.unr и Textures/T_17_22.utx, Textures/T_17_23.utx. Пробный импорт USX использует FX_E_S.usx из активного каталога редактора, при его отсутствии проверяет обработку неполного пакета.
+
+Для локальной проверки карт scripts/test-client.ps1 выставляет L2_TEST_MAPS=1 на время запуска Chrome. Без локальных данных число сценариев зависит от наличия карты 18_16, комплекта двух стартовых карт с USX и установленной сетки BSP. На ПК владельца проверены все 90 сценариев.
+
+На Windows прошли fmt, проверка конфигураций IDEA, cargo check для семи пакетов, 298 обычных тестов десяти пакетов, отдельно два теста редактора через HTTP, проверка архивного экспорта и Chrome. Обе конфигурации WASM прошли cargo check с предупреждениями о неиспользуемом коде. Проверка символической ссылки в ограниченной сессии планировщика получила ошибку 1314. Повторный запуск нативного набора в рабочей сессии прошёл полностью. Полный test-client.ps1 с обслуживанием кэша, Linux и GitHub Actions не запускались.
+
+В test-client.ps1 остаются scripts/texture-pipeline.test.mjs, scripts/test-bsp-local.mjs, tools/bsp-scene.test.mjs и tools/l2-world-extractor/static-glb.test.mjs. Все 63 теста Node.js прошли без пропусков.
