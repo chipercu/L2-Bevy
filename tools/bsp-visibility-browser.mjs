@@ -4,7 +4,7 @@ import {spawn} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
-import {buildScene,compareFrames} from './l2-world-extractor/legacy/bsp-v218.mjs';
+import {buildScene,compareFrames} from './l2-world-extractor/legacy/bsp-visibility.mjs';
 import {benchmarkFrames,frameOptions,summarizeRun} from './diagnostic-client.mjs';
 
 const [pkg,preview,out,...extra] = process.argv.slice(2);

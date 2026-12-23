@@ -17,7 +17,7 @@
 | Подготовить рельеф | [Подготовка материалов](../prepare-terrain-materials.bat) · [чанки](../scripts/prepare-chunks.ps1) | [Материалы регионов](TERRAIN_ENGINE.md#региональные-ресурсы-v241) — общая `diffuse.ktx2`, отдельно `weights.ktx2` и `layers.l2t` для каждого региона. [Рабочие и игровые файлы](ARCHITECTURE.md#ресурсы-клиента-и-редактора) |
 | Проверить выпуск | [Политика состава выпуска](../crates/l2-build/src/distribution/stage.rs) | Модули `web/` отвечают за браузерную загрузку и OPFS. Изменения импорта не должны открывать локальные API в релизе |
 
-Диапазоны выбора в `web/bsp-edit-index.mjs` формирует команда `asset-index --bsp-edit-index DIR DEST` из проверенной выгрузки V188. Каталог `tools/l2-world-extractor/legacy/` содержит рабочие зависимости, в том числе `bsp-level.mjs`, `bsp-export.mjs`, `bsp-brush.mjs` и `unreal-package.mjs`. Удаление всего каталога нарушит импорт.
+Диапазоны выбора в `web/bsp-edit-index.mjs` формирует команда `asset-index --bsp-edit-index DIR DEST` из проверенной выгрузки V188. Каталог `tools/l2-world-extractor/legacy/` содержит рабочие зависимости, в том числе `bsp-level.mjs`, `unreal-package.mjs`. Удаление всего каталога нарушит импорт.
 
 ## Как заменять обработчики
 
@@ -49,7 +49,7 @@
 Команды подготовки BSP, диагностики USX, аудита и экспорта Fighter, тестовых выпусков, профилирования и их ограничения приведены в [описании блока 6](NATIVE_MIGRATION.md). После обновления инструментов выполните `scripts/build-asset-index.ps1`.
 
 - [Старый World Extractor](../tools/l2-world-extractor/README.md) нужен для воспроизведения прежних экспортов. Для обычного импорта достаточно вкладки «Импорт» в редакторе.
-- [Аудит BSP](../tools/l2-world-extractor/legacy/bsp-audit.mjs) запускают вручную с путями карты и нового файла отчёта. [Python-проверка контактов](../tools/bsp_contact_audit.py) и [её тест](../tools/test_bsp_contact_audit.py) используются в исследованиях BSP. Клиент при запуске их не вызывает.
+- Для подготовки BSP и отчёта audit.json используйте [нативный экспорт](NATIVE_MIGRATION.md). [Python-проверка контактов](../tools/bsp_contact_audit.py) и [её тест](../tools/test_bsp_contact_audit.py) используются в исследованиях BSP. Клиент при запуске их не вызывает.
 - [Подготовка данных Docker](../crates/l2-build/src/distribution/fixture.rs) вызывается [проверкой контейнера](../deploy/test-container.sh). Утилиты публикации и подписи относятся к выпуску.
 - Старые команды HTTPS и отдельные проверки сборки описаны в [инструкции IDEA](INTELLIJ_IDEA.md). Изменения браузерного интерфейса, инфраструктуры и диагностики планируются отдельно от переноса импорта.
 

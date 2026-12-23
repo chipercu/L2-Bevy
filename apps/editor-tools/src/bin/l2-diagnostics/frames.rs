@@ -117,6 +117,7 @@ pub fn run(mode: &str) -> R<()> {
     let result = match mode {
         "options" => options(array()?)?,
         "plan" => plan(array()?)?,
+        "captures" => captures(&v["scene"], &v["views"], &v["bench"])?,
         "statistics" => statistics(
             &v["ticks"],
             usize::try_from(v["count"].as_u64().unwrap_or(SAMPLES as u64))?,
@@ -141,4 +142,119 @@ fn repeated_views_and_stalls() {
     let row = json!({"name":"a","bytes":4,"meta":meta});
     assert!(summary(&[row.clone(), row.clone()], &b"abcdabcd"[..]).is_ok());
     assert!(summary(&[row.clone(), row], &b"abcdabce"[..]).is_err());
+}
+// A timing run is meaningful only for the same scene, build and device.
+fn captures(scene: &V, views: &V, bench: &V) -> R<V> {
+    let hash = views["wasmSHA256"].as_str().ok_or("missing build")?;
+    if hash.len() != 64
+        || !hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || views["device"]["backend"]
+            .as_str()
+            .is_none_or(str::is_empty)
+        || ["wasmSHA256", "device", "agent", "adapter"]
+            .iter()
+            .any(|k| views[*k] != bench[*k])
+    {
+        return Err("Different builds or browser devices".into());
+    }
+    let frames = scene["frames"].as_array().ok_or("missing frames")?;
+    let timed = plan(frames)?;
+    let order: Vec<usize> = serde_json::from_value(timed)?;
+    let mut selected = vec![];
+    for (report, indices, measure) in [
+        (views, (0..frames.len()).collect::<Vec<_>>(), false),
+        (bench, order, true),
+    ] {
+        let rows = report["comparisons"]
+            .as_array()
+            .ok_or("missing comparisons")?;
+        if report["routes"] != scene["routes"]
+            || report["triangles"] != scene["triangles"]
+            || rows.len() != indices.len()
+        {
+            return Err("Inconsistent scene".into());
+        }
+        if measure && report["timing"].as_array().map(Vec::len) != Some(indices.len()) {
+            return Err("Wrong timing sequence".into());
+        }
+        for (i, (&index, row)) in indices.iter().zip(rows).enumerate() {
+            let frame = &frames[index];
+            let name = frame["name"].as_str().ok_or("missing view name")?;
+            if measure && report["timing"][i]["name"] != name {
+                return Err("Wrong timing sequence".into());
+            }
+            let count = |k: &str| {
+                row[k]
+                    .as_u64()
+                    .filter(|n| *n <= 512 * 384)
+                    .ok_or("invalid pixel count")
+            };
+            let drawn = count("drawn")?;
+            let outside = frame["outside"] == true;
+            if row["name"] != name
+                || count("lost")? + count("gained")? > count("changed")?
+                || (outside && drawn != 0)
+                || (!outside
+                    && drawn == 0
+                    && ["-open", "-single", "-split"]
+                        .iter()
+                        .any(|k| name.ends_with(k)))
+            {
+                return Err(format!("Unexpected capture {name}").into());
+            }
+            if !measure && (name.ends_with("-neighbors") || name.ends_with("-split")) {
+                let mut result = json!({});
+                for k in ["name", "changed", "lost", "gained", "onlyZ", "onlyV198"] {
+                    if let Some(v) = row.get(k) {
+                        result[k] = v.clone()
+                    }
+                }
+                selected.push(result)
+            }
+        }
+    }
+    Ok(V::Array(selected))
+}
+
+#[test]
+fn captures_require_matching_scene_device_and_timing() {
+    let mut frames = vec![];
+    for view in ["portal0", "portal1247"] {
+        for mode in ["open", "single", "split"] {
+            frames.push(
+                json!({"name":format!("{view}-{mode}"),"drawn":12,"lost":0,"gained":0,"changed":0}),
+            )
+        }
+    }
+    let scene = json!({"routes":[{"zone":11}],"triangles":10,"frames":frames});
+    let mut views = json!({"routes":scene["routes"],"triangles":10,"device":{"backend":"BrowserWebGpu"},"wasmSHA256":"1".repeat(64),"comparisons":frames});
+    let mut bench = views.clone();
+    let order: Vec<usize> = serde_json::from_value(plan(&frames).unwrap()).unwrap();
+    bench["comparisons"] = json!(order.iter().map(|i| &frames[*i]).collect::<Vec<_>>());
+    bench["timing"] = bench["comparisons"].clone();
+    assert_eq!(
+        captures(&scene, &views, &bench)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    for (key, value) in [
+        ("wasmSHA256", json!("2".repeat(64))),
+        ("routes", json!([])),
+        ("timing", json!([])),
+        ("device", json!({"backend":"other"})),
+    ] {
+        let mut bad = bench.clone();
+        bad[key] = value;
+        assert!(captures(&scene, &views, &bad).is_err())
+    }
+    let mut bad = bench.clone();
+    bad["timing"][0]["name"] = json!("other");
+    assert!(captures(&scene, &views, &bad).is_err());
+    views["comparisons"][0]["drawn"] = json!(0);
+    assert!(captures(&scene, &views, &bench).is_err())
 }

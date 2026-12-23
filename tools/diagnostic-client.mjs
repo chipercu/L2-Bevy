@@ -57,22 +57,3 @@ export function prepareReplay(input,policy){
             overlay:read('reviewed.bse1'),ops:read('operations.bin')};
     });
 }
-export function replayRoles(report,geometry){
-    return replay((file,run)=>{
-        writeFileSync(file('report'),JSON.stringify(report));
-        writeFileSync(file('geometry'),geometry);
-        run('bsp-role-candidate',file('report'),file('geometry'),file('review'),'--experimental');
-        run('bsp-roles',file('report'),file('geometry'),file('review'),file('roles'));
-        return {policy:JSON.parse(readFileSync(file('review'))),roleBytes:readFileSync(file('roles'))};
-    });
-}
-
-export function replayDecisions(report,geometry,review){
-    return replay((file,run)=>{
-        writeFileSync(file('report'),JSON.stringify(report));
-        writeFileSync(file('geometry'),geometry);
-        writeFileSync(file('review'),JSON.stringify(review));
-        run('bsp-resolve',file('report'),file('geometry'),file('review'),file('resolved'),'--experimental');
-        return {overlay:readFileSync(file('resolved/reviewed.bse1')),ops:readFileSync(file('resolved/operations.bin'))};
-    });
-}

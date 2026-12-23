@@ -3,8 +3,7 @@ import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
-import {buildScene,candidates,compareFrames,crossing,difference,sightline} from './bsp-v218.mjs';
-import {inspectBounds,modelBounds,pointRegion} from './bsp-v218-zones.mjs';
+import {buildScene,candidates,compareFrames,crossing,difference,sightline} from './bsp-visibility.mjs';
 
 test('two-sided portal ray orders hits, stops at depth and counts a fan diagonal once',()=>{
   const quad=(id,z,portal)=>({id,portal,vertices:[[-1,-1,z],[1,-1,z],[1,1,z],[-1,1,z]]});
@@ -40,27 +39,6 @@ test('reject triangles beyond each frustum plane but retain a triangle surroundi
   assert.throws(()=>compareFrames(outside,new Map([[0,[0,0,1,255]]])),/Unexpected coverage/);
 });
 
-test('PointRegion stores a separate object, signed leaf and zone number',()=>{
-  const names=['None','Zone','iLeaf','ZoneNumber'];
-  const raw=Buffer.from([1,5,8,2,34,255,255,255,255,3,1,2,0]);
-  const parse=data=>pointRegion(data,names,ref=>'actor'+ref);
-  assert.deepEqual(parse(raw),{object:'actor8',leaf:-1,zone:2});
-  assert.throws(()=>parse(raw.subarray(0,7)));
-  assert.throws(()=>parse(Buffer.concat([raw,Buffer.from([0])])),/end/);
-  raw[4]=1;
-  assert.throws(()=>parse(raw),/iLeaf/);
-});
-
-test('an anchor can occupy just one of the zones spanned by the placed brush',()=>{
-  const nodes=[{p:[1,0,0,0],pair:[2,3],links:[-1,-1],leaves:[0,1]}];
-  const scale={scale:[1,1,1],shearRate:0};
-  const b={ref:7,sourceProperties:{location:[2,0,0],prePivot:[1,0,0],mainScale:scale,postScale:scale},
-    polygons:[{vertices:[[-2,0,0],[2,0,0],[0,1,0]]}]};
-  assert.deepEqual(modelBounds(nodes,b),{ref:7,anchor:3,zones:[2,3],stable:[2,3],possible:[2,3]});
-  b.sourceProperties.rotation=[1,0,0];
-  assert.throws(()=>modelBounds(nodes,b),/transform/);
-});
-
 const haveMap=existsSync(clientFile("Maps/17_22.unr"));
 const preview=[bspFixture('v217-trace'),bspFixture('v214-trace'),bspFixture('v214-run')]
   .map(d=>d+'/visual-preview').find(d=>existsSync(d+'/solid-owners.csv'));
@@ -82,18 +60,4 @@ test('three native sightlines terminate beyond the direct neighbors of the camer
     const near=routes.find(r=>r.name==='near');
     assert.deepEqual([near.zone,near.leaf],[2,63]);
     assert.deepEqual(routes.filter(r=>!r.solidCandidates).map(r=>r.name),['near']);
-  });
-
-test('pinned UNR effect records agree with T3D and retain conflicts with the zone table',
-  {skip:!haveMap || !existsSync(bspFixture('v199/out/myLevel.t3d'))},()=>{
-    const {counts,effects,models}=inspectBounds();
-    assert.deepEqual(counts,{models:292,possibleMultiple:111,sampledMultiple:2,outsideAnchor:37});
-    assert.deepEqual(models.filter(m=>m.stable.length>1).map(m=>[m.ref,...m.stable]),[[254,2,5],[159,2,13]]);
-    assert.equal(effects.count,181);
-    assert.equal(effects.mismatches.filter(a=>a.zone!==a.hit.zone).length,46);
-    const groups=Object.values(effects.groups);
-    assert.equal(groups.reduce((n,g)=>n+g.ties,0),0);
-    assert.equal(groups.filter(g=>g.reference===7).reduce((n,g)=>n+g.count,0),29);
-    assert.equal(effects.groups['Emitter/LevelInfo0/2//0'].count,12);
-    assert.equal(effects.groups['Emitter/ZoneInfo1/2/2/0'].count,5);
   });
