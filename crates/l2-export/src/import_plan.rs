@@ -287,3 +287,6 @@ fn cycle_propagates_review_and_recheck() {
     }
     assert_eq!(report["meshes"]["count"], 2);
 }
+
+#[cfg(test)]
+mod tests;

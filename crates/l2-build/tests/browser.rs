@@ -73,6 +73,50 @@ fn allowed(file: &str) -> bool {
 }
 #[path = "browser/release.rs"]
 mod release;
+fn module_sources(
+    root: &Path,
+    dir: &Path,
+    sources: &mut Vec<(String, String)>,
+) -> std::io::Result<()> {
+    for item in fs::read_dir(dir)? {
+        let entry = item?;
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            module_sources(root, &path, sources)?;
+        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "mjs") {
+            let name = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            sources.push((name, fs::read_to_string(path)?));
+        }
+    }
+    Ok(())
+}
+
+fn syntax_inputs() -> R<Vec<u8>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut sources = Vec::new();
+    for dir in ["web", "scripts"] {
+        module_sources(&root, &root.join(dir), &mut sources)?;
+    }
+    sources.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(serde_json::to_vec(&sources)?)
+}
+
+fn installed_mesh() -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let base = root.join("content/Maps/17_22/BSP/base");
+    let dir = if base.exists() {
+        base
+    } else {
+        root.join("assets/world/bsp/visual-preview")
+    };
+    dir.join("diagnostic-collision.bci1")
+}
+
 async fn serve(
     fixture: Bytes,
     req: Request<Incoming>,
@@ -88,6 +132,21 @@ async fn serve(
             .body(Full::new(Bytes::from(data)))
             .unwrap()
     };
+    if req.method() == "GET" && file == "tests/browser/installed.bci1" {
+        return Ok(match fs::read(installed_mesh()) {
+            Ok(data) => response(200, "application/octet-stream", data),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                response(204, "text/plain", vec![])
+            }
+            Err(e) => response(500, "text/plain", e.to_string().into_bytes()),
+        });
+    }
+    if req.method() == "GET" && file == "tests/browser/modules.json" {
+        return Ok(match syntax_inputs() {
+            Ok(data) => response(200, "application/json", data),
+            Err(e) => response(500, "text/plain", e.to_string().into_bytes()),
+        });
+    }
     if req.method() == "GET" && file == "tests/browser/release.json" {
         return Ok(response(200, "application/json", fixture.to_vec()));
     }
@@ -193,6 +252,10 @@ async fn browser_modules() -> R<()> {
     .await??;
     println!("{report}");
     assert_eq!(report["failures"], serde_json::json!([]));
-    assert_eq!(report["count"], 67);
+    let installed = installed_mesh().try_exists()?;
+    if !installed {
+        eprintln!("No installed BSP collision mesh, skipping V188 coverage");
+    }
+    assert_eq!(report["count"], 86 + usize::from(installed));
     Ok(())
 }

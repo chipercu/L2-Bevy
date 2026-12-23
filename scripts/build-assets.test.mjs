@@ -209,7 +209,7 @@ test("native environment agrees with Level order and rejects invalid sky or swap
 });
 
 test("offline world build matches sky stream and lights, corrupt sky leaves all outputs untouched",async t=>{
-  const {textureArray}=await import("./material-stream.mjs");
+  const {animationArray}=await import("./texture-levels.mjs");
   const {storeLevels,textureDir,levelFile}=await import("./texture-levels.mjs");
   const root=fixture(t),maps=["17_22","17_23"];
   const digest=data=>createHash("sha256").update(data).digest("hex");
@@ -228,7 +228,7 @@ test("offline world build matches sky stream and lights, corrupt sky leaves all 
   put(root,"content/Maps/placements.json",JSON.stringify({regions}));
   const rows=["-81820 147756 200 15 140 25 100 1 3 80 0"];
   put(root,"content/Maps/environment.json",JSON.stringify({schema:1,maps,rows}));
-  const expected=await textureArray(".",512,frames);
+  const expected=animationArray(frames.map(frame=>[frame]));
   const lights=execFileSync(".local/editor-tools/asset-index.exe",["--environment"],{input:rows[0],windowsHide:true});
   const files=worldWorker(root,"--build-world");
   assert.equal(files.length,4);

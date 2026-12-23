@@ -6,7 +6,6 @@ import path from "node:path";
 import {createHash} from "node:crypto";
 import {zstdCompressSync} from "node:zlib";
 import {readLevels,storeLevels,levelFile,firstLevel,decodeLevels,storeInputImage,readInputImage} from "./texture-levels.mjs";
-import {texturePath} from "../web/asset-manager.mjs";
 function migration(root,...args){
   const exe=path.resolve(".local/editor-tools/asset-index.exe");
   return JSON.parse(execFileSync(exe,args,{cwd:root,env:{...process.env,PATH:""},windowsHide:true,stdio:"pipe"}));
@@ -107,16 +106,6 @@ test("offline migration verifies old files, retains history and keeps an indepen
   assert.throws(()=>activateTextures(root,path.basename(stage)));
 });
 
-test("GPU profiles prefer enabled formats and always retain a verified fallback",()=>{
-  const file="textures/demo.ktx2",index=new Set([file,"desktop/bc/"+file,"mobile/astc/"+file,"mobile/etc2/"+file]);
-  assert.equal(texturePath(index,file,7),"desktop/bc/"+file);
-  assert.equal(texturePath(index,file,6),"mobile/astc/"+file);
-  assert.equal(texturePath(index,file,4),"mobile/etc2/"+file);
-  assert.equal(texturePath(index,file,0),file);
-  assert.equal(texturePath(new Set([file]),file,7),file);
-  assert.equal(texturePath(index,"world/static.l2s",7),"world/static.l2s");
-});
-
 test("G16 data maps retain low bits and supplied levels, preview is isolated",async t=>{
   const root=temp(t),dir=path.join(root,"content/.registry/textures");
   const raw=Buffer.from([1,0,255,0,2,128,255,255,7,9]);
@@ -166,7 +155,6 @@ function resolveAnimations(assets,rows){
 function mergeAnimations(previous,imported){
   return animationGraph(previous,imported);
 }
-
 
 import {animationArray} from "./texture-levels.mjs";
 import {importGraph} from "../web/material-import.mjs";
@@ -487,10 +475,8 @@ test("a versioned child edit is inlined once and retains the parent's blend mode
   assert.deepEqual((await open()).nodes[0].values,["#ff0000",128/255]);
 });
 
-
 import {sampleUV} from "../web/material-model.mjs";
 import {encodeMap} from "./material-store.mjs";
-
 
 test("masked FadeColor, independent reflection, vertex opacity and gain",()=>{
   const doc=fresh(),nodes=doc.nodes;
@@ -694,4 +680,34 @@ test("native node constraints track the browser schema",async()=>{
   const {types}=await import("../web/material-model.mjs");
   const schema=Object.fromEntries(Object.entries(types).map(([kind,t])=>[kind,[t.ports.length,...t.params.map(([,v,l,h,c])=>typeof v==="string"?"color":[l,h,!!c])]]));
   assert.deepEqual(schema,JSON.parse(fs.readFileSync("crates/l2-materials/src/editor/nodes.json")));
+});
+
+test("editor draft and saved material match the original standalone graph",async()=>{
+  const exe=".local/editor-tools/asset-index.exe";
+  const {materialApi}=await import("./editor-fixture.mjs");
+  const {encodeMap,overrideImage}=await import("./material-store.mjs");
+  const {fresh,lower}=await import("../web/material-model.mjs");
+  const {exportTemp}=await import("./export-temp.mjs");
+  const path=await import("node:path");
+  const job=exportTemp(".","materialtest");
+  try{
+    fs.mkdirSync(path.join(job.dir,path.dirname(exe)),{recursive:true});
+    fs.copyFileSync(exe,path.join(job.dir,exe));
+    const api=materialApi(job.dir);
+    const graph=fresh();
+    graph.size=256;
+    for(const route of ["draft","save"]){
+      const req={action:route,bytes:Buffer.from(JSON.stringify({graph,id:null,revision:0}))};
+      const result=await api(req,(status,value)=>({status,value}));
+      assert.equal(result.status,200,result.value.error);
+      const side=route==="draft"?128:graph.size;
+      const input=encodeMap(lower(graph).color,side,0);
+      const pixels=execFileSync(exe,["--material-map"],{input,windowsHide:true});
+      const expected=texture2D([{w:side,h:side,pixels}]);
+      const entry=route==="draft"?result.value:result.value.materials[0];
+      const {createHash}=await import("node:crypto");
+      assert.equal(entry.digest,createHash("sha256").update(expected).digest("hex"));
+      if(route==="save")assert.deepEqual(overrideImage(job.dir,entry.digest),expected);
+    }
+  }finally{job.close();}
 });

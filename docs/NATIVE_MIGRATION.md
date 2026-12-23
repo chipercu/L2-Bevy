@@ -278,3 +278,20 @@ asset-index.exe принимает --plan-source, --trial, --batch, --model-mate
 На Windows прошли cargo fmt --all -- --check, cargo check --locked --all-targets для семи пакетов, 205 тестов в шести пакетах, отдельно archive_profiles_and_reexport с локальными данными и 67 проверок в видимом Chrome. Обе конфигурации WASM прошли cargo check. Linux и GitHub Actions не проверялись.
 
 Браузерный набор запускается командой `cargo test --locked -p l2-build --test browser -- --ignored --nocapture`. Команда `node --test tools/l2-world-extractor/legacy/bsp-visibility.test.mjs` по-прежнему пропускает проверку карты 17_22 без полного комплекта данных исторической сцены. В scripts/test-client.ps1 остаются node --check и node --test для 12 файлов.
+
+## ADR 193
+
+До изменений в scripts/test-client.ps1 было 12 файлов и 126 тестов Node.js. Перенесены 19 сценариев в Chrome, 10 проверок текстур и материалов в asset-index и 8 проверок плана импорта в l2-export. В Rust связанные проверки объединены в 12 новых тестов. Из Git удалены scripts/material-stream.mjs, scripts/material-stream.test.mjs, scripts/terrain-mips.test.mjs и tools/bsp-selection.test.mjs. Осталось 132 файла .mjs из 136. В число входят рабочие веб-модули.
+
+Контрольный SHA-256 из e93f423 совпал. Сверены байты KTX2, авторские уровни, прозрачность слоёв, повторные запросы материалов, поведение после ошибок, охват зависимостей и стабильность пробной выборки. Проверка редакторской сетки V188 прошла на установленном файле в обеих средах перед удалением дубля.
+
+Оставшиеся вызовы node --test сгруппированы по используемым данным.
+
+| Область | Файлы |
+| --- | --- |
+| Сборка и рельеф | build-assets.test.mjs, terrain-world.test.mjs |
+| Реестр, импорт, текстуры и графы материалов | content-tree.test.mjs, import-plan.test.mjs, texture-pipeline.test.mjs |
+| HTTP редактора, сравнение исходных пакетов, сцены BSP | test-bsp-local.mjs, bsp-scene.test.mjs |
+| USX, GLB, размещения, пакетная обработка и публикация | static-mesh.test.mjs, static-glb.test.mjs |
+
+На Windows прошли fmt, check для семи пакетов, 217 обычных тестов Rust в шести пакетах, отдельно 87 проверок Chrome и обе конфигурации WASM. Финальный набор Node.js прошёл без пропусков, 89 из 89. Linux и GitHub Actions не запускались. Полный сценарий test-client.ps1 с обслуживанием кэша не запускался.

@@ -113,3 +113,6 @@ fn framed_requests_are_independent_and_reject_truncation() {
     }
     assert!(process(&u32::MAX.to_le_bytes()[..], io::sink()).is_err());
 }
+
+#[cfg(test)]
+mod tests;
