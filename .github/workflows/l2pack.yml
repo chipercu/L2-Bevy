@@ -2,20 +2,15 @@ name: L2PACK codec
 on:
   push:
     branches: [dev]
-    paths: ['crates/**','Cargo.*','web/l2pack.mjs','web/asset-cache.mjs','web/asset-scheduler.mjs','scripts/test-l2pack-cache.mjs','web/l2pack-fetch.mjs','scripts/test-l2pack-fetch.mjs','web/l2pack-index.mjs','web/release-signature.mjs','scripts/test-l2pack-index.mjs','web/asset-manifest.mjs','scripts/test-l2pack.mjs','scripts/test-l2pack-compiler.mjs','scripts/test-l2pack-http-benchmark.mjs','scripts/test-l2pack-benchmark.mjs','.github/workflows/l2pack.yml']
+    paths: ['crates/**','Cargo.*','web/l2pack.mjs','web/asset-cache.mjs','web/asset-scheduler.mjs','scripts/test-l2pack-cache.mjs','web/l2pack-fetch.mjs','scripts/test-l2pack-fetch.mjs','web/l2pack-index.mjs','web/release-signature.mjs','scripts/test-l2pack-index.mjs','web/asset-manifest.mjs','scripts/test-l2pack.mjs','.github/workflows/l2pack.yml']
   workflow_dispatch:
 jobs:
   codec:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build distribution CLI
-        run: |
-          cargo build --locked -p l2-build
-          mkdir -p .local/editor-tools
-          cp target/debug/l2-build .local/editor-tools/l2-build.exe
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test scripts/test-l2pack.mjs scripts/test-l2pack-compiler.mjs scripts/test-l2pack-benchmark.mjs scripts/test-l2pack-index.mjs scripts/test-l2pack-fetch.mjs scripts/test-l2pack-cache.mjs scripts/test-l2pack-http-benchmark.mjs
-      - run: .local/editor-tools/l2-build.exe benchmark-http
+      - run: node --test scripts/test-l2pack.mjs scripts/test-l2pack-index.mjs scripts/test-l2pack-fetch.mjs scripts/test-l2pack-cache.mjs
+      - run: cargo run --locked -p l2-build -- benchmark-http

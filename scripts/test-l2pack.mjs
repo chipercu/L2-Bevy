@@ -1,3 +1,4 @@
+import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {encodePack,decodePack,MAX_PACK_BYTES,MAX_PACK_ENTRIES} from '../web/l2pack.mjs';
@@ -25,4 +26,15 @@ test('reject malformed packs',async()=>{
  await assert.rejects(encodePack(Array(MAX_PACK_ENTRIES+1).fill(new Uint8Array())),/count/);
  const bad=pack.slice();new DataView(bad.buffer).setBigUint64(56,2n**63n,true);
  await assert.rejects(decodePack(bad),/index/);
+});
+
+test('browser decoder reads the pack verified by the Rust compiler test',async()=>{
+ const file=new URL('../crates/l2-build/tests/two-blobs.hex',import.meta.url);
+ const bytes=Uint8Array.from(Buffer.from((await readFile(file,'utf8')).trim(),'hex'));
+ const decoded=await decodePack(bytes,await sha256(bytes));
+ assert.equal(decoded.size,2);
+ for(const text of ['abc','def']){
+  const original=new TextEncoder().encode(text);
+  assert.deepEqual(decoded.get(await sha256(original)),original);
+ }
 });

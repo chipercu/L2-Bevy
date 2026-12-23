@@ -1,20 +1,12 @@
-name: WASM metadata audit
+name: WASM and distribution checks
 on:
   push:
     branches: [dev]
-    paths: ['crates/**','Cargo.*','scripts/test-audit-wasm.mjs','scripts/build-web.ps1','scripts/test-publisher-preflight.mjs','.github/workflows/wasm-audit.yml']
+    paths: ['crates/**','Cargo.*','scripts/build-web.ps1','web/*','.github/workflows/l2pack.yml','.github/workflows/wasm-audit.yml']
   workflow_dispatch:
 jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build distribution CLI
-        run: |
-          cargo build --locked -p l2-build
-          mkdir -p .local/editor-tools
-          cp target/debug/l2-build .local/editor-tools/l2-build.exe
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: node --test scripts/test-audit-wasm.mjs scripts/test-publisher-preflight.mjs
+      - run: cargo test --locked -p l2-build
