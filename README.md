@@ -20,7 +20,7 @@
 |---|---|
 | Редактировать сцену или импортировать модель | [Редактор](docs/EDITOR.md) · [Static Mesh и GLB](docs/STATIC_MESH_IMPORT.md) |
 | Узнать текущие задачи и оставшиеся проверки | [Задачи](docs/TASKS.md) · [Приёмка владельцем](docs/OWNER_CHECKLIST.md) |
-| Выбрать инструмент и проверить замену на Rust | [Скрипты и перенос импорта](docs/TOOLS.md) |
+| Выбрать команду или найти пакет Rust | [Инструменты](docs/TOOLS.md) · [Cargo workspace](docs/RUST_WORKSPACE.md) · [Итог переноса](docs/NATIVE_MIGRATION.md) |
 | Разобраться в архитектуре | [Архитектура](docs/ARCHITECTURE.md) · [Форматы](docs/DATA_FORMATS.md) · [Принятые решения](docs/ADR.md) |
 | Сверить требования | [Дорожная карта](docs/ROADMAP.md) · [Общий план](docs/MASTER_PLAN.md) · [Первый этап](docs/MILESTONE_01.md) · [Мобильные устройства](docs/MOBILE_RENDERING.md) |
 | Работать с миром | [Рельеф](docs/TERRAIN_ENGINE.md) · [Растительность](docs/VEGETATION_ENGINE.md) · [BSP](docs/BSP_IMPORT_PIPELINE.md) · [Материалы](docs/M1.7_MATERIAL_PLAN.md) |

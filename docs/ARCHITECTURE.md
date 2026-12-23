@@ -6,11 +6,20 @@ Rust отвечает за чтение пакетов, хранение Content
 
 В браузере остаются интерфейс редактора, загрузка WASM, клиентские хранилища, обработчики взаимодействия и диагностика WebGPU. Для операций над файлами проекта интерфейс вызывает HTTP API редактора. Браузерный код может проверять ввод и строить предварительный просмотр. Сервер самостоятельно проверяет данные перед записью. Возможная замена интерфейса на React обсуждается отдельно.
 
-Offline UNR exporter → версионированные HTTP assets → AssetServer → World/Region/Chunk → streaming → terrain/static meshes/vegetation → Bevy PBR/WebGPU. Исходные данные независимы от render backend. Начать с существующего single crate; workspace l2-world (без Bevy), l2-runtime, l2-importer, apps/world-viewer — возможный следующий шаг.
+## Как устроен проект
 
-Модули src/world, terrain, streaming, static_mesh, vegetation, viewer. Плагины L2AssetsPlugin, L2WorldPlugin, L2StreamingPlugin, L2TerrainPlugin, L2StaticMeshPlugin, L2VegetationPlugin, L2RenderPlugin, L2DebugPlugin. Общие чанки и бюджеты памяти.
+[Пакеты Rust](RUST_WORKSPACE.md) разделяют чтение источников, подготовку Content и сборку игровых ресурсов. [Сборка](STORAGE.md) формирует файлы для загрузки в Bevy через HTTP. В браузере [bootstrap.mjs](../web/bootstrap.mjs) выбирает режим, создаёт окно сцены через редактор или отдельный холст и запускает WASM.
 
-Интерфейсы (проектные): L2Position {x,y,z:i32}; WorldPosition {x,y,z:f64}; WorldOrigin {position:WorldPosition}; CoordinateConfig {units_per_meter:f64, source_origin:[f64;3], axis_matrix:[[f64;3];3]}; CoordinateMapper: l2_to_world, world_to_l2, world_to_local -> [f32;3], local_to_world. Кандидат mapping (x,z,-y)/s не подтверждён. Floating origin: локальные f32, глобальные f64, один контролируемый shift в M1.
+| Режим | Точка входа и границы |
+|---|---|
+| Редактор | [Локальный сервер](../apps/editor-server/src/main.rs), [панели](../web/editor.mjs) и [связь с движком](../src/editor.rs). В конфигурации `webgpu,editor-character` доступен предпросмотр персонажа. |
+| Игра | Конфигурация `webgpu,game-client` исключает редактор через условия компиляции в [клиенте](../src/main.rs). [Состав выпуска](../crates/l2-build/src/distribution/stage.rs) ограничивает браузерные модули. |
+
+## Проектные интерфейсы мира
+
+Ниже приведены ориентиры из [общего плана](MASTER_PLAN.md). Реализованные форматы описаны [отдельно](DATA_FORMATS.md).
+
+Интерфейсы (проектные): L2Position {x,y,z:i32}; WorldPosition {x,y,z:f64}; WorldOrigin {position:WorldPosition}; CoordinateConfig {units_per_meter:f64, source_origin:[f64;3], axis_matrix:[[f64;3];3]}; CoordinateMapper: l2_to_world, world_to_l2, world_to_local -> [f32;3], local_to_world. Порядок осей для локальной сцены и ограничения проверки описаны в [ADR 031](archive/history/ADR_001-194.md#adr-031--ue-to-bevy-orientation-m126). Floating origin: локальные f32, глобальные f64, один контролируемый shift в M1.
 
 RegionId {x,y:i32}; ChunkId {region:RegionId,x,y:i32}; AssetId(u64). WorldManifest {schema_version:u32,content_version:String,world_id:String,coordinate_system:CoordinateMetadata,chunk_size_meters:f32,regions:Vec<RegionRef>}; RegionRef: id, manifest_path, bounds; WorldBounds min/max [f64;3]. AssetRecord: id,path,kind,content_hash,dependencies. JSON manifests + binary heightfield + GLB.
 
@@ -68,7 +77,7 @@ content/ и assets/
 - **Модели и материалы**. Сохранять слоты секций и входы графа. Переопределения экземпляра хранить отдельно от материала модели. Отличать логический ID от ревизии файла по SHA-256, см. ADR 086. При переносе ассета в другую папку редактора сохранять исходный ключ импорта. Изменение самого пути объекта в исходном пакете требует явного сопоставления.
 - **Форматы**. Рабочие GLB, DDS, PNG, JSON и исходное аудио допустимы в редакторе. Для клиента планируются KTX2 с mip-уровнями, готовые дескрипторы материалов, меши и анимации, сжатое аудио. Конкретные форматы мешей, анимаций, звука и профили BC, ASTC, ETC2 требуют проверки на целевых устройствах. Упаковка L2PACK остаётся отдельным транспортным слоем, см. [L2PACK](L2PACK.md).
 
-### Переходное состояние V250
+### Ресурсы по подсистемам
 
 | Компонент | Что используется сейчас |
 |---|---|
