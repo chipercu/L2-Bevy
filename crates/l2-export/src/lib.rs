@@ -52,6 +52,9 @@ pub fn height(region: &str, map: &[u8], texture: &[u8]) -> io::Result<Vec<u8>> {
         .ok_or_else(|| Error::other("unsupported starting region"))?;
     let terrain =
         l2_ue2::terrain::read(map, texture, tile.map(|v| v as u32)).map_err(Error::other)?;
+    encode_height(&terrain)
+}
+pub fn encode_height(terrain: &l2_ue2::terrain::Terrain) -> io::Result<Vec<u8>> {
     let (w, h) = (terrain.height.w, terrain.height.h);
     if (w, h) != (256, 256) {
         return Err(Error::other("unexpected starting region dimensions"));

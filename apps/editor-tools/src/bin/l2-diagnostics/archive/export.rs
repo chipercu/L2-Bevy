@@ -113,7 +113,7 @@ fn region(
     if has("actors") || has("terrain") {
         actors_report(&dir, &p, &data, &mut report, reg, has("actors"))?;
         if has("terrain") {
-            terrain(&dir, &data, files, reg, &mut report)?
+            terrain(&dir, &data, &p, files, reg, &mut report)?
         }
     }
     save(&dir, "report.json", &report)?;
@@ -296,6 +296,7 @@ fn publish_only_after_every_map_decodes() -> R<()> {
 fn terrain(
     dir: &Path,
     data: &[u8],
+    p: &l2_ue2::Package,
     files: &[String],
     reg: &textures::Registry,
     report: &mut V,
@@ -304,9 +305,6 @@ fn terrain(
         .file_name()
         .and_then(|v| v.to_str())
         .ok_or("invalid tile")?;
-    if !matches!(tile, "17_22" | "17_23") {
-        return Err("unsupported archive terrain".into());
-    }
     let name = format!("T_{tile}.utx");
     let mut paths = files
         .iter()
@@ -318,7 +316,8 @@ fn terrain(
         .ok_or("missing or ambiguous height package")?;
     let mut utx = source(path)?;
     decode(path, &mut utx)?;
-    let bytes = l2_export::height(tile, data, &utx)?;
+    let selected = l2_ue2::terrain::archive(data, p, &utx, tile)?;
+    let bytes = l2_export::encode_height(&selected.terrain)?;
     let field = l2_world::terrain::format::Heightfield::decode(&bytes)?;
     let h = field.header();
     let (min, max) = field
@@ -330,27 +329,83 @@ fn terrain(
         });
     report["height"] = json!({"width":h.width,"height":h.height,"zMin":min,"zMax":max});
     let layers: V = serde_json::from_slice(&fs::read(dir.join("terrain-layers.json"))?)?;
-    let base = layers[0]["layers"]
+
+    let group = layers
         .as_array()
-        .into_iter()
-        .flatten()
-        .find_map(|v| {
-            v["Texture"].as_str().filter(|s| {
-                s.starts_with("T_")
-                    && !s.starts_with("T_texture.")
-                    && !s.starts_with(&format!("T_{tile}."))
-            })
-        })
-        .ok_or("missing terrain base")?;
-    if !reg
-        .lookup
-        .get(&base.to_lowercase())
-        .is_some_and(|v| v["ref"] == base && v["error"].is_null())
-    {
-        report["warnings"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!(format!("{tile}: нет диффуза базы {base}")));
+        .and_then(|list| list.iter().find(|x| x["index"] == selected.index))
+        .ok_or("missing terrain layers")?;
+
+    if let Some(doc) = ground::build(
+        Path::new("tools/assets"),
+        tile,
+        p,
+        group,
+        &selected.layers,
+        report["warnings"].as_array_mut().unwrap(),
+        reg,
+    ) {
+        save(dir, "ground-legacy.json", &doc)?
     }
     put(dir.join("height.bin"), &bytes)
+}
+
+#[test]
+#[ignore = "requires L2_ARCHIVE_CLIENT with the five reference packages"]
+fn archive_profiles_and_reexport() -> R<()> {
+    let client =
+        PathBuf::from(std::env::var_os("L2_ARCHIVE_CLIENT").ok_or("missing L2_ARCHIVE_CLIENT")?);
+    let files = [
+        "Maps/17_22.unr",
+        "Maps/17_23.unr",
+        "Textures/T_17_22.utx",
+        "Textures/T_17_23.utx",
+        "Textures/T_Gludio.utx",
+    ]
+    .map(|p| client.join(p));
+    let output = std::env::temp_dir().join(format!(
+        "l2-archive-profiles-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    fs::create_dir(&output)?;
+    let mut preview = None;
+    for (profile, scope) in [
+        ("standard", "region"),
+        ("archive", "all"),
+        ("standard", "region"),
+    ] {
+        let result = execute(
+            &json!({"files":files,"output":output,"maps":["17_22.unr","17_23.unr"],"modes":["raw","actors","dependencies","textures","terrain"],"textureProfile":profile,"textureScope":scope}),
+        )?;
+        assert_eq!(result["cachedPackages"], 0);
+        assert_eq!(result["taskStats"]["packages"], 3);
+        assert_eq!(result["taskStats"]["success"], 36);
+        for report in result["reports"].as_array().unwrap() {
+            assert_eq!(report["height"]["width"], 256);
+            assert_eq!(report["height"]["height"], 256);
+            assert!(
+                Path::new(report["output"].as_str().unwrap())
+                    .join("report.json")
+                    .is_file()
+            )
+        }
+        let registry: Vec<V> =
+            serde_json::from_slice(&fs::read(output.join("texture-registry.json"))?)?;
+        assert_eq!(registry.len(), 36);
+        assert!(
+            registry.iter().all(|r| r["profile"] == profile
+                && output.join(r["preview"].as_str().unwrap()).is_file())
+        );
+        let path = output.join(registry[0]["preview"].as_str().unwrap());
+        if let Some(ref old) = preview {
+            assert!(Path::new(old).is_file())
+        } else {
+            fs::remove_file(&path)?;
+            preview = Some(path)
+        }
+    }
+    fs::remove_dir_all(output)?;
+    Ok(())
 }

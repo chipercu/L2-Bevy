@@ -1,6 +1,7 @@
 //! Archive dependency traversal follows only unambiguous package roots.
 mod actors;
 mod export;
+mod ground;
 mod textures;
 use super::{R, V, json};
 pub use export::{job, raw};
@@ -17,20 +18,7 @@ fn source(path: &Path) -> R<Vec<u8>> {
     }
     Ok(fs::read(path)?)
 }
-fn decode(path: &Path, data: &mut Vec<u8>) -> R<()> {
-    let header = data.get(..28).ok_or("short wrapper")?;
-    let wrapper = String::from_utf16_lossy(
-        &header
-            .chunks_exact(2)
-            .map(|s| u16::from_le_bytes([s[0], s[1]]))
-            .collect::<Vec<_>>(),
-    );
-    if !matches!(wrapper.as_str(), "Lineage2Ver111" | "Lineage2Ver121") {
-        return Err(format!("Unsupported header: {wrapper}").into());
-    }
-    l2_export::interchange::decode_package(path, data)?;
-    Ok(())
-}
+use l2_export::interchange::decode_package as decode;
 fn load(path: &Path) -> R<Vec<String>> {
     let mut data = source(path)?;
     decode(path, &mut data)?;
@@ -119,4 +107,17 @@ fn ambiguous_roots_do_not_expand_and_cycles_stop() {
     assert_eq!(out["region"]["files"], json!(["Tex/B.utx"]));
     assert_eq!(out["region"]["issues"][0]["status"], "ambiguous");
     assert_eq!(out["region"]["issues"][1]["status"], "missing");
+}
+
+#[test]
+fn archive_accepts_plain_package_and_rejects_unknown_header() {
+    let path = Path::new("tile.unr");
+    let mut data = vec![0; 64];
+    assert!(decode(path, &mut data).is_err());
+    data[..4].copy_from_slice(&0x9e2a83c1u32.to_le_bytes());
+    data[4] = 123;
+    let expected = data.clone();
+    decode(path, &mut data).unwrap();
+    assert_eq!(data, expected);
+    assert!(l2_ue2::parse(&data).is_ok())
 }
