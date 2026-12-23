@@ -6,6 +6,12 @@ mod archive;
 mod audit;
 mod frames;
 mod inventory;
+// The same Bevy-independent core is also used by the client and BSP worker.
+#[allow(dead_code)]
+#[path = "../../../../../src/bsp/mod.rs"]
+mod geometry;
+mod mixed;
+mod offline;
 #[cfg(windows)]
 mod pipeline;
 mod validate;
@@ -116,6 +122,7 @@ fn main() -> R<()> {
         return profile::run(&args);
     }
     match args.as_slice() {
+        [cmd, ..] if cmd == "bsp-compile-mixed" => mixed::run(&args),
         #[cfg(windows)]
         [c] if c == "bsp-run" || c == "bsp-install" => pipeline::run(c == "bsp-install"),
         [c, file] if c == "brush-operations" => inventory::brush_operations(Path::new(file)),
@@ -236,6 +243,7 @@ fn main() -> R<()> {
             out,
             &bsp::roles(&doc(report)?, &fs::read(geom)?, &doc(review)?)?,
         ),
+        [cmd, rest @ ..] if cmd.starts_with("bsp-") => offline::run(cmd, rest),
         _ => Err("unsupported diagnostic or invalid arguments".into()),
     }
 }

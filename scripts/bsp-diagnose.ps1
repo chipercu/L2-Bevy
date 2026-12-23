@@ -11,8 +11,5 @@ if (!(Test-Path -LiteralPath $diagnostics -PathType Leaf)) {
 }
 & $diagnostics bsp-prepare $Map (Join-Path $root 'tools/l2-world-extractor/legacy/bsp-policy-17_22.experimental.json') $Output --experimental
 if ($LASTEXITCODE -ne 0) { throw 'Preparation failed' }
-$exe = Join-Path $Output 'bsp-diagnose.exe'
-& rustc --edition=2024 (Join-Path $root 'tools/bsp-diagnose.rs') -o $exe
-if ($LASTEXITCODE -ne 0) { throw 'Diagnostic compilation failed' }
-& $exe (Join-Path $Output 'geometry.bsp1') (Join-Path $Output 'repair.tsv')
+& $diagnostics bsp-diagnose (Join-Path $Output 'geometry.bsp1') (Join-Path $Output 'repair.tsv')
 if ($LASTEXITCODE -ne 0) { throw 'Diagnostic failed' }

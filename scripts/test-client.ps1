@@ -36,8 +36,7 @@ try {
     }
     cargo check --locked --all-targets
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    # Only bsp_preview currently has example tests. Type-check all other examples above.
-    cargo test --locked --tests --example bsp_preview
+    cargo test --locked --tests
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     cargo test --locked --doc
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

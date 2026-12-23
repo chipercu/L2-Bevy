@@ -6,6 +6,8 @@ on:
       - 'apps/editor-server/src/extractor*'
       - 'apps/editor-server/src/extractor/**'
       - 'apps/editor-tools/src/bin/l2-diagnostics/**'
+      - 'apps/editor-tools/tests/bsp_cli.rs'
+      - 'src/bsp/**'
       - 'crates/l2-ue2/**'
       - 'crates/l2-export/**'
       - 'crates/l2-build/tests/**'
@@ -26,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.95.0 --profile minimal
-      - run: cargo +1.95.0 test --locked -p l2-editor-tools --bin l2-diagnostics
+      - run: cargo +1.95.0 test --locked -p l2-editor-tools --bin l2-diagnostics --test bsp_cli
       - run: 'cargo +1.95.0 test --locked -p l2-editor-server extractor::'
       - run: cargo +1.95.0 test --locked -p l2-ue2 -p l2-export
       - run: cargo +1.95.0 test --locked -p l2-build --test browser -- --ignored --nocapture

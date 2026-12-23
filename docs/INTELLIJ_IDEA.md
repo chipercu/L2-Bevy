@@ -47,7 +47,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/maintain-build-c
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/maintain-build-cache.ps1 -Apply
 ```
 
-Для проверки редактора на готовом WASM достаточно `scripts/run-ide.ps1 -Only`. В **Test** команда `cargo check --all-targets` проверяет все примеры, а исполняемые тесты собираются для библиотеки, приложения, интеграционных проверок и `bsp_preview`. Если в другом примере появятся тесты, добавьте его в `scripts/test-client.ps1`.
+Для проверки редактора на готовом WASM достаточно `scripts/run-ide.ps1 -Only`. В **Test** команда `cargo check --all-targets` проверяет также нативный пример `bsp_editor`. Проверки `tests/bsp_preview.rs` входят в `cargo test --locked --tests`.
 
 ## Как работает повторная сборка
 

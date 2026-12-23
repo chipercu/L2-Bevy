@@ -219,7 +219,7 @@ fn process(a: &V, install: bool) -> R<V> {
         .arg(&output)
         .arg("-VisualPreview");
     let cap = if auto_cap(a) {
-        Some(Path::new("docs/diagnostics/17_22-brush78-cap.txt").canonicalize()?)
+        Some(Path::new("apps/editor-tools/17_22-brush78-cap.txt").canonicalize()?)
     } else {
         arg(a, "reviewedCap")
             .ok()

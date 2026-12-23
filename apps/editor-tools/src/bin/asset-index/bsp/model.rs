@@ -42,7 +42,7 @@ pub(super) fn catalog(root: &Path, mesh: &V) -> R<V> {
         .iter()
         .map(|f| int(&f["brush"]))
         .collect::<R<HashSet<_>>>()?;
-    let cap = include_str!("../../../../../../docs/diagnostics/17_22-brush78-cap.txt")
+    let cap = include_str!("../../../../17_22-brush78-cap.txt")
         .split_whitespace()
         .map(str::parse)
         .collect::<Result<Vec<f64>, _>>()?;
