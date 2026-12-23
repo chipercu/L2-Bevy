@@ -3,7 +3,7 @@ import {bspFixture} from './bsp-research-path.mjs';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import test from 'node:test';
-import {benchmarkFrames} from '../../bsp-frame-stats.mjs';
+import {benchmarkFrames} from '../../diagnostic-client.mjs';
 import {checkCaptures,checkReplay} from './bsp-v219.mjs';
 
 test('both measurement and camera records must describe the same scene and WASM build',()=>{

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {validateBspContents} from './bsp-validation.mjs';
+import {validateBspContents} from '../diagnostic-client.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 

@@ -3,6 +3,7 @@ on:
   push:
     branches: [dev]
     paths:
+      - 'tools/diagnostic-client.mjs'
       - 'tools/l2-world-extractor/materials/**'
       - 'apps/editor-tools/src/bin/l2-diagnostics/**'
       - 'crates/l2-export/**'

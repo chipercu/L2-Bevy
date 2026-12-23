@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {benchmarkFrames,runOptions,sampleCount,statistics,summarizeRun} from './bsp-frame-stats.mjs';
+import {benchmarkFrames,frameOptions,runOptions,statistics,summarizeRun} from './diagnostic-client.mjs';
+
+const {samples:sampleCount}=frameOptions([]);
 
 test('duration needs an explicit timed run, bounded to 1–60 minutes',()=>{
   assert.deepEqual(runOptions([]),{serve:false,bench:false,durationMs:0});

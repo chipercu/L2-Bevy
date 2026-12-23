@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {encodeGeometry} from './legacy/bsp-binary.mjs';
 import {candidateReview} from './legacy/bsp-candidate.mjs';
-import {validateBspContents} from './bsp-validation.mjs';
+import {validateBspContents} from '../diagnostic-client.mjs';
 import {prepareBsp,defaultReviewedCapFor,validateDiagnosticOutcome} from './bsp-pipeline.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';

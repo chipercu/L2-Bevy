@@ -5,11 +5,11 @@ import {createHash,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {buildScene,compareFrames} from './l2-world-extractor/legacy/bsp-v218.mjs';
-import {benchmarkFrames,runOptions,sampleCount,summarizeRun} from './bsp-frame-stats.mjs';
+import {benchmarkFrames,frameOptions,summarizeRun} from './diagnostic-client.mjs';
 
 const [pkg,preview,out,...extra] = process.argv.slice(2);
 if (!out) throw Error('Expected wasm-bindgen folder, replay preview, new output folder');
-const {bench,serve,durationMs}=runOptions(extra);
+const {bench,serve,durationMs,samples:sampleCount}=frameOptions(extra);
 const {routes,frames:views,triangles,zones,solid} = buildScene(preview);
 const frames=bench?benchmarkFrames(views):views;
 const files = new Map([
@@ -144,9 +144,9 @@ server.listen(0,'127.0.0.1',()=>{
   const url='http://127.0.0.1:'+server.address().port+base;
   if (serve) {console.log('Open over a private loopback tunnel',url);return;}
   browser=spawn(process.env.CHROME_PATH??'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    ['--headless','--disable-background-networking','--force-device-scale-factor=1',
+    ['--disable-background-networking','--force-device-scale-factor=1',
       '--user-data-dir='+resolve(out,'profile'),url],
-    {windowsHide:true,stdio:'ignore'});
+    {windowsHide:false,stdio:'ignore'});
   browser.once('error',finish);
   browser.once('exit',code=>{if (!done) finish(Error('Browser stopped '+code));});
 });

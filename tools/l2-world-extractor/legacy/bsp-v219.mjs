@@ -5,7 +5,7 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {decodeMesh} from '../../bsp-webgpu-precision.mjs';
-import {benchmarkFrames,statistics} from '../../bsp-frame-stats.mjs';
+import {benchmarkFrames,statistics} from '../../diagnostic-client.mjs';
 import {inspectPrecision} from './bsp-v217.mjs';
 import {buildScene} from './bsp-v218.mjs';
 import {inspectBounds} from './bsp-v218-zones.mjs';

@@ -8,15 +8,8 @@ import { inspectGraphs } from "./graph-audit.mjs";
 
 import { createClassIndex } from "./classes.mjs";
 
-import { execFileSync } from "node:child_process";
-
-const diagnostic = fileURLToPath(new URL("../../../.local/editor-tools/l2-diagnostics"+(process.platform==="win32"?".exe":""),import.meta.url));
-export function materialGraphs(input, ...options) {
-  return JSON.parse(execFileSync(diagnostic, ["material-graphs", ...options], {
-    windowsHide: true, input: JSON.stringify(input), maxBuffer: 512 * 1024 * 1024,
-    stdio: ["pipe","pipe","pipe"]
-  }));
-}
+import {diagnosticJson} from "../../diagnostic-client.mjs";
+export function materialGraphs(input,...options){return diagnosticJson(["material-graphs",...options],input)}
 export function buildMaterialCatalog({packages}, includeCatalog=true) {
   // Table imports are already resolved. Forward only provenance and graph inputs.
   const data=packages.map(({file,package:name,sha256,version,license,materials}) =>

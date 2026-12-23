@@ -4,6 +4,8 @@ use serde_json::{Value as V, json};
 use std::{env, fs, io::Write, path::Path};
 mod archive;
 mod audit;
+mod frames;
+mod validate;
 #[cfg(windows)]
 use l2_assets::hash;
 #[cfg(not(windows))]
@@ -111,6 +113,8 @@ fn main() -> R<()> {
         return profile::run(&args);
     }
     match args.as_slice() {
+        [c] if c == "bsp-validate" => validate::run(),
+        [c, mode] if c == "bsp-frames" => frames::run(mode),
         [c] if c == "archive-dependencies" => archive::run(),
         [c, file, out] if c == "archive-raw" => {
             let path = Path::new(file);

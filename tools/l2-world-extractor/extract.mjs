@@ -2,8 +2,7 @@ import {exportTextures} from './textures.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
-const diagnostic=fileURLToPath(new URL("../../.local/editor-tools/l2-diagnostics"+(process.platform==="win32"?".exe":""),import.meta.url));
+import {diagnostic,diagnosticJson} from '../diagnostic-client.mjs';
 import {openPackage} from './legacy/unreal-package.mjs';
 import {readExportObject} from './legacy/unreal-props.mjs';
 import {extractTerrainFromUnr} from './legacy/height-from-unr.mjs';
@@ -11,9 +10,7 @@ const json=(p,v)=>fs.writeFileSync(p,JSON.stringify(v,null,2));
 export function inventory(root){const files=[]; for(const dir of ['Maps','Textures','StaticMeshes','System','Animations','Sounds','SysTextures']){const p=path.join(root,dir);if(fs.existsSync(p))for(const e of fs.readdirSync(p,{withFileTypes:true}))if(e.isFile()&&/\.(unr|utx|usx|u|ukx|uax)$/i.test(e.name))files.push(path.join(p,e.name));}return files;}
 function load(file){const b=fs.readFileSync(file);const h=b.subarray(0,28).toString('utf16le');if(!['Lineage2Ver111','Lineage2Ver121'].includes(h))throw Error('Unsupported header: '+h);const p=openPackage(file);for(const e of p.exports)if(e.size<0||(e.size>0&&(e.dataOffset<0||e.dataOffset+e.size>p.data.length)))throw Error('Invalid export range');return p;}
 function dependencies(files,maps){
- return JSON.parse(execFileSync(diagnostic,['archive-dependencies'],{
-   input:JSON.stringify([files,maps]),maxBuffer:128*1024*1024,windowsHide:true
- }));
+ return diagnosticJson(['archive-dependencies'],[files,maps]);
 }
 export function regionDependencies(files,maps){
  return dependencies(files,maps).region;

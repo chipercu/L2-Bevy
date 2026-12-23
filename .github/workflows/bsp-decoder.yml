@@ -3,6 +3,9 @@ on:
   push:
     branches: [dev]
     paths:
+      - 'tools/diagnostic-client.mjs'
+      - 'apps/editor-tools/src/bin/l2-diagnostics/**'
+      - 'tools/bsp-frame-stats.test.mjs'
       - 'tools/l2-world-extractor/legacy/**'
       - 'tools/l2-world-extractor/bsp-pipeline.mjs'
       - 'tools/l2-world-extractor/bsp-validation*.mjs'
@@ -24,5 +27,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: |
+          cargo +1.95.0 build --locked -p l2-editor-tools --bin l2-diagnostics
+          mkdir -p .local/editor-tools
+          cp target/debug/l2-diagnostics .local/editor-tools/
+      - run: node --test tools/bsp-frame-stats.test.mjs tools/l2-world-extractor/legacy/bsp-v219.test.mjs
       - run: node --check tools/l2-world-extractor/bsp-pipeline.mjs && node --check tools/l2-world-extractor/server.mjs && node --check tools/l2-world-extractor/web/app.js
       - run: node --test tools/l2-world-extractor/legacy/bsp.test.mjs tools/l2-world-extractor/legacy/bsp-binding.test.mjs tools/l2-world-extractor/legacy/bsp-zero.test.mjs tools/l2-world-extractor/legacy/bsp-scale.test.mjs tools/l2-world-extractor/legacy/bsp-tags.test.mjs tools/l2-world-extractor/legacy/bsp-topology.test.mjs tools/l2-world-extractor/bsp-validation.test.mjs tools/l2-world-extractor/studio-logs.test.mjs tools/l2-world-extractor/log-summary.test.mjs
