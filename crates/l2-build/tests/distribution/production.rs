@@ -227,6 +227,9 @@ fn wait_for(mut check: impl FnMut() -> bool) {
     }
 }
 
+#[path = "../support/links.rs"]
+mod links;
+
 #[test]
 fn http_boundary_and_history() {
     let p = Project::new();
@@ -299,14 +302,12 @@ fn http_boundary_and_history() {
     put(wasm, b"\0asm");
     let bootstrap = root.join("bootstrap.mjs");
     let private = root.join("editor.mjs");
-    put(&private, "private");
+    // Keep the signed contents valid so a digest mismatch cannot mask link traversal.
+    fs::copy(&bootstrap, &private).unwrap();
     fs::remove_file(&bootstrap).unwrap();
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_file(&private, &bootstrap).unwrap();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&private, &bootstrap).unwrap();
-    deny(&mut serve(), "");
-    fs::remove_file(&bootstrap).unwrap();
+    links::with_link(&private, &bootstrap, || {
+        deny(&mut serve(), "Unexpected symlink")
+    });
     put(bootstrap, "fixture bootstrap.mjs");
     let index = root.join("index.html");
     put(&index, "bad");

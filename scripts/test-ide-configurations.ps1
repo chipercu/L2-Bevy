@@ -21,6 +21,8 @@ foreach ($file in $files) {
         $options.SCRIPT_WORKING_DIRECTORY -ne '$PROJECT_DIR$' -or
         $options.SCRIPT_PATH -ne ('$PROJECT_DIR$/scripts/' + $script) -or
         $options.SCRIPT_OPTIONS -ne $arguments -or
+        $options.EXECUTE_IN_TERMINAL -ne 'false' -or
+        $options.INTERPRETER_PATH -ne 'C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe' -or
         $options.INTERPRETER_OPTIONS -ne '-NoProfile -ExecutionPolicy Bypass -File') {
         throw "Unexpected command for $name"
     }

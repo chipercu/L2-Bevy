@@ -116,6 +116,8 @@ pub fn create(key: &Path, requested: &Path, production: bool) -> R<()> {
 }
 
 pub fn load(dir: &Path, key: &[u8]) -> R<Snapshot> {
+    // Canonicalization would hide a junction replacing the selected release.
+    safe(dir)?;
     let root = dir.canonicalize()?;
     isolated(&env::current_dir()?.canonicalize()?, &root)?;
     let ready = doc(&root.join(".production-ready"))?;

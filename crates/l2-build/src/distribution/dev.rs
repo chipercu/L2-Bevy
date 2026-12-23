@@ -257,6 +257,10 @@ fn development_paths() {
         assert!(file(url).is_none(), "{url}");
     }
 }
+#[cfg(test)]
+#[path = "../../tests/support/links.rs"]
+mod links;
+
 #[test]
 fn reject_public_symlink() {
     let root = std::env::temp_dir().join(format!("l2-dev-link-{}", std::process::id()));
@@ -266,11 +270,9 @@ fn reject_public_symlink() {
     let file = root.join("secret");
     let link = web.join("link");
     fs::write(&file, b"fixture").unwrap();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&file, &link).unwrap();
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_file(&file, &link).unwrap();
-    assert!(bytes(&link).is_err());
+    links::with_link(&file, &link, || {
+        assert_eq!(bytes(&link).unwrap_err().to_string(), "Unexpected symlink");
+    });
     fs::write(web.join("index.html"), b"fixture").unwrap();
     assert_eq!(bytes(&web.join("index.html")).unwrap(), b"fixture");
     fs::remove_dir_all(root).unwrap();
