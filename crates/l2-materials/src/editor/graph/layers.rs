@@ -445,7 +445,20 @@ impl Graph {
                     "Второй слой и Animated Texture требуют разных массивов",
                 ));
             }
-            result["layers"] = json!(layer);
+            // Modes and layer counts are also read as integer keys by slot
+            // selection and static export. Keep fractional shader parameters.
+            result["layers"] = V::Array(
+                layer
+                    .into_iter()
+                    .map(|n| {
+                        if n.fract() == 0. && n.abs() <= 9_007_199_254_740_991. {
+                            json!(n as i64)
+                        } else {
+                            json!(n)
+                        }
+                    })
+                    .collect(),
+            );
             result["extra"] = json!(extra);
         }
         result["color"] = V::Array(color);

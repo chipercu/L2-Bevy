@@ -1,5 +1,6 @@
 //! Model400 runtime cells and L2BSP001. Keep first-use order for cells and images.
 mod materials;
+pub mod offline;
 mod project;
 mod worker;
 pub use worker::serve;

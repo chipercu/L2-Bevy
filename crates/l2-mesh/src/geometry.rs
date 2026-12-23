@@ -83,6 +83,14 @@ fn validate(sections: &mut [Section], indices: &[u8], count: usize) -> Result<()
 }
 
 pub fn decode(mesh: &Mesh<'_>, base: usize) -> Result<Geometry> {
+    inspect(mesh, base, None)
+}
+pub(crate) fn inspect(
+    mesh: &Mesh<'_>,
+    base: usize,
+    mut audit: Option<&mut super::audit::Evidence>,
+) -> Result<Geometry> {
+    let mut invalid = Vec::new();
     let mut r = Reader::new(mesh.native);
     let bounds = r.take(25)?;
     if bounds[24] != 1 {
@@ -139,7 +147,10 @@ pub fn decode(mesh: &Mesh<'_>, base: usize) -> Result<Geometry> {
             return Err("UV channel");
         }
         if data.chunks_exact(4).any(|v| !float(v).is_finite()) {
-            return Err("non-finite UV");
+            if audit.is_none() {
+                return Err("non-finite UV");
+            }
+            invalid.push((i, data));
         }
         r.take(4)?;
         if n < count {
@@ -206,6 +217,31 @@ pub fn decode(mesh: &Mesh<'_>, base: usize) -> Result<Geometry> {
         }
     }
     validate(&mut sections, faces, count)?;
+    if let Some(out) = audit.take() {
+        if !invalid.is_empty() {
+            out.invalid = Some(super::audit::invalid(
+                &invalid,
+                channels,
+                count,
+                model_ref,
+                stream,
+                faces,
+                &sections,
+                &mesh.native[mesh.native.len() - r.remaining()..],
+                base + mesh.native.len(),
+            ));
+            return Err("non-finite UV");
+        }
+        if !zero.is_empty() || !short_normals.is_empty() {
+            out.normals = Some(super::audit::directions(
+                stream,
+                faces,
+                &sections,
+                &zero,
+                &short_normals,
+            ));
+        }
+    }
     let generated =
         super::normals::fill(&mut bin[12 * count..], stream, faces, &zero, &short_normals);
     bin.extend_from_slice(uv[0]);

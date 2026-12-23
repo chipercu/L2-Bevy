@@ -1,6 +1,9 @@
 //! Static mesh conversion for the native asset tool. No renderer or filesystem dependency.
+pub mod audit;
+pub mod fighter;
 mod geometry;
 mod glb;
+pub use glb::binary as binary_glb;
 mod normals;
 pub mod runtime;
 mod uv1;

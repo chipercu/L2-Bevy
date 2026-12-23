@@ -15,7 +15,7 @@
 Лимиты предварительные, корректировать по измерениям. Range и компрессия не входят в v1. Не менять текущий production transport до тестов и приёмки.
 
 ## Offline benchmark
-После compile-l2pack выполнить `node scripts/benchmark-l2pack.mjs <distribution>/manifest.json <output>/transport.experimental.json`. JSON сравнивает отдельные blobs и полные пакеты для пяти сценариев. Частичный кеш и sparse выборка детерминированы по digest, не отражают реальный маршрут камеры. Не измеряет задержки, память, HTTP/2 multiplexing или повторные попытки.
+После l2-build packs выполнить `.local/editor-tools/l2-build.exe benchmark <distribution>/manifest.json <output>/transport.experimental.json`. JSON сравнивает отдельные blobs и полные пакеты для пяти сценариев. Частичный кеш и sparse выборка детерминированы по digest, не отражают реальный маршрут камеры. Не измеряет задержки, память, HTTP/2 multiplexing или повторные попытки.
 
 Экспериментальная публикация: `.local/editor-tools/l2-build.exe publish production --l2pack` с существующими signing env. Все blobs сохраняются. Без флага прежний транспорт. Не включать в штатный deploy до браузерной приёмки.
 
@@ -23,7 +23,7 @@
 
 Benchmark: поля clientRequests/clientBytes/clientExtraBytes моделируют последовательную установку OPFS только required-only packs; lazy streaming использует blobs. Старые packRequests/packBytes показывают гипотетическую загрузку целых пакетов. partial-launcher моделирует частично прогретый кеш. Это расчёт payload, не замер HTTP overhead, времени или памяти.
 
-HTTP microbenchmark: `node scripts/benchmark-l2pack-http.mjs` запускает временный loopback HTTP/1.1 сервер, сравнивает последовательные GET blobs и одного пакета с SHA-256, 128 x 4096 bytes, 5 ms искусственной задержки на запрос, три раунда с чередованием порядка. JSON содержит фактические requests, payloadBytes и elapsedMs. Не включает OPFS, TLS, HTTP/2, заголовки в подсчёте байтов или реальные ресурсы мира. Не использовать как прогноз производительности production.
+HTTP microbenchmark: `.local/editor-tools/l2-build.exe benchmark-http` запускает временный loopback HTTP/1.1 сервер, сравнивает последовательные GET blobs и одного пакета с SHA-256, 128 x 4096 bytes, 5 ms искусственной задержки на запрос, три раунда с чередованием порядка. JSON содержит фактические requests, payloadBytes и elapsedMs. Не включает OPFS, TLS, HTTP/2, заголовки в подсчёте байтов или реальные ресурсы мира. Не использовать как прогноз производительности production.
 
 Первый HTTP microbenchmark CI 49163650765: sequential blobs 792.856/731.343/727.954 ms, pack 14.532/19.710/10.891 ms; медианы 731.343 и 14.532 ms (50.3x), 128 vs 1 GET, 524288 vs 530448 payload bytes. Не production benchmark. Следующая версия добавляет parallel-blobs (6 workers по умолчанию), циклический порядок трёх режимов; результаты ожидаются.
 
@@ -33,4 +33,4 @@ Compiler prioritizes required packages before optional packages, including share
 
 Oversized logical groups now split recursively by digest prefix. Unaffected sibling buckets retain their identity; crossing split/merge thresholds can change several packs. Codec and Docker CI 49165480920/49165481122 passed.
 
-Incremental update model: `node scripts/benchmark-l2pack.mjs new-manifest.json transport.experimental.json old-manifest.json`. The release-update-launcher scenario assumes all previous required digests remain cached, no optional downloads, no eviction or retries. Reports new required payload and full-pack overhead; not actual browser traffic. New regression CI pending.
+Incremental update model: `.local/editor-tools/l2-build.exe benchmark new-manifest.json transport.experimental.json old-manifest.json`. The release-update-launcher scenario assumes all previous required digests remain cached, no optional downloads, no eviction or retries. Reports new required payload and full-pack overhead; not actual browser traffic. New regression CI pending.

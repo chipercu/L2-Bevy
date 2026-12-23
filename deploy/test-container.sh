@@ -13,7 +13,7 @@ cleanup() {
   sudo rm -rf "$L2_DATA_DIR"
 }
 trap cleanup EXIT
-node scripts/create-docker-fixture.mjs "$L2_DATA_DIR"
+cargo run --locked --quiet -p l2-build -- docker-fixture "$L2_DATA_DIR"
 chmod 755 "$L2_DATA_DIR"
 chmod 755 "$L2_DATA_DIR/state"
 sudo chown 1000:1000 "$L2_DATA_DIR/state"

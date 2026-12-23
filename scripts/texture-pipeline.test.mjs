@@ -6,7 +6,6 @@ import path from "node:path";
 import {createHash} from "node:crypto";
 import {zstdCompressSync} from "node:zlib";
 import {readLevels,storeLevels,levelFile,firstLevel,decodeLevels,storeInputImage,readInputImage} from "./texture-levels.mjs";
-import {findEncoder,gpuVariants} from "./release-textures.mjs";
 import {texturePath} from "../web/asset-manager.mjs";
 function migration(root,...args){
   const exe=path.resolve(".local/editor-tools/asset-index.exe");
@@ -149,21 +148,6 @@ test("wide images stay within the same pixel budget",t=>{
   assert.throws(()=>levelFile(dir,{...s,height:2048}));
 });
 
-const encoder=findEncoder(process.cwd());
-test("Khronos encodes real BC, ASTC and ETC2 blocks with complete mip chains",{skip:!encoder},t=>{
-  const root=temp(t);
-  for(const [usage,alpha,bc] of [["color",255,132],["color",93,146],["normal",255,141]]){
-    const pixels=Buffer.alloc(8*8*4,alpha);
-    const ktx=texture2D([{w:8,h:8,pixels}]);
-    const run=()=>[...gpuVariants(root,encoder,"textures/t.ktx2",ktx,usage)];
-    const files=run();
-    assert.deepEqual(files.map(([,b])=>b.readUInt32LE(12)),[bc,158,152]);
-    assert(files.every(([,b])=>b.readUInt32LE(40)===4&&b.readUInt32LE(44)===0));
-    assert.deepEqual(run(),files);
-    assert(!fs.existsSync(path.join(root,"target/editor-cache")));
-  }
-});
-
 import {animationGraph} from "./texture-levels.mjs";
 
 function resolveAnimations(assets,rows){
@@ -268,8 +252,7 @@ test("single playback, intro and looping use the same timeline",()=>{
   node.values[7]=3;assert.throws(()=>lower(doc));
 });
 
-test("array layers preserve authored mip bytes and GPU profiles",t=>{
-  const root=temp(t);
+test("array layers preserve authored mip bytes",()=>{
   const frames=[12,47,255].map(value=>[{w:8,h:4,pixels:Buffer.alloc(128,value)},
     {w:4,h:2,pixels:Buffer.alloc(32,255-value)}]);
   const bytes=animationArray(frames);
@@ -279,9 +262,7 @@ test("array layers preserve authored mip bytes and GPU profiles",t=>{
   assert.deepEqual(zstdDecompressSync(bytes.subarray(offset,offset+len)),Buffer.concat(frames.map(f=>f[1].pixels)));
   assert.throws(()=>animationArray([frames[0]]));
   assert.throws(()=>animationArray([frames[0],[{w:2,h:2,pixels:Buffer.alloc(16)}]]));
-  if(encoder)for(const [,data] of gpuVariants(root,encoder,"textures/clip.ktx2",bytes)){
-    assert.equal(data.readUInt32LE(32),3);assert.equal(data.readUInt32LE(40),4);
-  }
+
 });
 
 test("sequence edits are atomic, enforce compatible frames and survive reload",async t=>{

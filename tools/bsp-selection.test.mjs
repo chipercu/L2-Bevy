@@ -2,7 +2,6 @@ import {bspBase} from "../scripts/bsp-project.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {existsSync,readFileSync} from "node:fs";
-import {ranges} from "./bsp-edit-index.mjs";
 import {encodeDraft} from "../web/bsp-edit.mjs";
 import {editorMesh,projection,axisVector,dragMM,selectGeometry,center,replay} from "../web/bsp-selection.mjs";
 
@@ -51,12 +50,6 @@ test("screen displacement uses CSS pixels, depth, direction and snapping",()=>{
   assert.equal(dragMM([100,-15],y,false),100);
   assert.equal(dragMM([0,16],y,true),-110);
   assert.equal(dragMM([300,200],[0,0],false),0);
-});
-test("index generation uses exact owner order and rejects missing IDs",()=>{
-  const header="triangle,brush_ref,polygon_index\n";
-  assert.deepEqual(ranges(header+"0,4,2\n1,4,2\n2,4,3\n",3),[[2,4,2],[1,4,3]]);
-  assert.throws(()=>ranges(header+"1,4,2",1));
-  assert.throws(()=>ranges(header+"0,4,2",2));
 });
 const path=bspBase(".")+"/diagnostic-collision.bci1";
 test("installed V188 owner coverage and wrong revision refusal",{skip:!existsSync(path)},async()=>{

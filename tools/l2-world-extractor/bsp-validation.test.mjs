@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {encodeGeometry} from './legacy/bsp-binary.mjs';
 import {candidateReview} from './legacy/bsp-candidate.mjs';
-import {resolve} from './legacy/bsp-resolve.mjs';
 import {validateBspContents} from './bsp-validation.mjs';
 import {prepareBsp,defaultReviewedCapFor,validateDiagnosticOutcome} from './bsp-pipeline.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync,existsSync} from 'node:fs';
@@ -20,7 +19,10 @@ const json=Buffer.from(JSON.stringify(report));
 const geometry=encodeGeometry(report);
 function prepared(){
  const review=candidateReview(report,geometry,audit,policy,[2000,3000,4000]);
- const {overlay,ops}=resolve(report,geometry,review,true);
+ // Frozen synthetic Brush7 output of the old resolver. The validator must
+ // reject mutations independently of the Rust producer.
+ const overlay=Buffer.from('QlNFMWonmj6TPUV4r/Rl9nmXpk7YEiKoBUnBOT4ZBtDyA+xKAAAAAABAn0AAAAAAAHCnQAAAAAAAQK9AAQAAAAcAAAAAAAAAAADwPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPA/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAMBYQAAAAAAAwGhAAAAAAACQckA=','base64');
+ const ops=Buffer.of(0);
  const members={'editable.json':json,'geometry.bsp1':geometry,'reviewed.bse1':overlay,'operations.bin':ops};
  const manifest={experimental:true,sourceSha256:sourceHash,files:Object.fromEntries(Object.entries(members).map(([name,value])=>[name,{bytes:value.length,sha256:sha(value)}]))};
  return {editable:json,geometry,reviewed:overlay,operations:ops,manifest,review};

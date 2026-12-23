@@ -404,6 +404,9 @@ mod tests {
         assert!(read_frame(&mut &[255, 255, 255, 255][..], 8).is_err());
     }
 }
+mod benchmark;
+mod fixture;
+mod http_benchmark;
 mod inventory;
 mod packs;
 mod publish;
@@ -530,6 +533,9 @@ impl Drop for Lock {
 pub fn command(args: &[String]) -> R<()> {
     let path = |s: &String| PathBuf::from(s);
     match args {
+        [c, rest @ ..] if c == "benchmark" => benchmark::run(rest),
+        [c, rest @ ..] if c == "benchmark-http" => http_benchmark::run(rest),
+        [c, d] if c == "docker-fixture" => fixture::create(&path(d)),
         [c, d] if c == "keygen" => signature::generate(&path(d)),
         [c, p] if c == "audit-wasm" && p == "-" => {
             let mut b = vec![];

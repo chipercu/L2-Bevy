@@ -146,9 +146,12 @@ pub fn encode(
         materials.join(",")
     )
     .unwrap();
+    binary(&json, g.bin, 16 << 20)
+}
+pub fn binary(json: &str, bin: Vec<u8>, max: usize) -> Result<Vec<u8>, &'static str> {
     let size = json.len().next_multiple_of(4);
-    let total = 28 + size + g.bin.len();
-    if total > 16 * 1024 * 1024 {
+    let total = 28 + size + bin.len();
+    if total > max || total > u32::MAX as usize || bin.len() % 4 != 0 {
         return Err("GLB size");
     }
     let mut out = Vec::with_capacity(total);
@@ -159,8 +162,8 @@ pub fn encode(
     out.extend(b"JSON");
     out.extend(json.as_bytes());
     out.resize(20 + size, b' ');
-    out.extend((g.bin.len() as u32).to_le_bytes());
+    out.extend((bin.len() as u32).to_le_bytes());
     out.extend(b"BIN\0");
-    out.extend(g.bin);
+    out.extend(bin);
     Ok(out)
 }

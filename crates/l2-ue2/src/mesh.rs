@@ -74,6 +74,16 @@ impl<'a> Source<'a> {
         Ok(slots)
     }
 
+    pub fn references(&self) -> Result<Vec<i32>> {
+        let mut result = vec![];
+        for (i, e) in self.table.exports.iter().enumerate() {
+            if e.class != 0 && self.table.path(self.stem, e.class)? == "Engine.StaticMesh" {
+                result.push((i + 1) as i32);
+            }
+        }
+        Ok(result)
+    }
+
     pub fn check_model(&self, id: i32) -> Result<()> {
         if id == 0 {
             return Ok(());

@@ -70,7 +70,7 @@ test('production preflight rejects invalid engine without changing existing dist
   await reject(/ENOENT.*index\.html/,true);
   await assert.rejects(fs.access(lock),{code:'ENOENT'});
   assert.ok((await fs.readdir(out)).includes('releases'));
-  const {productionBootstrapFiles}=await import('./production-policy.mjs');
+  const productionBootstrapFiles=(await fs.readdir(path.join(scripts,'../web'),{withFileTypes:true})).filter(e=>e.isFile()).map(e=>e.name);
   await fs.mkdir(path.join(project,'web'));
   for(const name of productionBootstrapFiles)await fs.writeFile(path.join(project,'web',name),'fixture');
   function publish(sequence,extra=[]){
@@ -116,14 +116,6 @@ test('production preflight rejects invalid engine without changing existing dist
  }finally{await fs.rm(base,{recursive:true,force:true});}
 });
 
-test('production route policy rejects malformed and private paths',async()=>{
- const {productionPath}=await import('./production-policy.mjs');
- const prefix='/assets/distribution/releases/'+'a'.repeat(64)+'/';
- for(const url of ['/%','/%FF','/index.html%00','/index.html%0a','/../index.html','/%2e%2e/index.html','/scripts/publish-assets.mjs','/assets/distribution/manifest.json',prefix+'snippets/debug.js.map',prefix+'snippets/%2e%2e/l2_bevy.js',prefix+'snippets/a%5cb.js'])assert.equal(productionPath(url),null,url);
- assert.equal(productionPath('/'),'index.html');
- assert.equal(productionPath('/index.html?v=1'),'index.html');
- assert.equal(productionPath(prefix+'snippets/a.js'),prefix.slice(1)+'snippets/a.js');
-});
 
 test("preview verifies static assets and keeps the last release on a failed stream",async t=>{
   const project=await fs.mkdtemp(path.join(os.tmpdir(),"l2-preview-"));

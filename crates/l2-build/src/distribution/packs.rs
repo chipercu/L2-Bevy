@@ -6,7 +6,7 @@ const COUNT: usize = 4096;
 fn emit(
     out: &Path,
     root: &Path,
-    mut rows: Vec<&V>,
+    rows: Vec<&V>,
     depth: usize,
     limit: usize,
     packs: &mut Vec<V>,
@@ -37,6 +37,21 @@ fn emit(
         }
         return Ok(());
     }
+    let (buf, names) = encode(rows, |digest, size| {
+        let path = blob(root, digest)?;
+        safe(&path)?;
+        ensure(fs::metadata(&path)?.len() == size, "Blob size mismatch")?;
+        Ok(fs::read(path)?)
+    })?;
+    let id = hash(&buf)?;
+    install(&out.join(format!("{id}.l2pack")), &buf, &id)?;
+    packs.push(json!({"sha256":id,"bytes":buf.len(),"blobs":names}));
+    Ok(())
+}
+pub(super) fn encode(
+    mut rows: Vec<&V>,
+    mut load: impl FnMut(&str, u64) -> R<Vec<u8>>,
+) -> R<(Vec<u8>, Vec<String>)> {
     rows.sort_by_key(|r| r["sha256"].as_str().unwrap());
     let mut buf = b"L2PK\x01\0\0\0".to_vec();
     buf.extend((rows.len() as u32).to_le_bytes());
@@ -44,11 +59,9 @@ fn emit(
     let mut names = vec![];
     for (i, row) in rows.iter().enumerate() {
         let digest = field(row, "sha256")?;
-        let path = blob(root, digest)?;
-        safe(&path)?;
-        let size = row["bytes"].as_u64().unwrap();
-        ensure(fs::metadata(&path)?.len() == size, "Blob size mismatch")?;
-        let data = fs::read(path)?;
+        let size = integer(&row["bytes"])?;
+        let data = load(digest, size)?;
+        ensure(data.len() as u64 == size, "Blob size mismatch")?;
         ensure(hash(&data)? == digest, "Blob digest mismatch")?;
         let p = 16 + 48 * i;
         let offset = buf.len() as u64;
@@ -56,12 +69,9 @@ fn emit(
         buf[p + 32..p + 40].copy_from_slice(&offset.to_le_bytes());
         buf[p + 40..p + 48].copy_from_slice(&size.to_le_bytes());
         buf.extend(data);
-        names.push(digest);
+        names.push(digest.to_owned());
     }
-    let id = hash(&buf)?;
-    install(&out.join(format!("{id}.l2pack")), &buf, &id)?;
-    packs.push(json!({"sha256":id,"bytes":buf.len(),"blobs":names}));
-    Ok(())
+    Ok((buf, names))
 }
 pub fn compile(root: &Path, out: &Path, m: &V, max: usize, small: usize, report: bool) -> R<V> {
     ensure(
@@ -135,6 +145,46 @@ pub fn compile(root: &Path, out: &Path, m: &V, max: usize, small: usize, report:
 }
 
 pub fn validate(m: &V, t: &V, mut fetch: impl FnMut(&V) -> R<Vec<u8>>) -> R<()> {
+    index(m, t)?;
+    let sizes = list(&m["assets"])?
+        .iter()
+        .map(|r| (r["sha256"].as_str().unwrap(), r["bytes"].as_u64().unwrap()))
+        .collect::<HashMap<_, _>>();
+    for p in list(&t["packs"])? {
+        let names = list(&p["blobs"])?;
+        let data = fetch(p)?;
+        let mut offset = 16 + 48 * names.len();
+        ensure(
+            data.len() >= offset
+                && data.len() <= MAX
+                && data.starts_with(b"L2PK\x01\0\0\0")
+                && data[8..12] == (names.len() as u32).to_le_bytes()
+                && data[12..16] == [0; 4],
+            "Pack header",
+        )?;
+
+        for (i, name) in names.iter().enumerate() {
+            let id = name.as_str().ok_or("digest")?;
+            let size = sizes[id];
+            let at = 16 + 48 * i;
+            ensure(
+                data[at..at + 32] == decode(id, 32)?
+                    && data[at + 32..at + 40] == (offset as u64).to_le_bytes()
+                    && data[at + 40..at + 48] == size.to_le_bytes(),
+                "Pack index",
+            )?;
+            let end = offset + size as usize;
+            ensure(
+                hash(data.get(offset..end).ok_or("Pack size")?)? == id,
+                "Blob digest",
+            )?;
+            offset = end;
+        }
+        ensure(offset == data.len(), "Trailing pack data")?
+    }
+    Ok(())
+}
+pub(super) fn index(m: &V, t: &V) -> R<()> {
     ensure(
         t["schema"] == 1 && t["contentVersion"] == m["contentVersion"],
         "Invalid transport",
@@ -149,41 +199,24 @@ pub fn validate(m: &V, t: &V, mut fetch: impl FnMut(&V) -> R<Vec<u8>>) -> R<()> 
         ensure(
             !names.is_empty()
                 && names.len() <= COUNT
+                && hex(field(p, "sha256")?, 64)
                 && unique.insert(field(p, "sha256")?)
                 && p["bytes"].as_u64().is_some_and(|n| n <= MAX as u64),
             "Invalid pack record",
         )?;
-        let data = fetch(p)?;
-        let mut offset = 16 + 48 * names.len();
-        ensure(
-            data.len() >= offset
-                && data.len() <= MAX
-                && data.starts_with(b"L2PK\x01\0\0\0")
-                && data[8..12] == (names.len() as u32).to_le_bytes()
-                && data[12..16] == [0; 4],
-            "Pack header",
-        )?;
-        let mut prev = "";
-        for (i, name) in names.iter().enumerate() {
+        let mut previous = "";
+        let mut len = 16u64;
+        for name in names {
             let id = name.as_str().ok_or("digest")?;
             let size = sizes.remove(id).ok_or("Invalid transport membership")?;
-            let at = 16 + 48 * i;
+            len = len.checked_add(48 + size).ok_or("pack length")?;
             ensure(
-                id > prev
-                    && data[at..at + 32] == decode(id, 32)?
-                    && data[at + 32..at + 40] == (offset as u64).to_le_bytes()
-                    && data[at + 40..at + 48] == size.to_le_bytes(),
-                "Pack index",
+                id > previous && len <= MAX as u64,
+                "Invalid pack order or size",
             )?;
-            let end = offset + size as usize;
-            ensure(
-                hash(data.get(offset..end).ok_or("Pack size")?)? == id,
-                "Blob digest",
-            )?;
-            offset = end;
-            prev = id
+            previous = id;
         }
-        ensure(offset == data.len(), "Trailing pack data")?
+        ensure(p["bytes"] == len, "Pack size mismatch")?;
     }
     for id in list(&t["loose"])? {
         sizes

@@ -66,7 +66,7 @@
 Из корня репозитория (PowerShell; целевой каталог не должен существовать):
 ```powershell
 New-Item -ItemType Directory -Force assets/world/bsp | Out-Null
-node scripts/generate-bsp-fixture.mjs assets/world/bsp/chunks
+.local/editor-tools/l2-diagnostics.exe bsp-grid assets/world/bsp/chunks
 ```
 Запустить клиент, F12 или кнопка Chunks. F11 — отдельный цельный предпросмотр; не включать оба для одной геометрии. Треугольники на Y=0 могут быть скрыты рельефом. Экспорт собственных BSM1: `cargo run --example bsp_partition -- input.bsm1 new-directory 128`.
 

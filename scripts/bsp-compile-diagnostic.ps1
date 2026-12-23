@@ -12,15 +12,19 @@ $Bundle = (Resolve-Path -LiteralPath $Bundle).Path
 $Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 if (Test-Path -LiteralPath $Output) { throw 'Output already exists' }
 New-Item -ItemType Directory -Path $Output | Out-Null
-$legacy = Join-Path $root 'tools/l2-world-extractor/legacy'
+$diagnostics = Join-Path $root '.local/editor-tools/l2-diagnostics.exe'
+if (!(Test-Path -LiteralPath $diagnostics -PathType Leaf)) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts/build-asset-index.ps1')
+    if ($LASTEXITCODE) { throw 'Diagnostics build failed' }
+}
 $geometry = Join-Path $Bundle 'geometry.bsp1'
 $report = Join-Path $Bundle 'editable.json'
 $review = Join-Path $Output 'roles.candidate.json'
 $roles = Join-Path $Output 'roles.bin'
 $overrideArgs = @($SurfaceRef | ForEach-Object { "--surface=$_" })
-& node (Join-Path $legacy 'bsp-role-candidate.mjs') $report $geometry $review --experimental @overrideArgs
+& $diagnostics bsp-role-candidate $report $geometry $review --experimental @overrideArgs
 if ($LASTEXITCODE -ne 0) { throw 'Role candidate failed' }
-& node (Join-Path $legacy 'bsp-roles.mjs') $report $geometry $review $roles
+& $diagnostics bsp-roles $report $geometry $review $roles
 if ($LASTEXITCODE -ne 0) { throw 'Role encoding failed' }
 $exe = Join-Path $Output 'bsp-compile-mixed.exe'
 & rustc -O --edition=2024 (Join-Path $root 'tools/bsp-compile-mixed.rs') -o $exe

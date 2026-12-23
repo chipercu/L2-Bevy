@@ -2,7 +2,7 @@ name: WASM metadata audit
 on:
   push:
     branches: [dev]
-    paths: ['crates/**','Cargo.*','scripts/test-audit-wasm.mjs','scripts/build-web.ps1','scripts/production-policy.mjs','scripts/test-publisher-preflight.mjs','.github/workflows/wasm-audit.yml']
+    paths: ['crates/**','Cargo.*','scripts/test-audit-wasm.mjs','scripts/build-web.ps1','scripts/test-publisher-preflight.mjs','.github/workflows/wasm-audit.yml']
   workflow_dispatch:
 jobs:
   audit:

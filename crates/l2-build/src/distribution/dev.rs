@@ -91,18 +91,7 @@ pub(super) fn local(req: &Req, mut r: Reply, name: &str, mut data: Vec<u8>) -> R
     }
     body(r, name, data, req.method() == "HEAD", false)
 }
-fn route(req: &Req) -> R<Reply> {
-    if !matches!(req.method().as_str(), "GET" | "HEAD") {
-        let mut r = reply(405);
-        r.headers_mut().insert("allow", "GET, HEAD".parse()?);
-        return Ok(r);
-    }
-    let Some(name) = decode_path(req.uri().path()) else {
-        return Ok(reply(403));
-    };
-    if matches!(name.as_str(), "favicon.ico" | "favicon.png") {
-        return Ok(reply(204));
-    }
+fn web_file(name: &str) -> Option<PathBuf> {
     let lower = name.to_lowercase();
     if lower.contains(':')
         || lower.split('/').any(|part| {
@@ -129,13 +118,30 @@ fn route(req: &Req) -> R<Reply> {
             )
         )
     {
-        return Ok(reply(403));
+        return None;
     }
 
     let file = if name.starts_with("assets/") {
-        PathBuf::from(&name)
+        PathBuf::from(name)
     } else {
-        Path::new("web").join(&name)
+        Path::new("web").join(name)
+    };
+    Some(file)
+}
+fn route(req: &Req) -> R<Reply> {
+    if !matches!(req.method().as_str(), "GET" | "HEAD") {
+        let mut r = reply(405);
+        r.headers_mut().insert("allow", "GET, HEAD".parse()?);
+        return Ok(r);
+    }
+    let Some(name) = decode_path(req.uri().path()) else {
+        return Ok(reply(403));
+    };
+    if matches!(name.as_str(), "favicon.ico" | "favicon.png") {
+        return Ok(reply(204));
+    }
+    let Some(file) = web_file(&name) else {
+        return Ok(reply(403));
     };
     let Ok(data) = bytes(&file) else {
         return Ok(reply(404));
@@ -217,4 +223,55 @@ pub(crate) fn dev() -> R<()> {
             );
         });
     }
+}
+
+#[test]
+fn development_paths() {
+    let file = |s: &str| decode_path(s.split('?').next().unwrap()).and_then(|name| web_file(&name));
+    for (url, path) in [
+        ("/", "web/index.html"),
+        ("/assets/world/a.bin?v=1", "assets/world/a.bin"),
+        ("/assets/world/height.bin", "assets/world/height.bin"),
+        ("/pkg/l2_bevy.js", "web/pkg/l2_bevy.js"),
+    ] {
+        assert_eq!(file(url).as_deref(), Some(Path::new(path)));
+    }
+    for url in [
+        "/../secret",
+        "/%2e%2e/secret",
+        "/.env",
+        "/assets/.git/config",
+        "/a%5cb",
+        "/a%00b",
+        "/a:b",
+        "/a%20",
+        "/a.",
+        "/%zz",
+        "/certificate.key",
+        "/assets/backup.SQL",
+        "/pkg/client.js.map",
+        "/secrets/config.json",
+        "/assets/release.tmp",
+        "/credentials/token.json",
+    ] {
+        assert!(file(url).is_none(), "{url}");
+    }
+}
+#[test]
+fn reject_public_symlink() {
+    let root = std::env::temp_dir().join(format!("l2-dev-link-{}", std::process::id()));
+    let web = root.join("web");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&web).unwrap();
+    let file = root.join("secret");
+    let link = web.join("link");
+    fs::write(&file, b"fixture").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(&file, &link).unwrap();
+    assert!(bytes(&link).is_err());
+    fs::write(web.join("index.html"), b"fixture").unwrap();
+    assert_eq!(bytes(&web.join("index.html")).unwrap(), b"fixture");
+    fs::remove_dir_all(root).unwrap();
 }

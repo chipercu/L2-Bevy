@@ -560,8 +560,9 @@ impl Job<'_> {
             } else {
                 String::new()
             };
+            // V1 could cache a 2D map for a multi-layer shader.
             let version = hash(&serde_json::to_vec(&(
-                1,
+                2,
                 &rev,
                 extra,
                 &state["animations"],

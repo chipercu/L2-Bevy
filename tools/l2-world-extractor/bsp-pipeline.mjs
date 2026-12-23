@@ -52,7 +52,7 @@ export async function prepareBsp(a,progress=()=>{}){
     if(!policyJson||typeof policyJson!=='object')throw Error('Invalid BSP policy');
     if(!Array.isArray(policyJson.origin)||policyJson.origin.length!==3||!policyJson.origin.every(Number.isFinite))throw Error('Automatic BSP requires an explicit finite policy.origin [x,y,z]');
     progress({phase:'bsp-prepare',tail:'Preparing selected UNR: '+path.basename(source)});
-    const result=await runProcess(process.execPath,[path.join(root,'tools/l2-world-extractor/legacy/bsp-prepare.mjs'),source,policy,bundle,'--experimental'],'bsp-prepare',progress);
+    const result=await runProcess(path.join(root,'.local/editor-tools/l2-diagnostics.exe'),['bsp-prepare',source,policy,bundle,'--experimental'],'bsp-prepare',progress);
     if(result.code!==0)throw Error('BSP preparation failed; inspect incomplete destination '+bundle+': '+result.tail);
     const manifest=JSON.parse(await fs.readFile(path.join(bundle,'manifest.json'),'utf8'));
     if(manifest.experimental!==true||manifest.sourceSha256!==digest(await fs.readFile(source)))throw Error('BSP preparation source binding mismatch');
@@ -158,5 +158,46 @@ export async function installBsp(packageDir){
         let tail='';const consume=c=>{tail=(tail+c.toString()).slice(-16000);};
         child.stdout.on('data',consume);child.stderr.on('data',consume);
         child.once('error',reject);child.once('close',code=>code===0?resolve({tail}):reject(Error(tail||'Installation failed')));
+    });
+}
+
+// Historical replay scripts exchange files with the same offline compiler as PowerShell.
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+
+function replay(action){
+    const dir=mkdtempSync(path.join(tmpdir(),'l2-bsp-replay-'));
+    const file=name=>path.join(dir,name);
+    const run=(...args)=>execFileSync(path.join(root,'.local/editor-tools/l2-diagnostics.exe'),args,{windowsHide:true});
+    try{return action(file,run);}finally{rmSync(dir,{recursive:true,force:true});}
+}
+export function prepareReplay(input,policy){
+    return replay((file,run)=>{
+        writeFileSync(file('policy'),JSON.stringify(policy));
+        run('bsp-prepare',input,file('policy'),file('bundle'),'--experimental');
+        const read=name=>readFileSync(file('bundle/'+name));
+        return {report:JSON.parse(read('editable.json')),audit:JSON.parse(read('audit.json')),
+            review:JSON.parse(read('candidate.json')),geometry:read('geometry.bsp1'),
+            overlay:read('reviewed.bse1'),ops:read('operations.bin')};
+    });
+}
+export function replayRoles(report,geometry){
+    return replay((file,run)=>{
+        writeFileSync(file('report'),JSON.stringify(report));
+        writeFileSync(file('geometry'),geometry);
+        run('bsp-role-candidate',file('report'),file('geometry'),file('review'),'--experimental');
+        run('bsp-roles',file('report'),file('geometry'),file('review'),file('roles'));
+        return {policy:JSON.parse(readFileSync(file('review'))),roleBytes:readFileSync(file('roles'))};
+    });
+}
+
+export function replayDecisions(report,geometry,review){
+    return replay((file,run)=>{
+        writeFileSync(file('report'),JSON.stringify(report));
+        writeFileSync(file('geometry'),geometry);
+        writeFileSync(file('review'),JSON.stringify(review));
+        run('bsp-resolve',file('report'),file('geometry'),file('review'),file('resolved'),'--experimental');
+        return {overlay:readFileSync(file('resolved/reviewed.bse1')),ops:readFileSync(file('resolved/operations.bin'))};
     });
 }

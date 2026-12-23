@@ -91,13 +91,16 @@ pub fn serve(mode: &str) -> R<()> {
     if data.len() > 160 << 20 {
         return Err("source size".into());
     }
-    let src = l2_textures::release::Source::parse(&data)?;
+    encode(&exe, mode, &data, &mut io::stdout().lock())
+}
+fn encode(exe: &Path, mode: &str, data: &[u8], out: &mut impl Write) -> R<()> {
+    let src = l2_textures::release::Source::parse(data)?;
     let profiles = src.profiles(mode.strip_prefix("--gpu-").ok_or("GPU usage")?)?;
     if profiles.is_empty() {
         return Ok(());
     }
     let uastc = run(
-        &exe,
+        exe,
         &[
             "encode",
             "--codec",
@@ -107,18 +110,61 @@ pub fn serve(mode: &str) -> R<()> {
             "-",
             "-",
         ],
-        &data,
+        data,
     )?;
-    let mut out = io::stdout().lock();
+
     for p in profiles {
         let bytes = run(
-            &exe,
+            exe,
             &["transcode", "--target", p.target(), "-", "-"],
             &uastc,
         )?;
         src.verify(&bytes, p)?;
         writeln!(out, "{} {}", p.path(), bytes.len())?;
         out.write_all(&bytes)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn khronos_profiles_preserve_mips_layers_and_format() -> R<()> {
+    use l2_textures::ktx2;
+    let installed = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.local/editor-tools/ktx-4.4.2/bin/ktx.exe");
+    let exe = env::var_os("L2_KTX_CLI")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or(installed);
+    if !exe.try_exists()? && env::var_os("L2_KTX_CLI").is_none() {
+        return Ok(());
+    }
+    for (usage, alpha, bc, frames) in [
+        ("color", 255, 132, 1),
+        ("color", 93, 146, 1),
+        ("normal", 255, 141, 1),
+        ("color", 12, 146, 3),
+    ] {
+        let src = ktx2::encode(8, &vec![vec![alpha; ktx2::chain_size(8)?]; frames], true)?;
+        let convert = || -> R<Vec<u8>> {
+            let mut out = Vec::new();
+            encode(&exe, &format!("--gpu-{usage}"), &src, &mut out)?;
+            Ok(out)
+        };
+        let bytes = convert()?;
+        assert_eq!(bytes, convert()?);
+        let mut left = bytes.as_slice();
+        for expected in [bc, 158, 152] {
+            let end = left.iter().position(|&b| b == b'\n').unwrap();
+            let (_, n) = std::str::from_utf8(&left[..end])?.split_once(' ').unwrap();
+            let (file, rest) = left[end + 1..].split_at(n.parse()?);
+            let word = |i: usize| u32::from_le_bytes(file[i..i + 4].try_into().unwrap());
+            assert_eq!(word(12), expected);
+            assert_eq!(word(32), if frames == 1 { 0 } else { 3 });
+            assert_eq!(word(40), 4);
+            assert_eq!(word(44), 0);
+            left = rest;
+        }
+        assert!(left.is_empty());
     }
     Ok(())
 }

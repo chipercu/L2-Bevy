@@ -45,6 +45,9 @@ pub(super) fn base(root: &Path) -> PathBuf {
 }
 impl Scene {
     pub(super) fn open(root: &Path, job: &Job) -> R<Self> {
+        Self::with_project(root, job, Project::local()?)
+    }
+    pub(super) fn with_project(root: &Path, job: &Job, project: Project) -> R<Self> {
         let dir = base(root);
         let data = fs::read(dir.join("diagnostic-collision.bci1"))?;
         let mesh: V = serde_json::from_slice(&source::load(
@@ -74,7 +77,7 @@ impl Scene {
         )?;
         installed["base"] = mesh["base"].clone();
         Ok(Self {
-            project: Project::local()?,
+            project,
             mesh: installed,
             topology,
             zones: dir.join("zones.bzp1"),

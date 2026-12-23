@@ -5,7 +5,9 @@ pub mod bsp;
 pub mod catalog;
 #[cfg(windows)]
 pub mod content;
+pub mod diagnostic;
 pub mod environment;
+pub mod fighter;
 pub mod import_plan;
 pub mod mesh_plan;
 pub mod scene_lights;

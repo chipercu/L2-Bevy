@@ -283,7 +283,19 @@ test('production HTTP boundary',async()=>{
 import {generateKeyPairSync,createHash,sign} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {productionBootstrapFiles,productionTrustBytes} from './production-policy.mjs';
+// Independent fixture for verifying the exact public files and trust bytes.
+const productionBootstrapFiles=Object.freeze([
+  'index.html','bootstrap.mjs','release-trust.mjs','startup-policy.mjs',
+  'release-module-integrity.mjs','release-integrity-probe.mjs',
+  'release-signature.mjs','release-freshness.mjs','client-release.mjs',
+  'client-launcher.mjs','launcher-transfer.mjs','launcher-aden.svg',
+  'asset-fetch.mjs','asset-manager.mjs','asset-manifest.mjs',
+  'asset-cache.mjs','asset-worker.mjs','asset-session.mjs',
+  'asset-scheduler.mjs','http-transfer.mjs','startup.mjs'
+]);
+function productionTrustBytes(key){
+  return Buffer.from('export const productionMode = true;\nexport const releaseTrustKey = Uint8Array.from(['+Array.from(key).join(',')+']);\n');
+}
 const exec=promisify(execFile);
 test('signed publication stages only verified files and rejects corruption',async()=>{
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),'l2-stage-'));

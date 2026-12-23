@@ -1,3 +1,4 @@
+import {prepareReplay,replayRoles,replayDecisions} from '../bsp-pipeline.mjs';
 import {clientFile} from "../../../scripts/client-sources.mjs";
 // Isolated sensitivity experiment only. Never writes back to a bundle or installs assets.
 import {createHash} from 'node:crypto';
@@ -5,13 +6,8 @@ import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve as absolute} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {prepare} from './bsp-prepare.mjs';
-import {openPackage} from './unreal-package.mjs';
 import {encodeGeometry} from './bsp-binary.mjs';
 import {candidateReview} from './bsp-candidate.mjs';
-import {resolve} from './bsp-resolve.mjs';
-import {candidate} from './bsp-role-candidate.mjs';
-import {roles} from './bsp-roles.mjs';
 import {plan,sourceCut} from './bsp-v221.mjs';
 import {readReplayMesh} from './bsp-history.mjs';
 
@@ -27,7 +23,7 @@ function input() {
   if (digest!=='c6fb3504f369d07035e456f132d0e4c3923017824d771011d98cdc3bfbbad4b5')
     throw Error('Unexpected region');
   const review = JSON.parse(read('candidate.json'));
-  const fresh = prepare(openPackage(source),digest,review.policy);
+  const fresh = prepareReplay(source,review.policy);
   if (JSON.stringify(review)!==JSON.stringify(fresh.review) ||
       !fresh.geometry.equals(read('geometry.bsp1')) || !fresh.overlay.equals(read('reviewed.bse1')) ||
       !fresh.ops.equals(read('operations.bin'))) throw Error('Baseline mismatch');
@@ -95,10 +91,9 @@ function variant(base,refs) {
   }
   const geometry = encodeGeometry(report);
   const review = candidateReview(report,geometry,base.audit,base.review.policy,base.review.origin);
-  const {overlay,ops} = resolve(report,geometry,review,true);
-  const policy = candidate(report,geometry);
-  const roleBytes = roles(report,geometry,policy);
-  if (JSON.stringify(policy.brushes)!==JSON.stringify(candidate(base.report,base.geometry).brushes))
+  const {overlay,ops} = replayDecisions(report,geometry,review);
+  const {policy,roleBytes} = replayRoles(report,geometry);
+  if (JSON.stringify(policy.brushes)!==JSON.stringify(replayRoles(base.report,base.geometry).policy.brushes))
     throw Error('Role changed');
   if (!ops.equals(base.ops) || !overlay.subarray(36).equals(base.overlay.subarray(36)))
     throw Error('Placement or operation changed');
@@ -111,7 +106,7 @@ export function run(exe,preview,label) {
   const compiler = absolute(exe), cap = 'docs/diagnostics/17_22-brush78-cap.txt';
   const results = {compiler:hash(readFileSync(compiler)),cap:hash(readFileSync(cap)),runs:{}};
   mkdirSync(root);
-  write(root,'original-roles.json',JSON.stringify(candidate(base.report,base.geometry),null,2));
+  write(root,'original-roles.json',JSON.stringify(replayRoles(base.report,base.geometry).policy,null,2));
   for (const [name,refs] of Object.entries(trials)) {
     const dir = join(root,name), images = join(dir,'preview');
     mkdirSync(dir);

@@ -516,3 +516,57 @@ mod tests {
         assert!(edit(state, &cmd, &json!([])).is_err());
     }
 }
+
+/// Resolve UV requirements from original source links only. Synthetic image
+/// identifiers let the graph compiler operate without baking or editing assets.
+pub fn audit_channel(assets: &std::collections::HashMap<String, V>, root: &str) -> R<V> {
+    let mut selected = json!({});
+    let mut todo = vec![root];
+    while let Some(id) = todo.pop() {
+        if !selected[id].is_null() {
+            continue;
+        }
+        let Some(a) = assets.get(id) else { continue };
+        let mut row = a.clone();
+        if row["links"].is_null() {
+            row["links"] = json!([])
+        }
+        if let Some(y) = row["ir"]["tags"]
+            .as_array()
+            .and_then(|tags| tags.iter().find(|t| t["name"] == "PanDirection"))
+            .and_then(|t| t["value"][1].as_f64())
+        {
+            let rad = y * std::f64::consts::PI / 32768.;
+            row["direction"] = json!([rad.cos(), rad.sin()]);
+        }
+        if a["kind"] == "texture" {
+            row["sample"] = json!({"image":id.repeat(4)})
+        } else {
+            for link in a["links"].as_array().into_iter().flatten() {
+                if let Some(next) = link["targetId"].as_str() {
+                    todo.push(next)
+                }
+            }
+        }
+        selected[id] = row;
+    }
+    let graph = source::build(&V::Array(vec![V::Null, selected, json!(root)]))?;
+    let c = graph::lower(&order(&graph)?).map_err(|e|{
+ // The standalone report uses the labels from the graph editor.
+ match e.to_string().as_str(){
+ "environment · подключите после смешивания, перед выходом"=>Error::other("TexEnvMap · 2D · подключите после смешивания, перед выходом"),
+ "Неверный порядок преобразований материала"=>Error::other("Порядок к выходу · TexScaler → TexRotator → TexOscillator → TexPanner → TexEnvMap · 2D → Combiner · слой → Shader · Specular → TexEnvMap · прозрачность → FadeColor → Normal Map → Shader → Emissive → FinalBlend"),
+ _=>e
+ }
+ })?;
+    if c.get("missingUV").is_some() {
+        return Ok(json!("unknown"));
+    }
+    Ok(json!(
+        ["uvChannel", "secondaryUV", "maskUV"]
+            .iter()
+            .filter_map(|&k| c[k].as_u64())
+            .max()
+            .unwrap_or_default()
+    ))
+}

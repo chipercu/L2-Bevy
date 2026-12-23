@@ -460,3 +460,57 @@ pub(super) fn health(expected: Option<&String>) -> R<()> {
     println!("{seq}");
     Ok(())
 }
+
+#[test]
+fn public_release_routes() {
+    let hash = "ab".repeat(32);
+    let allowed = |url: &str| {
+        decode_path(url.split('?').next().unwrap()).is_some_and(|v| {
+            v == SIGNED || stage::asset_path(&v) || stage::bootstrap(true).any(|n| n == v)
+        })
+    };
+    for path in [
+        "/",
+        "/index.html?v=1",
+        "/bootstrap.mjs",
+        "/assets/distribution/release.signed.json",
+        "/assets/distribution/blobs/ab/HASH",
+        "/assets/distribution/releases/HASH/l2_bevy.js",
+        "/assets/distribution/releases/HASH/snippets/example/inline0.js",
+        "/assets/distribution/releases/HASH/snippets/a.js",
+    ] {
+        assert!(allowed(&path.replace("HASH", &hash)), "{path}");
+    }
+    for path in [
+        "/editor.mjs",
+        "/pkg/l2_bevy.js",
+        "/assets/world/height.bin",
+        "/assets/distribution/release.json",
+        "/assets/distribution/manifest.json",
+        "/.env",
+        "/scripts/serve.mjs",
+        "/assets/distribution/blobs/ff/HASH",
+        "/%",
+        "/%FF",
+        "/index.html%00",
+        "/index.html%0a",
+        "/../index.html",
+        "/%2e%2e/index.html",
+        "/scripts/publish-assets.mjs",
+    ] {
+        assert!(!allowed(&path.replace("HASH", &hash)), "{path}");
+    }
+    for path in [
+        "../secret.js",
+        "debug.js.map",
+        "%2e%2e/l2_bevy.js",
+        "a%5cb.js",
+    ] {
+        assert!(
+            !allowed(&format!(
+                "/assets/distribution/releases/{hash}/snippets/{path}"
+            )),
+            "{path}"
+        );
+    }
+}

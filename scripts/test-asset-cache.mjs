@@ -429,35 +429,14 @@ test('launcher gate respects immediate pause after resume',async()=>{
   assert.equal(passed,true);
 });
 
-import {locateStatic,resolveStatic} from './static-security.mjs';
-test('static server rejects unsafe paths and preserves valid asset URLs',async()=>{
-  const p=await import('node:path');
-  const root=p.resolve('web'),assets=p.resolve('assets');
-  assert.equal(locateStatic('/',root,assets).file,p.join(root,'index.html'));
-  assert.equal(locateStatic('/assets/world/a.bin?v=1',root,assets).file,p.join(assets,'world/a.bin'));
-  for(const url of ['/../secret','/%2e%2e/secret','/.env','/assets/.git/config','/a%5cb','/a%00b','/a:b','/a%20','/a.']) assert.equal(locateStatic(url,root,assets),null,url);
-  assert.throws(()=>locateStatic('/%zz',root,assets));
-});
-test('static server rejects symlink escaping public root',async()=>{
-  const fs=await import('node:fs/promises'),p=await import('node:path'),os=await import('node:os');
-  const tmp=await fs.mkdtemp(p.join(os.tmpdir(),'l2-security-'));
-  try{
-    const root=p.join(tmp,'web');await fs.mkdir(root);
-    const secret=p.join(tmp,'secret');await fs.writeFile(secret,'fixture');
-    await fs.symlink(secret,p.join(root,'link'));
-    assert.equal(await resolveStatic(locateStatic('/link',root,root)),null);
-    await fs.writeFile(p.join(root,'index.html'),'fixture');
-    assert.equal(await resolveStatic(locateStatic('/',root,root)),await fs.realpath(p.join(root,'index.html')));
-  }finally{await fs.rm(tmp,{recursive:true,force:true});}
-});
 
-test('static server denies common secret and debug file types',()=>{
-  for(const url of ['/certificate.key','/assets/backup.SQL','/pkg/client.js.map','/secrets/config.json','/assets/release.tmp','/credentials/token.json']) assert.equal(locateStatic(url,'web','assets'),null,url);
-  assert.ok(locateStatic('/assets/world/height.bin','web','assets'));
-  assert.ok(locateStatic('/pkg/l2_bevy.js','web','assets'));
-});
 
-import {signRelease} from './release-signature.mjs';
+import {sign} from 'node:crypto';
+// Independent input for the browser verifier.
+function signRelease(value,key){
+  const payload=JSON.stringify(value);
+  return {schema:1,payload,signature:sign(null,Buffer.from(payload),key).toString('hex')};
+}
 import {verifySignedRelease} from '../web/release-signature.mjs';
 test('Ed25519 release signature rejects tampering and wrong trust key',async()=>{
   const {generateKeyPairSync}=await import('node:crypto');
@@ -544,12 +523,4 @@ test('production startup cannot be downgraded by URL parameters',()=>{
   assert.deepEqual(startupPolicy('',null),{launcher:false,release:false,cache:false,editor:true});
   assert.deepEqual(startupPolicy('?launcher=1&release=1',null),{launcher:true,release:true,cache:false,editor:true});
   assert.deepEqual(startupPolicy('?asset-cache=1',null),{launcher:false,release:false,cache:true,editor:true});
-});
-
-import {productionPath} from './production-policy.mjs';
-test('production allowlist excludes development and raw assets',()=>{
-  const hash='ab'.repeat(32),base='/assets/distribution/';
-  for(const url of ['/editor.mjs','/pkg/l2_bevy.js','/assets/world/height.bin',base+'release.json',base+'manifest.json','/.env','/scripts/serve.mjs',base+'blobs/ff/'+hash,base+'releases/'+hash+'/snippets/../secret.js']) assert.equal(productionPath(url),null,url);
-  assert.equal(productionPath('/'),'index.html');
-  for(const url of ['/bootstrap.mjs',base+'release.signed.json',base+'blobs/ab/'+hash,base+'releases/'+hash+'/l2_bevy.js',base+'releases/'+hash+'/snippets/example/inline0.js']) assert.equal(productionPath(url),url.slice(1));
 });

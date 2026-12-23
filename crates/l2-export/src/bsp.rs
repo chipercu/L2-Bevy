@@ -158,7 +158,7 @@ impl Project {
             },
         )
     }
-    fn isolated(dir: PathBuf) -> Self {
+    pub fn isolated(dir: PathBuf) -> Self {
         Self {
             legacy: dir.clone(),
             output: dir.join("runtime/scene.l2b"),

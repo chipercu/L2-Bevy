@@ -16,9 +16,6 @@ jobs:
       - name: Validate compose
         run: L2_DATA_DIR=/tmp/l2-test L2_DOMAIN=localhost docker compose -f deploy/compose.yaml config --quiet
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - name: Container activation and isolation integration
         run: sh deploy/test-container.sh
 

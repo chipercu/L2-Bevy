@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url';
 import {readLevelOrder} from './bsp-level.mjs';
 import {openPackage} from './unreal-package.mjs';
 import {candidateReview} from './bsp-candidate.mjs';
-import {prepare} from './bsp-prepare.mjs';
+import {prepareReplay} from '../bsp-pipeline.mjs';
 import {inspectModel, coordinateTables} from './bsp-model400.mjs';
 
 const source = 'c6fb3504f369d07035e456f132d0e4c3923017824d771011d98cdc3bfbbad4b5';
@@ -51,7 +51,7 @@ export function audit(input, bundle, onSurface, onTree) {
   const read = name => JSON.parse(readFileSync(join(bundle, name)));
   const editable = read('editable.json');
   const candidate = read('candidate.json');
-  const fresh = prepare(pkg, source, candidate.policy);
+  const fresh = prepareReplay(input, candidate.policy);
   for (const [file, bytes] of [
     ['geometry.bsp1', fresh.geometry], ['reviewed.bse1', fresh.overlay], ['operations.bin', fresh.ops],
   ]) {

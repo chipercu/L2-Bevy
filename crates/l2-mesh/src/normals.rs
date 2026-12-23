@@ -13,30 +13,11 @@ pub fn fill(
     if zero.is_empty() && short.is_empty() {
         return Vec::new();
     }
-    // Use source centimetres before rounding to metres to keep collinear points collinear.
-    let point = |id: usize| -> [f64; 3] {
-        [0, 2, 1].map(|k| {
-            let at = id * 24 + k * 4;
-            f32::from_le_bytes(stream[at..at + 4].try_into().unwrap()) as f64
-        })
-    };
     let mut missing = [zero, short].concat();
     missing.sort_unstable();
     let mut sums = vec![[0.; 3]; missing.len()];
     let mut largest = sums.clone();
-    let triangles = || {
-        indices.chunks_exact(6).map(|tri| {
-            let ids: [usize; 3] =
-                std::array::from_fn(|k| u16::from_le_bytes([tri[2 * k], tri[2 * k + 1]]) as usize);
-            let [a, b, c] = ids.map(point);
-            let face: [f64; 3] = std::array::from_fn(|k| {
-                let j = (k + 1) % 3;
-                let l = (k + 2) % 3;
-                (b[j] - a[j]) * (c[l] - a[l]) - (b[l] - a[l]) * (c[j] - a[j])
-            });
-            (ids, face)
-        })
-    };
+    let triangles = || triangles(stream, indices);
     for (ids, face) in triangles() {
         for id in ids {
             if let Ok(i) = missing.binary_search(&id) {
@@ -139,4 +120,28 @@ fn short_directions_require_consistent_faces() {
     let both = [triangle, [0, 0, 2, 0, 1, 0]].concat();
     assert_eq!(fill(&mut normals, &stream, &both, &[1], &[0]), [1]);
     assert_eq!(&normals[..12], &original[..12]);
+}
+
+pub(crate) fn triangles<'a>(
+    stream: &'a [u8],
+    indices: &'a [u8],
+) -> impl Iterator<Item = ([usize; 3], [f64; 3])> + 'a {
+    // Use source centimetres before rounding to metres to keep collinear points collinear.
+    let point = move |id: usize| -> [f64; 3] {
+        [0, 2, 1].map(|k| {
+            let at = id * 24 + k * 4;
+            f32::from_le_bytes(stream[at..at + 4].try_into().unwrap()) as f64
+        })
+    };
+    indices.chunks_exact(6).map(move |tri| {
+        let ids: [usize; 3] =
+            std::array::from_fn(|k| u16::from_le_bytes([tri[2 * k], tri[2 * k + 1]]) as usize);
+        let [a, b, c] = ids.map(point);
+        let face: [f64; 3] = std::array::from_fn(|k| {
+            let j = (k + 1) % 3;
+            let l = (k + 2) % 3;
+            (b[j] - a[j]) * (c[l] - a[l]) - (b[l] - a[l]) * (c[j] - a[j])
+        });
+        (ids, face)
+    })
 }

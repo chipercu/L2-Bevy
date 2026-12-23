@@ -591,3 +591,20 @@ pub fn release_static(root: &Path, stage: &Path) -> R<()> {
     out.flush()?;
     Ok(())
 }
+
+#[test]
+fn layered_material_plan_writes_array_for_mesh_fx() -> R<()> {
+    let plan = op(
+        json!(["compileMap",{"layers":[-1.0,1.0,3.0,0.0],"color":[{}],"extra":[[{}],[{}]]},{},{}]),
+    )?;
+    let side = num(&plan["side"])?;
+    let count = list(&plan["raw"])?.len();
+    let (bytes, _) = bake(side, count, true, |i| {
+        let mut raw = b"RAW1".to_vec();
+        raw.extend((side as u32).to_le_bytes());
+        raw.extend(vec![i as u8; l2_textures::ktx2::chain_size(side)?]);
+        Ok(raw)
+    })?;
+    assert_eq!(u32::from_le_bytes(bytes[32..36].try_into()?), 3);
+    Ok(())
+}

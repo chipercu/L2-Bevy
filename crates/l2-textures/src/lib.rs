@@ -1,4 +1,6 @@
 //! CPU texture formats shared by package import and native editor tools.
+mod png;
+pub use png::{compressed_png, png};
 pub mod ktx2;
 mod mips;
 pub mod release;

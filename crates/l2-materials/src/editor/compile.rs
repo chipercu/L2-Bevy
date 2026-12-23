@@ -66,7 +66,7 @@ pub(super) fn plan(q: &V) -> R<V> {
         result["hash"] = json!(original);
         return Ok(result);
     }
-    let sequence = layers[0] == -23
+    let sequence = layers[0].as_f64() == Some(-23.)
         || color
             .iter()
             .any(|n| matches!(n["type"].as_str(), Some("sequence" | "fire" | "sampleUV")));
@@ -82,10 +82,19 @@ pub(super) fn plan(q: &V) -> R<V> {
         }
     }
     side = side.min(limit);
-    let count = g["animation"]["count"]
-        .as_u64()
-        .or_else(|| layers[2].as_u64())
-        .unwrap_or(1);
+    // JSON inputs may come from either the graph IR or a saved editor document.
+    // An explicit count must never silently fall back to a single 2D texture.
+    let count = if !layers.is_null() {
+        &layers[2]
+    } else if !g["animation"].is_null() {
+        &g["animation"]["count"]
+    } else {
+        &json!(1)
+    };
+    let count = count
+        .as_f64()
+        .filter(|n| n.fract() == 0. && *n >= 1.)
+        .ok_or_else(invalid)? as u64;
     if side == 0 || count == 0 || count > 64 * 1024 * 1024 / (side * side * 4) {
         return Ok(json!({"reason":"budget"}));
     }
@@ -119,4 +128,16 @@ fn reuse_or_render() {
     q[1]["layers"] = json!([-23, 0, 1]);
     assert_eq!(plan(&q).unwrap()["side"], 256);
     assert_eq!(plan(&q).unwrap()["raw"], json!([null]));
+}
+
+#[test]
+fn integral_shader_parameters_do_not_collapse_texture_arrays() {
+    let mut q =
+        json!(["compileMap",{"color":[{}],"extra":[[{}],[{}]],"layers":[-1.0,1.0,3.0,0.0]}, {},{}]);
+    assert_eq!(plan(&q).unwrap()["raw"], json!([null, null, null]));
+    q[1]["layers"][2] = json!(2.5);
+    assert!(plan(&q).is_err());
+    q[1]["layers"] = json!([-23.0, 1.0, 3.0, 0.0]);
+    q[2] = json!({"test":{"width":512,"height":512}});
+    assert_eq!(plan(&q).unwrap()["side"], 256);
 }

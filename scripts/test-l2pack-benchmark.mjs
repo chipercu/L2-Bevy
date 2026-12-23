@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sha256} from '../web/asset-manifest.mjs';
-import {benchmark} from './benchmark-l2pack.mjs';
+import {spawnSync} from 'node:child_process';
+import path from 'node:path';
+async function benchmark(...inputRows){
+ const args=['benchmark','-'],input=JSON.stringify(inputRows);
+ const result=spawnSync(path.resolve('.local/editor-tools/l2-build.exe'),args,{input,encoding:'utf8',windowsHide:true});
+ if(result.status!==0)throw result.error||Error(result.stderr);
+ return JSON.parse(result.stdout);
+}
 test('benchmark accounts for partial cache and whole-pack overhead',async()=>{
  const assets=[{path:'a',bytes:10,sha256:'a'.repeat(64)},{path:'b',bytes:20,sha256:'b'.repeat(64)}];
  const contentVersion=await sha256(new TextEncoder().encode(JSON.stringify(assets)));
