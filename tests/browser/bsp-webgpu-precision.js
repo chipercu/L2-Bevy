@@ -1,6 +1,5 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import {decodeMesh, compare, checkNormals, projectedWinding} from './bsp-webgpu-precision.mjs';
+import {test,assert} from './harness.js';
+import {decodeMesh, compare, checkNormals, projectedWinding} from '../../tools/bsp-webgpu-precision.mjs';
 
 test('projection checks perspective winding, counts clipped triangles and measures altitude', () => {
   const ids = Uint32Array.of(0,1,2);

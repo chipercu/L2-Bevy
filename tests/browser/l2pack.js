@@ -1,8 +1,6 @@
-import {readFile} from 'node:fs/promises';
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import {encodePack,decodePack,MAX_PACK_BYTES,MAX_PACK_ENTRIES} from '../web/l2pack.mjs';
-import {sha256} from '../web/asset-manifest.mjs';
+import {test,assert} from './harness.js';
+import {encodePack,decodePack,MAX_PACK_BYTES,MAX_PACK_ENTRIES} from '../../web/l2pack.mjs';
+import {sha256} from '../../web/asset-manifest.mjs';
 test('deterministic roundtrip including empty blob',async()=>{
  const blobs=[Uint8Array.of(1,2),new Uint8Array(),Uint8Array.of(3)];
  const pack=await encodePack(blobs);
@@ -29,8 +27,8 @@ test('reject malformed packs',async()=>{
 });
 
 test('browser decoder reads the pack verified by the Rust compiler test',async()=>{
- const file=new URL('../crates/l2-build/tests/two-blobs.hex',import.meta.url);
- const bytes=Uint8Array.from(Buffer.from((await readFile(file,'utf8')).trim(),'hex'));
+ const file=new URL('../../crates/l2-build/tests/two-blobs.hex',import.meta.url);
+ const bytes=Uint8Array.fromHex((await (await fetch(file)).text()).trim());
  const decoded=await decodePack(bytes,await sha256(bytes));
  assert.equal(decoded.size,2);
  for(const text of ['abc','def']){

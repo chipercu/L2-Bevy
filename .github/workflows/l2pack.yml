@@ -1,16 +1,22 @@
-name: L2PACK codec
+name: Browser modules and L2PACK
 on:
   push:
     branches: [dev]
-    paths: ['crates/**','Cargo.*','web/l2pack.mjs','web/asset-cache.mjs','web/asset-scheduler.mjs','scripts/test-l2pack-cache.mjs','web/l2pack-fetch.mjs','scripts/test-l2pack-fetch.mjs','web/l2pack-index.mjs','web/release-signature.mjs','scripts/test-l2pack-index.mjs','web/asset-manifest.mjs','scripts/test-l2pack.mjs','.github/workflows/l2pack.yml']
+    paths:
+      - 'crates/**'
+      - 'Cargo.*'
+      - 'web/**'
+      - 'tests/browser/**'
+      - 'tools/bsp-webgpu-precision.mjs'
+      - 'tools/bsp-worker/overlay-store.mjs'
+      - '.github/workflows/l2pack.yml'
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   codec:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: node --test scripts/test-l2pack.mjs scripts/test-l2pack-index.mjs scripts/test-l2pack-fetch.mjs scripts/test-l2pack-cache.mjs
+      - run: cargo test --locked -p l2-build --test browser -- --include-ignored --nocapture
       - run: cargo run --locked -p l2-build -- benchmark-http

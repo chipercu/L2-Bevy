@@ -1,0 +1,14 @@
+<!doctype html><html lang="ru"><meta charset="UTF-8"><title>L2 · Проверки браузера</title>
+<style>body{font:18px system-ui;background:#101721;color:#dcebf6;margin:6vw}pre{white-space:pre-wrap}</style>
+<h1>L2 · Проверки браузера</h1><pre>Проверяю загрузку ресурсов, L2PACK и редактор…</pre>
+<script type="module">
+ const worker=new Worker('./worker.js',{type:'module'});
+ async function report(data){
+  worker.terminate();
+  document.querySelector('pre').textContent='Выполнено проверок — '+(data.count||0)+'\n'+(data.failures.join('\n')||'Все проверки прошли');
+  await fetch('./result',{method:'POST',body:JSON.stringify(data)});
+  window.close();
+ }
+ worker.onmessage=e=>report(e.data);
+ worker.onerror=e=>report({failures:[e.message+' '+e.filename+':'+e.lineno]});
+</script></html>

@@ -256,3 +256,11 @@ asset-index.exe принимает --plan-source, --trial, --batch, --model-mate
 Команда `cargo test --locked -p l2-build --test distribution` заменила пять запусков .mjs для аудита WASM, публикации, компиляции L2PACK и двух видов измерений. До переноса прошли 13 тестов Node.js, после переноса прошли 13 интеграционных тестов Rust. Число .mjs изменилось со 164 до 159. В test-client.ps1 тесты входят в вызов build-asset-index.ps1 -Test. В wasm-audit.yml используется только Cargo. В l2pack.yml запуск веб-декодера, индекса, загрузки и кеша пока требует Node.js.
 
 На Windows прошли fmt, check, тесты, обе проверки WASM и benchmark-http. Проверки символических ссылок для Unix и задания GitHub Actions локально не выполнялись. Блок 6 остаётся открытым.
+
+## ADR 190 · Веб-модули без Node.js
+
+Команда `cargo test --locked -p l2-build --test browser -- --include-ignored --nocapture`. При необходимости L2_CHROME задаёт путь к браузеру. Набор находится в tests/browser. При расширении набора обновить ожидаемое число проверок в crates/l2-build/tests/browser.rs.
+
+До переноса прошла 61 проверка в Node.js. Из них 59 теперь работают в Chrome. Два теста файловой публикации и генерации ключей остались в scripts/test-asset-cache.mjs. Они прошли вместе с двумя проверками test-production.mjs. Число .mjs изменилось со 159 до 150. Браузерные тесты сохраняются как модули JavaScript. Проверены логика редактора, кеша, L2PACK, BSP и гизмо. Отрисовка сцены и производительность GPU не проверялись.
+
+На ПК владельца проверены fmt, check, тесты Rust и обе конфигурации WASM. Linux и GitHub Actions не запускались. Остаются вызовы Node.js в test-client.ps1, test-production-security.ps1, asset-tests.yml и bsp-decoder.yml.

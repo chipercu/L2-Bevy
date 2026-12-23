@@ -1,11 +1,11 @@
-import test from "node:test";
-import {playPoint,previewTiming} from "../web/character.mjs";
-import assert from "node:assert/strict";
-import {mediaFolders,packageObjects} from "../web/media-browser.mjs";
-import {modelDrag,modelSlots} from "../web/model-studio.mjs";
-import {sectionItems} from "../web/content-browser.mjs";
-import {cardLayout} from "../web/material-studio.mjs";
-import { layout } from "../web/layout.mjs";
+import {test,assert} from './harness.js';
+import {playPoint,previewTiming} from "../../web/character.mjs";
+
+import {mediaFolders,packageObjects} from "../../web/media-browser.mjs";
+import {modelDrag,modelSlots} from "../../web/model-studio.mjs";
+import {sectionItems} from "../../web/content-browser.mjs";
+import {cardLayout} from "../../web/material-studio.mjs";
+import { layout } from "../../web/layout.mjs";
 
 test("preview separates run rate, integer attack interval and spell launch floor",()=>{
   assert.deepEqual(previewTiming(1,500,1),{run:1,attackMs:1000,castMs:2000});
@@ -21,10 +21,10 @@ test("character clicks use scene bounds after docking or fullscreen",()=>{
   assert.deepEqual(playPoint({left:0,top:0,width:1800,height:1200},1800,1200),[1,-1]);
 });
 
-import {startupPolicy} from "../web/startup-policy.mjs";
-import {skyTime,packagesFor,matchesAsset,materialsOf,workspaceHeader,dockHeader} from "../web/workspace.mjs";
+import {startupPolicy} from "../../web/startup-policy.mjs";
+import {skyTime,packagesFor,matchesAsset,materialsOf,workspaceHeader,dockHeader} from "../../web/workspace.mjs";
 
-import {projection} from "../web/material-preview.mjs";
+import {projection} from "../../web/material-preview.mjs";
 
 test("additive black preserves the preview background and ordinary alpha remains independent",()=>{
   let pixels;

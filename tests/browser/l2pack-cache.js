@@ -1,9 +1,8 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import {AssetCache} from '../web/asset-cache.mjs';
-import {encodePack} from '../web/l2pack.mjs';
-import {PackReader} from '../web/l2pack-fetch.mjs';
-import {sha256,validateManifest} from '../web/asset-manifest.mjs';
+import {test,assert} from './harness.js';
+import {AssetCache} from '../../web/asset-cache.mjs';
+import {encodePack} from '../../web/l2pack.mjs';
+import {PackReader} from '../../web/l2pack-fetch.mjs';
+import {sha256,validateManifest} from '../../web/asset-manifest.mjs';
 function memoryDirectory(){
  const files=new Map();
  return {files,async getFileHandle(name,{create=false}={}){

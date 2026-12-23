@@ -1,8 +1,7 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import {encodePack} from '../web/l2pack.mjs';
-import {sha256} from '../web/asset-manifest.mjs';
-import {PackReader} from '../web/l2pack-fetch.mjs';
+import {test,assert} from './harness.js';
+import {encodePack} from '../../web/l2pack.mjs';
+import {sha256} from '../../web/asset-manifest.mjs';
+import {PackReader} from '../../web/l2pack-fetch.mjs';
 test('coalesced bounded pack fetch and corruption rejection',async()=>{
  const a=Uint8Array.of(1),b=Uint8Array.of(2),bytes=await encodePack([a,b]);
  const blobs=[await sha256(a),await sha256(b)].sort();

@@ -1,6 +1,5 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import {degrees,orientation,fieldPose,modify,rowId,validPose} from "../web/mesh-gizmo.mjs";
+import {test,assert} from './harness.js';
+import {degrees,orientation,fieldPose,modify,rowId,validPose} from "../../web/mesh-gizmo.mjs";
 
 const base={position:[1,2,3],rotation:[0,0,0,1],scale:[-1,2,3]};
 const values=a=>[...a.position,...a.rotation,...a.scale];
@@ -28,7 +27,7 @@ test("invalid or mirrored overrides never replace the source",()=>{
 });
 
 test("drag, cancel, undo and reload affect only the selected placement",async t=>{
-  const {mountMeshGizmo}=await import("../web/mesh-gizmo.mjs");
+  const {mountMeshGizmo}=await import("../../web/mesh-gizmo.mjs");
   const storage=new Map(),events={};
   const listen=(name,f)=>{events[name]=f;};
   const fake={addEventListener:listen};

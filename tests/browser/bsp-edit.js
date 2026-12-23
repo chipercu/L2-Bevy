@@ -1,6 +1,5 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import {encodeDraft} from "../web/bsp-edit.mjs";
+import {test,assert} from './harness.js';
+import {encodeDraft} from "../../web/bsp-edit.mjs";
 
 const base = "17_22-v1-0123456789abcdef";
 test("BSP edit commands preserve ordering, sub-mm displacement and empty reset", () => {

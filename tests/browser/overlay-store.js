@@ -1,6 +1,5 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import {verifyOverlay} from './overlay-store.mjs';
+import {test,assert} from './harness.js';
+import {verifyOverlay} from '../../tools/bsp-worker/overlay-store.mjs';
 test('source identity and bounded overlay',async()=>{
  const geometry=new Uint8Array([1,2,3]);
  const overlay=new Uint8Array(64);
