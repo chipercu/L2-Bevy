@@ -175,7 +175,7 @@ fn engine_files(files: &V, dir: &Path, pkg: Option<&Path>) -> R<()> {
     Ok(())
 }
 pub fn publish(target: &str, mut input: impl Read) -> R<()> {
-    let (out, pkg, scene) = mode(target)?;
+    let (out, _, scene) = mode(target)?;
     safe(&out)?;
     let bsp = Path::new("assets").join(BSP).is_file();
     let files: V = serde_json::from_slice(&read_frame(&mut input, 16 << 20)?)?;
@@ -185,17 +185,39 @@ pub fn publish(target: &str, mut input: impl Read) -> R<()> {
         if name.is_empty() {
             break;
         }
-        if !allowed(&name, bsp, scene) {
-            return Err(format!("Unexpected runtime asset: {name}").into());
-        }
         let bytes = read_frame(&mut input, 1 << 30)?;
-        let digest = hash(&bytes)?;
-        install(&blob(&out, &digest)?, &bytes, &digest)?;
-        assets.push(json!({"path":name,"bytes":bytes.len(),"sha256":digest}));
+        append(&out, bsp, scene, &mut assets, name, &bytes)?;
     }
     if input.read(&mut [0])? != 0 {
         return Err("Trailing bytes".into());
     }
+    let result = finish(target, bsp, scene, files, assets)?;
+    serde_json::to_writer(io::stdout().lock(), &result)?;
+    Ok(())
+}
+fn append(
+    out: &Path,
+    bsp: bool,
+    scene: bool,
+    assets: &mut Vec<V>,
+    name: String,
+    bytes: &[u8],
+) -> R<()> {
+    ensure(
+        !name.is_empty() && name.len() <= 4096 && bytes.len() <= 1 << 30,
+        "Frame limit",
+    )?;
+    if !allowed(&name, bsp, scene) {
+        return Err(format!("Unexpected runtime asset: {name}").into());
+    }
+
+    let digest = hash(&bytes)?;
+    install(&blob(&out, &digest)?, &bytes, &digest)?;
+    assets.push(json!({"path":name,"bytes":bytes.len(),"sha256":digest}));
+    Ok(())
+}
+fn finish(target: &str, bsp: bool, scene: bool, files: V, mut assets: Vec<V>) -> R<V> {
+    let (out, pkg, _) = mode(target)?;
     if (bsp || scene) && !assets.iter().any(|a| a["path"] == SHADER) {
         return Err("Missing BSP shader".into());
     }
@@ -211,12 +233,12 @@ pub fn publish(target: &str, mut input: impl Read) -> R<()> {
         engine_files(&files, &out.join("releases").join(&release), Some(&pkg))?;
         result["releaseVersion"] = json!(release);
     }
-    serde_json::to_writer(io::stdout().lock(), &result)?;
-    Ok(())
+    Ok(result)
 }
 // Old releases may use different path families. Match validateManifest in
 // web/asset-manifest.mjs, including its canonical field order.
 fn stored_content(manifest: &V) -> R<String> {
+    let mut sizes = HashMap::new();
     let mut remaining = HashSet::new();
     let mut assets = vec![];
     for row in list(&manifest["assets"])? {
@@ -224,6 +246,7 @@ fn stored_content(manifest: &V) -> R<String> {
         let len = row["bytes"].as_u64().ok_or("Invalid asset size")?;
         let digest = field(row, "sha256")?;
         if !hex(digest, 64)
+            || sizes.insert(digest, len).is_some_and(|old| old != len)
             || len > 9007199254740991
             || path.starts_with("distribution/")
             || path.split('/').any(|s| {
@@ -237,6 +260,10 @@ fn stored_content(manifest: &V) -> R<String> {
         }
         assets.push(json!({"path":path,"bytes":len,"sha256":digest}));
     }
+    if manifest["schema"] == 1 {
+        return version(json!(assets));
+    }
+    ensure(manifest["schema"] == 2, "Invalid schema")?;
     let mut ids = HashSet::new();
     let mut packages = vec![];
     let mut has_required = false;
@@ -310,19 +337,17 @@ pub fn verify(target: &str, candidate: Option<V>) -> R<()> {
             return Err("Release mismatch".into());
         }
         engine_files(files, &out.join("releases").join(version), None)?;
-        if let Some(packs) = descriptor.pointer("/transport/packs") {
-            for pack in list(packs)? {
+        if let Some(transport) = descriptor.get("transport") {
+            packs::validate(&manifest, transport, |pack| {
                 let sha = field(pack, "sha256")?;
-                if !hex(sha, 64)
-                    || !matches_file(
-                        &out.join("packs").join(format!("{sha}.l2pack")),
-                        pack["bytes"].as_u64().ok_or("Invalid pack size")?,
-                        sha,
-                    )?
-                {
-                    return Err("Damaged pack".into());
-                }
-            }
+                ensure(hex(sha, 64), "Invalid pack digest")?;
+                let data = bytes(&out.join("packs").join(format!("{sha}.l2pack")))?;
+                ensure(
+                    pack["bytes"] == data.len() && hash(&data)? == sha,
+                    "Damaged pack",
+                )?;
+                Ok(data)
+            })?;
         }
     }
     println!("Verified {} assets: {content}", assets.len());
@@ -361,7 +386,10 @@ mod tests {
         let path = "world/prepared-v1/17_22/0_0.l2c";
         let rows = json!([{"path":"manifest.json","bytes":2,"sha256":"a".repeat(64)},{"path":path,"bytes":1,"sha256":"b".repeat(64)}]);
         let mut doc = json!({"assets":rows,"packages":[{"id":"core","required":true,"paths":["manifest.json"]},{"id":"streaming-content","required":false,"paths":[path]}]});
-        assert_eq!(stored_content(&doc).unwrap(), version(doc.clone()).unwrap());
+        let expected = version(doc.clone()).unwrap();
+        assert!(stored_content(&doc).is_err());
+        doc["schema"] = json!(2);
+        assert_eq!(stored_content(&doc).unwrap(), expected);
         doc["packages"][1]["paths"] = json!([]);
         assert!(stored_content(&doc).is_err());
         doc["packages"][1]["paths"] = json!([path, path]);
@@ -374,5 +402,189 @@ mod tests {
     fn incomplete_frames_fail() {
         assert!(read_frame(&mut &[2, 0, 0, 0, 1][..], 8).is_err());
         assert!(read_frame(&mut &[255, 255, 255, 255][..], 8).is_err());
+    }
+}
+mod inventory;
+mod packs;
+mod publish;
+mod server;
+mod signature;
+mod stage;
+use std::{
+    collections::HashMap,
+    time::{SystemTime, UNIX_EPOCH},
+};
+fn ensure(ok: bool, message: &str) -> R<()> {
+    if !ok {
+        return Err(message.to_string().into());
+    }
+    Ok(())
+}
+fn encode(b: &[u8]) -> String {
+    b.iter().map(|v| format!("{v:02x}")).collect()
+}
+fn decode(s: &str, len: usize) -> R<Vec<u8>> {
+    ensure(hex(s, 2 * len), "Invalid hex")?;
+    (0..len)
+        .map(|i| Ok(u8::from_str_radix(&s[2 * i..2 * i + 2], 16)?))
+        .collect()
+}
+fn now() -> R<u64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?)
+}
+fn integer(v: &V) -> R<u64> {
+    v.as_u64()
+        .filter(|x| *x <= 9007199254740991)
+        .ok_or("Invalid integer".into())
+}
+fn sequence(v: &V) -> R<u64> {
+    integer(&v["sequence"]).and_then(|n| {
+        if n == 0 {
+            Err("Invalid sequence".into())
+        } else {
+            Ok(n)
+        }
+    })
+}
+fn inside(dir: &Path, p: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        Path::new(&p.to_string_lossy().to_lowercase())
+            .starts_with(dir.to_string_lossy().to_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        p.starts_with(dir)
+    }
+}
+fn existing_parent(p: &Path) -> R<PathBuf> {
+    let mut path = p.to_owned();
+    while !path.try_exists()? {
+        ensure(path.pop(), "Missing parent")?
+    }
+    Ok(path.canonicalize()?)
+}
+fn bytes(p: &Path) -> R<Vec<u8>> {
+    safe(p)?;
+    Ok(fs::read(p).map_err(|e| {
+        format!(
+            "{} {}: {e}",
+            if e.kind() == io::ErrorKind::NotFound {
+                "ENOENT"
+            } else {
+                "Read"
+            },
+            p.display()
+        )
+    })?)
+}
+fn doc(p: &Path) -> R<V> {
+    Ok(serde_json::from_slice(&bytes(p)?)?)
+}
+fn save(p: &Path, v: &V, pretty: bool) -> R<()> {
+    let mut b = if pretty {
+        serde_json::to_vec_pretty(v)?
+    } else {
+        serde_json::to_vec(v)?
+    };
+    b.push(10);
+    install(p, &b, &hash(&b)?)
+}
+fn pretty(p: &Path, v: &V) -> R<()> {
+    save(p, v, true)
+}
+struct Lock(PathBuf, bool);
+impl Lock {
+    fn take(p: PathBuf, dir: bool) -> R<Self> {
+        safe(&p)?;
+        let result = if dir {
+            fs::create_dir(&p)
+        } else {
+            fs::File::create_new(&p).map(drop)
+        };
+        result.map_err(|e| {
+            format!(
+                "{}: {e}",
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    "EEXIST"
+                } else {
+                    "Lock"
+                }
+            )
+        })?;
+        Ok(Self(p, dir))
+    }
+}
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = if self.1 {
+            fs::remove_dir(&self.0)
+        } else {
+            fs::remove_file(&self.0)
+        };
+    }
+}
+pub fn command(args: &[String]) -> R<()> {
+    let path = |s: &String| PathBuf::from(s);
+    match args {
+        [c, d] if c == "keygen" => signature::generate(&path(d)),
+        [c, p] if c == "audit-wasm" && p == "-" => {
+            let mut b = vec![];
+            io::stdin().take(512 << 20).read_to_end(&mut b)?;
+            publish::audit(&b)
+        }
+        [c, p] if c == "audit-wasm" => publish::audit(&bytes(&path(p))?),
+        [c] if c == "dev" => server::dev(),
+        [c, args @ ..] if c == "health" && args.len() <= 1 => server::health(args.first()),
+        [c, root, dest, opts @ ..] if c == "packs" && opts.len() <= 2 => {
+            let source = path(root).canonicalize()?;
+            let out = std::path::absolute(dest)?;
+            safe(&out)?;
+            let out = out
+                .parent()
+                .ok_or("parent")?
+                .canonicalize()?
+                .join(out.file_name().ok_or("destination")?);
+            ensure(!inside(&source, &out), "Output must be outside source")?;
+            let m = doc(&source.join("manifest.json"))?;
+            fs::create_dir(&out)?;
+            let limit = |i: usize| -> R<usize> { Ok(args[i].parse()?) };
+            println!(
+                "{}",
+                packs::compile(
+                    &source,
+                    &out,
+                    &m,
+                    if opts.is_empty() { 16 << 20 } else { limit(3)? },
+                    if opts.len() < 2 { 256 << 10 } else { limit(4)? },
+                    true
+                )?
+            );
+            Ok(())
+        }
+
+        [c, m, flags @ ..] if c == "publish" && (flags.is_empty() || flags == ["--l2pack"]) => {
+            publish::run(m, flags == ["--l2pack"])
+        }
+        [c, key, dir, opt @ ..] if c == "stage" && (opt.is_empty() || opt == ["--production"]) => {
+            stage::create(&path(key), &path(dir), opt == ["--production"])
+        }
+        [c, state, key, dir] if c == "activate" => {
+            stage::activate(&path(state), &path(key), &path(dir))
+        }
+        [c, state, key] if c == "identity" => {
+            println!("{}", stage::identity(&path(state), &bytes(&path(key))?)?);
+            Ok(())
+        }
+        [c, state, key] if c == "serve" => server::run(Some((path(state), path(key)))),
+        [c] if c == "preview" => server::run(None),
+        [c, p, key] if c == "verify-stage" => {
+            stage::load(&path(p), &bytes(&path(key))?)?;
+            Ok(())
+        }
+        _ => Err("Unknown distribution command".into()),
     }
 }

@@ -1,6 +1,8 @@
 ﻿param([ValidateSet('web-dev','release')][string]$Profile = 'release', [switch]$TerrainLow, [switch]$OptimizeWasm, [switch]$FullBevy)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
+& (Join-Path $PSScriptRoot 'build-asset-index.ps1') -IfMissing
+if (!$?) { throw 'Native tools build failed' }
 $env:RUSTFLAGS = '--cfg getrandom_backend="wasm_js"'
 $lock = Get-Content Cargo.lock -Raw
 $m = [regex]::Match($lock, '(?m)^name = "wasm-bindgen"\r?\nversion = "([^"\r\n]+)"')
@@ -34,7 +36,7 @@ $pkg = if ($Profile -eq 'release') { 'target/release-web/pkg' } else { 'web/pkg'
 $stampPath = Join-Path $pkg '.l2-build-stamp'
 function Test-ReleaseWasm {
     if ($Profile -ne 'release') { return }
-    & node scripts/audit-wasm.mjs (Join-Path $pkg 'l2_bevy_bg.wasm')
+    & .\.local\editor-tools\l2-build.exe audit-wasm (Join-Path $pkg 'l2_bevy_bg.wasm')
     if ($LASTEXITCODE -ne 0) { throw 'Release WASM audit failed' }
 }
 if ((Test-Path $stampPath) -and (Test-Path (Join-Path $pkg 'l2_bevy.js')) -and (Test-Path (Join-Path $pkg 'l2_bevy_bg.wasm')) -and ((Get-Content $stampPath -Raw).Trim() -eq $stamp)) {

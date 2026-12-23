@@ -1,12 +1,16 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-ide-configurations.ps1
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-asset-index.ps1 -Test
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+foreach ($module in (Get-ChildItem -Path web,scripts -Filter *.mjs -File -Recurse)) {
+    & node --check $module.FullName
+    if ($LASTEXITCODE) { throw "JavaScript syntax check failed: $($module.FullName)" }
+}
 node --test tools/l2-world-extractor/character-audit.test.mjs tools/l2-world-extractor/character-glb.test.mjs
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-node --test scripts/test-publisher-preflight.mjs scripts/test-asset-cache.mjs scripts/test-production.mjs
+node --test scripts/test-audit-wasm.mjs scripts/test-l2pack-compiler.mjs scripts/test-publisher-preflight.mjs scripts/test-asset-cache.mjs scripts/test-production.mjs
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 node --test scripts/build-assets.test.mjs scripts/material-stream.test.mjs scripts/texture-pipeline.test.mjs scripts/content-tree.test.mjs scripts/import-plan.test.mjs scripts/terrain-mips.test.mjs scripts/editor-layout.test.mjs scripts/test-bsp-local.mjs tools/bsp-edit.test.mjs tools/bsp-selection.test.mjs tools/mesh-gizmo.test.mjs tools/bsp-scene.test.mjs tools/l2-world-extractor/static-mesh.test.mjs tools/l2-world-extractor/static-glb.test.mjs scripts/terrain-world.test.mjs
 if ($LASTEXITCODE) { exit $LASTEXITCODE }

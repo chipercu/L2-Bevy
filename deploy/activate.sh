@@ -6,4 +6,4 @@ case "${1:-}" in
   *) echo 'Usage: sh deploy/activate.sh release-NNNN' >&2; exit 2 ;;
 esac
 case "$1" in *[!a-zA-Z0-9-]*) exit 2;; esac
-docker compose run --rm --no-deps backend scripts/activate-production.mjs /data/state /data/trust/public.der "/data/releases/$1"
+docker compose run --rm --no-deps backend activate /data/state /data/trust/public.der "/data/releases/$1"

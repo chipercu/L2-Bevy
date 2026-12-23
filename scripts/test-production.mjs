@@ -8,7 +8,7 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
-const script=fileURLToPath(new URL('./serve-production.mjs',import.meta.url));
+const script=fileURLToPath(new URL('../.local/editor-tools/l2-build.exe',import.meta.url));
 test('production HTTP boundary',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'l2-prod-'));
   const state=await fs.mkdtemp(path.join(os.tmpdir(),'l2-state-'));
@@ -70,7 +70,7 @@ test('production HTTP boundary',async()=>{
     const pointer=path.join(state,'active.json');
     const active={schema:1,sequence:1,releaseVersion,stage:await fs.realpath(root)};
     await fs.writeFile(pointer,JSON.stringify(active));
-    const launch=()=>spawn(process.execPath,[script,state,keyPath],{env:{...process.env,L2_PRODUCTION_PORT:'0',},stdio:['ignore','pipe','pipe']});
+    const launch=()=>spawn(script,['serve',state,keyPath],{env:{...process.env,L2_PRODUCTION_PORT:'0',},stdio:['ignore','pipe','pipe']});
     child=launch();
     assert.notEqual((await once(child,'exit'))[0],0);
     await fs.writeFile(path.join(root,'.production-ready'),JSON.stringify({schema:1,releaseVersion}));
@@ -87,7 +87,7 @@ test('production HTTP boundary',async()=>{
     const wrongTrust=productionTrustBytes(generateKeyPairSync('ed25519').publicKey.export({format:'der',type:'spki'}));
     await fs.writeFile(trustPath,wrongTrust);
     await fs.writeFile(descriptor,JSON.stringify(envelopeFor({...JSON.parse(envelope.payload),bootstrap:bootstrap.map(r=>r.name==='release-trust.mjs'?{name:r.name,bytes:wrongTrust.length,sha256:digest(wrongTrust)}:r)})));
-    await assert.rejects(exec(process.execPath,[script,state,keyPath],{timeout:10000}),/Production bootstrap trust key mismatch/);
+    await assert.rejects(exec(script,['serve',state,keyPath],{timeout:10000}),/Production bootstrap trust key mismatch/);
     await fs.writeFile(trustPath,trustOriginal);
     await fs.writeFile(descriptor,JSON.stringify(envelope));
     for(const invalid of [{...active,sequence:2},{...active,releaseVersion:'cd'.repeat(32)},{...active,schema:2}]){
@@ -123,6 +123,9 @@ test('production HTTP boundary',async()=>{
       child.once('exit',code=>reject(Error('Server exited '+code)));
       child.once('error',reject);
     });
+    const health=sequence=>exec(script,['health',String(sequence)],{env:{...process.env,L2_PRODUCTION_PORT:String(port)}});
+    await health(1);
+    await assert.rejects(health(2),/Unhealthy release/);
     const base='http://127.0.0.1:'+port;
     const navigation=await new Promise((resolve,reject)=>{
       httpGet(base+'/?test=1',{headers:{'Sec-Fetch-Mode':'navigate'}},res=>{res.resume();resolve(res);}).on('error',reject);
@@ -134,8 +137,8 @@ test('production HTTP boundary',async()=>{
     assert.equal(response.headers.get('x-l2-release-sequence'),'1');
     const identity=digest(JSON.stringify([await fs.realpath(state),(await fs.readFile(keyPath)).toString('hex')]));
     assert.equal(response.headers.get('x-l2-backend-identity'),identity);
-    await assert.rejects(exec(process.execPath,[script,state,keyPath],{env:{...process.env,L2_BACKEND_OWNER_PID:'0'},timeout:10000}),/Invalid backend owner PID/);
-    await assert.rejects(exec(process.execPath,[script,state,keyPath],{env:{...process.env,L2_PRODUCTION_PORT:port,L2_BACKEND_OWNER_PID:String(process.pid)},timeout:10000}),/Production port already occupied/);
+    await assert.rejects(exec(script,['serve',state,keyPath],{env:{...process.env,L2_BACKEND_OWNER_PID:'0'},timeout:10000}),/Invalid backend owner PID/);
+    await assert.rejects(exec(script,['serve',state,keyPath],{env:{...process.env,L2_PRODUCTION_PORT:port,L2_BACKEND_OWNER_PID:String(process.pid)},timeout:10000}),/Production port already occupied/);
     assert.equal((await fetch(base,{method:'HEAD'})).headers.get('x-l2-backend-identity'),identity);
 
     assert.equal((await fetch(base,{headers:{'X-L2-Expected-Sequence':'1'}})).status,200);
@@ -256,17 +259,16 @@ test('production HTTP boundary',async()=>{
       const stopped=once(child,'exit');
       child.kill();
       await stopped;
-      await assert.rejects(exec(process.execPath,[script,state,keyPath],{timeout:10000}),/Accepted release rollback detected/);
+      await assert.rejects(exec(script,['serve',state,keyPath],{timeout:10000}),/Accepted release rollback detected/);
       assert.deepEqual(JSON.parse(await fs.readFile(floorPath,'utf8')),floor);
       await select({...active,sequence:3,releaseVersion:thirdVersion,stage:await fs.realpath(third)});
       for(const invalid of [null,{...floor,sequence:0},{...floor,releaseVersion:'00'.repeat(32)}]){
         await fs.writeFile(floorPath,JSON.stringify(invalid));
-        await assert.rejects(exec(process.execPath,[script,state,keyPath],{timeout:10000}),/Invalid accepted release state|Accepted release rollback detected/);
+        await assert.rejects(exec(script,['serve',state,keyPath],{timeout:10000}),/Invalid accepted release state|Accepted release rollback detected/);
       }
       await fs.writeFile(floorPath,JSON.stringify(floor));
       await select(active);
-      const activate=fileURLToPath(new URL('./activate-production.mjs',import.meta.url));
-      await assert.rejects(exec(process.execPath,[activate,state,keyPath,next],{timeout:10000}),/Activation sequence must exceed accepted release/);
+      await assert.rejects(exec(script,['activate',state,keyPath,next],{timeout:10000}),/Activation sequence must exceed accepted release/);
       assert.deepEqual(JSON.parse(await fs.readFile(pointer,'utf8')),active);
     }finally{await fs.rm(third,{recursive:true,force:true});}
 
@@ -294,8 +296,6 @@ test('signed publication stages only verified files and rejects corruption',asyn
     await fs.mkdir(path.join(project,'assets/world/regions/17_22/terrain'),{recursive:true});
   await fs.mkdir(path.join(project,'.local/editor-tools'),{recursive:true});
   await fs.copyFile(new URL('../.local/editor-tools/l2-build.exe',import.meta.url),path.join(project,'.local/editor-tools/l2-build.exe'));
-    for(const name of ['audit-wasm.mjs','compile-l2pack.mjs','publish-assets.mjs','release-textures.mjs','stage-production.mjs','production-policy.mjs','static-security.mjs','release-signature.mjs'])
-      await fs.copyFile(path.join(source,'scripts',name),path.join(project,'scripts',name));
     for(const name of [...productionBootstrapFiles,'l2pack.mjs','l2pack-index.mjs','l2pack-fetch.mjs'])
       await fs.copyFile(path.join(source,'web',name),path.join(project,'web',name));
     await fs.writeFile(path.join(project,'web/editor.mjs'),'excluded');
@@ -307,11 +307,12 @@ test('signed publication stages only verified files and rejects corruption',asyn
     const priv=path.join(temp,'private.pem'),pub=path.join(temp,'public.der');
     await fs.writeFile(priv,privateKey.export({format:'pem',type:'pkcs8'}));
     await fs.writeFile(pub,publicKey.export({format:'der',type:'spki'}));
-    await exec(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:priv,L2_RELEASE_SEQUENCE:'1'}});
-    await assert.rejects(exec(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:priv,L2_RELEASE_SEQUENCE:'1'}}),/Production sequence must increase/);
-    const stage=dest=>exec(process.execPath,[path.join(project,'scripts/stage-production.mjs'),pub,dest,'--production']);
+    await exec(script,['publish','production'],{cwd:project,env:{...process.env,L2_RELEASE_SIGNING_KEY:priv,L2_RELEASE_SEQUENCE:'1'}});
+    await assert.rejects(exec(script,['publish','production'],{cwd:project,env:{...process.env,L2_RELEASE_SIGNING_KEY:priv,L2_RELEASE_SEQUENCE:'1'}}),/Production sequence must increase/);
+    const stage=dest=>exec(script,['stage',pub,dest,'--production'],{cwd:project});
     const dest=path.join(temp,'production');
     await stage(dest);
+    await exec(script,["verify-stage",dest,pub],{cwd:project});
     await assert.rejects(fs.access(path.join(project,'assets/distribution')));
     assert.match(await fs.readFile(path.join(dest,'release-trust.mjs'),'utf8'),/productionMode = true/);
     await fs.access(path.join(dest,'.production-ready'));
@@ -319,7 +320,7 @@ test('signed publication stages only verified files and rejects corruption',asyn
     await assert.rejects(stage(dest));
     const state=path.join(temp,'state');
     await fs.mkdir(state);
-    const activate=(dir,key=pub)=>exec(process.execPath,[fileURLToPath(new URL('./activate-production.mjs',import.meta.url)),state,key,dir]);
+    const activate=(dir,key=pub)=>exec(script,['activate',state,key,dir]);
     await activate(dest);
     const pointer=path.join(state,'active.json');
     const first=await fs.readFile(pointer,'utf8');
@@ -329,7 +330,7 @@ test('signed publication stages only verified files and rejects corruption',asyn
     await assert.rejects(activate(dest),/EEXIST/);
     await fs.rmdir(path.join(state,'activation.lock'));
     assert.equal(await fs.readFile(pointer,'utf8'),first);
-    await exec(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production','--l2pack'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:priv,L2_RELEASE_SEQUENCE:'2'}});
+    await exec(script,['publish','production','--l2pack'],{cwd:project,env:{...process.env,L2_RELEASE_SIGNING_KEY:priv,L2_RELEASE_SEQUENCE:'2'}});
     const next=path.join(temp,'next');
     await stage(next);
     const signed=JSON.parse(await fs.readFile(path.join(next,'assets/distribution/release.signed.json'),'utf8'));

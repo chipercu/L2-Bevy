@@ -37,7 +37,7 @@ Backend и bootstrap используют один доверенный публ
 
 ## Итоговый сценарий приёмки владельцем (desktop)
 1. Pull dev; проверить чистоту рабочего дерева и успешный asset-tests. Использовать отдельные внешние каталоги для тестовых state, stage и ключей, не действующий production.
-2. Создать тестовую пару Ed25519 средствами Node.js или OpenSSL; приватный ключ не передавать в чат, Git, IDE XML или backend. Проверить ACL: издатель читает приватный ключ, backend читает только публичный ключ и stage, пишет state. Проверить отсутствие доступа к приватному ключу от имени backend.
+2. Создать тестовую пару Ed25519 командой `.local/editor-tools/l2-build.exe keygen <внешний-каталог>`; приватный ключ не передавать в чат, Git, IDE XML или backend. Проверить ACL: издатель читает приватный ключ, backend читает только публичный ключ и stage, пишет state. Проверить отсутствие доступа к приватному ключу от имени backend.
 3. Выполнить `L2 - Build Release`. Для ручной публикации с sequence 1 и новым stage запустить по очереди `publish-production.ps1`, `activate-production.ps1`, `run-production.ps1` в терминале. Проверить loopback и TLS proxy, Launcher, WASM, WebGPU, мир и Network/Console. Сохранить только обезличенные ошибки.
 4. Повторить запуск с обязательной Strict CSP. Проверить холодный/повторный запуск, import maps, SRI probe, workers, отсутствие CSP violations. Не ослаблять политику для обхода ошибок.
 5. Опубликовать sequence 2 в новый stage, активировать при работающем backend. Проверить новый URL /client/2/index.html, старую вкладку и сохранение старых immutable assets. Перезапустить backend и проверить sequence 2.

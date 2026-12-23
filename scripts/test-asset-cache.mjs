@@ -298,8 +298,6 @@ test('publisher retains previous distinct release across A B B C',async()=>{
     for(const dir of ['scripts','assets/world/regions/17_22/terrain','web/pkg']) await fs.mkdir(path.join(root,dir),{recursive:true});
   await fs.mkdir(path.join(root,'.local/editor-tools'),{recursive:true});
   await fs.copyFile(new URL('../.local/editor-tools/l2-build.exe',import.meta.url),path.join(root,'.local/editor-tools/l2-build.exe'));
-    for(const name of ['publish-assets.mjs','release-textures.mjs'])
-      await fs.copyFile(new URL(name,import.meta.url),path.join(root,'scripts',name));
     await fs.mkdir(path.join(root,'web/pkg/snippets/example'),{recursive:true});
     await fs.writeFile(path.join(root,'web/pkg/snippets/example/inline0.js'),'export const fixture=1;');
     await fs.writeFile(path.join(root,'web/pkg/l2_bevy.js'),"import './snippets/example/inline0.js';");
@@ -331,7 +329,7 @@ test('publisher retains previous distinct release across A B B C',async()=>{
     delete env.L2_KTX_CLI;
     async function publish(value){
       await fs.writeFile(source,value);
-      await promisify(execFile)(process.execPath,[path.join(root,'scripts/publish-assets.mjs'),'--release'],{env});
+      await promisify(execFile)(path.join(root,'.local/editor-tools/l2-build.exe'),['publish','release'],{env,cwd:root});
       const release=JSON.parse(await fs.readFile(path.join(output,'release.json'),'utf8'));
       await openRelease({includePrevious:true,fetcher:async()=>new Response(JSON.stringify(release))});
       assert.equal(await fs.readFile(source,'utf8'),value);
@@ -499,8 +497,7 @@ test('local key generator refuses project paths and existing private keys',async
   try{
     const project=path.join(root,'project'),scripts=path.join(project,'scripts'),external=path.join(root,'keys');
     await fs.mkdir(scripts,{recursive:true});
-    for(const name of ['generate-release-key.mjs','static-security.mjs']) await fs.copyFile(new URL('./'+name,import.meta.url),path.join(scripts,name));
-    const run=dir=>promisify(execFile)(process.execPath,[path.join(scripts,'generate-release-key.mjs'),dir]);
+    const run=dir=>promisify(execFile)(path.resolve('.local/editor-tools/l2-build.exe'),['keygen',dir],{cwd:project});
     await assert.rejects(run(path.join(project,'web','keys')));
     await run(external);
     const privateFile=path.join(external,'release-private.pem');

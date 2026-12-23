@@ -1,7 +1,8 @@
-param([switch]$Test)
+param([switch]$Test, [switch]$IfMissing)
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $dir = '.local/editor-tools'
+if ($IfMissing -and !$Test -and (Test-Path -LiteralPath "$dir/l2-build.exe" -PathType Leaf)) { return }
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 if ($Test) {
     cargo test --locked -p l2-mesh -p l2-assets -p l2-export -p l2-textures -p l2-materials -p l2-ue2 -p l2-world -p l2-editor-tools -p l2-editor-server -p l2-build

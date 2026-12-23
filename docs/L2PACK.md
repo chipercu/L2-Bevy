@@ -17,7 +17,7 @@
 ## Offline benchmark
 После compile-l2pack выполнить `node scripts/benchmark-l2pack.mjs <distribution>/manifest.json <output>/transport.experimental.json`. JSON сравнивает отдельные blobs и полные пакеты для пяти сценариев. Частичный кеш и sparse выборка детерминированы по digest, не отражают реальный маршрут камеры. Не измеряет задержки, память, HTTP/2 multiplexing или повторные попытки.
 
-Экспериментальная публикация: `node scripts/publish-assets.mjs --release --production --l2pack` с существующими signing env. Все blobs сохраняются. Без флага прежний транспорт. Не включать в штатный deploy до браузерной приёмки.
+Экспериментальная публикация: `.local/editor-tools/l2-build.exe publish production --l2pack` с существующими signing env. Все blobs сохраняются. Без флага прежний транспорт. Не включать в штатный deploy до браузерной приёмки.
 
 Для Windows используйте `deploy-production.ps1 -L2Pack` при первом запуске и `deploy-production.ps1 -Hot -L2Pack` для обновления работающего сервера. [Команды для терминала IDEA](INTELLIJ_IDEA.md). Для Linux переносится готовый подписанный пакет по инструкции [LINUX_DEPLOYMENT.md](LINUX_DEPLOYMENT.md).
 

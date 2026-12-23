@@ -1,4 +1,5 @@
 //! Content registry and deterministic runtime manifests for editor tools.
+pub mod lighting;
 use serde_json::{Value as V, json};
 use std::collections::HashMap;
 #[cfg(windows)]

@@ -12,10 +12,7 @@ try {
     $port = [int]$env:VITE_DEV_PORT
     $timeout = [int]$env:VITE_READY_TIMEOUT_SEC
     if ($port -lt 1 -or $port -gt 65535 -or $timeout -lt 1) { throw 'Invalid port or timeout' }
-    $node = (Get-Command node -ErrorAction Stop).Source
     if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "Port $port is busy. Stop the previous server first." }
-    $serverExe = $node
-    $serverArgs = @('scripts/serve.mjs')
     $profileName = if ($Release) { "release" } else { "web-dev" }
     if (!$Release) {
         $url = "http://127.0.0.1:$port/"
@@ -28,12 +25,8 @@ try {
         }
     } else {
         $url = "http://127.0.0.1:$port/"
-        $serverArgs += '--local-release'
-    }
-    Write-Host '[l2-bevy] Check JavaScript syntax'
-    foreach ($module in (Get-ChildItem -Path web,scripts -Filter *.mjs -File -Recurse)) {
-        & $node --check $module.FullName
-        if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $($module.FullName)" }
+        $serverExe = Join-Path (Get-Location).Path '.local/editor-tools/l2-build.exe'
+        $serverArgs = @('preview')
     }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-asset-index.ps1
     if ($LASTEXITCODE) { throw 'Asset index failed' }
@@ -52,7 +45,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Build failed (exit $LASTEXITCODE)" }
     }
     if ($Release) {
-        & $node scripts/publish-assets.mjs --release --local-preview
+        & .\.local\editor-tools\l2-build.exe publish preview
         if ($LASTEXITCODE -ne 0) { throw 'Local release packaging failed' }
     } else {
         if ((Test-Path -LiteralPath 'content/.registry/registry.json') -and

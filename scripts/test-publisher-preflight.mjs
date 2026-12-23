@@ -14,7 +14,6 @@ test('production preflight rejects invalid engine without changing existing dist
   for(const dir of [pkg,out,path.join(project,'assets'),path.join(project,'scripts')])await fs.mkdir(dir,{recursive:true});
   await fs.mkdir(path.join(project,'.local/editor-tools'),{recursive:true});
   await fs.copyFile(new URL('../.local/editor-tools/l2-build.exe',import.meta.url),path.join(project,'.local/editor-tools/l2-build.exe'));
-  for(const name of ['publish-assets.mjs','release-textures.mjs','audit-wasm.mjs','production-policy.mjs','release-signature.mjs'])await fs.copyFile(path.join(scripts,name),path.join(project,'scripts',name));
   const {privateKey,publicKey}=generateKeyPairSync('ed25519'),key=path.join(base,'key.pem');
   await fs.writeFile(key,privateKey.export({format:'pem',type:'pkcs8'}));
   const payload=JSON.stringify({sequence:1});
@@ -25,7 +24,7 @@ test('production preflight rejects invalid engine without changing existing dist
   const wasm=path.join(pkg,'l2_bevy_bg.wasm'),js=path.join(pkg,'l2_bevy.js');
   const header=Buffer.from([0,97,115,109,1,0,0,0]);
   async function reject(pattern,late=false){
-   const run=spawnSync(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production'],{env:{...process.env,L2_RELEASE_SIGNING_KEY:key,L2_RELEASE_SEQUENCE:'2'},encoding:'utf8'});
+   const run=spawnSync(path.join(project,'.local/editor-tools/l2-build.exe'),['publish','production'],{cwd:project,env:{...process.env,L2_RELEASE_SIGNING_KEY:key,L2_RELEASE_SEQUENCE:'2'},encoding:'utf8'});
    assert.notEqual(run.status,0);
    assert.match(run.stderr,pattern);
    assert.equal(await fs.readFile(path.join(out,'release.signed.json'),'utf8'),envelope);
@@ -75,7 +74,7 @@ test('production preflight rejects invalid engine without changing existing dist
   await fs.mkdir(path.join(project,'web'));
   for(const name of productionBootstrapFiles)await fs.writeFile(path.join(project,'web',name),'fixture');
   function publish(sequence,extra=[]){
-   return spawnSync(process.execPath,[path.join(project,'scripts/publish-assets.mjs'),'--release','--production',...extra],{env:{...process.env,L2_RELEASE_SIGNING_KEY:key,L2_RELEASE_SEQUENCE:String(sequence)},encoding:'utf8'});
+   return spawnSync(path.join(project,'.local/editor-tools/l2-build.exe'),['publish','production',...extra],{cwd:project,env:{...process.env,L2_RELEASE_SIGNING_KEY:key,L2_RELEASE_SEQUENCE:String(sequence)},encoding:'utf8'});
   }
   const success=publish(2);
   assert.equal(success.status,0,success.stderr);
@@ -95,7 +94,6 @@ test('production preflight rejects invalid engine without changing existing dist
    assert.equal(await fs.readFile(path.join(out,'release.json'),'utf8'),release);
   }
   // Exercise the real pack compiler and index validator against the fixture assets.
-  await fs.copyFile(path.join(scripts,'compile-l2pack.mjs'),path.join(project,'scripts','compile-l2pack.mjs'));
   for(const name of ['asset-manifest.mjs','l2pack.mjs','l2pack-index.mjs'])
    await fs.copyFile(path.join(scripts,'../web',name),path.join(project,'web',name));
   await fs.writeFile(path.join(project,'web','l2pack-fetch.mjs'),'fixture');
@@ -134,29 +132,66 @@ test("preview verifies static assets and keeps the last release on a failed stre
     await fs.mkdir(path.join(project,name),{recursive:true});
   const exe=path.join(project,".local/editor-tools/l2-build.exe");
   await fs.copyFile(path.join(scripts,"../.local/editor-tools/l2-build.exe"),exe);
-  for(const name of ["publish-assets.mjs","production-policy.mjs","release-textures.mjs","static-security.mjs"])
-    await fs.copyFile(path.join(scripts,name),path.join(project,"scripts",name));
   const put=(file,data)=>fs.writeFile(path.join(project,file),data);
   await put("content/Maps/placements.json","{}");
   await put("assets/shaders/bsp_split.wgsl","shader");
   await put("target/release-web/pkg/l2_bevy.js","export {}");
   await put("target/release-web/pkg/l2_bevy_bg.wasm","fixture");
-  const publish=()=>spawnSync(process.execPath,["scripts/publish-assets.mjs","--release","--local-preview"],
+  const publish=()=>spawnSync(exe,["publish","preview"],
     {cwd:project,encoding:"utf8",windowsHide:true});
+  const frame=b=>{
+    const bytes=Buffer.from(b),size=Buffer.alloc(4);
+    size.writeUInt32LE(bytes.length);
+    return Buffer.concat([size,bytes]);
+  };
+  const stream=rows=>spawnSync(exe,["publish-stream","preview"],{
+    cwd:project,encoding:"utf8",windowsHide:true,
+    input:Buffer.concat([frame(JSON.stringify(files)),...rows.flatMap(([n,b])=>[frame(n),frame(b)]),frame("")])
+  });
+  const files=await Promise.all(["l2_bevy.js","l2_bevy_bg.wasm"].map(async name=>{
+    const data=await fs.readFile(path.join(project,"target/release-web/pkg",name));
+    return {name,bytes:data.length,sha256:createHash("sha256").update(data).digest("hex")};
+  }));
   const model="world/meshes/0123456789abcdef.l2s";
-  await put("scripts/publish-static.mjs",'export function* staticAssets(){yield ["world/static.l2s",Buffer.from("index")];yield ["'+model+'",Buffer.from("mesh")]}');
-  const result=publish();
+  const result=stream([["shaders/bsp_split.wgsl","shader"],["world/static.l2s","index"],[model,"mesh"]]);
   assert.equal(result.status,0,result.stderr);
   const output=path.join(project,"target/release-preview/distribution");
+  const {manifest:doc,releaseVersion}=JSON.parse(result.stdout);
+  await fs.writeFile(path.join(output,"manifest.json"),JSON.stringify(doc));
+  await fs.writeFile(path.join(output,"release.json"),JSON.stringify({schema:2,contentVersion:doc.contentVersion,files,manifest:doc,releaseVersion}));
   const release=await fs.readFile(path.join(output,"release.json"),"utf8");
   const manifest=await fs.readFile(path.join(output,"manifest.json"),"utf8");
   assert.deepEqual(JSON.parse(manifest).packages.map(p=>p.paths),[["shaders/bsp_split.wgsl"],["world/static.l2s"],[model]]);
   const check=spawnSync(exe,["verify","preview"],{cwd:project,encoding:"utf8",windowsHide:true});
   assert.equal(check.status,0,check.stderr);
   for(const name of ["../private","textures/draft.ktx2",model]){
-    await put("scripts/publish-static.mjs",'export function* staticAssets(){yield ["'+model+'",Buffer.from("new")];yield ["'+name+'",Buffer.from("bad")]}');
+    assert.notEqual(stream([["shaders/bsp_split.wgsl","shader"],[model,"new"],[name,"bad"]]).status,0);
+    // The missing compiler must also leave the previous publication intact.
     assert.notEqual(publish().status,0);
     assert.equal(await fs.readFile(path.join(output,"release.json"),"utf8"),release);
     assert.equal(await fs.readFile(path.join(output,"manifest.json"),"utf8"),manifest);
   }
+});
+
+test("native preview publishes and verifies without Node or the legacy scripts",async t=>{
+  const project=await fs.mkdtemp(path.join(os.tmpdir(),"l2-preview-native-"));
+  t.after(()=>fs.rm(project,{recursive:true,force:true,maxRetries:3}));
+  const exe=path.join(scripts,"../.local/editor-tools/l2-build.exe");
+  const pkg=path.join(project,"target/release-web/pkg");
+  const terrain=path.join(project,"assets/world/regions/17_22/terrain");
+  const output=path.join(project,"target/release-preview/distribution");
+  for(const dir of [pkg,terrain]) await fs.mkdir(dir,{recursive:true});
+  await fs.writeFile(path.join(terrain,"height.bin"),"terrain");
+  await fs.writeFile(path.join(pkg,"l2_bevy.js"),"export {}");
+  await fs.writeFile(path.join(pkg,"l2_bevy_bg.wasm"),Buffer.from([0,97,115,109,1,0,0,0]));
+  const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>key.toUpperCase()!=="PATH"));
+  env.PATH=path.join(project,"empty");
+  env.L2_RELEASE_SIGNING_KEY=path.join(project,"unused.pem");
+  for(const command of ["publish","verify"]){
+    const result=spawnSync(exe,[command,"preview"],{cwd:project,env,encoding:"utf8",windowsHide:true});
+    assert.equal(result.status,0,result.stderr);
+  }
+  const doc=JSON.parse(await fs.readFile(path.join(output,"release.json"),"utf8"));
+  assert.deepEqual(doc.manifest.assets.map(a=>a.path),["world/regions/17_22/terrain/height.bin"]);
+  await assert.rejects(fs.access(path.join(output,"release.signed.json")),{code:"ENOENT"});
 });

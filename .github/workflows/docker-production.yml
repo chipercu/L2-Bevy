@@ -2,7 +2,7 @@ name: Docker production
 on:
   push:
     branches: [dev]
-    paths: ['deploy/**', 'scripts/**', 'web/**', '.dockerignore', '.github/workflows/docker-production.yml']
+    paths: ['Cargo.*', 'crates/**', 'apps/**', 'deploy/**', 'scripts/**', 'web/**', '.dockerignore', '.github/workflows/docker-production.yml']
   workflow_dispatch:
 jobs:
   image:
@@ -12,7 +12,7 @@ jobs:
       - run: docker build -f deploy/Dockerfile -t l2-production:test .
       - name: Verify image imports and identity
         run: |
-          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges l2-production:test -e "import('./scripts/verify-production-stage.mjs').then(()=>{if(process.getuid()===0)process.exit(1)})"
+          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint sh l2-production:test -ec 'test "$(id -u)" -ne 0; command -v l2-build'
       - name: Validate compose
         run: L2_DATA_DIR=/tmp/l2-test L2_DOMAIN=localhost docker compose -f deploy/compose.yaml config --quiet
 

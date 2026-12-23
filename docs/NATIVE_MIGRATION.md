@@ -128,3 +128,26 @@ asset-index.exe принимает --plan-source, --trial, --batch, --model-mate
 На локальных данных 17_22 и 17_23 совпали все 1 103 файла (59 162 311 байт). Сверены порядок, путь, размер, SHA-256 и назначение. Проверены индекс размещений, 335 пакетов моделей и 767 текстур. Для четырёх контрольных изображений все 12 GPU-вариантов совпали побайтно. Миграции проверены на временных проектах. Реальная библиотека не переключалась.
 
 Блок 5 охватывает scripts/publish-assets.mjs, L2PACK, подпись, проверку, подготовку, активацию и раздачу выпуска. Внешние вызовы Node.js остаются в scripts/run-ide.ps1, scripts/start-client.ps1, scripts/build-web.ps1 и сценариях production. Старые автономные инструменты tools/l2-world-extractor, включая extract.mjs, диагностика и тестовые запуски относятся к блоку 6. В блоке 7 остаётся общая проверка web, WASM, IDE и CI без Node.js.
+
+## Блок 5 · 23.12.2026 · ADR 179
+
+Перенесены блоки 1–5 из 7. Число файлов .mjs в Git снизилось с 281 до 271. Из них 47 в scripts, 172 в tools и 52 в web. Удалены десять сценариев из scripts.
+
+| Прежние файлы .mjs | Команды .local/editor-tools/l2-build.exe |
+| --- | --- |
+| publish-assets, publish-static | publish assets, publish release, publish preview, publish production |
+| compile-l2pack | packs SOURCE DEST [MAX_BYTES SMALL_BYTES] или publish production --l2pack |
+| audit-wasm | audit-wasm FILE или audit-wasm - для stdin |
+| generate-release-key | keygen DIR вне проекта |
+| stage-production, verify-production-stage | stage PUBLIC.der DIR --production, verify-stage DIR PUBLIC.der |
+| activate-production | activate STATE PUBLIC.der DIR |
+| serve-production | serve STATE PUBLIC.der, identity STATE PUBLIC.der, health [SEQUENCE] |
+| serve | preview для loopback, dev для HTTPS |
+
+Команды выполняются из корня проекта после scripts/build-asset-index.ps1. Для публикации production нужны L2_RELEASE_SIGNING_KEY и L2_RELEASE_SEQUENCE. Порядок действий и ограничения описаны в [инструкции по приёмке](PRODUCTION_ACCEPTANCE.md). Содержимое Content собирают нативные команды asset-index. Как и ранее, поток статических размещений добавляется для preview при наличии content/Maps/placements.json. Для остальных режимов состав данных сохранён.
+
+На копии 145 собранных ресурсов (24 003 032 байта) и готового пакета клиента совпали байты manifest.json и release.json, releaseVersion 1e78ea854af5fe7fd444b57976fa444450297c112d91dc8c506f5eaccae02559. В этом сравнении использовались резервные KTX2 без пересборки из Content. На 215 записях с повторяющимися данными совпали отчёт и все 84 пакета. На синтетическом подписанном выпуске с L2PACK совпал дескриптор, проверены оба каталога. Сценарии PowerShell без Node.js в PATH прошли публикацию, подготовку каталога и активацию. Сервер подтвердил номер 42. Рабочие ключи и состояние не использовались.
+
+Проверены локальный HTTPS с временным сертификатом, сжатие gzip, отказ в доступе к закрытым путям и два синтетических каталога Docker. Пройдена проверка docker compose config. Сборка Linux-образа, ограничения контейнера и работа через Caddy требуют проверки при доступном Docker Engine.
+
+Блок 6 охватывает оставшиеся автономные сценарии и тестовую инфраструктуру, включая tools/l2-world-extractor, диагностику BSP, проверки персонажей, генератор Docker-данных и тестовые адаптеры production-policy, release-signature, static-security, release-textures. Node.js также используется для тестов и проверок синтаксиса. В блоке 7 остаётся сквозная проверка IDE, web, WASM и CI без Node.js.

@@ -75,7 +75,7 @@ try {
         } catch(e){failures.push(file.name+': '+e.message);}
       }
       console.error('[release] module import failed',error,failures);
-      throw Error('Не удалось запустить модуль релиза. Повторно опубликуйте клиент: node scripts/publish-assets.mjs --release. '+(failures.join('; ')||'Проверьте импорты snippets в Network.'),{cause:error});
+      throw Error('Не удалось запустить модуль релиза. Повторно опубликуйте клиент: .local/editor-tools/l2-build.exe publish release. '+(failures.join('; ')||'Проверьте импорты snippets в Network.'),{cause:error});
     }
     await init({module_or_path:engine.wasm});
     engine = null;

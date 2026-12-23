@@ -1,6 +1,8 @@
 param([switch]$Hot,[switch]$L2Pack)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
+& (Join-Path $PSScriptRoot 'build-asset-index.ps1') -IfMissing
+if (!$?) { throw 'Native tools build failed' }
 # Read current user settings even when IDEA inherited an older environment.
 foreach ($name in @('L2_RELEASE_SIGNING_KEY','L2_RELEASE_PUBLIC_KEY','L2_PRODUCTION_STATE','L2_PRODUCTION_STAGE')) {
     $value = [Environment]::GetEnvironmentVariable($name,'User')
@@ -37,7 +39,7 @@ try {
     if ($env:L2_PRODUCTION_PORT) { $port = [int]$env:L2_PRODUCTION_PORT }
     $url = "http://127.0.0.1:$port/"
     $listeners = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
-    $identity = & node -e "const f=require('fs'),c=require('crypto'); console.log(c.createHash('sha256').update(JSON.stringify([f.realpathSync(process.argv[1]),f.readFileSync(process.argv[2]).toString('hex')])).digest('hex'))" $env:L2_PRODUCTION_STATE $env:L2_RELEASE_PUBLIC_KEY
+    $identity = & .\.local\editor-tools\l2-build.exe identity $env:L2_PRODUCTION_STATE $env:L2_RELEASE_PUBLIC_KEY
     if ($LASTEXITCODE -ne 0) { throw 'Cannot determine backend identity' }
     if ($Hot) {
         if (!$listeners.Count) { throw 'Start Production before Hot Deploy' }
@@ -70,7 +72,7 @@ try {
     # Backend receives only public-key configuration, not the signing-key path.
     Remove-Item Env:L2_RELEASE_SIGNING_KEY
     $env:L2_BACKEND_OWNER_PID = [string]$PID
-    $backend = Start-Process -FilePath 'node' -ArgumentList @('scripts/serve-production.mjs',('"' + $env:L2_PRODUCTION_STATE + '"'),('"' + $env:L2_RELEASE_PUBLIC_KEY + '"')) -NoNewWindow -PassThru
+    $backend = Start-Process -FilePath '.\.local\editor-tools\l2-build.exe' -ArgumentList @('serve',('"' + $env:L2_PRODUCTION_STATE + '"'),('"' + $env:L2_RELEASE_PUBLIC_KEY + '"')) -NoNewWindow -PassThru
     try {
         $ready = $false
         for ($i=0; $i -lt 300; $i++) {

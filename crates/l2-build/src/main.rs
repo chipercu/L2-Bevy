@@ -8,15 +8,33 @@ use std::{
     process::Command,
 };
 type R<T> = Result<T, Box<dyn std::error::Error>>;
-#[cfg(windows)]
-use l2_assets::{hash, safe};
-#[cfg(not(windows))]
-fn hash(_: &[u8]) -> R<String> {
-    Err("Distribution requires Windows".into())
+fn hash(data: &[u8]) -> R<String> {
+    Ok(ring::digest::digest(&ring::digest::SHA256, data)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
-#[cfg(not(windows))]
-fn safe(_: &Path) -> R<()> {
-    Err("Distribution requires Windows".into())
+fn safe(path: &Path) -> R<()> {
+    for p in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        match fs::symlink_metadata(p) {
+            Ok(meta) => {
+                #[cfg(windows)]
+                let link = {
+                    use std::os::windows::fs::MetadataExt;
+                    meta.file_attributes() & 0x400 != 0
+                };
+                #[cfg(not(windows))]
+                let link = meta.is_symlink();
+                if link {
+                    return Err("Unexpected symlink".into());
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
 }
 mod distribution;
 const BSP: &str = "world/regions/17_22/bsp/scene.l2b";
@@ -204,12 +222,7 @@ fn main() -> R<()> {
             let doc = serde_json::from_reader(io::stdin().lock().take(256 << 20))?;
             distribution::verify(mode, Some(doc))?
         }
-        _ => {
-            return Err(
-                "Expected build [--if-missing], needs-build, inventory, publish-stream or verify"
-                    .into(),
-            );
-        }
+        _ => return distribution::command(&args),
     }
     Ok(())
 }

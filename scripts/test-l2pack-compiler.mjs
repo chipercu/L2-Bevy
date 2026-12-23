@@ -5,7 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import {sha256} from '../web/asset-manifest.mjs';
 import {decodePack} from '../web/l2pack.mjs';
-import {compilePacks} from './compile-l2pack.mjs';
+import {promisify} from "node:util";
+import {execFile} from "node:child_process";
+async function compilePacks(source,out,{maxBytes=16<<20,smallBytes=256<<10}={}){
+ const {stdout}=await promisify(execFile)(path.resolve(".local/editor-tools/l2-build.exe"),
+   ["packs",source,out,String(maxBytes),String(smallBytes)],{windowsHide:true,maxBuffer:64<<20});
+ return JSON.parse(stdout);
+}
 test('offline compiler deduplicates and preserves source',async()=>{
  const base=await fs.mkdtemp(path.join(os.tmpdir(),'l2pack-'));
  try{

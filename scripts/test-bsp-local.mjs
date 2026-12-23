@@ -70,7 +70,7 @@ async function localServer(t,mode,withoutNode=mode==="--local-bsp"){
     for(const key of Object.keys(env))if(key.toLowerCase()==="path")delete env[key];
     env.PATH=sandbox;
   }
-  const server = spawn(editor?".local/editor-tools/l2-editor-server.exe":process.execPath,editor?[]:['scripts/serve.mjs',mode],{
+  const server = spawn(editor?".local/editor-tools/l2-editor-server.exe":".local/editor-tools/l2-build.exe",editor?[]:["preview"],{
     windowsHide:true, env:{...env,L2_BSP_PROJECT_DIR:sandbox,VITE_SSL_DIR:'missing-test-directory',VITE_DEV_PORT:String(port)}
   });
   t.after(() => server.kill());
@@ -82,7 +82,7 @@ async function localServer(t,mode,withoutNode=mode==="--local-bsp"){
     server.stderr.on('data',chunk=>output+=chunk);
     server.stdout.on('data',chunk=>{
       output += chunk;
-      if (output.includes('listen 127.0.0.1:'+port)) resolve();
+      if (output.includes('127.0.0.1:'+port)) resolve();
     });
   });
   const status = (url,headers={}) => new Promise((resolve,reject)=>{

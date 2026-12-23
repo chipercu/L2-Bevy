@@ -21,7 +21,7 @@ if [ -n "$(find "$src" ! -type d ! -type f -print -quit)" ]; then echo 'Unsuppor
 tmp=$(mktemp -d "$L2_DATA_DIR/releases/.import.XXXXXXXX")
 cp -R -- "$src/." "$tmp/"
 chmod -R a+rX,go-w "$tmp"
-docker compose run --rm --no-deps backend -e 'const fs=require("node:fs/promises"); import("./scripts/verify-production-stage.mjs").then(async m=>{await m.verifyProductionStage(process.argv[1],await fs.readFile("/data/trust/public.der"))}).catch(e=>{console.error(e.message);process.exit(1)})' "/data/releases/${tmp##*/}"
+docker compose run --rm --no-deps backend verify-stage "/data/releases/${tmp##*/}" /data/trust/public.der
 # GNU mv refuses replacing an existing target; verify that the move happened.
 mv -T --no-clobber -- "$tmp" "$dst"
 test ! -e "$tmp"

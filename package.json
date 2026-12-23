@@ -4,7 +4,7 @@
   "scripts": {
     "build": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-web.ps1",
     "build:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-web.ps1",
-    "dev": "node scripts/serve.mjs",
-    "serve": "node scripts/serve.mjs"
+    "dev": ".local/editor-tools/l2-build.exe dev",
+    "serve": ".local/editor-tools/l2-build.exe dev"
   }
 }
