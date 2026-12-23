@@ -1007,3 +1007,35 @@ mod tests {
         );
     }
 }
+
+pub struct ArchiveTexture<'a> {
+    pub format: Format,
+    pub palette: Option<[u8; 1024]>,
+    pub levels: Vec<Mip<'a>>,
+}
+pub fn archive_texture<'a>(
+    bytes: &'a [u8],
+    p: &Package,
+    stem: &str,
+    index: usize,
+) -> Result<ArchiveTexture<'a>> {
+    let e = p.exports.get(index).ok_or("invalid export")?;
+    let end = e.offset as usize + e.size as usize;
+    let mut r = Reader::new(
+        bytes
+            .get(e.offset as usize..end)
+            .ok_or("invalid texture range")?,
+    );
+    let props = properties(&mut r, p, false)?;
+    let format = texture_format(&props)?;
+    let palette = palette(format, p, stem, |start, n| {
+        Ok(Cow::Borrowed(
+            bytes.get(start..start + n).ok_or("invalid palette range")?,
+        ))
+    })?;
+    Ok(ArchiveTexture {
+        format,
+        palette,
+        levels: mips(r, p.version, end, props, format)?,
+    })
+}

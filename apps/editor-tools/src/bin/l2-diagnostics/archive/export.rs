@@ -5,12 +5,21 @@ use std::path::PathBuf;
 fn save(dir: &Path, name: &str, value: &V) -> R<()> {
     put(dir.join(name), &serde_json::to_vec_pretty(value)?)
 }
-fn actors_report(dir: &Path, p: &l2_ue2::Package, data: &[u8], report: &mut V) -> R<()> {
-    let objects = actors::objects(p, data, true);
+fn actors_report(
+    dir: &Path,
+    p: &l2_ue2::Package,
+    data: &[u8],
+    report: &mut V,
+    reg: &textures::Registry,
+    all_objects: bool,
+) -> R<()> {
+    let objects = actors::objects(p, data, all_objects);
     report["propertyErrors"] = json!(objects.iter().filter(|x| x.get("error").is_some()).count());
     report["warnings"] = json!(["Property decoding is best effort; raw bytes are authoritative."]);
     let all = V::Array(objects);
-    save(dir, "objects.json", &all)?;
+    if all_objects {
+        save(dir, "objects.json", &all)?;
+    }
     let terrains: Vec<_> = all
         .as_array()
         .unwrap()
@@ -41,19 +50,32 @@ fn actors_report(dir: &Path, p: &l2_ue2::Package, data: &[u8], report: &mut V) -
                         && !refs.contains(&s)
                     {
                         refs.push(s);
-                        bindings.push(json!({"ref":s,"texture":null}));
+                        bindings.push(json!({"ref":s,"texture":reg.lookup.get(&s.to_lowercase())}));
                     }
                 }
             }
         }
     }
-    report["unresolvedTerrainTextures"] = json!(refs);
+    report["unresolvedTerrainTextures"] = json!(
+        bindings
+            .iter()
+            .filter(|v| v["texture"].is_null() || !v["texture"]["error"].is_null())
+            .map(|v| &v["ref"])
+            .collect::<Vec<_>>()
+    );
     save(dir, "vegetation.json", &V::Array(vegetation))?;
     save(dir, "terrain-layers.json", &V::Array(layers))?;
     save(dir, "texture-bindings.json", &V::Array(bindings))
 }
 
-fn region(files: &[String], path: &Path, stage: &Path, output: &Path, modes: &[String]) -> R<V> {
+fn region(
+    files: &[String],
+    path: &Path,
+    stage: &Path,
+    output: &Path,
+    modes: &[String],
+    reg: &textures::Registry,
+) -> R<V> {
     let name = path.file_name().ok_or("missing name")?;
     let rel = Path::new("source/Maps").join(path.file_stem().ok_or("invalid map")?);
     let dir = stage.join(&rel);
@@ -85,8 +107,14 @@ fn region(files: &[String], path: &Path, stage: &Path, output: &Path, modes: &[S
         );
         save(&dir, "dependencies.json", &results)?;
     }
-    if has("actors") {
-        actors_report(&dir, &p, &data, &mut report)?
+    if has("textures") {
+        report["textures"] = reg.summary.clone()
+    }
+    if has("actors") || has("terrain") {
+        actors_report(&dir, &p, &data, &mut report, reg, has("actors"))?;
+        if has("terrain") {
+            terrain(&dir, &data, files, reg, &mut report)?
+        }
     }
     save(&dir, "report.json", &report)?;
     Ok(report)
@@ -119,9 +147,12 @@ fn execute(args: &V) -> R<V> {
     let files: Vec<String> = serde_json::from_value(args["files"].clone())?;
     let modes: Vec<String> = serde_json::from_value(args["modes"].clone())?;
     if modes.is_empty()
-        || modes
-            .iter()
-            .any(|s| !matches!(s.as_str(), "raw" | "actors" | "dependencies"))
+        || modes.iter().any(|s| {
+            !matches!(
+                s.as_str(),
+                "raw" | "actors" | "dependencies" | "terrain" | "textures"
+            )
+        })
     {
         return Err("invalid archive mode".into());
     }
@@ -157,21 +188,31 @@ fn execute(args: &V) -> R<V> {
     let stage = output.join(format!(".extract-{}", std::process::id()));
     fs::create_dir(&stage)?;
     let result = (|| -> R<V> {
+        let names = paths
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let reg = if modes.iter().any(|m| m == "textures") {
+            textures::export(&files, &names, args, &stage, &output)?
+        } else {
+            textures::Registry::default()
+        };
         let mut reports = vec![];
         for path in &paths {
             println!(
                 "{}",
                 json!({"phase":"region","map":path.file_name().unwrap().to_str(),"completed":reports.len(),"total":paths.len(),"activeWorkers":1,"cachedPackages":0})
             );
-            reports.push(region(&files, path, &stage, &output, &modes)?);
+            reports.push(region(&files, path, &stage, &output, &modes, &reg)?);
         }
         let mut pairs = vec![];
         publish(&stage, &output, &mut pairs)?;
+        pairs.sort_by_key(|(_, p)| p.ends_with("texture-registry.json"));
         for (src, dest) in pairs {
             fs::rename(src, dest)?
         }
         Ok(
-            json!({"reports":reports,"elapsedMs":start.elapsed().as_millis(),"cachedPackages":0,"taskStats":null,"textureScope":if args["textureScope"]=="all"{"all"}else{"region"}}),
+            json!({"reports":reports,"elapsedMs":start.elapsed().as_millis(),"cachedPackages":0,"taskStats":reg.stats,"textureScope":if args["textureScope"]=="all"{"all"}else{"region"}}),
         )
     })();
     let cleaned = fs::remove_dir_all(stage);
@@ -250,4 +291,66 @@ fn publish_only_after_every_map_decodes() -> R<()> {
     assert_eq!(fs::read(old.join("objects.json"))?, b"[]");
     fs::remove_dir_all(root)?;
     Ok(())
+}
+
+fn terrain(
+    dir: &Path,
+    data: &[u8],
+    files: &[String],
+    reg: &textures::Registry,
+    report: &mut V,
+) -> R<()> {
+    let tile = dir
+        .file_name()
+        .and_then(|v| v.to_str())
+        .ok_or("invalid tile")?;
+    if !matches!(tile, "17_22" | "17_23") {
+        return Err("unsupported archive terrain".into());
+    }
+    let name = format!("T_{tile}.utx");
+    let mut paths = files
+        .iter()
+        .map(Path::new)
+        .filter(|p| p.file_name().is_some_and(|v| v.eq_ignore_ascii_case(&name)));
+    let path = paths
+        .next()
+        .filter(|_| paths.next().is_none())
+        .ok_or("missing or ambiguous height package")?;
+    let mut utx = source(path)?;
+    decode(path, &mut utx)?;
+    let bytes = l2_export::height(tile, data, &utx)?;
+    let field = l2_world::terrain::format::Heightfield::decode(&bytes)?;
+    let h = field.header();
+    let (min, max) = field
+        .samples()
+        .iter()
+        .map(|&v| h.origin[2] as f64 + (v as f64 - 32768.) * h.scale[2] as f64 / 256.)
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+            (a.min(v), b.max(v))
+        });
+    report["height"] = json!({"width":h.width,"height":h.height,"zMin":min,"zMax":max});
+    let layers: V = serde_json::from_slice(&fs::read(dir.join("terrain-layers.json"))?)?;
+    let base = layers[0]["layers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|v| {
+            v["Texture"].as_str().filter(|s| {
+                s.starts_with("T_")
+                    && !s.starts_with("T_texture.")
+                    && !s.starts_with(&format!("T_{tile}."))
+            })
+        })
+        .ok_or("missing terrain base")?;
+    if !reg
+        .lookup
+        .get(&base.to_lowercase())
+        .is_some_and(|v| v["ref"] == base && v["error"].is_null())
+    {
+        report["warnings"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(format!("{tile}: нет диффуза базы {base}")));
+    }
+    put(dir.join("height.bin"), &bytes)
 }

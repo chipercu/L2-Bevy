@@ -1,6 +1,6 @@
 //! CPU texture formats shared by package import and native editor tools.
 mod png;
-pub use png::{compressed_png, png};
+pub use png::{compressed_png, gray16_png, png};
 pub mod ktx2;
 mod mips;
 pub mod release;
@@ -88,8 +88,19 @@ fn decode_block(block: &[u8], fmt: Format) -> [[u8; 4]; 16] {
 }
 impl Mip<'_> {
     pub fn rgba(&self, fmt: Format, palette: Option<&[u8; 1024]>) -> Result<Vec<u8>, &'static str> {
+        if self.w.max(self.h) > 4096 {
+            return Err("preview pixel limit");
+        }
+        self.archive_rgba(fmt, palette)
+    }
+    /// Full archive output permits larger levels than interactive previews.
+    pub fn archive_rgba(
+        &self,
+        fmt: Format,
+        palette: Option<&[u8; 1024]>,
+    ) -> Result<Vec<u8>, &'static str> {
         let Self { w, h, data } = *self;
-        if w == 0 || h == 0 || w > 4096 || h > 4096 || data.len() != fmt.size(w, h) {
+        if w == 0 || h == 0 || w > 8192 || h > 8192 || data.len() != fmt.size(w, h) {
             return Err("preview pixel limit");
         }
         if matches!(fmt, Format::Indexed(_)) {

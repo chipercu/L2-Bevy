@@ -84,12 +84,21 @@ pub(super) fn submit(ctx: Arc<Studio>, path: &str, mut args: V) -> R<Reply> {
 }
 fn run(ctx: &Studio, path: &str, args: &V, source: &str) -> R<V> {
     let mut input_args = args.clone();
+    let native_terrain = |v: &V| matches!(v.as_str(), Some("17_22.unr" | "17_23.unr"));
+    let terrain_ok = args["maps"].as_array().map_or_else(
+        || native_terrain(&args["map"]),
+        |maps| maps.iter().all(native_terrain),
+    ) && !Path::new("tools/assets/Textures").exists()
+        && !Path::new("tools/assets/SysTextures").exists();
     let mut command = if path == "/run"
         && args["modes"].as_array().is_some_and(|ms| {
             !ms.is_empty()
-                && ms
-                    .iter()
-                    .all(|m| matches!(m.as_str(), Some("raw" | "dependencies" | "actors")))
+                && ms.iter().all(|m| {
+                    matches!(
+                        m.as_str(),
+                        Some("raw" | "dependencies" | "actors" | "textures")
+                    ) || terrain_ok && m == "terrain"
+                })
         }) {
         input_args["files"] = json!(files::inventory(Path::new(
             args["client"].as_str().ok_or("missing client")?

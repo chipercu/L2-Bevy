@@ -1,6 +1,7 @@
 //! Archive dependency traversal follows only unambiguous package roots.
 mod actors;
 mod export;
+mod textures;
 use super::{R, V, json};
 pub use export::{job, raw};
 use std::{
