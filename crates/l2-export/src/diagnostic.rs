@@ -157,3 +157,26 @@ fn counts_directed_edges() {
     assert_eq!(rows["counts"]["single-surface"], 2);
     assert_eq!(rows["rows"][0]["unmatched"], 3);
 }
+
+#[test]
+fn topology_distinguishes_open_duplicate_and_closed_shells() {
+    let points = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    let mut faces: Vec<_> = [[0usize, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]]
+        .map(|ids| json!({"vertices":ids.map(|i|points[i])}))
+        .to_vec();
+    let classify = |faces: &[V]| topology(&[json!({"ref":1,"polygons":faces})]).unwrap();
+    assert_eq!(classify(&faces)["counts"]["closed-edge-candidate"], 1);
+    assert_eq!(
+        classify(&faces[..3])["rows"][0]["classification"],
+        "requires-review"
+    );
+    assert_eq!(
+        classify(&faces[..1])["rows"][0]["classification"],
+        "single-surface"
+    );
+    faces.push(faces[0].clone());
+    assert_eq!(
+        classify(&faces)["rows"][0]["classification"],
+        "requires-review"
+    )
+}

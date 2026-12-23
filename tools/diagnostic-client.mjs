@@ -12,15 +12,8 @@ export function diagnosticJson(args,value,blocks=[]){
 }
 
 const frames=(operation,value,blocks)=>diagnosticJson(['bsp-frames',operation],value,blocks);
-export function runOptions(args){
-  const {samples,...options}=frameOptions(args);
-  return options;
-}
 export function benchmarkFrames(views){
   return frames('plan',views).map(i=>views[i]);
-}
-export function statistics(ticks,count){
-  return frames('statistics',{ticks,count});
 }
 export function summarizeRun(views,shots,telemetry){
   const pixels=views.map((_,i)=>shots.get(i)??Buffer.alloc(0));
@@ -30,11 +23,6 @@ export function summarizeRun(views,shots,telemetry){
 }
 export function frameOptions(args){return frames('options',args)}
 
-export function validateBspContents({editable,geometry,reviewed,operations,manifest=null}){
-  const files=[editable,geometry,reviewed,operations];
-  if(!files.every(Buffer.isBuffer))throw Error('Missing or empty BSP member');
-  return diagnosticJson(['bsp-validate'],[manifest,files.map(f=>f.length)],files);
-}
 
 import path from "node:path";
 // Historical replay scripts exchange files with the same offline compiler as PowerShell.

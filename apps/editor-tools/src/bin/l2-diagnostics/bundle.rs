@@ -69,3 +69,10 @@ pub fn prepare(map: &Path, policy: &V, out: &Path) -> R<()> {
         &pretty(json!({"experimental":true,"sourceSha256":sha,"files":files}))?,
     )
 }
+
+#[test]
+fn refuses_existing_destination_before_reading_source() {
+    let existing = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let err = prepare(Path::new("missing.unr"), &V::Null, existing).unwrap_err();
+    assert_eq!(err.to_string(), "Destination exists");
+}

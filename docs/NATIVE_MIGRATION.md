@@ -270,3 +270,11 @@ asset-index.exe принимает --plan-source, --trial, --batch, --model-mate
 Удалены scripts/test-asset-cache.mjs и scripts/test-production.mjs. Число .mjs сократилось со 150 до 148. Сценарии перенесены в crates/l2-build/tests/distribution и tests/browser/asset-cache.js. Проверку редакторского хранилища света сохраняет scripts/test-bsp-local.mjs. Отдельная команда scripts/test-production-security.ps1 запускает три модульных и два интеграционных теста Cargo. Для проверки всей публикации используйте cargo test --locked -p l2-build --test distribution. Для запуска браузера см. ADR 190. Теперь проверяется 60 сценариев.
 
 На Windows прошли fmt, check, 197 тестов Rust, отдельно архивная проверка с локальными пакетами и запуск Chrome, обе проверки WASM, проверка конфигураций IDEA. Linux и GitHub Actions не запускались. В asset-tests.yml остался только Cargo. В блоке 6 открыты оставшиеся проверки редактора, импорта, BSP и синтаксиса веб-модулей.
+
+## ADR 192 · Проверки BSP
+
+В bsp-decoder.yml удалены setup-node, вызовы node и копирование бинарного файла. До переноса на Windows прошли 25 проверок Node.js, одну пропустили. Удалены девять файлов тестов и четыре устаревших модуля. Добавлен один общий модуль расчётов. Число отслеживаемых .mjs снизилось со 148 до 136. Модуль bsp-tags.mjs всё ещё нужен для bsp-t3d-audit.mjs.
+
+На Windows прошли cargo fmt --all -- --check, cargo check --locked --all-targets для семи пакетов, 205 тестов в шести пакетах, отдельно archive_profiles_and_reexport с локальными данными и 67 проверок в видимом Chrome. Обе конфигурации WASM прошли cargo check. Linux и GitHub Actions не проверялись.
+
+Браузерный набор запускается командой `cargo test --locked -p l2-build --test browser -- --ignored --nocapture`. Команда `node --test tools/l2-world-extractor/legacy/bsp-visibility.test.mjs` по-прежнему пропускает проверку карты 17_22 без полного комплекта данных исторической сцены. В scripts/test-client.ps1 остаются node --check и node --test для 12 файлов.

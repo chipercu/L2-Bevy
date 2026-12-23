@@ -5,12 +5,13 @@ on:
     paths:
       - 'apps/editor-server/src/extractor*'
       - 'apps/editor-server/src/extractor/**'
-      - 'tools/diagnostic-client.mjs'
       - 'apps/editor-tools/src/bin/l2-diagnostics/**'
-      - 'tools/bsp-frame-stats.test.mjs'
+      - 'crates/l2-ue2/**'
+      - 'crates/l2-export/**'
+      - 'crates/l2-build/tests/**'
+      - 'tests/browser/**'
       - 'tools/bsp-visibility-browser.mjs'
       - 'tools/l2-world-extractor/legacy/**'
-      - 'tools/l2-world-extractor/bsp-validation*.mjs'
       - 'tools/l2-world-extractor/log-summary*.mjs'
       - 'tools/l2-world-extractor/web/index.html'
       - 'tools/l2-world-extractor/web/styles/theme.css'
@@ -24,17 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - run: rustup toolchain install 1.95.0 --profile minimal
-      - run: |
-          cargo +1.95.0 build --locked -p l2-editor-tools --bin l2-diagnostics
-          mkdir -p .local/editor-tools
-          cp target/debug/l2-diagnostics .local/editor-tools/
-      - run: node --test tools/bsp-frame-stats.test.mjs tools/l2-world-extractor/legacy/bsp-visibility.test.mjs
-      - run: cargo +1.95.0 test --locked -p l2-editor-tools --bin l2-diagnostics frames::
+      - run: cargo +1.95.0 test --locked -p l2-editor-tools --bin l2-diagnostics
       - run: cargo +1.95.0 test --locked -p l2-editor-server extractor::
-      - run: node --check tools/bsp-visibility-browser.mjs
-      - run: node --check tools/l2-world-extractor/web/app.js
-      - run: node --test tools/l2-world-extractor/legacy/bsp.test.mjs tools/l2-world-extractor/legacy/bsp-binding.test.mjs tools/l2-world-extractor/legacy/bsp-zero.test.mjs tools/l2-world-extractor/legacy/bsp-scale.test.mjs tools/l2-world-extractor/legacy/bsp-tags.test.mjs tools/l2-world-extractor/legacy/bsp-topology.test.mjs tools/l2-world-extractor/bsp-validation.test.mjs tools/l2-world-extractor/log-summary.test.mjs
+      - run: cargo +1.95.0 test --locked -p l2-ue2 -p l2-export
+      - run: cargo +1.95.0 test --locked -p l2-build --test browser -- --ignored --nocapture

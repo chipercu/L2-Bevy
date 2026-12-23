@@ -134,7 +134,13 @@ fn repeated_views_and_stalls() {
     let mut ticks = (0..=100).map(|n| n * 10).collect::<Vec<_>>();
     ticks[100] = 1990;
     let s = statistics(&json!(ticks), 100).unwrap();
-    assert_eq!(s["p99"], 10.);
+    assert_eq!(s["elapsedMs"], 1990.);
+    assert_eq!(s["count"], 100);
+    assert_eq!(s["max"], 1000.);
+    assert_eq!(s["updatesPerSecond"], 100000. / 1990.);
+    for k in ["p50", "p95", "p99"] {
+        assert_eq!(s[k], 10.)
+    }
     assert_eq!(s["over33"], 1);
     assert!(statistics(&json!([0, 1, 1]), 2).is_err());
     assert!(options(&[json!("--minutes=60")]).is_err());
@@ -257,4 +263,58 @@ fn captures_require_matching_scene_device_and_timing() {
     assert!(captures(&scene, &views, &bad).is_err());
     views["comparisons"][0]["drawn"] = json!(0);
     assert!(captures(&scene, &views, &bench).is_err())
+}
+
+#[test]
+fn duration_plan_and_nearest_rank() -> R<()> {
+    let args = |a: &[&str]| options(&a.iter().map(|x| json!(x)).collect::<Vec<_>>());
+    assert_eq!(
+        args(&[])?,
+        json!({"bench":false,"serve":false,"durationMs":0,"samples":SAMPLES})
+    );
+    assert_eq!(
+        args(&["--bench", "--minutes=30", "--serve"])?,
+        json!({"bench":true,"serve":true,"durationMs":1800000,"samples":SAMPLES})
+    );
+    for bad in [
+        &["--minutes=10"][..],
+        &["--bench", "--minutes=0"],
+        &["--bench", "--minutes=61"],
+        &["--serve", "--serve"],
+        &["--bench", "--minutes=1", "--minutes=2"],
+    ] {
+        assert!(args(bad).is_err())
+    }
+    let mut frames = vec![];
+    for view in ["portal0", "portal1247"] {
+        for mode in ["open", "single", "split"] {
+            frames.push(json!({"name":format!("{view}-{mode}")}))
+        }
+    }
+    assert_eq!(plan(&frames)?, json!([0, 1, 2, 2, 1, 0, 3, 4, 5, 5, 4, 3]));
+    assert!(plan(&frames[1..]).is_err());
+    frames[2]["outside"] = json!(true);
+    assert!(plan(&frames).is_err());
+    for bad in [
+        json!([0, 1]),
+        json!([0, 1, 1]),
+        json!([0, 1, -1]),
+        json!([0, null, 2]),
+        json!([0, 1, null]),
+    ] {
+        assert!(statistics(&bad, 2).is_err())
+    }
+    Ok(())
+}
+#[test]
+fn reject_black_interrupted_or_missing_frames() -> R<()> {
+    let mut row = json!({"name":"a","bytes":4,"meta":{"ticks":(0..=SAMPLES).map(|i|i*20).collect::<Vec<_>>(),"heapBytes":65536,"device":{"backend":"BrowserWebGpu"}}});
+    let run = |row: &V, pixels: &[u8]| summary(std::slice::from_ref(row), pixels);
+    assert_eq!(run(&row, &[0, 8, 0, 255])?[0]["updatesPerSecond"], 50.);
+    assert!(run(&row, &[0, 0, 0, 255]).is_err());
+    row["meta"]["interrupted"] = json!(true);
+    assert!(run(&row, &[0, 8, 0, 255]).is_err());
+    row["meta"] = V::Null;
+    assert!(run(&row, &[0, 8, 0, 255]).is_err());
+    Ok(())
 }

@@ -63,6 +63,10 @@ fn allowed(file: &str) -> bool {
         || matches!(
             file,
             "tools/bsp-webgpu-precision.mjs"
+                | "tools/bsp-visibility-browser.mjs"
+                | "tools/l2-world-extractor/log-summary.mjs"
+                | "tools/l2-world-extractor/legacy/bsp-visibility-math.mjs"
+                | "tools/l2-world-extractor/web/app.js"
                 | "tools/bsp-worker/overlay-store.mjs"
                 | "crates/l2-build/tests/two-blobs.hex"
         ))
@@ -189,6 +193,6 @@ async fn browser_modules() -> R<()> {
     .await??;
     println!("{report}");
     assert_eq!(report["failures"], serde_json::json!([]));
-    assert_eq!(report["count"], 60);
+    assert_eq!(report["count"], 67);
     Ok(())
 }

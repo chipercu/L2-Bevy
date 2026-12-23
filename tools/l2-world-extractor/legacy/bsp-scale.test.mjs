@@ -1,2 +1,0 @@
-import test from "node:test";import assert from "node:assert/strict";import {decodeScale} from "./bsp-scale.mjs";
-test("nested scale exact payload",()=>{const names=Array(50).fill("");Object.assign(names,{0:"None",5:"Vector",43:"Scale",49:"SheerRate",48:"SheerAxis"});const pkg={version:123,license:37,names};const tag={type:10,structName:"Scale",rawHex:"2b3a050000803f0000803f0000803f31240000000030010500"};assert.deepEqual(decodeScale(pkg,tag),{scale:[1,1,1],shearRate:0,shearAxis:5});assert.throws(()=>decodeScale(pkg,{...tag,rawHex:tag.rawHex+"00"}));});

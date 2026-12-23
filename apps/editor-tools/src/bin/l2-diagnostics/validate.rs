@@ -100,3 +100,48 @@ fn check_manifest_and_csg() {
     let invalid = vec![3; brushes.len()];
     assert!(check([&editable, &geometry, &reviewed, &invalid], &V::Null).is_err());
 }
+
+#[test]
+fn origin_binding_and_member_integrity() -> R<()> {
+    let mut doc = bsp::fixture();
+    doc["brushes"].as_array_mut().unwrap().truncate(1);
+    doc["sourceSha256"] = json!(hash(b"synthetic UNR")?);
+    let editable = serde_json::to_vec(&doc)?;
+    let geometry = bsp::geometry(&doc, None)?;
+    let mut review = bsp::review::template(&doc, &geometry)?;
+    review["origin"] = json!([2000, 3000, 4000]);
+    review["brushes"][0]["affine"] = json!([1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 20, 30]);
+    assert!(bsp::review::resolve(&doc, &geometry, &review, false).is_err());
+    review["brushes"][0]["operation"] = json!("union");
+    let (reviewed, ops) = bsp::review::resolve(&doc, &geometry, &review, false)?;
+    for (i, n) in [2000f64, 3000., 4000.].iter().enumerate() {
+        assert_eq!(reviewed[36 + i * 8..44 + i * 8], n.to_le_bytes())
+    }
+    for origin in [json!([1, 2]), json!([1, null, 3])] {
+        review["origin"] = origin;
+        assert!(bsp::review::resolve(&doc, &geometry, &review, false).is_err())
+    }
+    let files: [&[u8]; 4] = [&editable, &geometry, &reviewed, &ops];
+    let mut manifest = json!({"experimental":true,"sourceSha256":doc["sourceSha256"],"files":{}});
+    for (n, b) in NAMES.into_iter().zip(files) {
+        manifest["files"][n] = json!({"bytes":b.len(),"sha256":hash(b)?})
+    }
+    assert_eq!(
+        check(files, &manifest)?,
+        json!({"brushes":1,"geometrySha256":hash(&geometry)?,"experimental":true})
+    );
+    assert_eq!(check(files, &V::Null)?["experimental"], false);
+    for (i, offset) in [(1, 46), (2, 64), (2, 4), (3, 0)] {
+        let mut changed = files[i].to_vec();
+        changed[offset] ^= 5;
+        let mut bad = files;
+        bad[i] = &changed;
+        assert!(check(bad, &V::Null).is_err())
+    }
+    let spaced = [editable.as_slice(), b" "].concat();
+    assert!(check([&spaced, &geometry, &reviewed, &ops], &manifest).is_err());
+    assert!(check([&editable, &geometry, &reviewed, &[]], &manifest).is_err());
+    manifest["sourceSha256"] = json!(hash(b"changed")?);
+    assert!(check(files, &manifest).is_err());
+    Ok(())
+}
