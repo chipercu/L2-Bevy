@@ -1,17 +1,15 @@
 # M1.7 — офлайн-инвентаризация материалов
 
-Запуск из корня проекта (Node.js 22 и Rust 1.95):
+Запуск из корня проекта с Rust 1.95. В Windows без аргумента пути используется выбранный в редакторе клиент. На Linux укажите корень первым аргументом после material-inventory.
 
 ```powershell
-# Windows
-./scripts/build-asset-index.ps1
-# Linux
-# cargo build --locked -p l2-editor-tools --bin l2-diagnostics
-# mkdir -p .local/editor-tools && cp target/debug/l2-diagnostics .local/editor-tools/
-node --test tools/l2-world-extractor/materials/*.test.mjs
-node tools/l2-world-extractor/materials/inventory.mjs --summary
-node tools/l2-world-extractor/materials/inventory.mjs --graphs
+cargo test --locked -p l2-editor-tools --bin l2-diagnostics
+cargo build --locked -p l2-editor-tools --bin l2-diagnostics
+./target/debug/l2-diagnostics material-inventory --summary
+./target/debug/l2-diagnostics material-inventory --graphs
 ```
+
+Для выборки повторяйте параметр `--only=System-ru/Engine.u` для каждого пакета. Без режима выводится отчёт по таблицам и свойствам. Режим `--full` добавляет каталог связей. Для сборки инструмента в .local/editor-tools на Windows используйте scripts/build-asset-index.ps1.
 
 Последняя команда выводит диагностический JSON-каталог в stdout. Для сохранения использовать локальный непубличный каталог вне assets и web. Вывод содержит исходные свойства и диагностические данные; его нельзя публиковать как ресурсы Production. Исходные пакеты открываются только для чтения.
 

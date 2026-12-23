@@ -5,6 +5,7 @@ use std::{env, fs, io::Write, path::Path};
 mod archive;
 mod audit;
 mod frames;
+mod inventory;
 mod validate;
 #[cfg(windows)]
 use l2_assets::hash;
@@ -113,6 +114,8 @@ fn main() -> R<()> {
         return profile::run(&args);
     }
     match args.as_slice() {
+        [c, file] if c == "brush-operations" => inventory::brush_operations(Path::new(file)),
+        [c, rest @ ..] if c == "material-inventory" => inventory::run(rest),
         [c] if c == "bsp-validate" => validate::run(),
         [c, mode] if c == "bsp-frames" => frames::run(mode),
         [c] if c == "archive-dependencies" => archive::run(),

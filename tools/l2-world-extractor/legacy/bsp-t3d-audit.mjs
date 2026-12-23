@@ -6,20 +6,10 @@ import {pathToFileURL} from 'node:url';
 import {audit} from './bsp-coordinate-audit.mjs';
 import {openPackage} from './unreal-package.mjs';
 import {readBrushTags} from './bsp-tags.mjs';
-import {scanPackage} from '../materials/package-tables.mjs';
-import {readByteEnumBinding, readEnumEvidence} from '../materials/class-evidence.mjs';
+import {diagnosticJson} from '../../diagnostic-client.mjs';
 
 export function operations(file) {
-  let values;
-  scanPackage(readFileSync(file), 'Engine.u', {textureMetadata:false, onPackage({data,names,exports}) {
-    const raw = e => data.subarray(e.offset, e.offset + e.size);
-    const props = exports.filter(e => e.path === 'Engine.Brush.CsgOper' && e.classPath === 'Core.ByteProperty');
-    if (props.length !== 1) throw Error('Expected one Brush.CsgOper');
-    const binding = readByteEnumBinding(raw(props[0]), names, exports);
-    if (binding.enumPath !== 'Engine.Brush.ECsgOper') throw Error('Unexpected CsgOper binding');
-    values = readEnumEvidence(raw(exports[binding.enumRef-1]), names, exports).values;
-  }});
-  return values;
+  return diagnosticJson(['brush-operations',file],null);
 }
 
 function triple(s) {

@@ -3,7 +3,7 @@ on:
   push:
     branches: [dev]
     paths:
-      - 'tools/diagnostic-client.mjs'
+      - 'crates/l2-ue2/**'
       - 'tools/l2-world-extractor/materials/**'
       - 'apps/editor-tools/src/bin/l2-diagnostics/**'
       - 'crates/l2-export/**'
@@ -21,15 +21,22 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - run: rustup toolchain install 1.95.0 --profile minimal
       - run: cargo +1.95.0 test --locked -p l2-editor-tools --bin l2-diagnostics
       - run: cargo +1.95.0 build --locked -p l2-editor-tools --bin l2-diagnostics
       - shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force .local/editor-tools
           $exe = if ($IsWindows) { "l2-diagnostics.exe" } else { "l2-diagnostics" }
-          Copy-Item "target/debug/$exe" .local/editor-tools/
-          node --test "tools/l2-world-extractor/materials/*.test.mjs"
+          foreach ($dir in 'System-ru','Textures','StaticMeshes','Animations','Maps') {
+            New-Item -ItemType Directory -Force "fixture/$dir" | Out-Null
+          }
+          $header = [byte[]]::new(36)
+          [BitConverter]::GetBytes([uint32]2653586369).CopyTo($header,0)
+          $header[4] = 123
+          [IO.File]::WriteAllBytes("fixture/System-ru/Empty.u",$header)
+          foreach ($mode in '--summary','--graphs') {
+            $doc = & "target/debug/$exe" material-inventory fixture $mode | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw "inventory failed" }
+            if ($mode -eq '--summary' -and $doc.summary.packages -ne 1) { throw "package count" }
+            if ($mode -eq '--graphs' -and $doc.kind -ne 'l2-original-material-audit') { throw "catalog type" }
+          }

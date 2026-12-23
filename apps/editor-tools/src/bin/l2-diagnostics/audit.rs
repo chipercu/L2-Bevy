@@ -182,7 +182,8 @@ pub fn build(report: &V) -> R<V> {
         nodes.push(node);
     }
     let diagnostics = dependencies(&nodes)?;
-    let mut result = json!({"schemaVersion":1,"kind":"l2-original-material-audit","runtimeReady":false,"identityPolicy":"case-folded package/full object path, percent encoded; ambiguous IDs are withheld","defaultsStatus":"not-authoritative","sources":sources,"nodes":nodes,"dependencyDiagnostics":diagnostics});
+    let mut result = json!({"schemaVersion":1,"kind":"l2-original-material-audit","runtimeReady":false,"identityPolicy":"case-folded package/full object path, percent encoded; ambiguous IDs are withheld","defaultsStatus":"not-authoritative","sources":sources,"nodes":null,"dependencyDiagnostics":diagnostics});
+    result["nodes"] = V::Array(nodes);
     let bytes = l2_export::interchange::compact_json(&result)?;
     stats["catalogSha256"] = json!(super::hash(bytes.as_bytes())?);
     result["summary"] = stats;

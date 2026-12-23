@@ -42,6 +42,9 @@ impl<'a> Reader<'a> {
     pub fn word(&mut self) -> Result<u32> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
+    pub fn peek_byte(&self) -> Option<u8> {
+        self.data.first().copied()
+    }
     pub fn compact(&mut self) -> Result<i32> {
         let first = self.take(1)?[0];
         let mut magnitude = i64::from(first & 63);
@@ -103,34 +106,34 @@ struct Table {
     count: usize,
     start: usize,
 }
-struct Object {
-    name: usize,
-    outer: i32,
+pub struct Object {
+    pub name: usize,
+    pub outer: i32,
 }
-struct Import {
-    object: Object,
-    package: usize,
-    class: usize,
+pub struct Import {
+    pub object: Object,
+    pub package: usize,
+    pub class: usize,
 }
-struct Export {
-    object: Object,
-    class: i32,
-    base: i32,
-    flags: u32,
-    size: i32,
-    offset: i32,
+pub struct Export {
+    pub object: Object,
+    pub class: i32,
+    pub base: i32,
+    pub flags: u32,
+    pub size: i32,
+    pub offset: i32,
 }
-struct Package {
-    version: u32,
-    flags: u32,
-    names: Vec<String>,
-    imports: Vec<Import>,
-    exports: Vec<Export>,
+pub struct Package {
+    pub version: u32,
+    pub flags: u32,
+    pub names: Vec<String>,
+    pub imports: Vec<Import>,
+    pub exports: Vec<Export>,
 }
 use std::borrow::Cow;
 
 // Buffered tools and the ranged reader share all table/extent validation.
-fn parse(bytes: &[u8]) -> Result<Package> {
+pub fn parse(bytes: &[u8]) -> Result<Package> {
     parse_with(bytes.len(), |start, n| {
         Ok(Cow::Borrowed(&bytes[start..start + n]))
     })
@@ -273,7 +276,7 @@ fn ranges_reject_short_and_oversized_frames() {
 }
 
 impl Package {
-    fn path(&self, package: &str, mut id: i32) -> Result<String> {
+    pub fn path(&self, package: &str, mut id: i32) -> Result<String> {
         let mut seen = [0; 64];
         let mut nodes = [0; 64];
         let mut n = 0;
@@ -295,7 +298,7 @@ impl Package {
             seen[n] = id;
             nodes[n] = obj.name;
             n += 1;
-            length += self.names[obj.name].len() + 1;
+            length += self.names.get(obj.name).ok_or("invalid name index")?.len() + 1;
             if length > 65536 {
                 return Err("object path limit");
             }
