@@ -132,7 +132,7 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn node_encoder_fixture() {
+fn bsp1_encoder_fixture() {
     let Some(path) = std::env::var_os("BSP1_FIXTURE") else {
         return;
     };

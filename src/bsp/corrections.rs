@@ -86,8 +86,8 @@ pub fn apply(base: &[u8], request: &str) -> Result<Vec<u8>, &'static str> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::collision::CollisionMesh;
     use super::*;
-    use crate::bsp::collision::CollisionMesh;
     fn tetra() -> Vec<u8> {
         encode_indexed(
             &[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
