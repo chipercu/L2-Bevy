@@ -477,3 +477,69 @@ mod content;
 
 #[path = "world/plan.rs"]
 mod plan;
+
+#[test]
+fn usx_batch_preserves_good_models_around_damaged_uv0() {
+    for (stem, bad, expected) in [
+        (
+            "FX_E_S",
+            32,
+            "f35de0cf513c389e9fed3ef54bb9cf1426a186d71099be49a48351cb0102076d",
+        ),
+        (
+            "Steel_castle_Ctower_S",
+            4,
+            "e9cd5ad6d2733bbf84c0ed94665a4754822da1f004e5db00be05823eadc1f720",
+        ),
+    ] {
+        let file = format!("{stem}.usx");
+        let relative = format!("StaticMeshes/{file}");
+        let Some(root) = original(&[&relative]) else {
+            continue;
+        };
+        let (digest, data, _) = l2_export::catalog::package(&root.join(relative)).unwrap();
+        if digest != expected {
+            eprintln!("Skipping different revision of {file}");
+            continue;
+        }
+        let (good, path) = l2_ue2::inventory::meshes(&data, stem)
+            .unwrap()
+            .into_iter()
+            .find(|(id, _)| *id != bad)
+            .unwrap();
+        let mut input = (data.len() as u32).to_le_bytes().to_vec();
+        input.extend(3u32.to_le_bytes());
+        input.extend(data);
+        for id in [good, bad, good] {
+            input.extend(id.to_le_bytes())
+        }
+        let mut bytes = vec![];
+        l2_export::usx::export(&file, &digest, &input[..], &mut bytes).unwrap();
+        let mut rest = &bytes[..];
+        let mut previous = None;
+        for status in [0, 2, 0] {
+            assert_eq!(rest[0], status, "{file}");
+            let start = 9 + u32_at(rest, 1) as usize;
+            let end = start + u32_at(rest, 5) as usize;
+            let payload = &rest[start..end];
+            rest = &rest[end..];
+            if status == 2 {
+                assert!(String::from_utf8_lossy(payload).contains("non-finite UV"));
+                continue;
+            }
+            assert_eq!(&payload[..4], b"glTF");
+            assert_eq!(u32_at(payload, 8) as usize, payload.len());
+            let doc: V =
+                serde_json::from_slice(&payload[20..20 + u32_at(payload, 12) as usize]).unwrap();
+            let source = &doc["meshes"][0]["extras"]["source"];
+            assert_eq!(source["packageHash"], digest);
+            assert_eq!(source["ref"], good);
+            assert_eq!(source["path"], path);
+            if let Some(first) = previous {
+                assert!(first == payload)
+            }
+            previous = Some(payload);
+        }
+        assert!(rest.is_empty());
+    }
+}

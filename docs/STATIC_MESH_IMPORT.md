@@ -97,7 +97,7 @@ Rust группирует зависимости непустых секций �
 
 ```powershell
 ./.local/editor-tools/asset-index.exe --map-diagnostics target/static-mesh-inventory.json
-node --test tools/l2-world-extractor/static-mesh.test.mjs scripts/test-bsp-local.mjs
+powershell -NoProfile -File scripts/test-client.ps1
 ```
 
 Локальный сервер читает данные при первом открытии раздела. Маршрут `/static-mesh/inventory` отдаёт сокращённую сводку без исходных байтов. Отчёт, оригинальные пакеты и снимки сцены не публикуются. Объекты с ошибкой чтения остаются в списке с причиной, без выдуманной позиции. Для отсутствующего пакета сохраняется полное имя объекта. Два запуска на имеющихся данных дали побайтно одинаковый отчёт.

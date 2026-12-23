@@ -386,3 +386,55 @@ fn restart_preserves_names_and_texture_identity() {
     assert_eq!(get(&format!("swatch/{A}"), 200)[14], 57);
     get(&format!("swatch/{}?file=tree.json", "4".repeat(16)), 404);
 }
+
+#[test]
+fn animation_rejects_stale_edits_and_incompatible_frames() {
+    let p = Project::new();
+    let mut records = Vec::new();
+    for i in 1..=3u8 {
+        let w = if i == 3 { 4 } else { 2 };
+        let raw = vec![i; w as usize * 8];
+        let d = hash(&raw).unwrap();
+        p.put(
+            &format!("content/.registry/textures/{d}-{w}x2-1.ktx2"),
+            codec([0, w, 2, 1, 1, 0], &raw),
+        );
+        records.push(json!({"id":i.to_string().repeat(16),"path":format!("Town.Flame{i}"),"kind":"texture","file":"Textures/Town.utx","links":[],"dependencies":[],"surface":{"width":w,"height":2,"levels":1,"type":"texture","digest":d}}));
+    }
+    p.publish("staticMesh", json!(records), json!({}));
+    sync(&p, V::Null);
+    let save = |revision: u32, id: &V, frames: V, fps: u32| {
+        let input = json!({"revision":revision,"id":id,"clip":{"frames":frames,"fps":fps,"name":"Flame","loop":true,"loopStart":0}});
+        p.run(
+            &[
+                "--material-file",
+                "editor-animation",
+                "58adf4d9-3acf-41e2-bd36-059fa4457502",
+            ],
+            input.to_string().as_bytes(),
+        )
+    };
+    let saved = parse(ok(save(0, &V::Null, json!([A, B]), 20)));
+    let id = &saved["clipId"];
+    let file = "content/Textures/Town/Flame.anim.json";
+    assert!(id.is_string());
+    assert_eq!(parse(p.read(file))["id"], *id);
+    fails(save(0, id, json!([A, B]), 20), "Библиотека изменилась");
+    assert!(!save(1, id, json!([A, "3".repeat(16)]), 20).status.success());
+    ok(save(1, id, json!([B, A]), 8));
+    let library = || parse(ok(p.run(&["--material-file", "library", "-"], &[])));
+    assert_eq!(library()["animations"][0]["frames"], json!([B, A]));
+    let graph = parse(ok(p.run(
+        &[
+            "--material-file",
+            "editor-asset",
+            "58adf4d9-3acf-41e2-bd36-059fa4457502",
+        ],
+        json!({"animation":id}).to_string().as_bytes(),
+    )));
+    assert_eq!(graph["fps"], 8);
+    assert_eq!(graph["frames"].as_array().unwrap().len(), 2);
+    p.put(file, "outside change");
+    assert!(!save(2, id, json!([B, A]), 15).status.success());
+    assert_eq!(library()["revision"], 2);
+}

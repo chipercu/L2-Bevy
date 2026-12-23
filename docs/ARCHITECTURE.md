@@ -1,5 +1,11 @@
 # Архитектура
 
+## Граница между редактором и инструментами · ADR 195
+
+Rust отвечает за чтение пакетов, хранение Content, изменение данных, экспорт, сервер редактора и подготовку выпуска. Общая логика живёт в крейтах предметной области. Сервер и команды используют эти крейты. Сборка, сервер и автоматические проверки работают без Node.js.
+
+В браузере остаются интерфейс редактора, загрузка WASM, клиентские хранилища, обработчики взаимодействия и диагностика WebGPU. Для операций над файлами проекта интерфейс вызывает HTTP API редактора. Браузерный код может проверять ввод и строить предварительный просмотр. Сервер самостоятельно проверяет данные перед записью. Возможная замена интерфейса на React обсуждается отдельно.
+
 Offline UNR exporter → версионированные HTTP assets → AssetServer → World/Region/Chunk → streaming → terrain/static meshes/vegetation → Bevy PBR/WebGPU. Исходные данные независимы от render backend. Начать с существующего single crate; workspace l2-world (без Bevy), l2-runtime, l2-importer, apps/world-viewer — возможный следующий шаг.
 
 Модули src/world, terrain, streaming, static_mesh, vegetation, viewer. Плагины L2AssetsPlugin, L2WorldPlugin, L2StreamingPlugin, L2TerrainPlugin, L2StaticMeshPlugin, L2VegetationPlugin, L2RenderPlugin, L2DebugPlugin. Общие чанки и бюджеты памяти.

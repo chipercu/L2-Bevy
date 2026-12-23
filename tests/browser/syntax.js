@@ -7,9 +7,9 @@ async function parseOnly(source){
  try{await import(url)}finally{URL.revokeObjectURL(url)}
 }
 
-test('Chrome parses BSP visibility runner and extractor UI',async()=>{
+test('Chrome parses extractor UI',async()=>{
  await assert.rejects(parseOnly('const ='),SyntaxError);
- for(const file of ['tools/bsp-visibility-browser.mjs','tools/l2-world-extractor/web/app.js']){
+ for(const file of ['tools/l2-world-extractor/web/app.js']){
    const response=await fetch('../../'+file);
    assert.equal(response.status,200);
    await assert.rejects(parseOnly(await response.text()),/__syntax_check__/);

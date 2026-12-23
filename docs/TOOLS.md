@@ -8,7 +8,7 @@
 |---|---|---|
 | Запустить локальный клиент | [run-ide.ps1](../scripts/run-ide.ps1) | Сборка WASM и нативного каталога, [локальный сервер](../apps/editor-server/src/main.rs) |
 | Собрать ресурсы и проверить дистрибутив | [Команды сборки](STORAGE.md) | [l2-build](../crates/l2-build/src/main.rs) и [публикация](../crates/l2-build/src/distribution/publish.rs) |
-| Добавить источник или обновить список файлов | [Панель импорта](../web/asset-compiler.mjs) → [локальный API](../apps/editor-server/src/main.rs) | [Rust](../apps/editor-tools/src/bin/asset-index/main.rs) проверяет папку, сохраняет настройки и перечисляет файлы. [Чтение настроек из Node](../scripts/client-sources.mjs) нужно остальным инструментам |
+| Добавить источник или обновить список файлов | [Панель импорта](../web/asset-compiler.mjs) → [локальный API](../apps/editor-server/src/main.rs) | [Rust](../apps/editor-tools/src/bin/asset-index/main.rs) проверяет папку, сохраняет настройки и перечисляет файлы. [Модуль настроек](../apps/editor-tools/src/lib.rs) читает сохранённые источники |
 | Посмотреть текстуру или свойства материала | [Предпросмотр](EDITOR.md#текстуры-и-свойства-материалов) → `/asset-compiler/preview` | [Декодер Rust](../crates/l2-ue2/src/texture/mod.rs) в составе `asset-index`, один выбранный уровень за запрос |
 | Посмотреть объекты и ссылки | [Состав пакета](EDITOR.md#просмотр-состава-пакета) → `/asset-compiler/tables` | [Таблицы Rust](../crates/l2-ue2/src/lib.rs) внутри [asset-index](../apps/editor-tools/src/bin/asset-index/main.rs). Интерфейс работает по запросу, без записи результата на диск |
 | Получить размещения | [Инспектор](../web/static-mesh.mjs) → `/static-mesh/inventory` | [Карты и ссылки USX](../crates/l2-export/src/catalog/maps.rs) |
@@ -40,9 +40,9 @@
 
 ### Контрольная сверка текстур V238
 
-Проверены 266 уровней 35 текстур восстановленного клиента. Все байты RGBA совпали с результатом [текущего экспортёра](../tools/l2-world-extractor/textures.mjs). В `GL_sl_tx.utx` проверены 18 уровней BGRA8, в `GL_CV_LOD_T.utx` — 228 DXT1, 6 DXT3 и 6 BGRA8, в `Foliage.utx` — 8 DXT5 объекта № 1. У двух объектов `Engine.Shader` совпали ссылки `Diffuse`, `Opacity` и флаг `TwoSided`.
+Проверены 266 уровней 35 текстур восстановленного клиента. Все байты RGBA совпали с результатом экспортёра V238 (исторический файл textures.mjs, ревизия 97a309c). В `GL_sl_tx.utx` проверены 18 уровней BGRA8, в `GL_CV_LOD_T.utx` — 228 DXT1, 6 DXT3 и 6 BGRA8, в `Foliage.utx` — 8 DXT5 объекта № 1. У двух объектов `Engine.Shader` совпали ссылки `Diffuse`, `Opacity` и флаг `TwoSided`.
 
-[Регрессионные тесты](../scripts/test-bsp-local.mjs) при наличии соответствующих пакетов сравнивают по одной цепочке каждого формата и свойства шейдеров. Проверка назначения материалов секциям Static Mesh в сцене остаётся отдельной задачей.
+Проверки HTTP редактора выполняются тестами Cargo после подготовки l2-editor-server. Обычный запуск L2 - Test включает их автоматически.
 
 ## Что запускается отдельно
 
@@ -58,8 +58,7 @@
 Основная команда — **L2 - Test**. Для изменений парсера дополнительно выполните из корня в PowerShell.
 
 ```powershell
-$tests = Get-ChildItem -LiteralPath tools/l2-world-extractor/materials -Filter '*.test.mjs' -File
-node --test $tests.FullName
+cargo test --locked -p l2-ue2 -p l2-export -p l2-mesh -p l2-materials
 ```
 
 Без выбранного клиента часть тестов пропускается. При работе с реальными данными проверьте число пропущенных тестов и откройте результат в редакторе.

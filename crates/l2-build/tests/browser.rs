@@ -63,7 +63,7 @@ fn allowed(file: &str) -> bool {
         || matches!(
             file,
             "tools/bsp-webgpu-precision.mjs"
-                | "tools/bsp-visibility-browser.mjs"
+                | "crates/l2-materials/src/editor/nodes.json"
                 | "tools/l2-world-extractor/log-summary.mjs"
                 | "tools/l2-world-extractor/legacy/bsp-visibility-math.mjs"
                 | "tools/l2-world-extractor/web/app.js"
@@ -265,6 +265,6 @@ async fn browser_modules() -> R<()> {
     if !installed {
         eprintln!("No installed BSP collision mesh, skipping V188 coverage");
     }
-    assert_eq!(report["count"], 87 + map_count + usize::from(installed));
+    assert_eq!(report["count"], 97 + map_count + usize::from(installed));
     Ok(())
 }

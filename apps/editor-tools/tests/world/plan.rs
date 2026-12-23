@@ -21,6 +21,9 @@ impl Drop for Server {
 }
 impl Server {
     pub(super) fn start(dir: &Path) -> Self {
+        Self::launch(dir, dir, false)
+    }
+    fn launch(dir: &Path, sandbox: &Path, release: bool) -> Self {
         let port = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -28,10 +31,13 @@ impl Server {
             .port();
         let mut s = Self {
             port,
-            child: Command::new(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../.local/editor-tools/l2-editor-server.exe"),
-            )
+            child: Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join(if release {
+                "../../.local/editor-tools/l2-build.exe"
+            } else {
+                "../../.local/editor-tools/l2-editor-server.exe"
+            }))
+            .args(release.then_some("preview"))
+            .envs((dir != sandbox).then(|| ("L2_BSP_PROJECT_DIR", sandbox.to_path_buf())))
             .current_dir(dir)
             .env("VITE_DEV_PORT", port.to_string())
             .env(
@@ -69,10 +75,6 @@ impl Server {
         body: &[u8],
         expected: u16,
     ) -> Vec<u8> {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(20)))
-            .unwrap();
         let host = format!("127.0.0.1:{}", self.port);
         let (method, mut extra) = match auth {
             Some((token, path)) => {
@@ -92,7 +94,29 @@ impl Server {
         if name == "content" {
             extra = extra.replace("application/octet-stream", "application/json");
         }
-        write!(stream,"{method} /asset-compiler/{name} HTTP/1.1\r\nHost: {host}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",body.len()).unwrap();
+        self.request(
+            method,
+            &format!("asset-compiler/{name}"),
+            &extra,
+            body,
+            expected,
+        )
+        .1
+    }
+    fn request(
+        &self,
+        method: &str,
+        name: &str,
+        extra: &str,
+        body: &[u8],
+        expected: u16,
+    ) -> (String, Vec<u8>) {
+        let host = format!("127.0.0.1:{}", self.port);
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        write!(stream,"{method} /{name} HTTP/1.1\r\nHost: {host}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",body.len()).unwrap();
         stream.write_all(body).unwrap();
         let mut response = vec![];
         stream.read_to_end(&mut response).unwrap();
@@ -105,7 +129,7 @@ impl Server {
             "{name}: {}",
             String::from_utf8_lossy(&payload[..payload.len().min(400)])
         );
-        payload.to_vec()
+        (headers.to_ascii_lowercase(), payload.to_vec())
     }
 }
 
@@ -203,4 +227,120 @@ fn plan_trial_and_ephemeral_reports() {
     drop(s);
     Server::start(root).api("plan-report", None, &[], 404);
     assert!(!root.join("target").exists() && !root.join("data").exists());
+}
+
+#[test]
+#[ignore = "requires staged editor server and preview"]
+fn editor_and_preview_are_isolated() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = super::Project::new();
+    let editor = Server::launch(&root, &tmp.0, false);
+    let preview = Server::launch(&root, &tmp.0, true);
+    for (server, mode) in [(&editor, "editor"), (&preview, "release")] {
+        server.request("GET", "", "", &[], 200);
+        let trust = server.request("GET", "release-trust.mjs", "", &[], 200).1;
+        assert!(
+            String::from_utf8(trust)
+                .unwrap()
+                .contains(&format!("localMode='{mode}'"))
+        );
+    }
+    for route in [
+        "editor.mjs",
+        "static-world.mjs",
+        "model-studio.mjs",
+        "material-graph.mjs",
+        "material-studio.mjs",
+        "material-preview.mjs",
+        "material-import.mjs",
+        "asset-compiler/materials",
+        "asset-compiler/status",
+        "bsp-project",
+        "bsp-local/catalog",
+        "static-mesh/inventory",
+        "workspace.css",
+        "content-browser.mjs",
+        "assets/characters/MFighter.glb",
+    ] {
+        preview.request("GET", route, "", &[], 404);
+    }
+    for route in [
+        "editor.mjs",
+        "workspace.mjs",
+        "workspace.css",
+        "static-glb.mjs",
+        "static-mesh.mjs",
+        "material-graph.mjs",
+        "content-browser.mjs",
+    ] {
+        editor.request("GET", route, "", &[], 200);
+    }
+    let (headers, body) = editor.request("HEAD", "editor.mjs?v=1", "", &[], 200);
+    assert!(body.is_empty());
+    for key in [
+        "cross-origin-opener-policy: same-origin",
+        "cross-origin-embedder-policy: require-corp",
+    ] {
+        assert!(headers.contains(key))
+    }
+    editor.request(
+        "GET",
+        "editor.mjs",
+        "Sec-Fetch-Site: cross-site\r\n",
+        &[],
+        403,
+    );
+    editor.request("GET", "%2e%2e%2fCargo.toml", "", &[], 403);
+    editor.request("GET", "bad%xx", "", &[], 400);
+    editor.request("GET", "Cargo.toml", "", &[], 404);
+    for headers in ["", "Origin: null\r\n", "Origin: https://example.org\r\n"] {
+        editor.request("POST", "bsp-project", headers, b"{}", 403);
+        editor.request("POST", "asset-compiler/plan", headers, b"{}", 403);
+    }
+}
+
+#[test]
+#[ignore = "requires staged editor and local BSP data"]
+fn local_bsp_roundtrip() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = super::Project::new();
+    let s = Server::launch(&root, &tmp.0, false);
+    let get = |key: &str| s.request("GET", key, "", &[], 200).1;
+    let parse = |v: Vec<u8>| serde_json::from_slice::<V>(&v).unwrap();
+    if super::original(&["Maps/17_22.unr", "Maps/17_23.unr"]).is_some() {
+        let bytes = get("static-mesh/inventory");
+        assert!(get("static-mesh/inventory") == bytes);
+        let doc = parse(bytes);
+        assert_eq!(doc["regions"][0]["summary"]["actors"], 1933);
+        assert_eq!(doc["regions"][1]["summary"]["actors"], 473);
+    }
+    if !root
+        .join("content/Maps/17_22/BSP/base/surfaces.json")
+        .exists()
+        || !root.join(super::INDEX).exists()
+    {
+        return;
+    }
+    assert!(!parse(get("bsp-local/catalog"))["172/0"]["wall"].is_null());
+    assert!(!parse(get("bsp-local/graphs"))["roots"]["-316"].is_null());
+    assert_eq!(&get("assets/bsp-local/-316.png")[1..4], b"PNG");
+    let state = parse(get("bsp-project"));
+    let post = |key: &str, token: &V, status| {
+        let headers = format!(
+            "Origin: http://127.0.0.1:{}\r\nContent-Type: application/json\r\n",
+            s.port
+        );
+        let data =
+            serde_json::json!({"draft":state["draft"],"previous":state["version"],"token":token});
+        s.request("POST", key, &headers, data.to_string().as_bytes(), status)
+            .1
+    };
+    let draft = parse(post("bsp-local/draft", &V::Null, 200));
+    post("bsp-project", &V::Null, 400);
+    let saved = parse(post("bsp-project", &draft["token"], 200));
+    let version = saved["version"].as_str().unwrap();
+    assert_eq!(
+        &get(&format!("bsp-local/game?version={version}"))[..8],
+        b"L2BSP001"
+    );
 }
