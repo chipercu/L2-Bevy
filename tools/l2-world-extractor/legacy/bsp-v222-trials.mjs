@@ -1,4 +1,4 @@
-import {prepareReplay,replayRoles,replayDecisions} from '../bsp-pipeline.mjs';
+import {prepareReplay,replayRoles,replayDecisions} from '../../diagnostic-client.mjs';
 import {clientFile} from "../../../scripts/client-sources.mjs";
 // Isolated sensitivity experiment only. Never writes back to a bundle or installs assets.
 import {createHash} from 'node:crypto';

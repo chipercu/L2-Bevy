@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url';
 import {readLevelOrder} from './bsp-level.mjs';
 import {openPackage} from './unreal-package.mjs';
 import {candidateReview} from './bsp-candidate.mjs';
-import {prepareReplay} from '../bsp-pipeline.mjs';
+import {prepareReplay} from '../../diagnostic-client.mjs';
 import {inspectModel, coordinateTables} from './bsp-model400.mjs';
 
 const source = 'c6fb3504f369d07035e456f132d0e4c3923017824d771011d98cdc3bfbbad4b5';

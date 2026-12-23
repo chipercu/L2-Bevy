@@ -6,6 +6,8 @@ mod archive;
 mod audit;
 mod frames;
 mod inventory;
+#[cfg(windows)]
+mod pipeline;
 mod validate;
 #[cfg(windows)]
 use l2_assets::hash;
@@ -114,6 +116,8 @@ fn main() -> R<()> {
         return profile::run(&args);
     }
     match args.as_slice() {
+        #[cfg(windows)]
+        [c] if c == "bsp-run" || c == "bsp-install" => pipeline::run(c == "bsp-install"),
         [c, file] if c == "brush-operations" => inventory::brush_operations(Path::new(file)),
         [c, rest @ ..] if c == "material-inventory" => inventory::run(rest),
         [c] if c == "bsp-validate" => validate::run(),

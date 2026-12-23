@@ -1,13 +1,13 @@
 //! Validate all four staged files before starting the diagnostic compiler.
 use super::{R, V, bsp, hash, json};
 use std::io::{BufRead, Read};
-const NAMES: [&str; 4] = [
+pub(super) const NAMES: [&str; 4] = [
     "editable.json",
     "geometry.bsp1",
     "reviewed.bse1",
     "operations.bin",
 ];
-fn check(files: [&[u8]; 4], manifest: &V) -> R<V> {
+pub(super) fn check(files: [&[u8]; 4], manifest: &V) -> R<V> {
     let [editable, geometry, reviewed, ops] = files;
     if files.iter().any(|data| data.is_empty()) {
         return Err("Missing or empty BSP member".into());

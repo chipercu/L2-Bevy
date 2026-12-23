@@ -35,3 +35,44 @@ export function validateBspContents({editable,geometry,reviewed,operations,manif
   if(!files.every(Buffer.isBuffer))throw Error('Missing or empty BSP member');
   return diagnosticJson(['bsp-validate'],[manifest,files.map(f=>f.length)],files);
 }
+
+import path from "node:path";
+// Historical replay scripts exchange files with the same offline compiler as PowerShell.
+import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+
+function replay(action){
+    const dir=mkdtempSync(path.join(tmpdir(),'l2-bsp-replay-'));
+    const file=name=>path.join(dir,name);
+    const run=(...args)=>execFileSync(diagnostic,args,{windowsHide:true});
+    try{return action(file,run);}finally{rmSync(dir,{recursive:true,force:true});}
+}
+export function prepareReplay(input,policy){
+    return replay((file,run)=>{
+        writeFileSync(file('policy'),JSON.stringify(policy));
+        run('bsp-prepare',input,file('policy'),file('bundle'),'--experimental');
+        const read=name=>readFileSync(file('bundle/'+name));
+        return {report:JSON.parse(read('editable.json')),audit:JSON.parse(read('audit.json')),
+            review:JSON.parse(read('candidate.json')),geometry:read('geometry.bsp1'),
+            overlay:read('reviewed.bse1'),ops:read('operations.bin')};
+    });
+}
+export function replayRoles(report,geometry){
+    return replay((file,run)=>{
+        writeFileSync(file('report'),JSON.stringify(report));
+        writeFileSync(file('geometry'),geometry);
+        run('bsp-role-candidate',file('report'),file('geometry'),file('review'),'--experimental');
+        run('bsp-roles',file('report'),file('geometry'),file('review'),file('roles'));
+        return {policy:JSON.parse(readFileSync(file('review'))),roleBytes:readFileSync(file('roles'))};
+    });
+}
+
+export function replayDecisions(report,geometry,review){
+    return replay((file,run)=>{
+        writeFileSync(file('report'),JSON.stringify(report));
+        writeFileSync(file('geometry'),geometry);
+        writeFileSync(file('review'),JSON.stringify(review));
+        run('bsp-resolve',file('report'),file('geometry'),file('review'),file('resolved'),'--experimental');
+        return {overlay:readFileSync(file('resolved/reviewed.bse1')),ops:readFileSync(file('resolved/operations.bin'))};
+    });
+}

@@ -3455,10 +3455,12 @@ dependencies = [
  "hyper-util",
  "l2-assets",
  "l2-export",
+ "l2-world",
  "percent-encoding",
  "serde_json",
  "tokio",
  "tokio-util",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

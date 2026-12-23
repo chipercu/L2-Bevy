@@ -15,6 +15,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 type Body = UnsyncBoxBody<Bytes, Error>;
 type Reply = Response<Body>;
 mod api;
+mod extractor;
 #[cfg(windows)]
 mod lights;
 mod operations;
@@ -312,6 +313,9 @@ fn file_body(data: fs::File) -> Body {
 }
 #[tokio::main]
 async fn main() -> Result<(), Error> {
+    if std::env::args().nth(1).as_deref() == Some("--extractor") {
+        return extractor::serve().await;
+    }
     if !cfg!(windows) {
         return Err("Editor requires Windows".into());
     }
