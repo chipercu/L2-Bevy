@@ -83,7 +83,25 @@ pub(super) fn submit(ctx: Arc<Studio>, path: &str, mut args: V) -> R<Reply> {
     Ok(send(202, job))
 }
 fn run(ctx: &Studio, path: &str, args: &V, source: &str) -> R<V> {
-    let mut command = if path == "/run" {
+    let mut input_args = args.clone();
+    let mut command = if path == "/run"
+        && args["modes"].as_array().is_some_and(|ms| {
+            !ms.is_empty()
+                && ms
+                    .iter()
+                    .all(|m| matches!(m.as_str(), Some("raw" | "dependencies" | "actors")))
+        }) {
+        input_args["files"] = json!(files::inventory(Path::new(
+            args["client"].as_str().ok_or("missing client")?
+        ))?);
+        let mut c = Command::new(if cfg!(windows) {
+            ".local/editor-tools/l2-diagnostics.exe"
+        } else {
+            ".local/editor-tools/l2-diagnostics"
+        });
+        c.arg("archive-job");
+        c
+    } else if path == "/run" {
         let mut c = Command::new("node");
         c.arg("tools/l2-world-extractor/worker.mjs").arg(path);
         c
@@ -110,7 +128,7 @@ fn run(ctx: &Studio, path: &str, args: &V, source: &str) -> R<V> {
         .spawn()?;
     let result = (|| -> R<V> {
         let mut input = child.stdin.take().unwrap();
-        input.write_all(&serde_json::to_vec(args)?)?;
+        input.write_all(&serde_json::to_vec(&input_args)?)?;
         drop(input);
         let mut result = None;
         for line in BufReader::new(child.stdout.take().unwrap()).lines() {

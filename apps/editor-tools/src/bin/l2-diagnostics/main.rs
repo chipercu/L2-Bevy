@@ -122,29 +122,12 @@ fn main() -> R<()> {
         [c, rest @ ..] if c == "material-inventory" => inventory::run(rest),
         [c] if c == "bsp-validate" => validate::run(),
         [c, mode] if c == "bsp-frames" => frames::run(mode),
+        [c] if c == "archive-job" => archive::job(),
         [c] if c == "archive-dependencies" => archive::run(),
         [c, file, out] if c == "archive-raw" => {
             let path = Path::new(file);
             let out = Path::new(out);
-            let meta = fs::symlink_metadata(path)?;
-            if !meta.is_file() || meta.len() > 256 * 1024 * 1024 + 28 {
-                return Err("invalid archive input".into());
-            }
-            let original = fs::read(path)?;
-            let sha = hash(&original)?;
-            let mut data = original.clone();
-            l2_export::interchange::decode_package(path, &mut data)?;
-            let tables: V = serde_json::from_str(&l2_ue2::archive::tables(&data)?)?;
-            fs::create_dir(out)?;
-            put(
-                out.join(path.file_name().ok_or("missing source name")?),
-                &original,
-            )?;
-            put(out.join("decoded.bin"), &data)?;
-            put(
-                out.join("tables.json"),
-                &serde_json::to_vec_pretty(&tables)?,
-            )?;
+            let sha = archive::raw(path, out)?;
             println!("{sha}");
             Ok(())
         }

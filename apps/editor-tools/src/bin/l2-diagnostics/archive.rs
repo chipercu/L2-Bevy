@@ -1,17 +1,22 @@
 //! Archive dependency traversal follows only unambiguous package roots.
+mod actors;
+mod export;
 use super::{R, V, json};
+pub use export::{job, raw};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
     path::Path,
 };
 
-fn load(path: &Path) -> R<Vec<String>> {
+fn source(path: &Path) -> R<Vec<u8>> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() || meta.len() > 256 * 1024 * 1024 + 28 {
         return Err("invalid archive input".into());
     }
-    let mut data = fs::read(path)?;
+    Ok(fs::read(path)?)
+}
+fn decode(path: &Path, data: &mut Vec<u8>) -> R<()> {
     let header = data.get(..28).ok_or("short wrapper")?;
     let wrapper = String::from_utf16_lossy(
         &header
@@ -22,7 +27,12 @@ fn load(path: &Path) -> R<Vec<String>> {
     if !matches!(wrapper.as_str(), "Lineage2Ver111" | "Lineage2Ver121") {
         return Err(format!("Unsupported header: {wrapper}").into());
     }
-    l2_export::interchange::decode_package(path, &mut data)?;
+    l2_export::interchange::decode_package(path, data)?;
+    Ok(())
+}
+fn load(path: &Path) -> R<Vec<String>> {
+    let mut data = source(path)?;
+    decode(path, &mut data)?;
     Ok(l2_ue2::archive::roots(&data)?)
 }
 

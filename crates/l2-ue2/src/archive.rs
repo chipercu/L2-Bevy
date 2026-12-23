@@ -1,7 +1,7 @@
 //! Archive exports keep the original extractor's signed flags and unqualified object paths.
 use super::*;
 
-fn object_name(p: &Package, mut id: i32) -> String {
+pub fn object_name(p: &Package, mut id: i32) -> String {
     let mut parts = Vec::new();
     for _ in 0..=16 {
         let object = match id.cmp(&0) {
