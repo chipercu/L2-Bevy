@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildMaterialCatalog } from "./graph.mjs";
+import { buildMaterialCatalog } from "./inventory.mjs";
 const tag=(name,ref,reference)=>({name,index:null,offset:0,rawHex:"00",decoded:{kind:"object",ref},reference});
 const mat=(ref,path,tags=[])=>({ref,path,classPath:"Engine.Shader",properties:{tags,defaultsStatus:"not-decoded"}});
 const pkg=(file,packageName,materials)=>({file,package:packageName,sha256:"fixture",version:123,license:37,materials});

@@ -43,30 +43,7 @@ pub fn package(path: &Path) -> R<(String, Vec<u8>, usize)> {
     let mut data = read(path)?;
     let bytes = data.len();
     let digest = hash(&data)?;
-    if !data.starts_with(&0x9e2a83c1u32.to_le_bytes()) {
-        let header = data.get(..28).ok_or("short wrapper")?;
-        let wrapper = String::from_utf16(
-            &header
-                .chunks_exact(2)
-                .map(|b| u16::from_le_bytes([b[0], b[1]]))
-                .collect::<Vec<_>>(),
-        )?;
-        let key = match wrapper.as_str() {
-            "Lineage2Ver111" => 0xac,
-            "Lineage2Ver121" => path
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .to_lowercase()
-                .encode_utf16()
-                .fold(0u8, |a, b| a.wrapping_add(b as u8)),
-            _ => return Err("unsupported package wrapper".into()),
-        };
-        data.drain(..28);
-        for b in &mut data {
-            *b ^= key
-        }
-    }
+    crate::interchange::decode_package(path, &mut data)?;
     Ok((digest, data, bytes))
 }
 fn names(folder: &Path, ext: &str) -> R<Vec<String>> {

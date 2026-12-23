@@ -4,17 +4,31 @@ on:
     branches: [dev]
     paths:
       - 'tools/l2-world-extractor/materials/**'
+      - 'apps/editor-tools/src/bin/l2-diagnostics/**'
+      - 'crates/l2-export/**'
+      - 'crates/l2-assets/**'
       - '.github/workflows/material-inventory.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   inventory:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tools/l2-world-extractor/materials/*.test.mjs
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: cargo +1.95.0 test --locked -p l2-editor-tools --bin l2-diagnostics
+      - run: cargo +1.95.0 build --locked -p l2-editor-tools --bin l2-diagnostics
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .local/editor-tools
+          $exe = if ($IsWindows) { "l2-diagnostics.exe" } else { "l2-diagnostics" }
+          Copy-Item "target/debug/$exe" .local/editor-tools/
+          node --test "tools/l2-world-extractor/materials/*.test.mjs"

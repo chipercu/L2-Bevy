@@ -3472,6 +3472,7 @@ dependencies = [
  "l2-textures",
  "l2-ue2",
  "l2-world",
+ "ring",
  "serde_json",
 ]
 

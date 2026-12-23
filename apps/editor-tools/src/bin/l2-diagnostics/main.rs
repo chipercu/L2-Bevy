@@ -2,6 +2,18 @@
 use l2_export::diagnostic as bsp;
 use serde_json::{Value as V, json};
 use std::{env, fs, io::Write, path::Path};
+mod archive;
+mod audit;
+#[cfg(windows)]
+use l2_assets::hash;
+#[cfg(not(windows))]
+fn hash(data: &[u8]) -> R<String> {
+    Ok(ring::digest::digest(&ring::digest::SHA256, data)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
 #[cfg(windows)]
 mod bundle;
 #[cfg(windows)]
@@ -99,6 +111,33 @@ fn main() -> R<()> {
         return profile::run(&args);
     }
     match args.as_slice() {
+        [c] if c == "archive-dependencies" => archive::run(),
+        [c, file, out] if c == "archive-raw" => {
+            let path = Path::new(file);
+            let out = Path::new(out);
+            let meta = fs::symlink_metadata(path)?;
+            if !meta.is_file() || meta.len() > 256 * 1024 * 1024 + 28 {
+                return Err("invalid archive input".into());
+            }
+            let original = fs::read(path)?;
+            let sha = hash(&original)?;
+            let mut data = original.clone();
+            l2_export::interchange::decode_package(path, &mut data)?;
+            let tables: V = serde_json::from_str(&l2_ue2::archive::tables(&data)?)?;
+            fs::create_dir(out)?;
+            put(
+                out.join(path.file_name().ok_or("missing source name")?),
+                &original,
+            )?;
+            put(out.join("decoded.bin"), &data)?;
+            put(
+                out.join("tables.json"),
+                &serde_json::to_vec_pretty(&tables)?,
+            )?;
+            println!("{sha}");
+            Ok(())
+        }
+        [c, rest @ ..] if c == "material-graphs" => audit::run(rest),
         #[cfg(windows)]
         [c, file, out @ ..] if c == "character-glb" && out.len() <= 1 => {
             let (_, data, _) = l2_export::catalog::package(Path::new(file))?;

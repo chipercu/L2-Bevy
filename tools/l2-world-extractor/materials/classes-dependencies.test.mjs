@@ -4,7 +4,12 @@ import { createClassIndex,auditMaterialImports } from "./classes.mjs";
 import { createResolver } from "./resolver.mjs";
 import { buildDefaultEvidence } from "./defaults.mjs";
 import { readObjectPropertyBinding } from "./class-evidence.mjs";
-import { analyzeDependencies } from "./dependencies.mjs";
+import { materialGraphs } from "./inventory.mjs";
+function analyzeDependencies(nodes) {
+  const {cycles,cycleDetails,...summary}=materialGraphs({nodes},"--dependencies");
+  return {cycles,cycleDetails,summary,closure:(id,{limit=4096}={})=>
+    materialGraphs({nodes},"--closure",id,String(limit))};
+}
 const cls=(ref,path,superPath)=>({ref,path,name:path.split(".").at(-1),classRef:0,classPath:"Core.Class",superPath});
 const obj=(ref,path,classPath,outer=0)=>({ref,path,name:path.split(".").at(-1),classPath,outer});
 const pkg=(file,packageName,exports,imports=[])=>({file,package:packageName,sha256:"fixture",exports,imports});

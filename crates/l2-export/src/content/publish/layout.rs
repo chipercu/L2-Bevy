@@ -228,62 +228,8 @@ fn describe(
 fn pretty(value: &V) -> R<String> {
     normalize_json(serde_json::to_string_pretty(value)?)
 }
-pub fn compact_json(value: &V) -> R<String> {
-    normalize_json(serde_json::to_string(value)?)
-}
-fn normalize_json(mut s: String) -> R<String> {
-    if !s.contains('.') && !s.contains("e-") && !s.contains("e+") {
-        return Ok(s);
-    }
-    let mut out = String::with_capacity(s.len());
-    let b = s.as_bytes();
-    let (mut i, mut start) = (0, 0);
-    while i < b.len() {
-        match b[i] {
-            b'"' => {
-                i += 1;
-                while i < b.len() && b[i] != b'"' {
-                    if b[i] == b'\\' {
-                        i += 1
-                    }
-                    i += 1
-                }
-                i += 1
-            }
-            b'-' | b'0'..=b'9' => {
-                let at = i;
-                while i < b.len() && (b[i].is_ascii_digit() || b".eE-+".contains(&b[i])) {
-                    i += 1
-                }
-                let v = &s[at..i];
-                if v.contains(['.', 'e', 'E']) {
-                    let x = v.parse::<f64>()?;
-                    out.push_str(&s[start..at]);
-                    if x == 0. {
-                        out.push('0')
-                    } else if (1e-6..1e21).contains(&x.abs()) {
-                        if v.contains(['e', 'E']) {
-                            out.push_str(&x.to_string())
-                        } else {
-                            out.push_str(v.strip_suffix(".0").unwrap_or(v))
-                        }
-                    } else {
-                        let mut num = format!("{x:e}");
-                        if x.abs() >= 1e21 {
-                            num = num.replace('e', "e+")
-                        }
-                        out.push_str(&num)
-                    }
-                    start = i;
-                }
-            }
-            _ => i += 1,
-        }
-    }
-    out.push_str(&s[start..]);
-    s.clear();
-    Ok(out)
-}
+pub use crate::interchange::compact_json;
+use crate::interchange::normalize_json;
 pub(super) fn prepare(root: &Path, q: &mut V, old: &V, prev: &HashMap<&str, &V>) -> R<bool> {
     let db = root.join("content/.registry");
     let current = &optional(&db.join("registry.json"))?["current"];

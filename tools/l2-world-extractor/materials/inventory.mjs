@@ -5,8 +5,24 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { scanPackage, key } from "./package-tables.mjs";
 import { inspectGraphs } from "./graph-audit.mjs";
-import { buildMaterialCatalog } from "./graph.mjs";
+
 import { createClassIndex } from "./classes.mjs";
+
+import { execFileSync } from "node:child_process";
+
+const diagnostic = fileURLToPath(new URL("../../../.local/editor-tools/l2-diagnostics"+(process.platform==="win32"?".exe":""),import.meta.url));
+export function materialGraphs(input, ...options) {
+  return JSON.parse(execFileSync(diagnostic, ["material-graphs", ...options], {
+    windowsHide: true, input: JSON.stringify(input), maxBuffer: 512 * 1024 * 1024,
+    stdio: ["pipe","pipe","pipe"]
+  }));
+}
+export function buildMaterialCatalog({packages}, includeCatalog=true) {
+  // Table imports are already resolved. Forward only provenance and graph inputs.
+  const data=packages.map(({file,package:name,sha256,version,license,materials}) =>
+    ({file,package:name,sha256,version,license,materials}));
+  return materialGraphs({packages:data}, ...includeCatalog ? [] : ["--summary"]);
+}
 
 const ROOTS = ["System-ru", "Textures", "StaticMeshes", "Animations", "Maps"];
 const EXT = /\.(u|utx|usx|ukx|unr|uix)$/i;
@@ -111,7 +127,7 @@ export function inventory(root,{includeCatalog=false,only=null}={}) {
   const report=buildInventory(packages, failures, missingRoots);
   report.scope="available packages; table, texture and explicit instance-tag audit; defaults/native graph semantics not decoded";
   inspectGraphs(report,packages,file=>fs.readFileSync(path.join(root,file)));
-  const catalog=buildMaterialCatalog(report);
+  const catalog=buildMaterialCatalog(report,includeCatalog);
   report.summary.materialCatalog=catalog.summary;
   report.summary.materialDependencies={...catalog.dependencyDiagnostics,cycles:catalog.dependencyDiagnostics.cycles.slice(0,10)};
   if(includeCatalog)report.materialCatalog=catalog;

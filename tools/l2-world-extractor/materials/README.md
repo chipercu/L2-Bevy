@@ -1,8 +1,13 @@
 # M1.7 — офлайн-инвентаризация материалов
 
-Запуск из корня проекта (Node.js, без новых зависимостей):
+Запуск из корня проекта (Node.js 22 и Rust 1.95):
 
 ```powershell
+# Windows
+./scripts/build-asset-index.ps1
+# Linux
+# cargo build --locked -p l2-editor-tools --bin l2-diagnostics
+# mkdir -p .local/editor-tools && cp target/debug/l2-diagnostics .local/editor-tools/
 node --test tools/l2-world-extractor/materials/*.test.mjs
 node tools/l2-world-extractor/materials/inventory.mjs --summary
 node tools/l2-world-extractor/materials/inventory.mjs --graphs

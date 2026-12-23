@@ -9,6 +9,7 @@ pub mod diagnostic;
 pub mod environment;
 pub mod fighter;
 pub mod import_plan;
+pub mod interchange;
 pub mod mesh_plan;
 pub mod scene_lights;
 #[cfg(windows)]
