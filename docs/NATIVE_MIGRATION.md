@@ -264,3 +264,9 @@ asset-index.exe принимает --plan-source, --trial, --batch, --model-mate
 До переноса прошла 61 проверка в Node.js. Из них 59 теперь работают в Chrome. Два теста файловой публикации и генерации ключей остались в scripts/test-asset-cache.mjs. Они прошли вместе с двумя проверками test-production.mjs. Число .mjs изменилось со 159 до 150. Браузерные тесты сохраняются как модули JavaScript. Проверены логика редактора, кеша, L2PACK, BSP и гизмо. Отрисовка сцены и производительность GPU не проверялись.
 
 На ПК владельца проверены fmt, check, тесты Rust и обе конфигурации WASM. Linux и GitHub Actions не запускались. Остаются вызовы Node.js в test-client.ps1, test-production-security.ps1, asset-tests.yml и bsp-decoder.yml.
+
+## ADR 191 · Сервер и публикация без Node.js
+
+Удалены scripts/test-asset-cache.mjs и scripts/test-production.mjs. Число .mjs сократилось со 150 до 148. Сценарии перенесены в crates/l2-build/tests/distribution и tests/browser/asset-cache.js. Проверку редакторского хранилища света сохраняет scripts/test-bsp-local.mjs. Отдельная команда scripts/test-production-security.ps1 запускает три модульных и два интеграционных теста Cargo. Для проверки всей публикации используйте cargo test --locked -p l2-build --test distribution. Для запуска браузера см. ADR 190. Теперь проверяется 60 сценариев.
+
+На Windows прошли fmt, check, 197 тестов Rust, отдельно архивная проверка с локальными пакетами и запуск Chrome, обе проверки WASM, проверка конфигураций IDEA. Linux и GitHub Actions не запускались. В asset-tests.yml остался только Cargo. В блоке 6 открыты оставшиеся проверки редактора, импорта, BSP и синтаксиса веб-модулей.

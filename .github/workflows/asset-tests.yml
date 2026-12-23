@@ -6,8 +6,7 @@ on:
       - 'crates/**'
       - 'Cargo.*'
       - 'web/**'
-      - 'scripts/test-asset-cache.mjs'
-      - 'scripts/test-production.mjs'
+      - 'scripts/test-production-security.ps1'
       - '.github/workflows/asset-tests.yml'
   workflow_dispatch:
 permissions:
@@ -18,13 +17,6 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Build distribution CLI
-        run: |
-          cargo build --locked -p l2-build
-          cargo test --locked -p l2-build distribution::server
-          mkdir -p .local/editor-tools
-          cp target/debug/l2-build .local/editor-tools/l2-build.exe
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: node --test scripts/test-asset-cache.mjs scripts/test-production.mjs
+      - run: cargo test --locked -p l2-build --bin l2-build distribution::server
+      - run: cargo test --locked -p l2-build --test distribution production::
+      - run: cargo test --locked -p l2-build --test distribution publication::

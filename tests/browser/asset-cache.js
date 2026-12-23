@@ -389,3 +389,29 @@ test('production startup cannot be downgraded by URL parameters',()=>{
   assert.deepEqual(startupPolicy('?launcher=1&release=1',null),{launcher:true,release:true,cache:false,editor:true});
   assert.deepEqual(startupPolicy('?asset-cache=1',null),{launcher:false,release:false,cache:true,editor:true});
 });
+
+test('native releases open in the browser and mismatched sequences do not advance storage',async()=>{
+  const {history,signed,public:der}=await (await fetch('./release.json')).json();
+  for(const release of history){
+    const opened=await openRelease({includePrevious:true,fetcher:async()=>new Response(JSON.stringify(release))});
+    assert.equal(!!opened.previous,!!release.previous);
+  }
+  const descriptorUrl='https://example.invalid/client/1/assets/distribution/release.signed.json';
+  let writes=0;
+  const options={
+    publicKey:new Uint8Array(der),descriptorUrl,
+    fetcher:async url=>{
+      assert.equal(String(url),descriptorUrl);
+      return new Response(JSON.stringify(signed),{headers:{'Content-Type':'application/json'}});
+    },
+    rollbackOptions:{
+      storage:{getItem:()=>null,setItem:()=>{writes++;}},
+      locks:{request:async(_name,_options,fn)=>fn()}
+    }
+  };
+  await assert.rejects(openRelease({...options,expectedSequence:2}),/Signed release sequence mismatch/);
+  assert.equal(writes,0);
+  const opened=await openRelease({...options,expectedSequence:1});
+  assert.equal(opened.engineUrl,'/assets/distribution/releases/'+JSON.parse(signed.payload).releaseVersion+'/l2_bevy.js');
+  assert.equal(writes,1);
+});

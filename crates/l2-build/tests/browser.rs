@@ -67,7 +67,10 @@ fn allowed(file: &str) -> bool {
                 | "crates/l2-build/tests/two-blobs.hex"
         ))
 }
+#[path = "browser/release.rs"]
+mod release;
 async fn serve(
+    fixture: Bytes,
     req: Request<Incoming>,
     prefix: &str,
     tx: mpsc::Sender<Value>,
@@ -81,6 +84,9 @@ async fn serve(
             .body(Full::new(Bytes::from(data)))
             .unwrap()
     };
+    if req.method() == "GET" && file == "tests/browser/release.json" {
+        return Ok(response(200, "application/json", fixture.to_vec()));
+    }
     if req.method() == "POST" && file == "tests/browser/result" {
         if let Ok(body) = Limited::new(req.into_body(), 65536).collect().await
             && let Ok(result) = serde_json::from_slice(&body.to_bytes())
@@ -118,6 +124,7 @@ async fn browser_modules() -> R<()> {
     let mut nonce = [0; 16];
     SystemRandom::new().fill(&mut nonce).unwrap();
     let id = format!("{:032x}", u128::from_le_bytes(nonce));
+    let fixture = release::fixture(&id)?;
     let prefix = format!("/{id}/");
     let url = format!(
         "http://{}{prefix}tests/browser/index.html",
@@ -162,6 +169,7 @@ async fn browser_modules() -> R<()> {
                 let (socket, _) = accepted?;
                 let prefix = prefix.clone();
                 let tx = tx.clone();
+                let fixture = fixture.clone();
                 tokio::spawn(async move {
                     let _ = http1::Builder::new()
                         .serve_connection(
@@ -169,7 +177,8 @@ async fn browser_modules() -> R<()> {
                             service_fn(move |req| {
                                 let path = prefix.clone();
                                 let tx = tx.clone();
-                                async move { serve(req, &path, tx).await }
+                                let fixture = fixture.clone();
+                                async move { serve(fixture, req, &path, tx).await }
                             }),
                         )
                         .await;
@@ -180,6 +189,6 @@ async fn browser_modules() -> R<()> {
     .await??;
     println!("{report}");
     assert_eq!(report["failures"], serde_json::json!([]));
-    assert_eq!(report["count"], 59);
+    assert_eq!(report["count"], 60);
     Ok(())
 }

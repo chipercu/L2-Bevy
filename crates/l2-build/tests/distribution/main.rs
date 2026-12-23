@@ -71,6 +71,13 @@ impl Project {
         cmd.current_dir(&self.0)
             .args(args)
             .env("PATH", self.path("empty"))
+            .env_remove("L2_PRODUCTION_STATE")
+            .env_remove("L2_PRODUCTION_STAGE")
+            .env_remove("L2_RELEASE_PUBLIC_KEY")
+            .env_remove("L2_PRODUCTION_BIND")
+            .env_remove("L2_PRODUCTION_PORT")
+            .env_remove("L2_BACKEND_OWNER_PID")
+            .env_remove("L2_KTX_CLI")
             .env_remove("L2_RELEASE_SEQUENCE")
             .env_remove("L2_RELEASE_SIGNING_KEY");
         cmd
@@ -346,3 +353,6 @@ fn unsigned_preview_without_external_tools() {
 }
 mod benchmark;
 mod packs;
+
+mod production;
+mod publication;
